@@ -1,0 +1,5 @@
+# 统一文本文件的行尾，并避免对二进制文件做文本转换
+* text=auto eol=lf
+
+# 使用 Rust 专用 diff 规则显示函数和类型上下文
+*.rs diff=rust

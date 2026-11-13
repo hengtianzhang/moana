@@ -1,0 +1,122 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/*",
+    "macros/*",
+    "moana*",
+    "tools/*",
+]
+
+[workspace.package]
+version = "0.9.0"
+authors = ["Zhang hengtian <hengtian.zhang@foxmail.com>"]
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.97"
+repository = "https://gitee.com/smoana/moana"
+
+[workspace.dependencies]
+# crates
+moa_align = { path = "crates/moa_align", version = "0.9", default-features = false }
+moa_rand = { path = "crates/moa_rand", version = "0.9", default-features = false }
+moa_sizes = { path = "crates/moa_sizes", version = "0.9", default-features = false }
+
+# macros
+moa_rt_macros = { path = "macros/moa_rt_macros", version = "0.9", default-features = false }
+moa_rt_std_macros = { path = "macros/moa_rt_std_macros", version = "0.9", default-features = false }
+
+# tools
+moaboards = { path = "tools/moaboards", version = "0.9", default-features = false }
+moaterm = { path = "tools/moaterm", version = "0.9", default-features = false }
+
+# 第三方依赖（std）
+clap = { version = "4", features = ["derive"] }
+console = "0.16"
+indicatif = "0.18"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+
+# 第三方依赖（macro）
+
+[workspace.lints.rust]
+# 警告缺少文档
+missing_docs = "warn"
+# unsafe fn 内部也必须显式 unsafe {} 块
+unsafe_op_in_unsafe_fn = "deny"
+# 禁止单个 item 使用 {}
+unused_import_braces = "deny"
+# 禁止未被使用的 lifetime
+unused_lifetimes = "deny"
+# 禁止未被使用的 macro_rules 分支
+unused_macro_rules = "deny"
+# 禁止多余路径限定
+unused_qualifications = "deny"
+# 禁止对 static mut 取 &/&mut 引用
+static_mut_refs = "deny"
+# 警告未使用的 extern crate 声明
+unused_extern_crates = "warn"
+# 私有 mod 里的 pub 提示改 pub(crate)
+unreachable_pub = "warn"
+# extern fn 必须显式 ABI
+missing_abi = "warn"
+# 公共类型必须实现 Debug
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+# 启用 Clippy 默认推荐 lint 组
+all = { level = "warn", priority = -1 }
+# pedantic 组（默认 allow）：开启捕获更多代码质量提示
+pedantic = { level = "warn", priority = -1 }
+
+# restriction 组
+# 抓未实现的占位 todo!() 宏调用
+todo = "warn"
+# 抓未实现的占位 unimplemented!() 宏调用
+unimplemented = "warn"
+# 禁用 dbg!() 宏，避免提交调试代码
+dbg_macro = "warn"
+# 禁用 std::process::exit()，应该走正常错误返回
+exit = "warn"
+# 禁用 mem::forget()，对裸机/Drop 敏感场景容易引入资源泄漏
+mem_forget = "warn"
+# 禁用 read_to_end / read_to_string 等冗长的文件读取写法
+verbose_file_reads = "warn"
+# 禁用 String + 操作（推荐 push_str），分配语义不清
+string_add = "warn"
+# 禁用 "abc".as_bytes()（推荐 b"abc"），编译期常量更优
+string_lit_as_bytes = "warn"
+# 禁用空 impl Drop（无 Drop 行为还实现 trait 是噪音）
+empty_drop = "warn"
+# 禁用 struct Foo {} 这种空大括号写法（推荐 struct Foo;）
+empty_structs_with_brackets = "warn"
+# 可在编译期求值的纯函数必须声明为 const fn，避免遗漏短访问器与位运算辅助函数。
+missing_const_for_fn = "warn"
+# unsafe 块前的 SAFETY 注释要有意义，不要空注释
+unnecessary_safety_comment = "warn"
+# unsafe fn 文档块的 # Safety 段不该出现在非 unsafe fn 上
+unnecessary_safety_doc = "warn"
+# 模式匹配中 struct 已经全部绑定时不该再出现 ..
+rest_pat_in_fully_bound_structs = "warn"
+# 模式匹配中字段不该被 _ 占位（直接省略即可）
+unneeded_field_pattern = "warn"
+# 模块入口统一使用 foo/mod.rs，禁止 foo.rs + foo/ 的并列布局。
+self_named_module_files = "warn"
+# 与上述规则相反：不启用「禁止 mod.rs」检查。
+mod_module_files = "allow"
+# 模块套同名子模块 mod foo { mod foo {} }（默认已在 all 组，显式写出以便对照）
+module_inception = "warn"
+
+# pedantic 里高噪音项降级
+# 内核代码大量 #[inline(always)] 是性能必要，不再警告
+inline_always = "allow"
+# 寄存器位掩码常量 0xffff_ffff 强制分隔符反而难读
+unreadable_literal = "allow"
+# println!("{x}") 强制 inline 命名捕获太挑剔
+uninlined_format_args = "allow"
+# "建议加 #[must_use]" 对内核 lib 几乎所有 fn 都建议，噪音大
+must_use_candidate = "allow"
+# 不强制有 new() 就配套 impl Default：本项目以 const fn new() 为唯一规范构造器，
+# 多数类型默认值带语义哨兵（如 IdGen=1、CpuSet=全核、PFN_NULL）或含裸指针/函数指针，
+# 无法/不应机械 derive；不再为消此 lint 写 `impl Default { Self::new() }` 转发样板。
+new_without_default = "allow"

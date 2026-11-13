@@ -1,0 +1,15 @@
+[package]
+name = "moa_rt_std_macros"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "moana 运行时过程宏"
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true

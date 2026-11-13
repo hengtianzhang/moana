@@ -1,0 +1,40 @@
+//! moana 构建任务。
+//!
+//! 通过 `.cargo/config.toml` 中的别名以 `cargo xtask <子命令>` 调用。
+
+mod cargo;
+mod cli;
+mod config;
+mod error;
+mod plan;
+mod sources;
+mod workspace;
+
+use std::process::ExitCode;
+
+use clap::Parser;
+use moaterm::Runner;
+
+use crate::cli::Cli;
+use crate::error::{Result, XtaskError};
+use crate::workspace::Workspace;
+
+fn main() -> ExitCode {
+    match run(&Cli::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        // 步骤失败的原因已由步骤输出，不再重复。
+        Err(XtaskError::StepFailed) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        },
+    }
+}
+
+/// 加载 workspace 信息，把子命令展开为步骤并按顺序执行。
+fn run(cli: &Cli) -> Result<()> {
+    let ws = Workspace::load()?;
+    let steps = plan::steps(cli.cmd, &ws)?;
+    let report = Runner::new(format!("moana {}", cli.cmd), ws.log_dir(), cli.verbose).run(steps)?;
+    if report.success() { Ok(()) } else { Err(XtaskError::StepFailed) }
+}

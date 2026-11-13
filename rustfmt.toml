@@ -1,0 +1,62 @@
+# 本配置依赖 nightly rustfmt：多数选项是 unstable，stable rustfmt 会警告并忽略它们
+
+edition = "2024"
+style_edition = "2024"
+
+# 显式声明每行最大宽度（默认即 100，写出来防止默认值变动）
+max_width = 100
+
+# 强制 LF 换行，避免 Windows 用户误提交 CRLF
+newline_style = "Unix"
+
+# 显式声明缩进风格：空格、4 格（均为默认值，写出来防默认值变动）
+hard_tabs = false
+tab_spaces = 4
+
+# 函数调用、结构体字面量、数组、链式调用等各类单行宽度阈值都取 max_width，
+# 只要整体不超过 max_width 就保持单行
+use_small_heuristics = "Max"
+
+# 将 /* */ 注释转为 //，/** */ 文档注释转为 ///
+normalize_comments = true
+
+# 将 #[doc = "..."] 属性转为 /// 文档注释
+normalize_doc_attributes = true
+
+# /// ``` ... ``` 文档注释里的代码块也按 rustfmt 规则格式化
+format_code_in_doc_comments = true
+
+# match 分支体为块时，也在块的 } 之后加逗号
+match_block_trailing_comma = true
+
+# 不把相邻的多个 #[derive(...)] 合并为一个
+merge_derives = false
+
+# 来自同一模块的导入合并为一条 use，来自不同模块的导入拆成多条
+imports_granularity = "Module"
+
+# StdExternalCrate 导入分组规则：
+# 1. 来自 std、core 和 alloc 的导入置于第一组。
+# 2. 来自外部 crate 的导入置于第二组，包括本仓库的其他 crate。
+# 3. 以 self、super 和 crate 开头的本地导入置于第三组。
+group_imports = "StdExternalCrate"
+
+# mod 声明在每个连续块（以空行分隔）内按字母序排（默认即 true，写出来防默认值变动）
+reorder_modules = true
+
+# Foo { x: x, y: y } 自动缩写为 Foo { x, y }，与 clippy::redundant_field_names 一致
+use_field_init_shorthand = true
+
+# 最后一个参数是数组、结构体字面量、闭包或宏调用等带定界符的表达式时，
+# 允许它跨行展开，其余参数保持在同一行，而不是把每个参数都拆成独立一行
+overflow_delimited_expr = true
+
+# 元组模式末尾连续的 _ 通配符合并为 ..，例如 (a, _, _) 变为 (a, ..)
+condense_wildcard_suffixes = true
+
+# 格式化声明宏分支的匹配器（=> 左侧），例如 $x: ident 变为 $x:ident；
+# 分支体（=> 右侧）由默认开启的 format_macro_bodies 负责
+format_macro_matchers = true
+
+# impl 块内按 type、const、宏调用、fn 的顺序排列，type 之间按名称排序
+reorder_impl_items = true

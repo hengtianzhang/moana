@@ -1,0 +1,12 @@
+[package]
+name = "moa_align"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "无符号整数泛型的 2 的幂对齐与取整原语"
+
+[lints]
+workspace = true

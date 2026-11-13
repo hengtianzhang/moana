@@ -1,0 +1,16 @@
+[package]
+name = "moaterm"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "宿主工具共用的终端展示与子进程执行"
+
+[dependencies]
+console.workspace = true
+indicatif.workspace = true
+
+[lints]
+workspace = true

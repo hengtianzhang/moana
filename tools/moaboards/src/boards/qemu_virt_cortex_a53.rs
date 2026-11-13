@@ -1,0 +1,61 @@
+use crate::board::Sealed;
+use crate::{
+    AARCH64, BoardId, BoardSpec, Build, Capability, Codegen, CoreGroup, CoreParameters, Parameters,
+    PsciConduit, Qemu, Range, Switch, Topology, TranslationMode,
+};
+
+/// 单簇、`GICv2` 的 `EL1` 基线草案；基础能力按 `QEMU` 10.2.1 寄存器及启动 `DTB` 核对。
+/// `QEMU` 10.2.1 无固件、直接 -`kernel` 加载裸镜像的入口探针为 `EL1`。
+#[derive(Debug)]
+pub struct QemuVirtCortexA53;
+impl QemuVirtCortexA53 {
+    /// 与单核板型共用的核心组定义，核心数由各板型自行给出。
+    pub(crate) const CORE: CoreGroup = CoreGroup {
+        model: "cortex-a53",
+        cores: 8,
+        parameters: CoreParameters {
+            asid_bits: 16,
+            pa_bits: 40,
+            sve_vl_bits: None,
+            sme_svl_bits: None,
+            icache_maintenance_step_bytes: None,
+            dcache_maintenance_step_bytes: None,
+        },
+        enable: &[Capability::Crc32],
+        kernel_codegen: &[Codegen::Crc],
+        user_codegen: &[Codegen::Crc],
+    };
+}
+impl Sealed for QemuVirtCortexA53 {}
+impl BoardSpec for QemuVirtCortexA53 {
+    const BUILD: Build = AARCH64;
+    const CORES: &[CoreGroup] = &[Self::CORE];
+    const ENABLE: &[Capability] = &[];
+    const ID: BoardId = BoardId::QemuVirtCortexA53;
+    const KERNEL_LOAD_ADDRESS: u64 = 0x40080000;
+    const NAME: &'static str = "qemu-virt-cortex-a53";
+    const PARAMETERS: Parameters = Parameters {
+        va_bits: 39,
+        page_size: 4096,
+        translation_mode: TranslationMode::Standard,
+        counter_frequency_hz: 62500000,
+        psci_conduit: PsciConduit::Hvc,
+        dma_cache_alignment_bytes: None,
+    };
+    const QEMU: Option<Qemu> = Some(Qemu {
+        executable: "qemu-system-aarch64",
+        minimum_version: "10.2.0",
+        machine: "virt-10.2",
+        accelerator: "tcg",
+        tcg_thread: "multi",
+        gic_version: 2,
+        secure: Switch::Off,
+        virtualization: Switch::Off,
+        highmem: Switch::Off,
+        its: Switch::Off,
+        iommu: "none",
+        cpus: Range { default: 2, min: 1, max: 8, step: 1 },
+        memory_mib: Range { default: 512, min: 256, max: 2048, step: 256 },
+        topology: Topology { sockets: 1, clusters: 1, threads: 1 },
+    });
+}
