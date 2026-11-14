@@ -152,6 +152,7 @@ mod codegen;
 mod model;
 mod parameters;
 mod plan;
+mod qemu;
 mod validation;
 mod values;
 pub use board::{BoardId, BoardInfo, BoardSpec};
@@ -161,8 +162,9 @@ pub use capabilities::Capability;
 pub use codegen::Codegen;
 pub use model::{
     CapabilityDef, CodegenDef, ConditionalRequirement, ConstItem, ConstValue, CoreGroup,
-    Implementation, ParameterRule, ParameterValue, Qemu, Range, Scope, Status, Switch, Topology,
+    Implementation, ParameterRule, ParameterValue, Range, Scope, Status, Switch, Topology,
 };
 pub use parameters::Parameter;
+pub use qemu::Qemu;
 pub use validation::{BuildPlan, ConfigError, CorePlan};
 pub use values::{CoreParameters, Parameters, PsciConduit, TranslationMode};

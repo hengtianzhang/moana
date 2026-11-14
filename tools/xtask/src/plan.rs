@@ -16,6 +16,23 @@ use crate::{cargo, config, sources};
 /// 所有编译类命令统一使用的 profile 参数。
 const RELEASE: &str = "--release";
 
+/// 编译平台：宿主，或某个交叉目标。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Platform {
+    Host,
+    Cross(&'static str),
+}
+
+impl Platform {
+    /// 步骤展示用的目标名。
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Host => "host",
+            Self::Cross(target) => target,
+        }
+    }
+}
+
 /// 一个 cargo 编译类任务。
 struct CargoTask {
     /// cargo 子命令，同时作为步骤的分组名。
@@ -26,6 +43,37 @@ struct CargoTask {
     host: &'static [&'static str],
     /// 是否覆盖交叉目标；测试需要运行产物，只在宿主执行。
     cross: bool,
+}
+
+impl CargoTask {
+    /// 每个适用平台一步：宿主在前，随后是各交叉目标。
+    fn steps(&self, ws: &Workspace) -> impl Iterator<Item = Step> {
+        self.platforms().map(|platform| {
+            let mut command = cargo::command();
+            command.args(self.args(platform, &ws.host_only));
+            step(ws, self.sub, platform.name(), command)
+        })
+    }
+
+    /// 本任务适用的平台。
+    fn platforms(&self) -> impl Iterator<Item = Platform> {
+        let cross = config::CROSS_TARGETS.iter().copied().map(Platform::Cross);
+        iter::once(Platform::Host).chain(cross.filter(|_| self.cross))
+    }
+
+    /// 某个平台上的 cargo 参数；交叉目标排除只在宿主编译的 crate。
+    fn args<'a>(&self, platform: Platform, host_only: &'a [String]) -> Vec<&'a str> {
+        let mut args = vec![self.sub, "--workspace", RELEASE];
+        args.extend_from_slice(self.common);
+        match platform {
+            Platform::Host => args.extend_from_slice(self.host),
+            Platform::Cross(target) => {
+                args.extend(["--target", target]);
+                args.extend(host_only.iter().flat_map(|name| ["--exclude", name.as_str()]));
+            },
+        }
+        args
+    }
 }
 
 /// 宿主编译全部 target（含测试代码）；裸机目标没有 libtest，只编译 lib 与 bin。
@@ -49,13 +97,6 @@ const DOC: CargoTask = CargoTask {
 
 /// `verify` 在格式化之后依次执行的编译类任务。
 const CHECKS: [&CargoTask; 4] = [&BUILD, &CLIPPY, &TEST, &DOC];
-
-/// 编译平台：宿主，或某个交叉目标。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Platform {
-    Host,
-    Cross(&'static str),
-}
 
 /// 子命令对应的全部步骤，按执行顺序排列。
 ///
@@ -100,47 +141,6 @@ fn fmt(ws: &Workspace, args: FmtArgs) -> Result<Step> {
     let mut command = Command::new("rustfmt");
     command.args(["--config", "skip_children=true"]).args(sources::rust_files(ws)?);
     Ok(step(ws, "fmt", "all files", command))
-}
-
-impl CargoTask {
-    /// 每个适用平台一步：宿主在前，随后是各交叉目标。
-    fn steps(&self, ws: &Workspace) -> impl Iterator<Item = Step> {
-        self.platforms().map(|platform| {
-            let mut command = cargo::command();
-            command.args(self.args(platform, &ws.host_only));
-            step(ws, self.sub, platform.name(), command)
-        })
-    }
-
-    /// 本任务适用的平台。
-    fn platforms(&self) -> impl Iterator<Item = Platform> {
-        let cross = config::CROSS_TARGETS.iter().copied().map(Platform::Cross);
-        iter::once(Platform::Host).chain(cross.filter(|_| self.cross))
-    }
-
-    /// 某个平台上的 cargo 参数；交叉目标排除只在宿主编译的 crate。
-    fn args<'a>(&self, platform: Platform, host_only: &'a [String]) -> Vec<&'a str> {
-        let mut args = vec![self.sub, "--workspace", RELEASE];
-        args.extend_from_slice(self.common);
-        match platform {
-            Platform::Host => args.extend_from_slice(self.host),
-            Platform::Cross(target) => {
-                args.extend(["--target", target]);
-                args.extend(host_only.iter().flat_map(|name| ["--exclude", name.as_str()]));
-            },
-        }
-        args
-    }
-}
-
-impl Platform {
-    /// 步骤展示用的目标名。
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Host => "host",
-            Self::Cross(target) => target,
-        }
-    }
 }
 
 /// 在 workspace 根目录执行的步骤，按“分组 + 目标”展示。

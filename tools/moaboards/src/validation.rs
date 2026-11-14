@@ -4,7 +4,7 @@ use core::{error, fmt};
 
 use crate::{
     BoardId, BoardInfo, Capability, Codegen, CoreGroup, CoreParameters, Parameter, ParameterValue,
-    Parameters, Qemu, Scope, Status, Switch, TranslationMode,
+    Parameters, Scope, Status, TranslationMode,
 };
 
 /// 板级配置无法接受的原因。
@@ -50,23 +50,34 @@ impl fmt::Display for ConfigError {
 
 impl error::Error for ConfigError {}
 
-/// `QEMU` `virt` 的 `RAM` 起始物理地址。
-const VIRT_RAM_BASE: u64 = 0x4000_0000;
-
-/// `QEMU` `virt` 直接 -`kernel` 加载裸镜像的物理地址：`RAM` 起始之后 512 `KiB`。
-const VIRT_KERNEL_LOAD_ADDRESS: u64 = VIRT_RAM_BASE + 0x8_0000;
-
-/// 通过完整校验的构建计划。调用者不能自行构造或修改。
-#[derive(Clone, Copy, Debug)]
-pub struct BuildPlan {
-    board: BoardInfo,
-}
-
 /// 构建计划中一个核心组的视图，对应一份内核镜像。调用者不能自行构造。
 #[derive(Clone, Copy, Debug)]
 pub struct CorePlan {
     board: BoardInfo,
     core: CoreGroup,
+}
+
+impl CorePlan {
+    /// 返回所属 `board` 的配置副本。
+    pub const fn board(self) -> BoardInfo {
+        self.board
+    }
+
+    /// 返回该核心组的定义。
+    pub const fn core(self) -> CoreGroup {
+        self.core
+    }
+
+    /// 查询该核心组的最终能力集合。
+    pub fn has(self, capability: Capability) -> bool {
+        self.board.has(self.core, capability)
+    }
+}
+
+/// 通过完整校验的构建计划。调用者不能自行构造或修改。
+#[derive(Clone, Copy, Debug)]
+pub struct BuildPlan {
+    board: BoardInfo,
 }
 
 impl BuildPlan {
@@ -105,23 +116,6 @@ impl BuildPlan {
             }
         }
         Ok(Self { board: *board })
-    }
-}
-
-impl CorePlan {
-    /// 返回所属 `board` 的配置副本。
-    pub const fn board(self) -> BoardInfo {
-        self.board
-    }
-
-    /// 返回该核心组的定义。
-    pub const fn core(self) -> CoreGroup {
-        self.core
-    }
-
-    /// 查询该核心组的最终能力集合。
-    pub fn has(self, capability: Capability) -> bool {
-        self.board.has(self.core, capability)
     }
 }
 
@@ -194,7 +188,10 @@ impl BoardInfo {
         for &core in self.cores {
             self.validate_core(core)?;
         }
-        self.check_environment()
+        if let Some(qemu) = self.qemu {
+            qemu.validate(&self)?;
+        }
+        Ok(())
     }
 
     fn validate_core(self, core: CoreGroup) -> Result<(), ConfigError> {
@@ -297,68 +294,6 @@ impl BoardInfo {
             if p.page_size != 65536 && p.translation_mode != TranslationMode::Lpa2 {
                 return Err(ConfigError::Translation);
             }
-        }
-        Ok(())
-    }
-
-    /// `QEMU` 环境约束：单一 `-cpu`、拓扑、`CPU` 与内存范围，以及 `virt` 的固定地址。
-    fn check_environment(self) -> Result<(), ConfigError> {
-        let Some(q) = self.qemu else {
-            return Ok(());
-        };
-        // QEMU virt 只能指定一种 -cpu。
-        let [core] = self.cores else {
-            return Err(ConfigError::Cores);
-        };
-        let topology = q
-            .topology
-            .sockets
-            .checked_mul(q.topology.clusters)
-            .and_then(|n| n.checked_mul(q.topology.threads));
-        let Some(factor) = topology.filter(|&n| n > 0) else {
-            return Err(ConfigError::CpuRange);
-        };
-        if q.cpus.max > core.cores
-            || q.cpus.min == 0
-            || !q.cpus.contains(q.cpus.default)
-            || !q.cpus.contains(q.cpus.max)
-            || !q.cpus.min.is_multiple_of(factor)
-            || (q.cpus.min != q.cpus.max && !q.cpus.step.is_multiple_of(factor))
-            || (q.gic_version == 2 && q.cpus.max > 8)
-        {
-            return Err(ConfigError::CpuRange);
-        }
-        if q.memory_mib.min == 0
-            || !q.memory_mib.contains(q.memory_mib.default)
-            || !q.memory_mib.contains(q.memory_mib.max)
-        {
-            return Err(ConfigError::MemoryRange);
-        }
-        let ram_end = u64::try_from(q.memory_mib.max)
-            .ok()
-            .and_then(|mib| mib.checked_mul(1 << 20))
-            .and_then(|bytes| bytes.checked_add(VIRT_RAM_BASE))
-            .ok_or(ConfigError::MemoryRange)?;
-        if ram_end > 1u64 << core.parameters.pa_bits
-            || (q.highmem == Switch::Off && ram_end > 1u64 << 32)
-        {
-            return Err(ConfigError::MemoryRange);
-        }
-        if self.kernel_load_address != VIRT_KERNEL_LOAD_ADDRESS {
-            return Err(ConfigError::LoadAddress);
-        }
-        Ok(())
-    }
-}
-
-impl Qemu {
-    /// 只检查运行参数是否落在本配置范围内；调用方须已完成板型校验。
-    pub(crate) const fn check_run(self, cpus: usize, memory_mib: usize) -> Result<(), ConfigError> {
-        if !self.cpus.contains(cpus) {
-            return Err(ConfigError::RuntimeCpus(cpus));
-        }
-        if !self.memory_mib.contains(memory_mib) {
-            return Err(ConfigError::RuntimeMemory(memory_mib));
         }
         Ok(())
     }

@@ -1,7 +1,7 @@
 use crate::board::Sealed;
 use crate::{
     AARCH64, BoardId, BoardSpec, Build, Capability, Codegen, CoreGroup, CoreParameters, Parameters,
-    PsciConduit, Qemu, Range, Switch, Topology, TranslationMode,
+    PsciConduit, Qemu, Range, Switch, Topology, TranslationMode, qemu,
 };
 
 /// 单簇、`GICv2` 的 `EL1` 基线草案；基础能力按 `QEMU` 10.2.1 寄存器及启动 `DTB` 核对。
@@ -35,7 +35,7 @@ impl BoardSpec for QemuVirtCortexA53 {
     const CORES: &[CoreGroup] = &[Self::CORE];
     const ENABLE: &[Capability] = &[];
     const ID: BoardId = BoardId::QemuVirtCortexA53;
-    const KERNEL_LOAD_ADDRESS: u64 = 0x40080000;
+    const KERNEL_LOAD_ADDRESS: u64 = qemu::KERNEL_LOAD_ADDRESS;
     const NAME: &'static str = "qemu-virt-cortex-a53";
     const PARAMETERS: Parameters = Parameters {
         va_bits: 39,

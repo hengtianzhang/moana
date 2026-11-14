@@ -3,9 +3,6 @@
 use std::process::ExitStatus;
 use std::{fmt, io, result};
 
-/// xtask 内部统一使用的结果类型。
-pub(crate) type Result<T> = result::Result<T, XtaskError>;
-
 /// xtask 的错误。
 pub(crate) enum XtaskError {
     /// 有步骤失败；原因已由 `moaterm` 输出到终端。
@@ -40,3 +37,6 @@ impl From<io::Error> for XtaskError {
         Self::Io(e)
     }
 }
+
+/// xtask 内部统一使用的结果类型。
+pub(crate) type Result<T> = result::Result<T, XtaskError>;

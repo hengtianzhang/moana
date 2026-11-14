@@ -208,42 +208,6 @@ pub struct Topology {
     pub threads: usize,
 }
 
-/// `QEMU` 执行契约；不能从 `CPU` 型号自动推导能力选择。
-///
-/// `QEMU` `virt` 只能指定一种 `-cpu`，因此只适用于恰好一个核心组的板型，
-/// `CPU` 型号取自该核心组的 [`CoreGroup::model`]。
-#[derive(Clone, Copy, Debug)]
-pub struct Qemu {
-    /// 可执行文件名。
-    pub executable: &'static str,
-    /// 最低 `QEMU` 版本。
-    pub minimum_version: &'static str,
-    /// 固定机器版本。
-    pub machine: &'static str,
-    /// 加速器。
-    pub accelerator: &'static str,
-    /// `TCG` 线程模式。
-    pub tcg_thread: &'static str,
-    /// `GIC` 版本。
-    pub gic_version: u8,
-    /// 暴露安全扩展。
-    pub secure: Switch,
-    /// 暴露虚拟化扩展；不单独决定入口 `EL`。
-    pub virtualization: Switch,
-    /// 允许高位 `MMIO`。
-    pub highmem: Switch,
-    /// 是否启用 `ITS`。
-    pub its: Switch,
-    /// `IOMMU` 模式。
-    pub iommu: &'static str,
-    /// `CPU` 数量范围，不得超过板型核心数。
-    pub cpus: Range,
-    /// 内存范围，`MiB`。
-    pub memory_mib: Range,
-    /// 固定拓扑。
-    pub topology: Topology,
-}
-
 /// 显式的配置开关。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Switch {

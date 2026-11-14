@@ -56,6 +56,21 @@ catalog! {
     QemuVirtCortexA76 => BoardInfo::of::<QemuVirtCortexA76>(),
 }
 
+impl BoardId {
+    /// 工具默认板型；未指定运行参数时使用该板型自己的默认值。
+    pub const DEFAULT: Self = Self::QemuVirtCortexA72;
+
+    /// 稳定的命令行名称。
+    pub const fn name(self) -> &'static str {
+        self.info().name
+    }
+
+    /// 查询内置板型，不接受外部配置片段。
+    pub fn find(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|id| id.name() == name)
+    }
+}
+
 /// 不需要泛型时使用的只读目录视图；由 `trait` 关联常量构造。
 #[derive(Clone, Copy, Debug)]
 pub struct BoardInfo {
@@ -95,20 +110,5 @@ impl BoardInfo {
     /// 板型核心数，即各核心组核心数之和。
     pub fn cpus(self) -> usize {
         self.cores.iter().map(|core| core.cores).sum()
-    }
-}
-
-impl BoardId {
-    /// 工具默认板型；未指定运行参数时使用该板型自己的默认值。
-    pub const DEFAULT: Self = Self::QemuVirtCortexA72;
-
-    /// 稳定的命令行名称。
-    pub const fn name(self) -> &'static str {
-        self.info().name
-    }
-
-    /// 查询内置板型，不接受外部配置片段。
-    pub fn find(name: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|id| id.name() == name)
     }
 }

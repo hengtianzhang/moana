@@ -7,16 +7,16 @@ use std::fmt;
 
 use clap::{Args, Parser, Subcommand};
 
-/// 顶层命令。
-#[derive(Parser)]
-#[command(name = "xtask", bin_name = "cargo xtask", about = "moana build tasks")]
-pub(crate) struct Cli {
-    /// 显示每条命令的完整输出，而不是只显示一行进度。
-    #[arg(long, short = 'v', global = true, help = "Show the full output of every command")]
-    pub(crate) verbose: bool,
-    /// 要执行的子命令。
-    #[command(subcommand)]
-    pub(crate) cmd: Cmd,
+/// 格式化参数，`fmt` 与 `verify` 共用。
+#[derive(Clone, Copy, Args)]
+pub(crate) struct FmtArgs {
+    /// 遍历仓库逐个格式化全部 `.rs` 文件，覆盖模块树之外的源码，例如宏体内声明的模块。
+    #[arg(
+        long,
+        short = 'a',
+        help = "Format every .rs file in the repository, including files outside the module tree"
+    )]
+    pub(crate) all_files: bool,
 }
 
 /// 所有子命令；声明顺序即 `--help` 中的展示顺序。
@@ -42,18 +42,6 @@ pub(crate) enum Cmd {
     Verify(FmtArgs),
 }
 
-/// 格式化参数，`fmt` 与 `verify` 共用。
-#[derive(Clone, Copy, Args)]
-pub(crate) struct FmtArgs {
-    /// 遍历仓库逐个格式化全部 `.rs` 文件，覆盖模块树之外的源码，例如宏体内声明的模块。
-    #[arg(
-        long,
-        short = 'a',
-        help = "Format every .rs file in the repository, including files outside the module tree"
-    )]
-    pub(crate) all_files: bool,
-}
-
 impl fmt::Display for Cmd {
     /// 输出子命令名，与命令行上的写法一致。
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -66,6 +54,18 @@ impl fmt::Display for Cmd {
             Self::Verify(_) => "verify",
         })
     }
+}
+
+/// 顶层命令。
+#[derive(Parser)]
+#[command(name = "xtask", bin_name = "cargo xtask", about = "moana build tasks")]
+pub(crate) struct Cli {
+    /// 显示每条命令的完整输出，而不是只显示一行进度。
+    #[arg(long, short = 'v', global = true, help = "Show the full output of every command")]
+    pub(crate) verbose: bool,
+    /// 要执行的子命令。
+    #[command(subcommand)]
+    pub(crate) cmd: Cmd,
 }
 
 #[cfg(test)]

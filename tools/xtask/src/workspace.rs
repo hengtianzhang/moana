@@ -8,14 +8,11 @@ use serde::Deserialize;
 use crate::error::{Result, XtaskError};
 use crate::{cargo, config};
 
-/// 一次运行所需的 workspace 信息。
-pub(crate) struct Workspace {
-    /// workspace 根目录的绝对路径。
-    pub(crate) root: PathBuf,
-    /// Cargo 实际使用的 target 目录，已考虑 `CARGO_TARGET_DIR` 等配置。
-    pub(crate) target_dir: PathBuf,
-    /// 只在宿主编译的 crate 名（字典序），交叉编译时排除。
-    pub(crate) host_only: Vec<String>,
+/// 一个 workspace 成员包。
+#[derive(Deserialize)]
+struct Package {
+    name: String,
+    manifest_path: PathBuf,
 }
 
 /// `cargo metadata` 输出中用到的字段。
@@ -26,11 +23,14 @@ struct Metadata {
     packages: Vec<Package>,
 }
 
-/// 一个 workspace 成员包。
-#[derive(Deserialize)]
-struct Package {
-    name: String,
-    manifest_path: PathBuf,
+/// 一次运行所需的 workspace 信息。
+pub(crate) struct Workspace {
+    /// workspace 根目录的绝对路径。
+    pub(crate) root: PathBuf,
+    /// Cargo 实际使用的 target 目录，已考虑 `CARGO_TARGET_DIR` 等配置。
+    pub(crate) target_dir: PathBuf,
+    /// 只在宿主编译的 crate 名（字典序），交叉编译时排除。
+    pub(crate) host_only: Vec<String>,
 }
 
 impl Workspace {

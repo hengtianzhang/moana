@@ -1,7 +1,7 @@
 use crate::board::Sealed;
 use crate::{
     AARCH64, BoardId, BoardSpec, Build, Capability, Codegen, CoreGroup, CoreParameters, Parameters,
-    PsciConduit, Qemu, Range, Switch, Topology, TranslationMode,
+    PsciConduit, Qemu, Range, Switch, Topology, TranslationMode, qemu,
 };
 
 /// 双簇、`GICv3` 的 `EL2` 入口草案，用于后续验证内核 `ERET` 到 `EL1`。
@@ -30,7 +30,7 @@ impl BoardSpec for QemuVirtCortexA72 {
     }];
     const ENABLE: &[Capability] = &[Capability::Gicv3];
     const ID: BoardId = BoardId::QemuVirtCortexA72;
-    const KERNEL_LOAD_ADDRESS: u64 = 0x40080000;
+    const KERNEL_LOAD_ADDRESS: u64 = qemu::KERNEL_LOAD_ADDRESS;
     const NAME: &'static str = "qemu-virt-cortex-a72";
     const PARAMETERS: Parameters = Parameters {
         va_bits: 39,

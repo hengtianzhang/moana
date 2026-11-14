@@ -35,6 +35,27 @@ enum State {
     Failed,
 }
 
+/// 失败步骤的详情。
+#[derive(Debug)]
+pub(crate) struct Failure<'a> {
+    /// 退出状态或启动错误，显示在耗时之后；已有可识别的诊断时为 `None`。
+    pub(crate) status: Option<String>,
+    /// 诊断摘要。
+    pub(crate) reason: Reason,
+    /// 完整日志的路径。
+    pub(crate) log: &'a Path,
+}
+
+/// 一个步骤的展示数据。
+#[derive(Debug)]
+pub(crate) struct StepResult<'a> {
+    pub(crate) group: &'a str,
+    pub(crate) target: &'a str,
+    pub(crate) elapsed: Duration,
+    /// 失败详情；成功时为 `None`。
+    pub(crate) failure: Option<Failure<'a>>,
+}
+
 /// 一次运行的终端展示。
 #[derive(Debug)]
 pub(crate) struct Display {
@@ -194,27 +215,6 @@ impl Display {
         };
         format!("{group} {}", pad_str(target, self.target_width, Alignment::Left, None))
     }
-}
-
-/// 一个步骤的展示数据。
-#[derive(Debug)]
-pub(crate) struct StepResult<'a> {
-    pub(crate) group: &'a str,
-    pub(crate) target: &'a str,
-    pub(crate) elapsed: Duration,
-    /// 失败详情；成功时为 `None`。
-    pub(crate) failure: Option<Failure<'a>>,
-}
-
-/// 失败步骤的详情。
-#[derive(Debug)]
-pub(crate) struct Failure<'a> {
-    /// 退出状态或启动错误，显示在耗时之后；已有可识别的诊断时为 `None`。
-    pub(crate) status: Option<String>,
-    /// 诊断摘要。
-    pub(crate) reason: Reason,
-    /// 完整日志的路径。
-    pub(crate) log: &'a Path,
 }
 
 /// 按标准错误的颜色能力着色。

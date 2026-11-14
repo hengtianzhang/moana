@@ -1,7 +1,7 @@
 use crate::board::Sealed;
 use crate::{
     AARCH64, BoardId, BoardSpec, Build, Capability, Codegen, CoreGroup, CoreParameters, Parameters,
-    PsciConduit, Qemu, Range, Switch, Topology, TranslationMode,
+    PsciConduit, Qemu, Range, Switch, Topology, TranslationMode, qemu,
 };
 
 /// 双插槽、每插槽双簇的 `TrustZone`/`EL2` 草案；显式选择 `CRC`/`LSE` 编译策略。
@@ -32,7 +32,7 @@ impl BoardSpec for QemuVirtCortexA76 {
     }];
     const ENABLE: &[Capability] = &[Capability::Gicv3];
     const ID: BoardId = BoardId::QemuVirtCortexA76;
-    const KERNEL_LOAD_ADDRESS: u64 = 0x40080000;
+    const KERNEL_LOAD_ADDRESS: u64 = qemu::KERNEL_LOAD_ADDRESS;
     const NAME: &'static str = "qemu-virt-cortex-a76";
     const PARAMETERS: Parameters = Parameters {
         va_bits: 39,

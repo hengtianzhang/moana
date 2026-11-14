@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use moaboards::{
     BoardId, BoardInfo, BoardSpec, Capability, Codegen, ConfigError, ConstValue, CoreGroup,
     CoreParameters, CorePlan, Parameter, QemuVirtCortexA53, QemuVirtCortexA53Up, QemuVirtCortexA72,
-    QemuVirtCortexA76, Range, Scope, Status, TranslationMode,
+    QemuVirtCortexA76, Range, Scope, Status, Switch, TranslationMode,
 };
 use toml::Value;
 
@@ -350,4 +350,17 @@ fn only_a76_enables_effective_idc_and_no_board_enables_dic() {
             assert_eq!(constant(&core, Scope::User, "CACHE_IDC"), None);
         }
     }
+}
+
+#[test]
+fn virt_ram_range_accounts_for_ram_base() {
+    let mut info = BoardId::QemuVirtCortexA72.info();
+    let mut qemu = info.qemu.unwrap();
+    qemu.highmem = Switch::Off;
+    qemu.memory_mib = Range { default: 3072, min: 3072, max: 3072, step: 1 };
+    info.qemu = Some(qemu);
+    info.validate().unwrap();
+    qemu.memory_mib = Range { default: 3073, min: 3073, max: 3073, step: 1 };
+    info.qemu = Some(qemu);
+    assert_eq!(info.validate(), Err(ConfigError::MemoryRange));
 }
