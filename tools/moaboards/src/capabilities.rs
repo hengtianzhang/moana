@@ -6,6 +6,7 @@ use crate::{CapabilityDef, Implementation, Parameter, Status};
 catalog! {
 /// 已登记的能力、勘误和缓解，登记不代表已实现。
 pub enum Capability;
+
 /// 条目的约束及实现契约。
 fn definition -> CapabilityDef;
 

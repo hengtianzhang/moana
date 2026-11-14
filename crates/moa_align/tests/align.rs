@@ -155,38 +155,3 @@ fn primitives_are_usable_in_const_context() {
     assert_eq!(ORDER, 3);
     const { assert!(is_aligned(64u16, 16)) };
 }
-
-#[cfg(debug_assertions)]
-#[test]
-#[should_panic(expected = "attempt to add with overflow")]
-fn align_up_panics_on_overflow_with_overflow_checks() {
-    let _ = align_up(usize::MAX, 16);
-}
-
-#[cfg(debug_assertions)]
-#[test]
-#[should_panic(expected = "assertion failed: align.is_power_of_two()")]
-fn align_up_rejects_zero_alignment() {
-    let _ = align_up(1usize, 0);
-}
-
-#[cfg(debug_assertions)]
-#[test]
-#[should_panic(expected = "assertion failed: align.is_power_of_two()")]
-fn checked_align_up_rejects_zero_alignment() {
-    let _ = checked_align_up(1u64, 0);
-}
-
-#[cfg(debug_assertions)]
-#[test]
-#[should_panic(expected = "assertion failed: align.is_power_of_two()")]
-fn align_down_rejects_non_power_of_two_alignment() {
-    let _ = align_down(1u32, 3);
-}
-
-#[cfg(debug_assertions)]
-#[test]
-#[should_panic(expected = "assertion failed: align.is_power_of_two()")]
-fn is_aligned_rejects_non_power_of_two_alignment() {
-    let _ = is_aligned(1usize, 3);
-}

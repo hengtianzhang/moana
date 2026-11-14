@@ -16,18 +16,25 @@ pub(crate) use sealed::Sealed;
 pub trait BoardSpec: Sealed {
     /// 板型名称。
     const NAME: &'static str;
+
     /// 宿主目录身份。
     const ID: BoardId;
+
     /// 编译与链接设置。
     const BUILD: Build;
+
     /// 平台参数，全板共用。
     const PARAMETERS: Parameters;
+
     /// 平台级的显式选择，例如中断控制器和平台勘误，对全部核心组生效。
     const ENABLE: &'static [Capability];
+
     /// 核心组；每组对应一份内核镜像，各组核心数之和为板型核心数。
     const CORES: &'static [CoreGroup];
+
     /// 裸镜像物理加载地址。
     const KERNEL_LOAD_ADDRESS: u64;
+
     /// QEMU 运行环境及可调范围；实体板为 `None`。
     const QEMU: Option<Qemu>;
 }
@@ -35,6 +42,7 @@ pub trait BoardSpec: Sealed {
 catalog! {
     /// 板型标识，全部登记板型；是否可构建需另调用 `build_plan`。
     pub enum BoardId;
+
     /// 取得 `trait` 定义对应的目录视图。
     fn info -> BoardInfo;
 

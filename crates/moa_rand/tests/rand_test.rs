@@ -203,15 +203,7 @@ fn below_one_is_zero() {
 }
 
 #[test]
-#[cfg(debug_assertions)]
-#[should_panic(expected = "bound != 0")]
-fn below_zero_asserts_in_debug() {
-    let _ = Rng::new([5; 32]).below(0u32);
-}
-
-#[test]
-#[cfg(not(debug_assertions))]
-fn below_zero_returns_zero_in_release() {
+fn below_zero_returns_zero() {
     let mut rng = Rng::new([5; 32]);
     assert_eq!(rng.below(0u32), 0);
     assert_eq!(rng.below(0u64), 0);

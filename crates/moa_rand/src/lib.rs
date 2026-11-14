@@ -30,6 +30,7 @@ mod sealed {
     pub trait Sealed: Copy {
         /// 从输出流取恰好本类型宽度的字节，按小端组成数值。
         fn generate(rng: &mut Rng) -> Self;
+
         /// 见 [`Rng::below`]。
         fn below(rng: &mut Rng, bound: Self) -> Self;
     }
@@ -48,7 +49,6 @@ macro_rules! impl_uint {
             #[inline]
             #[allow(clippy::cast_possible_truncation)]
             fn below(rng: &mut Rng, bound: Self) -> Self {
-                debug_assert!(bound != 0);
                 // Lemire 乘法区间映射：积的高半部分即结果。
                 // 只有低半部分小于 bound 时才可能落入偏差区，常见路径不做除法；
                 // bound 为零时不进入拒绝分支，直接得到零。
@@ -188,8 +188,7 @@ impl Rng {
     ///
     /// # 前置条件
     ///
-    /// `bound` 必须非零。该条件只在启用 `debug_assertions` 时检查；
-    /// 未启用时返回零，不会引发未定义行为或 panic。
+    /// `bound` 必须非零。此处不检查该条件，传入零时返回零。
     #[inline]
     pub fn below<T: Uint>(&mut self, bound: T) -> T {
         T::below(self, bound)

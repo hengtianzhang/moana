@@ -6,6 +6,7 @@ use crate::{Capability, CodegenDef, ConditionalRequirement, Scope};
 catalog! {
     /// 编译器指令扩展策略目录。
     pub enum Codegen;
+
     /// 条目的完整约束。
     fn definition -> CodegenDef;
 

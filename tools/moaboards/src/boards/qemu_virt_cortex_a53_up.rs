@@ -6,7 +6,9 @@ use crate::{
 /// 单核的 QEMU A53 板型，用于核验单核布局和单核路径。
 #[derive(Debug)]
 pub struct QemuVirtCortexA53Up;
+
 impl Sealed for QemuVirtCortexA53Up {}
+
 impl BoardSpec for QemuVirtCortexA53Up {
     const BUILD: Build = QemuVirtCortexA53::BUILD;
     const CORES: &[CoreGroup] = &[CoreGroup { cores: 1, ..QemuVirtCortexA53::CORE }];

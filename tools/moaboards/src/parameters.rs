@@ -19,6 +19,7 @@ const PSCI_CONDUITS: &[ParameterValue] = &[
 catalog! {
     /// 板级参数目录。
     pub enum Parameter;
+
     /// 条目的取值规则。
     fn rule -> ParameterRule;
 

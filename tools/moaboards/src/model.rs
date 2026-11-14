@@ -12,9 +12,11 @@ macro_rules! catalog {
         $(#[$enum_doc])*
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub enum $catalog { $( $(#[$doc])* $name, )* }
+
         impl $catalog {
             /// 全部条目，由定义同时生成。
             pub const ALL: &[Self] = &[$(Self::$name,)*];
+
             $(#[$fn_doc])*
             pub const fn $method(self) -> $def {
                 match self { $(Self::$name => $definition,)* }

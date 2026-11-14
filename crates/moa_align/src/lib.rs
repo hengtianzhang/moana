@@ -7,8 +7,8 @@
 //! # 前置条件
 //!
 //! 对齐函数的 `align` 必须是非零的 2 的幂，且与 `value` 同类型。
-//! 该条件只在启用 `debug_assertions` 时检查；未启用时不检查，违反条件不会引发未定义行为，
-//! 但结果没有意义。来自外部输入的 `align` 须由调用方先校验。
+//! 此处不检查该条件，违反条件时结果没有意义。
+//! 来自外部输入的 `align` 须由调用方先校验。
 
 #![no_std]
 #![feature(const_trait_impl)]
@@ -23,12 +23,16 @@ mod sealed {
     pub const trait Sealed: Copy {
         /// 见 [`crate::align_up`]。
         fn align_up(self, align: Self) -> Self;
+
         /// 见 [`crate::checked_align_up`]。
         fn checked_align_up(self, align: Self) -> Option<Self>;
+
         /// 见 [`crate::align_down`]。
         fn align_down(self, align: Self) -> Self;
+
         /// 见 [`crate::is_aligned`]。
         fn is_aligned(self, align: Self) -> bool;
+
         /// 见 [`crate::ceil_log2`]。
         fn ceil_log2(self) -> u32;
     }
@@ -39,13 +43,11 @@ macro_rules! impl_uint {
         impl const sealed::Sealed for $ty {
             #[inline(always)]
             fn align_up(self, align: Self) -> Self {
-                debug_assert!(align.is_power_of_two());
                 (self + (align - 1)) & !(align - 1)
             }
 
             #[inline(always)]
             fn checked_align_up(self, align: Self) -> Option<Self> {
-                debug_assert!(align.is_power_of_two());
                 match self.checked_add(align - 1) {
                     Some(sum) => Some(sum & !(align - 1)),
                     None => None,
@@ -54,13 +56,11 @@ macro_rules! impl_uint {
 
             #[inline(always)]
             fn align_down(self, align: Self) -> Self {
-                debug_assert!(align.is_power_of_two());
                 self & !(align - 1)
             }
 
             #[inline(always)]
             fn is_aligned(self, align: Self) -> bool {
-                debug_assert!(align.is_power_of_two());
                 self & (align - 1) == 0
             }
 

@@ -8,6 +8,7 @@ use crate::{
 /// `QEMU` 10.2.1 无固件、直接 -`kernel` 加载裸镜像的入口探针为 `EL1`。
 #[derive(Debug)]
 pub struct QemuVirtCortexA53;
+
 impl QemuVirtCortexA53 {
     /// 与单核板型共用的核心组定义，核心数由各板型自行给出。
     pub(crate) const CORE: CoreGroup = CoreGroup {
@@ -26,7 +27,9 @@ impl QemuVirtCortexA53 {
         user_codegen: &[Codegen::Crc],
     };
 }
+
 impl Sealed for QemuVirtCortexA53 {}
+
 impl BoardSpec for QemuVirtCortexA53 {
     const BUILD: Build = AARCH64;
     const CORES: &[CoreGroup] = &[Self::CORE];

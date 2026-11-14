@@ -8,7 +8,9 @@ use crate::{
 /// `QEMU` 10.2.1 无固件、直接 -`kernel` 加载裸镜像的入口探针为 `EL2`。
 #[derive(Debug)]
 pub struct QemuVirtCortexA72;
+
 impl Sealed for QemuVirtCortexA72 {}
+
 impl BoardSpec for QemuVirtCortexA72 {
     const BUILD: Build = AARCH64;
     const CORES: &[CoreGroup] = &[CoreGroup {

@@ -10,7 +10,9 @@ use crate::{
 // QEMU 10.2.1 A76 r4p1：CTR.IDC=0，但 CLIDR.LoUU/LoUIS=0 提供有效 IDC；DIC=0。
 #[derive(Debug)]
 pub struct QemuVirtCortexA76;
+
 impl Sealed for QemuVirtCortexA76 {}
+
 impl BoardSpec for QemuVirtCortexA76 {
     const BUILD: Build = AARCH64;
     const CORES: &[CoreGroup] = &[CoreGroup {
