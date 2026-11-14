@@ -1,15 +1,47 @@
 //! `Runner` 公开接口测试：步骤计数、首个失败即停止、日志落盘。
 //!
-//! 测试进程的标准错误不是终端，走纯文本输出路径。
+//! 每个用例在捕获输出的子进程中运行，标准错误经管道连接，走纯文本输出路径。
+//! 避免终端绘制和子命令输出绕过 libtest 捕获，把预期失败显示为测试错误。
 
 use std::path::PathBuf;
 use std::process::{self, Command};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::{env, fs};
+use std::{env, fs, thread};
 
 use moaterm::{Report, Runner, Step};
 
 static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+
+/// 从 libtest 线程获取用例名，重新运行并捕获两路输出。
+/// 子进程通过全部断言后写入完成标记，避免未执行用例也被判为成功。
+fn isolated(test: impl FnOnce()) {
+    const CHILD: &str = "MOATERM_RUNNER_TEST_CHILD";
+    if let Some(marker) = env::var_os(CHILD) {
+        test();
+        fs::write(marker, []).unwrap();
+        return;
+    }
+    let current = thread::current();
+    let name = current.name().expect("libtest must name the test thread");
+    let dir = log_dir();
+    // 目录必须新建成功，防止 PID 复用时把残留标记当成本次成功。
+    fs::create_dir(&dir).unwrap();
+    let marker = dir.join("complete");
+    let output = Command::new(env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture", "--color", "never"])
+        .env(CHILD, &marker)
+        .output();
+    let completed = marker.is_file();
+    fs::remove_dir_all(dir).unwrap();
+    let output = output.unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && completed,
+        "isolated test `{name}` did not pass: {} (completed: {completed})\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status
+    );
+}
 
 /// 每个测试独占的日志目录。
 fn log_dir() -> PathBuf {
@@ -25,53 +57,61 @@ fn shell(group: &str, target: &str, script: &str) -> Step {
 
 #[test]
 fn all_steps_pass_and_logs_keep_both_streams() {
-    let dir = log_dir();
-    let report = Runner::new("test", &dir, false)
-        .run(vec![
-            shell("build", "host", "echo out-line; echo err-line >&2"),
-            shell("build", "cross", "true"),
-        ])
-        .unwrap();
-    assert_eq!(report, Report { passed: 2, failed: 0, skipped: 0 });
-    assert!(report.success());
-    let log = fs::read_to_string(dir.join("build-host.log")).unwrap();
-    assert!(log.contains("out-line"));
-    assert!(log.contains("err-line"));
-    assert!(dir.join("build-cross.log").is_file());
-    fs::remove_dir_all(dir).unwrap();
+    isolated(|| {
+        let dir = log_dir();
+        let report = Runner::new("test", &dir, false)
+            .run(vec![
+                shell("build", "host", "echo out-line; echo err-line >&2"),
+                shell("build", "cross", "true"),
+            ])
+            .unwrap();
+        assert_eq!(report, Report { passed: 2, failed: 0, skipped: 0 });
+        assert!(report.success());
+        let log = fs::read_to_string(dir.join("build-host.log")).unwrap();
+        assert!(log.contains("out-line"));
+        assert!(log.contains("err-line"));
+        assert!(dir.join("build-cross.log").is_file());
+        fs::remove_dir_all(dir).unwrap();
+    });
 }
 
 #[test]
 fn first_failure_stops_and_skips_the_rest() {
-    let dir = log_dir();
-    let report = Runner::new("test", &dir, false)
-        .run(vec![
-            shell("fmt", "workspace", "true"),
-            shell("clippy", "host", "echo 'error: broken' >&2; exit 3"),
-            shell("doc", "host", "touch should-not-run"),
-        ])
-        .unwrap();
-    assert_eq!(report, Report { passed: 1, failed: 1, skipped: 1 });
-    assert!(!report.success());
-    assert!(fs::read_to_string(dir.join("clippy-host.log")).unwrap().contains("error: broken"));
-    assert!(!dir.join("doc-host.log").exists());
-    fs::remove_dir_all(dir).unwrap();
+    isolated(|| {
+        let dir = log_dir();
+        let report = Runner::new("test", &dir, false)
+            .run(vec![
+                shell("fmt", "workspace", "true"),
+                shell("clippy", "host", "echo 'error: broken' >&2; exit 3"),
+                shell("doc", "host", "touch should-not-run"),
+            ])
+            .unwrap();
+        assert_eq!(report, Report { passed: 1, failed: 1, skipped: 1 });
+        assert!(!report.success());
+        assert!(fs::read_to_string(dir.join("clippy-host.log")).unwrap().contains("error: broken"));
+        assert!(!dir.join("doc-host.log").exists());
+        fs::remove_dir_all(dir).unwrap();
+    });
 }
 
 #[test]
 fn a_command_that_cannot_start_is_a_failed_step() {
-    let dir = log_dir();
-    let missing = Step::new("run", "missing", Command::new("/nonexistent/moaterm-test-binary"));
-    let report = Runner::new("test", &dir, false).run(vec![missing]).unwrap();
-    assert_eq!(report, Report { passed: 0, failed: 1, skipped: 0 });
-    fs::remove_dir_all(dir).unwrap();
+    isolated(|| {
+        let dir = log_dir();
+        let missing = Step::new("run", "missing", Command::new("/nonexistent/moaterm-test-binary"));
+        let report = Runner::new("test", &dir, false).run(vec![missing]).unwrap();
+        assert_eq!(report, Report { passed: 0, failed: 1, skipped: 0 });
+        fs::remove_dir_all(dir).unwrap();
+    });
 }
 
 #[test]
 fn verbose_mode_does_not_write_logs() {
-    let dir = log_dir();
-    let report =
-        Runner::new("test", &dir, true).run(vec![shell("test", "host", "exit 0")]).unwrap();
-    assert_eq!(report, Report { passed: 1, failed: 0, skipped: 0 });
-    assert!(!dir.exists());
+    isolated(|| {
+        let dir = log_dir();
+        let report =
+            Runner::new("test", &dir, true).run(vec![shell("test", "host", "exit 0")]).unwrap();
+        assert_eq!(report, Report { passed: 1, failed: 0, skipped: 0 });
+        assert!(!dir.exists());
+    });
 }
