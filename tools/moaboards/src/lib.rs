@@ -34,8 +34,8 @@
 //! 能力定义中的 [`Implementation::constant`] 必须对应真实实现，
 //! 不能在配置 trait 中增加空常量绕过 [`Status::Unimplemented`]。
 //!
-//! [`BoardInfo::validate`] 允许校验草案结构；构建计划另行限制为当前已实现的普通页表描述符、
-//! 4 KiB 基础页和 39 位 VA。合法但尚未实现的页表参数返回 [`ConfigError::UnimplementedParameter`]；
+//! [`BoardInfo::validate`] 允许校验草案结构；构建计划固定采用普通页表描述符、
+//! 4 KiB 基础页和 48 位 VA。合法但尚未实现的页表参数返回 [`ConfigError::UnimplementedParameter`]；
 //! 未实现的能力和勘误也不能进入构建计划。
 //! 页表位宽和粒度必须与分配器、ELF 及用户 ABI 一致，修改常量不能代替对应实现。
 //! 修改板型参数后，须重新生成工程，使配置常量与板型定义保持一致。

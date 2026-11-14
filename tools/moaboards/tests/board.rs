@@ -75,7 +75,8 @@ fn qemu_range_cannot_exceed_board_cores() {
 fn baseline_boards_have_build_plans() {
     for &id in BoardId::ALL {
         id.info().validate().unwrap();
-        id.build_plan().unwrap();
+        let plan = id.build_plan().unwrap();
+        assert_eq!(plan.board().parameters.va_bits, 48);
     }
 }
 

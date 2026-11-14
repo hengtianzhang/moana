@@ -33,7 +33,7 @@ impl BoardSpec for QemuVirtCortexA72 {
     const KERNEL_LOAD_ADDRESS: u64 = qemu::KERNEL_LOAD_ADDRESS;
     const NAME: &'static str = "qemu-virt-cortex-a72";
     const PARAMETERS: Parameters = Parameters {
-        va_bits: 39,
+        va_bits: 48,
         page_size: 4096,
         translation_mode: TranslationMode::Standard,
         counter_frequency_hz: 62500000,

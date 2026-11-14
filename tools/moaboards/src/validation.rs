@@ -94,8 +94,8 @@ impl BuildPlan {
 
     fn new(board: &BoardInfo) -> Result<Self, ConfigError> {
         board.validate()?;
-        // moana 的页表描述符、启动 TCR 和 mm::VA_BITS 当前使用固定布局。
-        // 扩展可接受参数前，必须先实现对应的目标布局和构建接线。
+        // Moana 固定采用普通描述符、4 KiB 基础页和 48 位 VA 的构建契约。
+        // 目标侧的页表层级、启动 TCR 和地址布局须遵守同一契约。
         let parameters = board.parameters;
         if parameters.translation_mode != TranslationMode::Standard {
             return Err(ConfigError::UnimplementedParameter(Parameter::TranslationMode));
@@ -103,7 +103,7 @@ impl BuildPlan {
         if parameters.page_size != 4096 {
             return Err(ConfigError::UnimplementedParameter(Parameter::PageSize));
         }
-        if parameters.va_bits != 39 {
+        if parameters.va_bits != 48 {
             return Err(ConfigError::UnimplementedParameter(Parameter::VaBits));
         }
         for &core in board.cores {
@@ -121,7 +121,7 @@ impl BuildPlan {
 
 impl BoardId {
     /// 取得可执行计划；不会把草案能力静默忽略，也不会自动增加能力。
-    /// 当前页表实现仅支持普通描述符、4 `KiB` 页和 39 位虚拟地址。
+    /// 构建契约固定采用普通描述符、4 `KiB` 页和 48 位虚拟地址。
     ///
     /// # Errors
     /// 参数、依赖、互斥或实现状态不满足时返回原因。
@@ -326,10 +326,11 @@ mod tests {
     #[test]
     fn build_permission_rejects_unimplemented_page_layouts() {
         for (page_size, va_bits, unsupported) in [
-            (16384, 39, Parameter::PageSize),
-            (65536, 39, Parameter::PageSize),
-            (4096, 48, Parameter::VaBits),
             (16384, 48, Parameter::PageSize),
+            (65536, 48, Parameter::PageSize),
+            (4096, 39, Parameter::VaBits),
+            (4096, 47, Parameter::VaBits),
+            (16384, 39, Parameter::PageSize),
         ] {
             let mut board = BoardId::QemuVirtCortexA72.info();
             board.parameters.page_size = page_size;
