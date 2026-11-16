@@ -1,12 +1,14 @@
 //! QEMU virt 的执行配置、固定内存布局和环境约束。
 
+use moa_sizes::Sizes;
+
 use crate::{BoardInfo, ConfigError, Range, Switch, Topology};
 
 /// `QEMU` `virt` 的 `RAM` 起始物理地址。
 const RAM_BASE: u64 = 0x4000_0000;
 
 /// `QEMU` `virt` 直接 -`kernel` 加载裸镜像的物理地址：`RAM` 起始之后 512 `KiB`。
-pub(crate) const KERNEL_LOAD_ADDRESS: u64 = RAM_BASE + 0x8_0000;
+pub(crate) const KERNEL_LOAD_ADDRESS: u64 = RAM_BASE + u64::SZ_512K;
 
 /// `QEMU` `virt` 执行契约；不能从 `CPU` 型号自动推导能力选择。
 ///
@@ -77,11 +79,11 @@ impl Qemu {
         }
         let ram_end = u64::try_from(self.memory_mib.max)
             .ok()
-            .and_then(|mib| mib.checked_mul(1 << 20))
+            .and_then(|mib| mib.checked_mul(u64::SZ_1M))
             .and_then(|bytes| bytes.checked_add(RAM_BASE))
             .ok_or(ConfigError::MemoryRange)?;
         if ram_end > 1u64 << core.parameters.pa_bits
-            || (self.highmem == Switch::Off && ram_end > 1u64 << 32)
+            || (self.highmem == Switch::Off && ram_end > u64::SZ_4G)
         {
             return Err(ConfigError::MemoryRange);
         }

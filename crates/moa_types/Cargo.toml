@@ -1,0 +1,12 @@
+[package]
+name = "moa_types"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "newtype 包装类型与整数判别值枚举的声明宏"
+
+[lints]
+workspace = true

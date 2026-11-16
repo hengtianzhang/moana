@@ -1,3 +1,5 @@
+use moa_sizes::Sizes;
+
 use crate::board::Sealed;
 use crate::{
     AARCH64, BoardId, BoardSpec, Build, Capability, Codegen, CoreGroup, CoreParameters, Parameters,
@@ -36,7 +38,7 @@ impl BoardSpec for QemuVirtCortexA76 {
     const NAME: &'static str = "qemu-virt-cortex-a76";
     const PARAMETERS: Parameters = Parameters {
         va_bits: 48,
-        page_size: 4096,
+        page_size: u64::SZ_4K,
         translation_mode: TranslationMode::Standard,
         counter_frequency_hz: 62500000,
         psci_conduit: PsciConduit::Smc,
@@ -55,7 +57,12 @@ impl BoardSpec for QemuVirtCortexA76 {
         its: Switch::Off,
         iommu: "none",
         cpus: Range { default: 8, min: 4, max: 16, step: 4 },
-        memory_mib: Range { default: 4096, min: 1024, max: 16384, step: 1024 },
+        memory_mib: Range {
+            default: usize::SZ_4G / usize::SZ_1M,
+            min: usize::SZ_1G / usize::SZ_1M,
+            max: usize::SZ_16G / usize::SZ_1M,
+            step: usize::SZ_1G / usize::SZ_1M,
+        },
         topology: Topology { sockets: 2, clusters: 2, threads: 1 },
     });
 }

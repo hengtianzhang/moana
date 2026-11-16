@@ -8,6 +8,9 @@ rust-version.workspace = true
 repository.workspace = true
 description = "Moana 宿主板级目录、编译策略与配置校验"
 
+[dependencies]
+moa_sizes.workspace = true
+
 [dev-dependencies]
 toml.workspace = true
 

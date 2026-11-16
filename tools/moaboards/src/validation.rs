@@ -2,6 +2,8 @@
 
 use core::{error, fmt};
 
+use moa_sizes::Sizes;
+
 use crate::{
     BoardId, BoardInfo, Capability, Codegen, CoreGroup, CoreParameters, Parameter, ParameterValue,
     Parameters, Scope, Status, TranslationMode,
@@ -100,7 +102,7 @@ impl BuildPlan {
         if parameters.translation_mode != TranslationMode::Standard {
             return Err(ConfigError::UnimplementedParameter(Parameter::TranslationMode));
         }
-        if parameters.page_size != 4096 {
+        if parameters.page_size != u64::SZ_4K {
             return Err(ConfigError::UnimplementedParameter(Parameter::PageSize));
         }
         if parameters.va_bits != 48 {
@@ -280,9 +282,11 @@ impl BoardInfo {
         let pa_bits = core.parameters.pa_bits;
         match p.translation_mode {
             TranslationMode::Standard if pa_bits > 48 => return Err(ConfigError::Translation),
-            TranslationMode::Lpa if p.page_size != 65536 => return Err(ConfigError::Translation),
+            TranslationMode::Lpa if p.page_size != u64::SZ_64K => {
+                return Err(ConfigError::Translation);
+            },
             TranslationMode::Lpa2 => {
-                if p.page_size == 65536 {
+                if p.page_size == u64::SZ_64K {
                     return Err(ConfigError::Translation);
                 }
                 self.require(core, &[Capability::Lpa2])?;
@@ -291,7 +295,7 @@ impl BoardInfo {
         }
         if p.va_bits > 48 {
             self.require(core, &[Capability::Va52])?;
-            if p.page_size != 65536 && p.translation_mode != TranslationMode::Lpa2 {
+            if p.page_size != u64::SZ_64K && p.translation_mode != TranslationMode::Lpa2 {
                 return Err(ConfigError::Translation);
             }
         }

@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Untyped 能力的对象方法。
+
+use moa_types::repr_enum;
+
+repr_enum! {
+    /// [`Untyped`](crate::Untyped) 能力接受的方法编号。
+    ///
+    /// 编号写入请求的 [`MessageInfo::label`](crate::MessageInfo::label)，
+    /// 用 [`Syscall::Call`](crate::Syscall::Call) 调用目标能力并接收结果。
+    /// 此编号只在 Untyped 对象内解释，不占用新的系统调用编号。
+    /// 也可使用发送调用执行方法，但无法获得操作结果。
+    ///
+    /// 原型描述对象方法的语义参数，不表示本 crate 提供调用函数；
+    /// 参数在消息字和附带能力中的位置由各方法规定。
+    pub enum UntypedOp: u64 {
+        /// 从 Untyped 创建对象，并把新能力放入目标 CNode 的连续空槽。
+        ///
+        /// `pub fn untyped_retype(untyped: Cap<Untyped>, ty: ObjectType, log2_size: u64,
+        /// dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
+        /// offset: u64, count: u64) -> ErrorCode;`
+        ///
+        /// `untyped`（`x0`）为调用目标，请求消息头为 `MessageInfo::new(1, 0, 1, 6)`。
+        /// 参数按下表传递；MR4、MR5 要求调用线程具有可读的 IPC buffer。
+        ///
+        /// | 参数 | 传递位置 | 含义 |
+        /// | --- | --- | --- |
+        /// | `ty` | MR0，`x2` | [`ObjectType`](crate::ObjectType) 的整数值 |
+        /// | `log2_size` | MR1，`x3` | 可变大小对象的大小参数 |
+        /// | `dest_index` | MR2，`x4` | 相对 `dest_root` 寻址目标 CNode |
+        /// | `dest_depth` | MR3，`x5` | 解析 `dest_index` 的位数，范围为 0–64 |
+        /// | `offset` | MR4，`msg[4]` | 目标 CNode 内第一个接收槽的下标 |
+        /// | `count` | MR5，`msg[5]` | 连续创建的对象和能力数量 |
+        /// | `dest_root` | `caps_or_badges[0]` | 查找目标 CNode 的起点 |
+        ///
+        /// 回复的 `x0` 为零，`x1` 的 label 按 [`ErrorCode`](crate::ErrorCode) 解释。
+        /// 成功时返回 `NoError`，回复的 `nr_mrs`、`extra_caps` 和 `caps_unwrapped` 均为零。
+        /// 新能力直接写入目标槽，不通过回复传回；失败时，回复 MR 保存错误详情。
+        ///
+        /// `dest_depth` 为零时，直接使用 `dest_root` 指向的 CNode，忽略 `dest_index`；
+        /// 否则从 `dest_root` 解析指定的位数，解析结果必须是一个 CNode。
+        /// 从 `offset` 开始的连续 `count` 个槽必须全部为空，且不能越过该 CNode 的边界。
+        /// `count` 的范围为 `1..=UntypedOp::MAX_OBJECTS`。
+        ///
+        /// `log2_size` 的单位随 `ty` 而定：
+        ///
+        /// - Untyped：字节数的以 2 为底的对数，至少为 4。
+        /// - SchedContext：字节数的以 2 为底的对数，至少为 7。
+        /// - CNode：槽数的以 2 为底的对数，至少为 1。
+        /// - 其他类型：对象大小固定，忽略该参数，调用方应填零。
+        ///
+        /// 所有类型都要求 `log2_size < 64`，实际单个对象大小不超过 2^47 字节。
+        /// 内核从 Untyped 的分配游标向上按对象大小对齐，连续分配 `count` 个对象。
+        /// `offset` 只控制能力写入位置，不指定物理内存偏移；对齐跳过的空间也被消耗。
+        /// 只要仍有派生对象，就不会复用前面的空洞；全部派生对象删除后，
+        /// 下一次重类型化可以重置游标并从头使用该内存块。
+        ///
+        /// 普通 Untyped 在重用内存前完成必要的清零。
+        /// 设备 Untyped 只允许创建 Untyped 或三种物理页，保留设备属性，不清零对应内存。
+        /// 错误返回前不创建对象或写入目标槽。
+        ///
+        /// 错误：
+        ///
+        /// - `IllegalOperation`：Untyped 不支持请求的 label。
+        /// - `TruncatedMessage`：不足六个消息字，或缺少目标 CNode 能力。
+        /// - `InvalidArgument`：对象类型无效、可变对象过小，或设备内存不允许创建该类型。
+        /// - `RangeError`：大小参数、寻址深度、起始槽或对象数量越界。
+        /// - `FailedLookup`：目标 CNode 的寻址失败，或解析结果不是 CNode。
+        /// - `DeleteFirst`：目标连续槽中有非空槽。
+        /// - `NotEnoughMemory`：Untyped 的剩余空间不足，MR0 为对齐前的剩余字节数。
+        ///
+        /// 调用目标与附带能力的查找故障遵循 [`Syscall::Call`](crate::Syscall::Call) 的约定。
+        /// 创建耗时随对象数量和初始化量增长；重置大块普通内存还涉及清零与抢占检查，
+        /// 不能把对象数量上限解释为固定的完成时间。
+        Retype = 1,
+    }
+}
+
+impl UntypedOp {
+    /// 单次重类型化最多创建的对象数量，采用 seL4 的默认上限。
+    ///
+    /// Moana 将此上限固定为 ABI 常量，不随板型变化；更大的批次应拆成多次调用。
+    pub const MAX_OBJECTS: u64 = 256;
+}

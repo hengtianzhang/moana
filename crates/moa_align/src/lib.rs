@@ -1,7 +1,8 @@
 //! 2 的幂对齐与取整原语
 //!
-//! 集中提供全仓使用的 [`align_up`]、[`checked_align_up`]、[`align_down`]、[`is_aligned`]、
-//! [`ceil_log2`]。所有函数对实现了 [`Uint`] 的无符号整数泛型，且均为 `const fn`。
+//! 集中提供全仓使用的 [`align_up`]、[`align_down`]、[`is_aligned`]、
+//! [`ceil_log2`] 与 [`floor_log2`]。
+//! 所有函数对实现了 [`Uint`] 的无符号整数泛型，且均为 `const fn`。
 //! 对齐函数用位掩码实现，`align` 为运行时值时也不引入除法。
 //!
 //! # 前置条件
@@ -24,9 +25,6 @@ mod sealed {
         /// 见 [`crate::align_up`]。
         fn align_up(self, align: Self) -> Self;
 
-        /// 见 [`crate::checked_align_up`]。
-        fn checked_align_up(self, align: Self) -> Option<Self>;
-
         /// 见 [`crate::align_down`]。
         fn align_down(self, align: Self) -> Self;
 
@@ -35,6 +33,9 @@ mod sealed {
 
         /// 见 [`crate::ceil_log2`]。
         fn ceil_log2(self) -> u32;
+
+        /// 见 [`crate::floor_log2`]。
+        fn floor_log2(self) -> u32;
     }
 }
 
@@ -44,14 +45,6 @@ macro_rules! impl_uint {
             #[inline(always)]
             fn align_up(self, align: Self) -> Self {
                 (self + (align - 1)) & !(align - 1)
-            }
-
-            #[inline(always)]
-            fn checked_align_up(self, align: Self) -> Option<Self> {
-                match self.checked_add(align - 1) {
-                    Some(sum) => Some(sum & !(align - 1)),
-                    None => None,
-                }
             }
 
             #[inline(always)]
@@ -69,6 +62,12 @@ macro_rules! impl_uint {
                 // `n - 1` 的有效位数即 `⌈log₂ n⌉`；饱和减法让 0 与 1 同归 0，无需分支。
                 <$ty>::BITS - self.saturating_sub(1).leading_zeros()
             }
+
+            #[inline(always)]
+            fn floor_log2(self) -> u32 {
+                // 有效位数减一即 `⌊log₂ n⌋`；饱和减法让 0 与 1 同归 0。
+                (<$ty>::BITS - self.leading_zeros()).saturating_sub(1)
+            }
         }
 
         impl const Uint for $ty {}
@@ -81,20 +80,11 @@ impl_uint!(u8, u16, u32, u64, u128, usize);
 ///
 /// `align` 须为非零的 2 的幂，且 `value + (align - 1)` 不得超出 `T` 的范围。
 /// 超出时，启用溢出检查的构建会 panic，未启用时回绕成错误的小值；
-/// `value` 可能接近 `T::MAX` 时应改用 [`checked_align_up`]。
+/// 来自外部输入的值须由调用方先校验范围。
 #[must_use]
 #[inline(always)]
 pub const fn align_up<T: [const] Uint>(value: T, align: T) -> T {
     T::align_up(value, align)
-}
-
-/// 把 `value` 向上对齐到 `align` 的倍数；结果无法用 `T` 表示时返回 `None`。
-///
-/// `align` 须为非零的 2 的幂。
-#[must_use]
-#[inline(always)]
-pub const fn checked_align_up<T: [const] Uint>(value: T, align: T) -> Option<T> {
-    T::checked_align_up(value, align)
 }
 
 /// 把 `value` 向下对齐到 `align` 的倍数。结果不大于 `value`，总能表示，因此没有 checked 版本。
@@ -123,4 +113,14 @@ pub const fn is_aligned<T: [const] Uint>(value: T, align: T) -> bool {
 #[inline(always)]
 pub const fn ceil_log2<T: [const] Uint>(n: T) -> u32 {
     T::ceil_log2(n)
+}
+
+/// 向下取整的以 2 为底对数，即 `⌊log₂ n⌋`。
+///
+/// `n > 0` 时返回满足 `(1 << k) <= n` 的最大 `k`；约定 `n == 0` 时返回 `0`。
+/// 结果始终小于 `T::BITS`。
+#[must_use]
+#[inline(always)]
+pub const fn floor_log2<T: [const] Uint>(n: T) -> u32 {
+    T::floor_log2(n)
 }

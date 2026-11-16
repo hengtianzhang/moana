@@ -18,8 +18,10 @@ repository = "https://gitee.com/smoana/moana"
 [workspace.dependencies]
 # crates
 moa_align = { path = "crates/moa_align", version = "0.9", default-features = false }
-moa_rand = { path = "crates/moa_rand", version = "0.9", default-features = false }
+moa_bitflags = { path = "crates/moa_bitflags", version = "0.9", default-features = false }
 moa_sizes = { path = "crates/moa_sizes", version = "0.9", default-features = false }
+moa_types = { path = "crates/moa_types", version = "0.9", default-features = false }
+moa_uapi = { path = "crates/moa_uapi", version = "0.9", default-features = false }
 
 # macros
 moa_rt_macros = { path = "macros/moa_rt_macros", version = "0.9", default-features = false }

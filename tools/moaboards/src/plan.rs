@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use moa_sizes::Sizes;
+
 use crate::{
     BuildPlan, Capability, ConfigError, ConstItem, ConstValue, CorePlan, Scope, Status, Switch,
 };
@@ -85,12 +87,12 @@ impl BuildPlan {
     pub fn qemu_args(self, cpus: usize, memory: &str) -> Result<Vec<String>, ConfigError> {
         let board = self.board();
         let qemu = board.qemu.ok_or(ConfigError::NoQemu)?;
-        let (digits, shift) = match memory.as_bytes().last() {
-            Some(b'K' | b'k') => (&memory[..memory.len() - 1], 10),
-            Some(b'M' | b'm') => (&memory[..memory.len() - 1], 20),
-            Some(b'G' | b'g') => (&memory[..memory.len() - 1], 30),
-            Some(b'T' | b't') => (&memory[..memory.len() - 1], 40),
-            _ => (memory, 20),
+        let (digits, unit) = match memory.as_bytes().last() {
+            Some(b'K' | b'k') => (&memory[..memory.len() - 1], u64::SZ_1K),
+            Some(b'M' | b'm') => (&memory[..memory.len() - 1], u64::SZ_1M),
+            Some(b'G' | b'g') => (&memory[..memory.len() - 1], u64::SZ_1G),
+            Some(b'T' | b't') => (&memory[..memory.len() - 1], u64::SZ_1T),
+            _ => (memory, u64::SZ_1M),
         };
         // `u64::from_str` 接受前导 `+`，这里只允许十进制数字。
         if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -99,12 +101,12 @@ impl BuildPlan {
         let bytes = digits
             .parse::<u64>()
             .ok()
-            .and_then(|v| v.checked_mul(1u64 << shift))
+            .and_then(|v| v.checked_mul(unit))
             .ok_or(ConfigError::MemoryRange)?;
-        if !bytes.is_multiple_of(1 << 20) {
+        if !bytes.is_multiple_of(u64::SZ_1M) {
             return Err(ConfigError::MemoryRange);
         }
-        let mib = usize::try_from(bytes >> 20).map_err(|_| ConfigError::MemoryRange)?;
+        let mib = usize::try_from(bytes / u64::SZ_1M).map_err(|_| ConfigError::MemoryRange)?;
         // 构建计划已完成板型校验，这里只检查运行范围。
         qemu.check_run(cpus, mib)?;
         // 构建计划已校验 QEMU 板型恰好有一个核心组。

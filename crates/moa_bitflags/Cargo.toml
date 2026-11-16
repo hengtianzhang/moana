@@ -1,0 +1,12 @@
+[package]
+name = "moa_bitflags"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "透明整数标志类型与常量位运算宏"
+
+[lints]
+workspace = true

@@ -1,5 +1,7 @@
 //! 板级参数目录与取值规则。
 
+use moa_sizes::Sizes;
+
 use crate::model::catalog;
 use crate::{Capability, ParameterRule, ParameterValue, PsciConduit, Scope, TranslationMode};
 
@@ -119,9 +121,9 @@ PageSize => ParameterRule {
                 scopes: &[Scope::Kernel, Scope::User],
                 requires: &[],
                 allowed: &[
-                    ParameterValue::Number(4096),
-                    ParameterValue::Number(16384),
-                    ParameterValue::Number(65536),
+                    ParameterValue::Number(u64::SZ_4K),
+                    ParameterValue::Number(u64::SZ_16K),
+                    ParameterValue::Number(u64::SZ_64K),
                 ],
                 min: 0,
                 max: u64::MAX,
@@ -152,8 +154,8 @@ IcacheMaintenanceStepBytes => ParameterRule {
                 scopes: &[Scope::Kernel, Scope::User],
                 requires: &[Capability::CacheGeometry],
                 allowed: &[],
-                min: 4,
-                max: 131072,
+                min: u64::SZ_4,
+                max: u64::SZ_128K,
                 multiple: 1,
                 power_of_two: true,
             },
@@ -165,8 +167,8 @@ DcacheMaintenanceStepBytes => ParameterRule {
                 scopes: &[Scope::Kernel, Scope::User],
                 requires: &[Capability::CacheGeometry],
                 allowed: &[],
-                min: 4,
-                max: 131072,
+                min: u64::SZ_4,
+                max: u64::SZ_128K,
                 multiple: 1,
                 power_of_two: true,
             },
@@ -182,8 +184,8 @@ DmaCacheAlignmentBytes => ParameterRule {
                 scopes: &[Scope::Kernel, Scope::User],
                 requires: &[],
                 allowed: &[],
-                min: 4,
-                max: 4096,
+                min: u64::SZ_4,
+                max: u64::SZ_4K,
                 multiple: 1,
                 power_of_two: true,
             },
