@@ -15,8 +15,5 @@ moa_uapi.workspace = true
 
 moa_rt_std_macros.workspace = true
 
-[dev-dependencies]
-moaboards.workspace = true
-
 [lints]
 workspace = true

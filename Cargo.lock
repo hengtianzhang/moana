@@ -276,7 +276,6 @@ dependencies = [
  "moa_rt_std_macros",
  "moa_sizes",
  "moa_uapi",
- "moaboards",
 ]
 
 [[package]]
