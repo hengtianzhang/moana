@@ -2,7 +2,7 @@
 
 use core::mem::{align_of, size_of};
 
-use moa_uapi::{ErrorCode, ObjectType, UntypedOp};
+use moa_uapi::{ErrorCode, LookupFailure, ObjectType, UntypedOp};
 
 const _: () = {
     assert!(UntypedOp::Retype.value() == 1);
@@ -60,6 +60,25 @@ fn object_result_numbers_match_sel4() {
     for value in [11, 255, 1 << 32, (1 << 32) | 0xa, u64::MAX] {
         assert_eq!(ErrorCode::try_from(value), None);
     }
+}
+
+#[test]
+fn lookup_failure_numbers_match_sel4_error_details() {
+    let expected = [
+        (LookupFailure::InvalidRoot, 1),
+        (LookupFailure::MissingCapability, 2),
+        (LookupFailure::DepthMismatch, 3),
+        (LookupFailure::GuardMismatch, 4),
+    ];
+    assert_eq!(LookupFailure::ALL.len(), expected.len());
+    for (kind, value) in expected {
+        assert_eq!(kind.value(), value);
+        assert_eq!(LookupFailure::try_from(value), Some(kind));
+    }
+    for value in [0, 5, (1 << 32) | 1, u64::MAX] {
+        assert_eq!(LookupFailure::try_from(value), None);
+    }
+    assert_eq!(size_of::<LookupFailure>(), size_of::<u64>());
 }
 
 #[test]

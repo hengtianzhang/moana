@@ -8,5 +8,15 @@ rust-version.workspace = true
 repository.workspace = true
 description = "moana 用户态运行库"
 
+[dependencies]
+moa_align.workspace = true
+moa_sizes.workspace = true
+moa_uapi.workspace = true
+
+moa_rt_std_macros.workspace = true
+
+[dev-dependencies]
+moaboards.workspace = true
+
 [lints]
 workspace = true

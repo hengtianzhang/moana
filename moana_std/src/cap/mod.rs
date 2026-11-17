@@ -1,0 +1,72 @@
+//! 按内核对象组织的能力调用，遵循 `moa_uapi`。
+//!
+//! 所有调用都是独立函数，从当前线程取得 IPC buffer，MR0–MR3 直接走寄存器。
+//! 成功结果由具体方法提取，失败时返回携带详情的 [`Error`]。
+//!
+//! | 调用 | 成功结果 |
+//! | --- | --- |
+//! | 创建、配置、映射、删除、绑定等操作 | `()` |
+//! | `page_get_address` | `PhysAddr`，MR0 |
+//! | `sched_context_consumed`、`sched_context_yield_to` | 纳秒单位的 `Time`，MR0 |
+//! | `tcb_set_flags` | `TcbFlags`，MR0 |
+//! | `tcb_configure_single_step` | `bool`，MR0 |
+//! | `tcb_read_registers` | 实际字数，并更新 `UserContext` 的对应前缀 |
+//! | `tcb_get_breakpoint` | `Breakpoint`，MR0–MR4 |
+//! | `firmware_call` | `[u64; 8]`，MR0–MR7 |
+
+mod asid_control;
+mod asid_pool;
+mod cnode;
+mod domain;
+mod error;
+mod firmware;
+mod frame;
+mod irq_control;
+mod irq_handler;
+mod page_table;
+mod sched_context;
+mod sched_control;
+mod tcb;
+mod untyped;
+mod vspace;
+
+pub use asid_control::{AsidControl, asid_control_make_pool};
+pub use asid_pool::{AsidPool, asid_pool_assign};
+pub use cnode::{
+    CNode, CapData, CapPath, CapRights, cnode_cancel_badged_sends, cnode_copy, cnode_delete,
+    cnode_mint, cnode_move, cnode_mutate, cnode_revoke, cnode_rotate,
+};
+pub use domain::{DomainSet, domain_schedule_configure, domain_schedule_set_start, domain_set};
+pub use error::{Error, ErrorCode, LookupError, Result};
+pub use firmware::{Firmware, firmware_call};
+pub use frame::{
+    Frame, PhysAddr, VmAttributes, page_clean_data, page_clean_invalidate_data, page_get_address,
+    page_invalidate_data, page_map, page_unify_instruction, page_unmap,
+};
+pub use irq_control::{
+    IrqControl, IrqTrigger, irq_control_get, irq_control_get_trigger, irq_control_issue_sgi_signal,
+};
+pub use irq_handler::{
+    IrqHandler, irq_handler_ack, irq_handler_clear, irq_handler_set_notification,
+};
+pub use moa_uapi::{AnyObject, Cap};
+pub use page_table::{PageTable, page_table_map, page_table_unmap};
+pub use sched_context::{
+    SchedBindable, SchedContext, Time, sched_context_bind, sched_context_consumed,
+    sched_context_unbind, sched_context_unbind_object, sched_context_yield_to,
+};
+pub use sched_control::{SchedContextFlags, SchedControl, SchedParams, sched_control_configure};
+pub use tcb::{
+    Breakpoint, BreakpointAccess, BreakpointType, CopyRegistersFlags, FrameRegisters,
+    IntegerRegisters, Priority, ReadRegistersFlags, Tcb, TcbConfig, TcbFlags, UserContext,
+    WriteRegistersFlags, tcb_bind_notification, tcb_configure, tcb_configure_single_step,
+    tcb_copy_registers, tcb_get_breakpoint, tcb_read_registers, tcb_resume, tcb_set_breakpoint,
+    tcb_set_flags, tcb_set_ipc_buffer, tcb_set_mc_priority, tcb_set_priority, tcb_set_sched_params,
+    tcb_set_space, tcb_set_timeout_endpoint, tcb_suspend, tcb_unbind_notification,
+    tcb_unset_breakpoint, tcb_write_registers,
+};
+pub use untyped::{ObjectType, Untyped, untyped_retype};
+pub use vspace::{
+    VSpace, vspace_clean_data, vspace_clean_invalidate_data, vspace_invalidate_data,
+    vspace_unify_instruction,
+};

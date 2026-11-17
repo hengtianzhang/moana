@@ -4,6 +4,32 @@
 use moa_types::repr_enum;
 
 repr_enum! {
+    /// [`ErrorCode::FailedLookup`] 的 MR1，编号沿用 seL4。
+    ///
+    /// MR0 为源／目标标记；下表的字数包含 MR0 和 MR1。
+    /// 所有位数均在 0–64 之间，仍按完整的 64 位消息字传输。
+    ///
+    /// | 种类 | 总字数 | 详情 |
+    /// | --- | --- | --- |
+    /// | `InvalidRoot` | 2 | 无 |
+    /// | `MissingCapability` | 3 | MR2：剩余位数 |
+    /// | `DepthMismatch` | 4 | MR2：剩余位数；MR3：当前层的位数 |
+    /// | `GuardMismatch` | 5 | MR2：剩余位数；MR3：能力的 guard；MR4：guard 位数 |
+    ///
+    /// MR4 通过 IPC buffer 交付；没有可写缓冲区时，回复可能不足完整的五个字。
+    pub enum LookupFailure: u64, start = 1, step = 1 {
+        /// 查找根不是有效的 `CNode`。
+        InvalidRoot,
+        /// 查找路径中的能力缺失。
+        MissingCapability,
+        /// 当前层需要的位数与指定的查找深度不匹配。
+        DepthMismatch,
+        /// 地址中的 guard 与能力的 guard 不匹配。
+        GuardMismatch,
+    }
+}
+
+repr_enum! {
     /// 内核对象回复的 [`MessageInfo::label`](crate::MessageInfo::label) 值。
     ///
     /// 编号沿用 seL4。零表示成功，其他值表示对象操作错误；
@@ -27,7 +53,7 @@ repr_enum! {
         AlignmentError,
         /// 对象方法内部的能力查找失败。
         ///
-        /// MR0 为 1 表示查找源，0 表示查找目标；MR1 起为查找失败详情。
+        /// MR0 为 1 表示查找源，0 表示查找目标；MR1 起按 [`LookupFailure`] 编码。
         /// 调用目标或附带能力地址在进入对象方法前查找失败时，
         /// 按系统调用的故障规则处理，不产生本错误回复。
         FailedLookup,

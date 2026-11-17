@@ -1,0 +1,20 @@
+[package]
+name = "moalinker_std"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Moana 用户 ELF 链接支持"
+
+[dependencies]
+moa_sizes.workspace = true
+
+[dev-dependencies]
+moa_align.workspace = true
+
+moaboards.workspace = true
+
+[lints]
+workspace = true

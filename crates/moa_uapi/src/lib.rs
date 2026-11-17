@@ -41,7 +41,7 @@ pub use cap::{
 };
 pub use capdata::CapData;
 pub use context::{FrameRegisters, IntegerRegisters, UserContext};
-pub use error::ErrorCode;
+pub use error::{ErrorCode, LookupFailure};
 pub use ipcbuf::IpcBuffer;
 pub use msginfo::MessageInfo;
 pub use object::{

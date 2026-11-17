@@ -1,7 +1,7 @@
 [toolchain]
 channel = "nightly-2026-05-12"
 profile = "minimal"
-components = ["clippy", "rustfmt"]
+components = ["clippy", "llvm-tools", "rustfmt"]
 targets = [
     "aarch64-unknown-none",
     "aarch64-unknown-none-softfloat",
