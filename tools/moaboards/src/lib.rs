@@ -2,14 +2,15 @@
 //!
 //! 每个板型通过 [`BoardSpec`] 定义平台参数、核心组、能力、勘误、编译策略和 QEMU 配置。
 //! 目前接入 QEMU virt 的 A53/A72/A76 基础组合，以及只有 1 个核心的 `qemu-virt-cortex-a53-up`。
+//! RK3588 实体平台用来校验异构分组和未实现能力的诊断。
 //! 生成工程的 xtask 在宿主依赖本库；
 //! 内核和用户程序分别依赖 `moana` 和 `moana_std`，不依赖板型目录。
 //!
 //! # 核心组与异构
 //!
 //! 板型的核心按 [`CoreGroup`] 分组，同一组的核心型号、参数、能力选择和代码生成策略相同，
-//! 各组核心数之和即板型核心数（[`BoardInfo::cpus`]）。核心数只描述硬件，不生成内核容量常量：
-//! 每个内核实例只管理一个核心，具体放在哪个核心上由静态配置决定。
+//! [`BoardSpec::CPUS`] 逐核记录 MPIDR affinity 和配置组下标。
+//! 核心数取自该表，不生成内核容量常量；每个内核实例只管理一个核心。
 //!
 //! 异构板型按核心类型分为多个核心组，每个核心组对应一份内核镜像；
 //! 运行在某个核心上的用户程序按该核心组的策略编译。
@@ -82,7 +83,7 @@
 //!
 //! 实体板的 [`BoardSpec::QEMU`] 为 `None`。QEMU virt 只能指定一种 `-cpu`，
 //! 因此 QEMU 板型必须恰好有一个核心组，`-cpu` 取自该组的 [`CoreGroup::model`]，
-//! 运行 CPU 数上限不得超过该组核心数。
+//! 运行 CPU 数上限不得超过板型声明的处理器数。
 //! [`BuildPlan::qemu_args`] 根据板型生成 QEMU 参数并校验 CPU 拓扑、数量及步长。
 //! 内存参数接受整数及可选的 `K`/`M`/`G`/`T` 后缀，按二进制单位解析，不区分大小写；
 //! 无后缀按 MiB 解释，与 QEMU 一致。例如 `2048`、`2048M` 和 `2G` 均生成 `-m 2048M`。
@@ -148,23 +149,23 @@ mod board;
 mod boards;
 mod build;
 mod capabilities;
+mod catalog;
 mod codegen;
-mod model;
 mod parameters;
 mod plan;
 mod qemu;
 mod validation;
-mod values;
-pub use board::{BoardId, BoardInfo, BoardSpec};
-pub use boards::{QemuVirtCortexA53, QemuVirtCortexA53Up, QemuVirtCortexA72, QemuVirtCortexA76};
-pub use build::{AARCH64, Build, Profile, Target};
-pub use capabilities::Capability;
-pub use codegen::Codegen;
-pub use model::{
-    CapabilityDef, CodegenDef, ConditionalRequirement, ConstItem, ConstValue, CoreGroup,
-    Implementation, ParameterRule, ParameterValue, Range, Scope, Status, Switch, Topology,
+pub use board::{BoardId, BoardInfo, BoardSpec, CoreGroup, Cpu};
+pub use boards::{
+    QemuVirtCortexA53, QemuVirtCortexA53Up, QemuVirtCortexA72, QemuVirtCortexA76, Rk3588,
 };
-pub use parameters::Parameter;
-pub use qemu::Qemu;
-pub use validation::{BuildPlan, ConfigError, CorePlan};
-pub use values::{CoreParameters, Parameters, PsciConduit, TranslationMode};
+pub use build::{AARCH64, Build, Profile, Scope, Target};
+pub use capabilities::{Capability, CapabilityDef, Implementation, Status};
+pub use codegen::{Codegen, CodegenDef, ConditionalRequirement};
+pub use parameters::{
+    CoreParameters, Parameter, ParameterRule, ParameterValue, Parameters, PsciConduit,
+    TranslationMode,
+};
+pub use plan::{BuildPlan, ConstItem, ConstValue, CorePlan, LoaderPlan, LoaderRequirements};
+pub use qemu::{Qemu, QemuTopology, Range, Switch};
+pub use validation::ConfigError;

@@ -1,7 +1,60 @@
 //! `CPU` 能力、勘误和缓解目录；说明保留在源码注释中。
 
-use crate::model::catalog;
-use crate::{CapabilityDef, Implementation, Parameter, Status};
+use crate::Parameter;
+use crate::catalog::catalog;
+
+/// 实现状态，不代表硬件是否支持。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Status {
+    /// 已完成实现及相应验证。
+    Implemented,
+    /// 尚未完成实现，不能进入可执行构建计划。
+    Unimplemented,
+}
+
+/// 某一侧的实现和强制修复约束。
+#[derive(Clone, Copy, Debug)]
+pub struct Implementation {
+    /// 对应 `moana` 或 `moana_std` 配置 trait 中的 `bool` 关联常量名；未实现条目尚不可启用。
+    pub constant: Option<&'static str>,
+    /// 必须满足的指令集开关，不能由后续参数覆盖。
+    pub target_features: &'static [&'static str],
+    /// 最终 `ELF` 必须应用的链接修复。
+    pub linker_fixes: &'static [&'static str],
+}
+
+impl Implementation {
+    /// 没有配置常量、指令集开关和链接修复的一侧。
+    pub const NONE: Self = Self { constant: None, target_features: &[], linker_fixes: &[] };
+
+    /// 只声明配置常量名的一侧。
+    pub const fn constant(name: &'static str) -> Self {
+        Self { constant: Some(name), ..Self::NONE }
+    }
+}
+
+/// 能力、勘误或安全缓解的依赖信息。
+#[derive(Clone, Copy, Debug)]
+pub struct CapabilityDef {
+    /// 稳定的目录标识。
+    pub id: &'static str,
+    /// 实现状态。
+    pub status: Status,
+    /// 用户态能力通告标识，不是硬件使能开关。
+    pub hwcap: Option<&'static str>,
+    /// 必须已选择的前提，不自动增加。
+    pub requires: &'static [Capability],
+    /// 不可同时选择的条目。
+    pub conflicts: &'static [Capability],
+    /// 必须提供的参数。
+    pub parameters: &'static [Parameter],
+    /// 参数契约尚未确定，必须拒绝构建。
+    pub parameters_pending: bool,
+    /// 内核责任。
+    pub kernel: Implementation,
+    /// 用户态责任。
+    pub user: Implementation,
+}
 
 catalog! {
 /// 已登记的能力、勘误和缓解，登记不代表已实现。
@@ -3988,6 +4041,16 @@ Erratum843419 => CapabilityDef { id: "errata.843419", status: Status::Unimplemen
 // 硬件 AF 与硬件 dirty 更新分别判断，本项不自动禁用 AF。
 Erratum1024718 => CapabilityDef { id: "errata.1024718", status: Status::Unimplemented,
  hwcap: None, requires: &[], conflicts: &[Capability::HwDbm], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_1024718"), user: Implementation::NONE },
+/// Cortex-A55 的地址翻译勘误。
+//
+// affected：
+// Linux 7.0 匹配 Cortex-A55 r0p0 至 r2p0；RK3588 的 TF-A 也显式启用该勘误的规避。
+//
+// kernel：
+// 分别核验固件和内核管辖的翻译路径。只有启动固件和实际异常级的规避契约均得到验证，
+// 才能允许构建。
+Erratum1530923 => CapabilityDef { id: "errata.1530923", status: Status::Unimplemented,
+ hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 /// 一个核执行 `BBM`、另一核仍访问同一页时，`TLBI` 完成不保证旧访问完成，可能写入已经解除映射的页。
 //
 // affected：
@@ -4324,6 +4387,16 @@ ErratumRockchipErratum3568002 => CapabilityDef { id: "errata.rockchip_erratum_35
 // 不得把整个板级系统都视为非一致 DMA；维护成本由表更新与中断路由配置路径承担。
 ErratumRockchipErratum3588001 => CapabilityDef { id: "errata.rockchip_erratum_3588001", status: Status::Unimplemented,
  hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ROCKCHIP_3588001"), user: Implementation::NONE },
+/// `CVE-2025-10263` 的跨核地址翻译勘误。
+//
+// affected：
+// Arm 公告 112137 的受影响核心包括 Cortex-A76。即便只有一类核心受影响，
+// 整个平台仍须满足规避要求。TF-A 为 RK3588 启用了 EL3 的规避。
+//
+// kernel：
+// 核验实际启动固件及内核的规避契约。板型选择该项不表示已核验固件版本。
+ErratumCve202510263 => CapabilityDef { id: "errata.cve_2025_10263", status: Status::Unimplemented,
+ hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 /// 通用计数器可能返回错误值，破坏单调时间和 `deadline`；连续双读相等才接受结果，
 /// 重试耗尽不能当作有效读数。
 //

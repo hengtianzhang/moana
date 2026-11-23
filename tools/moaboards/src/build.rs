@@ -2,6 +2,15 @@
 
 use crate::{Capability, Parameter};
 
+/// 配置作用侧。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Scope {
+    /// 内核。
+    Kernel,
+    /// 用户态。
+    User,
+}
+
 /// 一侧的 `Rust` 目标及必选能力。
 #[derive(Clone, Copy, Debug)]
 pub struct Target {

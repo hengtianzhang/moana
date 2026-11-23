@@ -2,8 +2,8 @@ use moa_sizes::Sizes;
 
 use crate::board::Sealed;
 use crate::{
-    AARCH64, BoardId, BoardSpec, Build, Capability, Codegen, CoreGroup, CoreParameters, Parameters,
-    PsciConduit, Qemu, Range, Switch, Topology, TranslationMode, qemu,
+    AARCH64, BoardId, BoardSpec, Build, Capability, Codegen, CoreGroup, CoreParameters, Cpu,
+    Parameters, PsciConduit, Qemu, QemuTopology, Range, Switch, TranslationMode, qemu,
 };
 
 /// 双簇、`GICv3` 的 `EL2` 入口草案，用于后续验证内核 `ERET` 到 `EL1`。
@@ -15,9 +15,8 @@ impl Sealed for QemuVirtCortexA72 {}
 
 impl BoardSpec for QemuVirtCortexA72 {
     const BUILD: Build = AARCH64;
-    const CORES: &[CoreGroup] = &[CoreGroup {
+    const CORE_GROUPS: &[CoreGroup] = &[CoreGroup {
         model: "cortex-a72",
-        cores: 8,
         parameters: CoreParameters {
             asid_bits: 16,
             pa_bits: 44,
@@ -30,9 +29,10 @@ impl BoardSpec for QemuVirtCortexA72 {
         kernel_codegen: &[Codegen::Crc],
         user_codegen: &[Codegen::Crc],
     }];
+    const CPUS: &'static [Cpu] = &qemu::cpus::<8>(3);
     const ENABLE: &[Capability] = &[Capability::Gicv3];
     const ID: BoardId = BoardId::QemuVirtCortexA72;
-    const KERNEL_LOAD_ADDRESS: u64 = qemu::KERNEL_LOAD_ADDRESS;
+    const KERNEL_LOAD_ADDRESS: Option<u64> = Some(qemu::KERNEL_LOAD_ADDRESS);
     const NAME: &'static str = "qemu-virt-cortex-a72";
     const PARAMETERS: Parameters = Parameters {
         va_bits: 48,
@@ -61,6 +61,6 @@ impl BoardSpec for QemuVirtCortexA72 {
             max: usize::SZ_8G / usize::SZ_1M,
             step: usize::SZ_512M / usize::SZ_1M,
         },
-        topology: Topology { sockets: 1, clusters: 2, threads: 1 },
+        topology: QemuTopology { sockets: 1, clusters_per_socket: 2, threads_per_core: 1 },
     });
 }

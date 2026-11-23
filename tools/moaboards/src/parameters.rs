@@ -2,8 +2,113 @@
 
 use moa_sizes::Sizes;
 
-use crate::model::catalog;
-use crate::{Capability, ParameterRule, ParameterValue, PsciConduit, Scope, TranslationMode};
+use crate::catalog::catalog;
+use crate::{Capability, ConfigError, Scope};
+
+/// 页表描述符模式。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TranslationMode {
+    /// 普通描述符，`PA` 不超过 48 位。
+    Standard,
+    /// 64 `KiB` 页下的 52 位 `PA`。
+    Lpa,
+    /// 4/16 `KiB` 页下的扩展描述符。
+    Lpa2,
+}
+
+impl TranslationMode {
+    /// 参数目录中的取值文本。
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Lpa => "lpa",
+            Self::Lpa2 => "lpa2",
+        }
+    }
+}
+
+/// 固件约定的 `PSCI` 调用方式。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PsciConduit {
+    /// `SMC`。
+    Smc,
+    /// `HVC`。
+    Hvc,
+}
+
+impl PsciConduit {
+    /// 参数目录中的取值文本。
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Smc => "smc",
+            Self::Hvc => "hvc",
+        }
+    }
+}
+
+/// 目标侧平台参数，全板共用；使用前仍须核验每个 CPU 的硬件与固件契约。
+#[derive(Clone, Copy, Debug)]
+pub struct Parameters {
+    /// `TTBR0`/`TTBR1` 虚拟地址位宽。
+    pub va_bits: u8,
+    /// 基础页字节数。
+    pub page_size: u64,
+    /// 页表模式。
+    pub translation_mode: TranslationMode,
+    /// 系统计数器频率，`Hz`。
+    pub counter_frequency_hz: u64,
+    /// `PSCI` 调用通道。
+    pub psci_conduit: PsciConduit,
+    /// 非一致 `DMA` 缓冲区对齐，`byte`。
+    pub dma_cache_alignment_bytes: Option<u32>,
+}
+
+/// 核心组参数，同一核心组内的核心共用；使用前仍须逐核核验。
+#[derive(Clone, Copy, Debug)]
+pub struct CoreParameters {
+    /// `ASID` 的配置位宽，可小于硬件上限。
+    pub asid_bits: u8,
+    /// 输出物理地址位宽。
+    pub pa_bits: u8,
+    /// 非流式 `SVE` 向量长度，`bit`。
+    pub sve_vl_bits: Option<u32>,
+    /// `SME` 流式向量长度，`bit`。
+    pub sme_svl_bits: Option<u32>,
+    /// `I`-`cache` 维护步长，`byte`。
+    pub icache_maintenance_step_bytes: Option<u32>,
+    /// `D`-`cache` 维护步长，`byte`。
+    pub dcache_maintenance_step_bytes: Option<u32>,
+}
+
+/// 参数的校验表示；实际 `Board` 使用有类型的字段。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ParameterValue {
+    /// 非负整数。
+    Number(u64),
+    /// 枚举值。
+    Text(&'static str),
+}
+
+/// 参数的单值约束；地址翻译等联合约束另行校验。
+#[derive(Clone, Copy, Debug)]
+pub struct ParameterRule {
+    /// 参数名。
+    pub name: &'static str,
+    /// 使用该参数的作用侧。
+    pub scopes: &'static [Scope],
+    /// 使用该参数要求的能力。
+    pub requires: &'static [Capability],
+    /// 非空时，只允许这些值。
+    pub allowed: &'static [ParameterValue],
+    /// 数值下界。
+    pub min: u64,
+    /// 数值上界。
+    pub max: u64,
+    /// 数值步长。
+    pub multiple: u64,
+    /// 是否必须为二次幂。
+    pub power_of_two: bool,
+}
 
 /// `translation-mode` 的全部取值，文本与 [`TranslationMode::as_str`] 一致。
 const TRANSLATION_MODES: &[ParameterValue] = &[
@@ -225,4 +330,47 @@ PsciConduit => ParameterRule {
                 multiple: 1,
                 power_of_two: false,
             },
+}
+
+impl Parameter {
+    /// 参数校验和宿主显示使用的统一视图；消费者仍可直接读取有类型的字段。
+    ///
+    /// 平台参数取自 `platform`，核心组参数取自 `core`。
+    pub fn value(self, platform: Parameters, core: CoreParameters) -> Option<ParameterValue> {
+        let number = match self {
+            Parameter::AsidBits => u64::from(core.asid_bits),
+            Parameter::PaBits => u64::from(core.pa_bits),
+            Parameter::VaBits => u64::from(platform.va_bits),
+            Parameter::PageSize => platform.page_size,
+            Parameter::CounterFrequencyHz => platform.counter_frequency_hz,
+            Parameter::SveVlBits => u64::from(core.sve_vl_bits?),
+            Parameter::SmeSvlBits => u64::from(core.sme_svl_bits?),
+            Parameter::IcacheMaintenanceStepBytes => u64::from(core.icache_maintenance_step_bytes?),
+            Parameter::DcacheMaintenanceStepBytes => u64::from(core.dcache_maintenance_step_bytes?),
+            Parameter::DmaCacheAlignmentBytes => u64::from(platform.dma_cache_alignment_bytes?),
+            Parameter::TranslationMode => {
+                return Some(ParameterValue::Text(platform.translation_mode.as_str()));
+            },
+            Parameter::PsciConduit => {
+                return Some(ParameterValue::Text(platform.psci_conduit.as_str()));
+            },
+        };
+        Some(ParameterValue::Number(number))
+    }
+
+    pub(crate) fn validate_value(self, value: ParameterValue) -> Result<(), ConfigError> {
+        let rule = self.rule();
+        if !rule.allowed.is_empty() && !rule.allowed.contains(&value) {
+            return Err(ConfigError::Parameter(self));
+        }
+        if let ParameterValue::Number(number) = value
+            && (number < rule.min
+                || number > rule.max
+                || !number.is_multiple_of(rule.multiple)
+                || (rule.power_of_two && !number.is_power_of_two()))
+        {
+            return Err(ConfigError::Parameter(self));
+        }
+        Ok(())
+    }
 }

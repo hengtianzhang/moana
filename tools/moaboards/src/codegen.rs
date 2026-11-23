@@ -1,7 +1,50 @@
 //! 编译器指令扩展策略；与硬件能力及配置常量分开。
 
-use crate::model::catalog;
-use crate::{Capability, CodegenDef, ConditionalRequirement, Scope};
+use crate::catalog::catalog;
+use crate::{Capability, Scope};
+
+/// `LLVM` 有效指令集引出的附加能力约束。
+#[derive(Clone, Copy, Debug)]
+pub struct ConditionalRequirement {
+    /// 生效条件，不带正负号。
+    pub target_feature: &'static str,
+    /// 条件满足时必须已选的能力。
+    pub requires: &'static [Capability],
+}
+
+/// 一个编译策略的实际参数和前提。
+#[derive(Clone, Copy, Debug)]
+pub struct CodegenDef {
+    /// 目录标识。
+    pub id: &'static str,
+    /// 可用作用侧。
+    pub scopes: &'static [Scope],
+    /// `rustc` 的 `target`-`feature` 参数。
+    pub target_features: &'static [&'static str],
+    /// 硬件及实现前提。
+    pub requires: &'static [Capability],
+    /// 与其他指令集组合后的附加前提。
+    pub requires_if: &'static [ConditionalRequirement],
+}
+
+impl CodegenDef {
+    pub(crate) fn requirements(self, choices: &[Codegen]) -> impl Iterator<Item = Capability> {
+        self.requires.iter().copied().chain(
+            self.requires_if
+                .iter()
+                .filter(move |condition| {
+                    choices.iter().any(|strategy| {
+                        strategy
+                            .definition()
+                            .target_features
+                            .iter()
+                            .any(|flag| flag.strip_prefix('+') == Some(condition.target_feature))
+                    })
+                })
+                .flat_map(|condition| condition.requires.iter().copied()),
+        )
+    }
+}
 
 catalog! {
     /// 编译器指令扩展策略目录。
