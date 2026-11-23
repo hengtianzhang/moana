@@ -84,7 +84,7 @@
 //! 实体板的 [`BoardSpec::QEMU`] 为 `None`。QEMU virt 只能指定一种 `-cpu`，
 //! 因此 QEMU 板型必须恰好有一个核心组，`-cpu` 取自该组的 [`CoreGroup::model`]，
 //! 运行 CPU 数上限不得超过板型声明的处理器数。
-//! [`BuildPlan::qemu_args`] 根据板型生成 QEMU 参数并校验 CPU 拓扑、数量及步长。
+//! [`BoardInfo::qemu_args`] 根据板型生成 QEMU 参数并校验 CPU 拓扑、数量及步长。
 //! 内存参数接受整数及可选的 `K`/`M`/`G`/`T` 后缀，按二进制单位解析，不区分大小写；
 //! 无后缀按 MiB 解释，与 QEMU 一致。例如 `2048`、`2048M` 和 `2G` 均生成 `-m 2048M`。
 //! CPU 和内存的范围为闭区间，合法值为 `min + n * step`；
@@ -100,11 +100,11 @@
 //!
 //! # DMA 对齐
 //!
-//! [`Parameters::dma_cache_alignment_bytes`] 是非一致 DMA 隔离粒度的唯一板级配置源。
-//! 构建计划将其转换为内核配置常量 `DMA_CACHE_ALIGNMENT`，与 ASID 位宽使用同一机制。
-//! 支持 4 至 4096 字节的二次幂；未声明时常量为 `0`。该参数不经过构建脚本，
-//! 也不向用户态配置添加常量；用户态通过系统查询取得内核核验后的值。
-//! 启动后仍须逐核核验，但 CPU 寄存器核验不能替代平台保证：
+//! [`Parameters::dma_cache_alignment_bytes`] 声明板型支持的 DMA 路径是否需要额外缓存隔离对齐。
+//! 无需额外对齐时取 `None`，构建计划生成内核常量 `DMA_CACHE_ALIGNMENT = 0`。
+//! 需要额外对齐时取 `Some(n)`，其中 `n` 为 4 至 4096 字节的二次幂。
+//! 用户态通过系统查询取得内核核验后的值。
+//! 启动后仍须逐核核验所声明的隔离粒度，但 CPU 寄存器核验不能替代平台保证：
 //! 平台声明须覆盖设备路径上的缓存行、写回粒度及勘误要求。
 //! 当前逐页维护只支持不超过 4096 字节基础页的粒度，超出范围的板型参数在构建计划校验时拒绝。
 //!
@@ -163,8 +163,7 @@ pub use build::{AARCH64, Build, Profile, Scope, Target};
 pub use capabilities::{Capability, CapabilityDef, Implementation, Status};
 pub use codegen::{Codegen, CodegenDef, ConditionalRequirement};
 pub use parameters::{
-    CoreParameters, Parameter, ParameterRule, ParameterValue, Parameters, PsciConduit,
-    TranslationMode,
+    CoreParameters, Parameter, ParameterRule, ParameterValue, Parameters, TranslationMode,
 };
 pub use plan::{BuildPlan, ConstItem, ConstValue, CorePlan, LoaderPlan, LoaderRequirements};
 pub use qemu::{Qemu, QemuTopology, Range, Switch};

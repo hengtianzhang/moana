@@ -1,7 +1,8 @@
 //! 加载器的共同编译基线和执行核心约束。
 
 use moaboards::{
-    BoardId, BoardInfo, Capability, Codegen, ConfigError, CoreGroup, LoaderRequirements, Scope,
+    BoardId, BoardInfo, Capability, Codegen, ConfigError, CoreGroup, CoreParameters,
+    LoaderRequirements, Scope,
 };
 
 const RK3588: BoardInfo = BoardId::Rk3588.info();
@@ -41,6 +42,36 @@ fn limits_the_intersection_to_the_cores_that_execute_the_loader() {
         board.loader_plan(&[0, 0x400], requirements).unwrap_err(),
         ConfigError::LoaderCodegenUnavailable(Codegen::Lse)
     );
+}
+
+#[test]
+fn takes_the_two_cache_step_minima_independently() {
+    const GROUPS: &[CoreGroup] = &[
+        CoreGroup {
+            parameters: CoreParameters {
+                icache_maintenance_step_bytes: 32,
+                dcache_maintenance_step_bytes: 128,
+                ..A53.parameters
+            },
+            ..A53
+        },
+        CoreGroup {
+            parameters: CoreParameters {
+                icache_maintenance_step_bytes: 128,
+                dcache_maintenance_step_bytes: 64,
+                ..A76.parameters
+            },
+            ..A76
+        },
+    ];
+    let board = BoardInfo { core_groups: GROUPS, ..RK3588 };
+    let plan = board.loader_plan(&[0, 0x400], LoaderRequirements::default()).unwrap();
+    assert_eq!(plan.icache_maintenance_step_bytes(), 32);
+    assert_eq!(plan.dcache_maintenance_step_bytes(), 64);
+
+    let plan = board.loader_plan(&[0x400], LoaderRequirements::default()).unwrap();
+    assert_eq!(plan.icache_maintenance_step_bytes(), 128);
+    assert_eq!(plan.dcache_maintenance_step_bytes(), 64);
 }
 
 #[test]

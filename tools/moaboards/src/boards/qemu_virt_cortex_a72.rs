@@ -1,9 +1,10 @@
+use moa_boot::PsciConduit;
 use moa_sizes::Sizes;
 
 use crate::board::Sealed;
 use crate::{
     AARCH64, BoardId, BoardSpec, Build, Capability, Codegen, CoreGroup, CoreParameters, Cpu,
-    Parameters, PsciConduit, Qemu, QemuTopology, Range, Switch, TranslationMode, qemu,
+    Parameters, Qemu, QemuTopology, Range, Switch, TranslationMode, qemu,
 };
 
 /// 双簇、`GICv3` 的 `EL2` 入口草案，用于后续验证内核 `ERET` 到 `EL1`。
@@ -22,8 +23,8 @@ impl BoardSpec for QemuVirtCortexA72 {
             pa_bits: 44,
             sve_vl_bits: None,
             sme_svl_bits: None,
-            icache_maintenance_step_bytes: None,
-            dcache_maintenance_step_bytes: None,
+            icache_maintenance_step_bytes: u32::SZ_64,
+            dcache_maintenance_step_bytes: u32::SZ_64,
         },
         enable: &[Capability::Crc32],
         kernel_codegen: &[Codegen::Crc],

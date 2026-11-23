@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use moa_sizes::Sizes;
 
 use crate::{
-    BoardId, BoardInfo, Build, Capability, Codegen, ConfigError, CoreGroup, Parameter, Scope,
-    Status, TranslationMode,
+    BoardId, BoardInfo, Build, Capability, Codegen, ConfigError, CoreGroup, Parameter,
+    ParameterValue, Scope, Status, TranslationMode,
 };
 
 /// 配置常量的取值，类型与运行库配置 trait 中的声明一致。
@@ -68,64 +68,12 @@ impl CorePlan {
     /// 数值参数在前，能力常量按名称排序在后。凡是已实现且声明了常量的能力都会输出，
     /// 未选择的取 `false`，因此配置 trait 不需要默认值，遗漏会在编译期暴露。
     pub fn constants(self, scope: Scope) -> Vec<ConstItem> {
-        let board = self.board();
-        let core = self.core();
-        let mut items = Vec::new();
-        if scope == Scope::Kernel {
-            items.push(ConstItem {
-                name: "ASID_BITS",
-                value: ConstValue::U8(core.parameters.asid_bits),
-            });
-            // 构建计划已校验对齐不超过 4096，转换不会失败；未声明时取 0。
-            let alignment = board
-                .parameters
-                .dma_cache_alignment_bytes
-                .map_or(0, |bytes| usize::try_from(bytes).unwrap_or(usize::MAX));
-            items.push(ConstItem {
-                name: "DMA_CACHE_ALIGNMENT",
-                value: ConstValue::Usize(alignment),
-            });
-        }
-        // 多项能力可共用一个常量，任一项被选择即为 true；按名称排序输出。
-        let mut flags: BTreeMap<&'static str, bool> = BTreeMap::new();
-        for &capability in Capability::ALL {
-            let def = capability.definition();
-            if def.status != Status::Implemented {
-                continue;
-            }
-            let implementation = match scope {
-                Scope::Kernel => def.kernel,
-                Scope::User => def.user,
-            };
-            let Some(name) = implementation.constant else {
-                continue;
-            };
-            *flags.entry(name).or_default() |= self.has(capability);
-        }
-        items.extend(
-            flags
-                .into_iter()
-                .map(|(name, selected)| ConstItem { name, value: ConstValue::Bool(selected) }),
-        );
-        items
+        core_constants(&self.board, self.core, scope)
     }
 
     /// 该核心组仅对指定目标生效的 rustflags，宿主工具不继承。
     pub fn rustflags(self, scope: Scope) -> Vec<String> {
-        let board = self.board();
-        let core = self.core();
-        let mut flags = build_rustflags(board.build);
-        let strategies = match scope {
-            Scope::Kernel => core.kernel_codegen,
-            Scope::User => core.user_codegen,
-        };
-        for strategy in strategies {
-            let definition = strategy.definition();
-            if !definition.target_features.is_empty() {
-                flags.push(format!("-Ctarget-feature={}", definition.target_features.join(",")));
-            }
-        }
-        flags
+        core_rustflags(&self.board, self.core, scope)
     }
 }
 
@@ -198,6 +146,8 @@ pub struct LoaderPlan {
     common_codegen: Vec<Codegen>,
     capabilities: Vec<Capability>,
     rustflags: Vec<String>,
+    icache_maintenance_step_bytes: u32,
+    dcache_maintenance_step_bytes: u32,
 }
 
 impl LoaderPlan {
@@ -221,6 +171,16 @@ impl LoaderPlan {
     /// 传入加载器构建的编译和链接参数。
     pub fn rustflags(&self) -> &[String] {
         &self.rustflags
+    }
+
+    /// 共用的 I-cache 维护步长，单位为字节。
+    pub const fn icache_maintenance_step_bytes(&self) -> u32 {
+        self.icache_maintenance_step_bytes
+    }
+
+    /// 共用的 D-cache 维护步长，单位为字节。
+    pub const fn dcache_maintenance_step_bytes(&self) -> u32 {
+        self.dcache_maintenance_step_bytes
     }
 }
 
@@ -251,6 +211,18 @@ impl BoardInfo {
             group_ids.insert(cpu.core_group);
         }
         let groups: Vec<_> = group_ids.into_iter().map(|index| self.core_groups[index]).collect();
+        let mut icache_step = u32::MAX;
+        let mut dcache_step = u32::MAX;
+        for group in &groups {
+            let instruction = group.parameters.icache_maintenance_step_bytes;
+            let data = group.parameters.dcache_maintenance_step_bytes;
+            Parameter::IcacheMaintenanceStepBytes
+                .validate_value(ParameterValue::Number(u64::from(instruction)))?;
+            Parameter::DcacheMaintenanceStepBytes
+                .validate_value(ParameterValue::Number(u64::from(data)))?;
+            icache_step = icache_step.min(instruction);
+            dcache_step = dcache_step.min(data);
+        }
         let common_codegen: Vec<_> = Codegen::ALL
             .iter()
             .copied()
@@ -270,7 +242,14 @@ impl BoardInfo {
 
         let capabilities = self.loader_capabilities(&groups, requirements)?;
         let rustflags = loader_rustflags(self.build, requirements.codegen, &capabilities)?;
-        Ok(LoaderPlan { target: self.build.kernel.triple, common_codegen, capabilities, rustflags })
+        Ok(LoaderPlan {
+            target: self.build.kernel.triple,
+            common_codegen,
+            capabilities,
+            rustflags,
+            icache_maintenance_step_bytes: icache_step,
+            dcache_maintenance_step_bytes: dcache_step,
+        })
     }
 
     fn loader_capabilities(
@@ -282,22 +261,15 @@ impl BoardInfo {
             .codegen
             .iter()
             .flat_map(|choice| choice.definition().requirements(requirements.codegen));
-        let mut common: Vec<_> = self
-            .build
-            .kernel
-            .requires
-            .iter()
-            .chain(requirements.capabilities)
-            .copied()
-            .chain(codegen_requires)
-            .collect();
+        let mut common: Vec<_> =
+            requirements.capabilities.iter().copied().chain(codegen_requires).collect();
         let mut capabilities = Vec::new();
         for &capability in Capability::ALL {
             let kernel = capability.definition().kernel;
             if (requirements.workarounds.contains(&capability)
                 || !kernel.target_features.is_empty()
                 || !kernel.linker_fixes.is_empty())
-                && groups.iter().any(|&group| self.has_kernel_capability(group, capability))
+                && groups.iter().any(|&group| self.has_selected_capability(group, capability))
             {
                 capabilities.push(capability);
                 common.extend_from_slice(capability.definition().requires);
@@ -308,7 +280,7 @@ impl BoardInfo {
             if checked.contains(&capability) {
                 continue;
             }
-            if !groups.iter().all(|&group| self.has_kernel_capability(group, capability)) {
+            if !groups.iter().all(|&group| self.has_selected_capability(group, capability)) {
                 return Err(ConfigError::MissingCapability(capability));
             }
             common.extend_from_slice(capability.definition().requires);
@@ -333,7 +305,7 @@ impl BoardInfo {
                 return Err(ConfigError::Unimplemented(capability));
             }
             for &group in
-                groups.iter().filter(|&&group| self.has_kernel_capability(group, capability))
+                groups.iter().filter(|&&group| self.has_selected_capability(group, capability))
             {
                 for &parameter in definition.parameters {
                     let value = parameter
@@ -345,6 +317,59 @@ impl BoardInfo {
         }
         Ok(capabilities)
     }
+}
+
+fn core_constants(board: &BoardInfo, core: CoreGroup, scope: Scope) -> Vec<ConstItem> {
+    let mut items = Vec::new();
+    if scope == Scope::Kernel {
+        items.push(ConstItem {
+            name: "ASID_BITS",
+            value: ConstValue::U8(core.parameters.asid_bits),
+        });
+        // 构建计划已校验对齐不超过 4096，转换不会失败；无需额外对齐时取 0。
+        let alignment = board
+            .parameters
+            .dma_cache_alignment_bytes
+            .map_or(0, |bytes| usize::try_from(bytes).unwrap_or(usize::MAX));
+        items.push(ConstItem { name: "DMA_CACHE_ALIGNMENT", value: ConstValue::Usize(alignment) });
+    }
+    // 多项能力可共用一个常量，任一项被选择即为 true；按名称排序输出。
+    let mut flags: BTreeMap<&'static str, bool> = BTreeMap::new();
+    for &capability in Capability::ALL {
+        let def = capability.definition();
+        if def.status != Status::Implemented {
+            continue;
+        }
+        let implementation = match scope {
+            Scope::Kernel => def.kernel,
+            Scope::User => def.user,
+        };
+        let Some(name) = implementation.constant else {
+            continue;
+        };
+        *flags.entry(name).or_default() |= board.has(core, capability);
+    }
+    items.extend(
+        flags
+            .into_iter()
+            .map(|(name, selected)| ConstItem { name, value: ConstValue::Bool(selected) }),
+    );
+    items
+}
+
+fn core_rustflags(board: &BoardInfo, core: CoreGroup, scope: Scope) -> Vec<String> {
+    let mut flags = build_rustflags(board.build);
+    let strategies = match scope {
+        Scope::Kernel => core.kernel_codegen,
+        Scope::User => core.user_codegen,
+    };
+    for strategy in strategies {
+        let definition = strategy.definition();
+        if !definition.target_features.is_empty() {
+            flags.push(format!("-Ctarget-feature={}", definition.target_features.join(",")));
+        }
+    }
+    flags
 }
 
 fn build_rustflags(build: Build) -> Vec<String> {
@@ -382,10 +407,10 @@ fn loader_rustflags(
 
 #[cfg(test)]
 mod tests {
-    use super::{BuildPlan, ConstValue, CorePlan, loader_rustflags};
+    use super::{BuildPlan, ConstValue, core_constants, core_rustflags, loader_rustflags};
     use crate::{
-        AARCH64, BoardId, Capability, Codegen, ConfigError, CoreGroup, CoreParameters, Cpu,
-        Parameter, Scope, TranslationMode,
+        AARCH64, BoardId, BoardInfo, Capability, Codegen, ConfigError, CoreGroup, CoreParameters,
+        Cpu, Parameter, Scope, TranslationMode,
     };
 
     const TWO_GROUP_CPUS: &[Cpu] =
@@ -442,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn build_permission_rejects_unimplemented_capability_in_any_core_group() {
+    fn build_diagnostics_include_unimplemented_capabilities_in_other_groups() {
         const CORE_GROUPS: &[CoreGroup] =
             &[BoardId::QemuVirtCortexA72.info().core_groups[0], CoreGroup {
                 enable: &[Capability::Crc32, Capability::Aes, Capability::Pmull],
@@ -453,7 +478,11 @@ mod tests {
         board.cpus = TWO_GROUP_CPUS;
         board.qemu = None;
         board.validate().unwrap();
-        assert!(matches!(BuildPlan::new(&board), Err(ConfigError::Unimplemented(_))));
+        assert!(board.unimplemented_capabilities().any(|entry| entry == (1, Capability::Aes)));
+        assert_eq!(
+            BuildPlan::new(&board).unwrap_err(),
+            ConfigError::Unimplemented(Capability::CacheGeometry)
+        );
     }
 
     #[test]
@@ -470,15 +499,11 @@ mod tests {
         board.core_groups = CORE_GROUPS;
         board.cpus = TWO_GROUP_CPUS;
         board.qemu = None;
-        let plan = BuildPlan::new(&board).unwrap();
-        let [first, second] = plan.cores().collect::<Vec<_>>()[..] else {
-            panic!("expected two core plans");
-        };
-        assert_eq!(first.core().model, "cortex-a72");
-        assert_eq!(second.core().model, "cortex-a76");
-        let value = |core: CorePlan, name: &str| {
-            core.constants(Scope::Kernel).into_iter().find(|item| item.name == name).unwrap().value
-        };
+        board.validate().unwrap();
+        let [first, second] = *CORE_GROUPS else { panic!("expected two core groups") };
+        assert_eq!(first.model, "cortex-a72");
+        assert_eq!(second.model, "cortex-a76");
+        let value = |core, name| constant(&board, core, Scope::Kernel, name).unwrap();
         // 板级 Gicv3 两组都有；Atomics 只属于第二组，但第一组也要给出 false。
         for core in [first, second] {
             assert_eq!(value(core, "GICV3"), ConstValue::Bool(true));
@@ -489,9 +514,101 @@ mod tests {
         assert_eq!(value(first, "ASID_BITS"), ConstValue::U8(16));
         assert_eq!(value(second, "ASID_BITS"), ConstValue::U8(8));
         // 编译策略按组、按作用侧生成。
-        assert!(!first.rustflags(Scope::Kernel).iter().any(|flag| flag == "-Ctarget-feature=+lse"));
-        assert!(second.rustflags(Scope::Kernel).iter().any(|flag| flag == "-Ctarget-feature=+lse"));
-        assert!(!second.rustflags(Scope::User).iter().any(|flag| flag == "-Ctarget-feature=+lse"));
-        assert_eq!(plan.qemu_args(1, "512"), Err(ConfigError::NoQemu));
+        assert!(
+            !core_rustflags(&board, first, Scope::Kernel)
+                .iter()
+                .any(|flag| flag == "-Ctarget-feature=+lse")
+        );
+        assert!(
+            core_rustflags(&board, second, Scope::Kernel)
+                .iter()
+                .any(|flag| flag == "-Ctarget-feature=+lse")
+        );
+        assert!(
+            !core_rustflags(&board, second, Scope::User)
+                .iter()
+                .any(|flag| flag == "-Ctarget-feature=+lse")
+        );
+        assert_eq!(board.qemu_args(1, "512"), Err(ConfigError::NoQemu));
+    }
+
+    fn qemu_boards() -> impl Iterator<Item = BoardInfo> {
+        BoardId::ALL.iter().map(|id| id.info()).filter(|board| board.qemu.is_some())
+    }
+
+    fn constant(
+        board: &BoardInfo,
+        core: CoreGroup,
+        scope: Scope,
+        name: &str,
+    ) -> Option<ConstValue> {
+        core_constants(board, core, scope)
+            .into_iter()
+            .find(|item| item.name == name)
+            .map(|item| item.value)
+    }
+
+    /// 按声明顺序取出配置 trait 中的关联常量名与类型。
+    fn trait_constants(source: &str, name: &str) -> Vec<(String, String)> {
+        let start = source.find(&format!("pub trait {name} {{")).unwrap();
+        let body = &source[start..source[start..].find("\n}").unwrap() + start];
+        body.lines()
+            .filter_map(|line| line.trim().strip_prefix("const ")?.strip_suffix(';'))
+            .map(|decl| {
+                let (name, ty) = decl.split_once(':').unwrap();
+                (name.trim().to_owned(), ty.trim().to_owned())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn qemu_does_not_require_extra_dma_alignment() {
+        for board in qemu_boards() {
+            assert_eq!(board.parameters.dma_cache_alignment_bytes, None);
+            for &core in board.core_groups {
+                assert_eq!(
+                    constant(&board, core, Scope::Kernel, "DMA_CACHE_ALIGNMENT"),
+                    Some(ConstValue::Usize(0))
+                );
+                assert_eq!(constant(&board, core, Scope::User, "DMA_CACHE_ALIGNMENT"), None);
+            }
+        }
+    }
+
+    #[test]
+    fn generated_constants_match_the_runtime_config_traits() {
+        let kernel = trait_constants(include_str!("../../../moana/src/config.rs"), "Config");
+        // 多内核下每个内核实例只管理一个核心，配置 trait 不声明 CPU 容量常量。
+        assert!(!kernel.iter().any(|(name, _)| name.starts_with("CPUS")));
+        for board in qemu_boards() {
+            for &core in board.core_groups {
+                // 生成清单与 trait 声明逐项一致：名称、类型和顺序都相同，不多也不少。
+                let generated: Vec<(String, String)> = core_constants(&board, core, Scope::Kernel)
+                    .into_iter()
+                    .map(|item| (item.name.to_owned(), item.value.ty().to_owned()))
+                    .collect();
+                assert_eq!(generated, kernel, "{}", board.name);
+                // moana_std 尚未声明配置 trait，用户侧不得生成常量。
+                assert!(core_constants(&board, core, Scope::User).is_empty(), "{}", board.name);
+            }
+        }
+    }
+
+    #[test]
+    fn only_a76_enables_effective_idc_and_no_board_enables_dic() {
+        for board in qemu_boards() {
+            for &core in board.core_groups {
+                assert_eq!(
+                    board.has(core, Capability::CacheIdc),
+                    board.id == BoardId::QemuVirtCortexA76
+                );
+                assert!(!board.has(core, Capability::CacheDic));
+                assert_eq!(
+                    constant(&board, core, Scope::Kernel, "CACHE_IDC"),
+                    Some(ConstValue::Bool(board.id == BoardId::QemuVirtCortexA76))
+                );
+                assert_eq!(constant(&board, core, Scope::User, "CACHE_IDC"), None);
+            }
+        }
     }
 }

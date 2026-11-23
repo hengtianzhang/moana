@@ -1,6 +1,6 @@
 //! `AArch64` 的公共构建类型和默认设置。
 
-use crate::{Capability, Parameter};
+use crate::Capability;
 
 /// 配置作用侧。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,8 +18,6 @@ pub struct Target {
     pub triple: &'static str,
     /// 必选能力，不能被板型禁用。
     pub requires: &'static [Capability],
-    /// 必填参数。
-    pub parameters: &'static [Parameter],
 }
 
 /// `Cargo` `profile` 配置。
@@ -43,8 +41,8 @@ pub struct Profile {
     pub lto: &'static str,
     /// 增量构建。
     pub incremental: bool,
-    /// 代码生成单元数；`None` 沿用 `Cargo` 默认值。
-    pub codegen_units: Option<u32>,
+    /// 代码生成单元数。
+    pub codegen_units: u32,
     /// 路径裁剪范围；清单需要相应 `nightly` 功能。
     pub trim_paths: &'static str,
 }
@@ -71,21 +69,9 @@ pub const AARCH64: Build = Build {
     arch: "aarch64",
     kernel: Target {
         triple: "aarch64-unknown-none-softfloat",
-        requires: &[],
-        parameters: &[
-            Parameter::AsidBits,
-            Parameter::PaBits,
-            Parameter::VaBits,
-            Parameter::PageSize,
-            Parameter::TranslationMode,
-            Parameter::CounterFrequencyHz,
-        ],
+        requires: &[Capability::CacheGeometry],
     },
-    user: Target {
-        triple: "aarch64-unknown-none",
-        requires: &[Capability::Fp, Capability::Asimd],
-        parameters: &[Parameter::VaBits, Parameter::PageSize],
-    },
+    user: Target { triple: "aarch64-unknown-none", requires: &[Capability::Fp, Capability::Asimd] },
     release: Profile {
         opt_level: 3,
         debug: 2,
@@ -96,7 +82,7 @@ pub const AARCH64: Build = Build {
         panic: "abort",
         lto: "thin",
         incremental: false,
-        codegen_units: Some(1),
+        codegen_units: 1,
         trim_paths: "all",
     },
     rustc_args: &[

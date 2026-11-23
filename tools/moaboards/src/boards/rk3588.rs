@@ -1,9 +1,10 @@
+use moa_boot::PsciConduit;
 use moa_sizes::Sizes;
 
 use crate::board::Sealed;
 use crate::{
     AARCH64, BoardId, BoardSpec, Build, Capability, Codegen, CoreGroup, CoreParameters, Cpu,
-    Parameters, PsciConduit, Qemu, TranslationMode,
+    Parameters, Qemu, TranslationMode,
 };
 
 /// Rockchip RK3588 的八核配置。
@@ -29,8 +30,8 @@ impl BoardSpec for Rk3588 {
                 pa_bits: 40,
                 sve_vl_bits: None,
                 sme_svl_bits: None,
-                icache_maintenance_step_bytes: Some(u32::SZ_64),
-                dcache_maintenance_step_bytes: Some(u32::SZ_64),
+                icache_maintenance_step_bytes: u32::SZ_64,
+                dcache_maintenance_step_bytes: u32::SZ_64,
             },
             enable: &[
                 Capability::Evtstrm,
@@ -51,7 +52,6 @@ impl BoardSpec for Rk3588 {
                 Capability::Pan,
                 Capability::Pmuv3,
                 Capability::Ras,
-                Capability::CacheGeometry,
                 Capability::HwAf,
                 Capability::Erratum1024718,
                 Capability::Erratum1530923,
@@ -68,8 +68,8 @@ impl BoardSpec for Rk3588 {
                 pa_bits: 40,
                 sve_vl_bits: None,
                 sme_svl_bits: None,
-                icache_maintenance_step_bytes: Some(u32::SZ_64),
-                dcache_maintenance_step_bytes: Some(u32::SZ_64),
+                icache_maintenance_step_bytes: u32::SZ_64,
+                dcache_maintenance_step_bytes: u32::SZ_64,
             },
             enable: &[
                 Capability::Evtstrm,
@@ -91,7 +91,6 @@ impl BoardSpec for Rk3588 {
                 Capability::Pmuv3,
                 Capability::Ras,
                 Capability::HwDbm,
-                Capability::CacheGeometry,
                 Capability::HwAf,
                 // Linux 将 A76 的 3324349 归在 3194386 这组规避下。
                 Capability::Erratum3194386,

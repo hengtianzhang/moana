@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 
 use moaboards::{
-    BoardId, BoardInfo, BoardSpec, Capability, Codegen, ConfigError, ConstValue, CoreGroup,
-    CoreParameters, CorePlan, Cpu, Parameter, QemuVirtCortexA53, QemuVirtCortexA53Up,
-    QemuVirtCortexA72, QemuVirtCortexA76, Range, Rk3588, Scope, Status, Switch, TranslationMode,
+    BoardId, BoardInfo, BoardSpec, Capability, Codegen, ConfigError, CoreGroup, CoreParameters,
+    Cpu, Parameter, QemuVirtCortexA53, QemuVirtCortexA53Up, QemuVirtCortexA72, QemuVirtCortexA76,
+    Range, Rk3588, Scope, Status, Switch, TranslationMode,
 };
 use toml::Value;
 
@@ -41,24 +41,6 @@ fn qemu_boards() -> impl Iterator<Item = BoardId> {
     BoardId::ALL.iter().copied().filter(|id| id.info().qemu.is_some())
 }
 
-/// 取核心组某侧的配置常量。
-fn constant(core: &CorePlan, scope: Scope, name: &str) -> Option<ConstValue> {
-    core.constants(scope).into_iter().find(|item| item.name == name).map(|item| item.value)
-}
-
-/// 按声明顺序取出配置 trait 中的关联常量名与类型。
-fn trait_constants(source: &str, name: &str) -> Vec<(String, String)> {
-    let start = source.find(&format!("pub trait {name} {{")).unwrap();
-    let body = &source[start..source[start..].find("\n}").unwrap() + start];
-    body.lines()
-        .filter_map(|line| line.trim().strip_prefix("const ")?.strip_suffix(';'))
-        .map(|decl| {
-            let (name, ty) = decl.split_once(':').unwrap();
-            (name.trim().to_owned(), ty.trim().to_owned())
-        })
-        .collect()
-}
-
 #[test]
 fn board_specs_are_the_single_parameter_source() {
     fn check<B: BoardSpec>() {
@@ -89,11 +71,20 @@ fn qemu_range_cannot_exceed_board_cores() {
 }
 
 #[test]
-fn baseline_boards_have_build_plans() {
+fn baseline_boards_require_kernel_cache_geometry() {
     for id in qemu_boards() {
-        id.info().validate().unwrap();
-        let plan = id.build_plan().unwrap();
-        assert_eq!(plan.board().parameters.va_bits, 48);
+        let board = id.info();
+        board.validate().unwrap();
+        assert_eq!(board.parameters.va_bits, 48);
+        for &core in board.core_groups {
+            assert!(board.has(core, Capability::CacheGeometry));
+            assert_eq!(core.parameters.icache_maintenance_step_bytes, 64);
+            assert_eq!(core.parameters.dcache_maintenance_step_bytes, 64);
+        }
+        assert_eq!(
+            id.build_plan().unwrap_err(),
+            ConfigError::Unimplemented(Capability::CacheGeometry)
+        );
     }
 }
 
@@ -105,6 +96,7 @@ fn rk3588_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
     board.validate().unwrap();
     assert_eq!(board.cpus.len(), 8);
     assert_eq!(board.parameters.counter_frequency_hz, 24_000_000);
+    assert_eq!(board.parameters.dma_cache_alignment_bytes, Some(128));
     assert!(board.kernel_load_address.is_none());
 
     assert_eq!(
@@ -218,25 +210,6 @@ fn core_group_selections_do_not_leak_between_groups() {
     // 一组缺少前提能力时，即使另一组具备也不能通过。
     let broken = BoardInfo { core_groups: MISSING, ..info };
     assert_eq!(broken.validate(), Err(ConfigError::MissingCapability(Capability::Atomics)));
-}
-
-#[test]
-fn dma_alignment_constant_is_scoped_to_the_kernel_config() {
-    for id in qemu_boards() {
-        let plan = id.build_plan().unwrap();
-        let expected = plan
-            .board()
-            .parameters
-            .dma_cache_alignment_bytes
-            .map_or(0, |alignment| usize::try_from(alignment).unwrap());
-        for core in plan.cores() {
-            assert_eq!(
-                constant(&core, Scope::Kernel, "DMA_CACHE_ALIGNMENT"),
-                Some(ConstValue::Usize(expected))
-            );
-            assert_eq!(constant(&core, Scope::User, "DMA_CACHE_ALIGNMENT"), None);
-        }
-    }
 }
 
 #[test]
@@ -369,24 +342,7 @@ fn memory_range_overflow_is_rejected() {
 }
 
 #[test]
-fn generated_constants_match_the_runtime_config_traits() {
-    let kernel = trait_constants(include_str!("../../../moana/src/config.rs"), "Config");
-    // 多内核下每个内核实例只管理一个核心，配置 trait 不声明 CPU 容量常量。
-    assert!(!kernel.iter().any(|(name, _)| name.starts_with("CPUS")));
-    for id in qemu_boards() {
-        let plan = id.build_plan().unwrap();
-        for core in plan.cores() {
-            // 生成清单与 trait 声明逐项一致：名称、类型和顺序都相同，不多也不少。
-            let generated: Vec<(String, String)> = core
-                .constants(Scope::Kernel)
-                .into_iter()
-                .map(|item| (item.name.to_owned(), item.value.ty().to_owned()))
-                .collect();
-            assert_eq!(generated, kernel, "{}", id.name());
-            // moana_std 尚未声明配置 trait，用户侧不得生成常量。
-            assert!(core.constants(Scope::User).is_empty(), "{}", id.name());
-        }
-    }
+fn runtime_manifests_only_depend_on_runtime_interfaces() {
     let kernel: Value = toml::from_str(include_str!("../../../moana/Cargo.toml")).unwrap();
     let user: Value = toml::from_str(include_str!("../../../moana_std/Cargo.toml")).unwrap();
     for manifest in [&kernel, &user] {
@@ -402,23 +358,23 @@ fn generated_constants_match_the_runtime_config_traits() {
 #[test]
 fn qemu_arguments_validate_memory_and_cpu_topology() {
     for id in qemu_boards() {
-        let plan = id.build_plan().unwrap();
-        let board = plan.board();
+        let board = id.info();
         let qemu = board.qemu.unwrap();
         let args =
-            plan.qemu_args(qemu.cpus.default, &format!("{}M", qemu.memory_mib.default)).unwrap();
+            board.qemu_args(qemu.cpus.default, &format!("{}M", qemu.memory_mib.default)).unwrap();
         assert!(args.iter().any(|a| a.contains(&format!("maxcpus={}", qemu.cpus.default))));
         assert!(args.windows(2).any(|pair| pair == ["-cpu", board.core_groups[0].model]));
-        assert!(plan.qemu_args(board.cpus.len() + 1, "2G").is_err());
-        assert!(plan.qemu_args(qemu.cpus.default, "18446744073709551615T").is_err());
+        assert!(board.qemu_args(board.cpus.len() + 1, "2G").is_err());
+        assert!(board.qemu_args(qemu.cpus.default, "18446744073709551615T").is_err());
     }
 }
 
 #[test]
 fn qemu_cpu_topology_uses_the_selected_cpu_count() {
-    let plan = BoardId::QemuVirtCortexA76.build_plan().unwrap();
+    let board = BoardId::QemuVirtCortexA76.info();
     let members = |cpus| {
-        plan.qemu_cpu_topology(cpus)
+        board
+            .qemu_cpu_topology(cpus)
             .unwrap()
             .map(|(socket, cluster, cpu)| (socket, cluster, cpu.mpidr_affinity))
             .collect::<Vec<_>>()
@@ -434,45 +390,29 @@ fn qemu_cpu_topology_uses_the_selected_cpu_count() {
         (1, 1, 6),
         (1, 1, 7)
     ]);
-    assert_eq!(members(16).len(), plan.board().cpus.len());
-    assert_eq!(plan.qemu_cpu_topology(6).err(), Some(ConfigError::RuntimeCpus(6)));
+    assert_eq!(members(16).len(), board.cpus.len());
+    assert_eq!(board.qemu_cpu_topology(6).err(), Some(ConfigError::RuntimeCpus(6)));
 }
 
 #[test]
 fn qemu_memory_without_a_suffix_uses_mib() {
-    let plan = BoardId::QemuVirtCortexA72.build_plan().unwrap();
-    let expected = plan.qemu_args(4, "2048M").unwrap();
+    let board = BoardId::QemuVirtCortexA72.info();
+    let expected = board.qemu_args(4, "2048M").unwrap();
     for memory in ["2048", "2048m", "2G", "2g", "2097152K", "2097152k"] {
-        assert_eq!(plan.qemu_args(4, memory).unwrap(), expected, "{memory}");
+        assert_eq!(board.qemu_args(4, memory).unwrap(), expected, "{memory}");
     }
     assert!(expected.windows(2).any(|pair| pair == ["-m", "2048M"]));
     for mib in [0, 2049, 8704] {
-        assert_eq!(plan.qemu_args(4, &mib.to_string()), Err(ConfigError::RuntimeMemory(mib)));
+        assert_eq!(board.qemu_args(4, &mib.to_string()), Err(ConfigError::RuntimeMemory(mib)));
     }
 }
 
 #[test]
 fn qemu_memory_rejects_invalid_units_alignment_and_overflow() {
-    let plan = BoardId::QemuVirtCortexA72.build_plan().unwrap();
+    let board = BoardId::QemuVirtCortexA72.info();
     for memory in ["", "M", "+2048", "2048B", "1K", "18446744073709551615", "18446744073709551615T"]
     {
-        assert_eq!(plan.qemu_args(4, memory), Err(ConfigError::MemoryRange), "{memory}");
-    }
-}
-
-#[test]
-fn only_a76_enables_effective_idc_and_no_board_enables_dic() {
-    for id in qemu_boards() {
-        let plan = id.build_plan().unwrap();
-        for core in plan.cores() {
-            assert_eq!(core.has(Capability::CacheIdc), id == BoardId::QemuVirtCortexA76);
-            assert!(!core.has(Capability::CacheDic));
-            assert_eq!(
-                constant(&core, Scope::Kernel, "CACHE_IDC"),
-                Some(ConstValue::Bool(id == BoardId::QemuVirtCortexA76))
-            );
-            assert_eq!(constant(&core, Scope::User, "CACHE_IDC"), None);
-        }
+        assert_eq!(board.qemu_args(4, memory), Err(ConfigError::MemoryRange), "{memory}");
     }
 }
 

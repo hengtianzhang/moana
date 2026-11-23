@@ -114,9 +114,6 @@ impl BoardInfo {
                 self.require(core, parameter.rule().requires)?;
             }
         }
-        for target in [self.build.kernel, self.build.user] {
-            self.require_parameters(core, target.parameters)?;
-        }
         for &capability in Capability::ALL {
             if !self.has(core, capability) {
                 continue;

@@ -2,7 +2,7 @@
 
 use moa_sizes::Sizes;
 
-use crate::{BoardInfo, BuildPlan, ConfigError, Cpu};
+use crate::{BoardInfo, ConfigError, Cpu};
 
 /// `QEMU` `virt` 的 `RAM` 起始物理地址。
 const RAM_BASE: u64 = 0x4000_0000;
@@ -199,9 +199,7 @@ impl BoardInfo {
         let qemu = self.qemu.ok_or(ConfigError::NoQemu)?;
         qemu.check_run(cpus, memory_mib)
     }
-}
 
-impl BuildPlan {
     /// 取得所选 QEMU CPU 数对应的逐核拓扑。
     ///
     /// 每项依次为插槽号、插槽内簇号和处理器，顺序与 QEMU 的 CPU 索引一致。
@@ -213,12 +211,12 @@ impl BuildPlan {
         self,
         cpus: usize,
     ) -> Result<impl Iterator<Item = (usize, usize, Cpu)>, ConfigError> {
-        let board = self.board();
-        let qemu = board.qemu.ok_or(ConfigError::NoQemu)?;
+        let qemu = self.qemu.ok_or(ConfigError::NoQemu)?;
+        self.validate()?;
         qemu.check_cpu_count(cpus)?;
         let width = qemu.cpus_per_cluster(cpus);
         let clusters_per_socket = qemu.topology.clusters_per_socket;
-        Ok(board.cpus[..cpus].iter().copied().enumerate().map(move |(index, cpu)| {
+        Ok(self.cpus[..cpus].iter().copied().enumerate().map(move |(index, cpu)| {
             let cluster = index / width;
             (cluster / clusters_per_socket, cluster % clusters_per_socket, cpu)
         }))
@@ -231,8 +229,8 @@ impl BuildPlan {
     /// # Errors
     /// 板型没有 QEMU 配置，或内存格式、容量、CPU 范围、拓扑不满足板型约定时拒绝运行。
     pub fn qemu_args(self, cpus: usize, memory: &str) -> Result<Vec<String>, ConfigError> {
-        let board = self.board();
-        let qemu = board.qemu.ok_or(ConfigError::NoQemu)?;
+        let qemu = self.qemu.ok_or(ConfigError::NoQemu)?;
+        self.validate()?;
         let (digits, unit) = match memory.as_bytes().last() {
             Some(b'K' | b'k') => (&memory[..memory.len() - 1], u64::SZ_1K),
             Some(b'M' | b'm') => (&memory[..memory.len() - 1], u64::SZ_1M),
@@ -253,10 +251,9 @@ impl BuildPlan {
             return Err(ConfigError::MemoryRange);
         }
         let mib = usize::try_from(bytes / u64::SZ_1M).map_err(|_| ConfigError::MemoryRange)?;
-        // 构建计划已完成板型校验，这里只检查运行范围。
         qemu.check_run(cpus, mib)?;
-        // 构建计划已校验 QEMU 板型恰好有一个核心组。
-        let cpu = board.core_groups[0].model;
+        // 板型校验确保 QEMU 恰好有一个核心组。
+        let cpu = self.core_groups[0].model;
         let switch = |s| if s == Switch::On { "on" } else { "off" };
         let machine = format!(
             "{},gic-version={},secure={},virtualization={},highmem={},its={},iommu={}",

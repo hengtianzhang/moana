@@ -143,14 +143,13 @@ impl BoardInfo {
 
     /// 查询核心组 `core` 的最终能力集合：板级选择、该组选择及两侧目标的强制要求之并。
     pub fn has(self, core: CoreGroup, capability: Capability) -> bool {
-        self.has_kernel_capability(core, capability)
+        self.has_selected_capability(core, capability)
+            || self.build.kernel.requires.contains(&capability)
             || self.build.user.requires.contains(&capability)
     }
 
-    pub(crate) fn has_kernel_capability(self, core: CoreGroup, capability: Capability) -> bool {
-        self.enable.contains(&capability)
-            || core.enable.contains(&capability)
-            || self.build.kernel.requires.contains(&capability)
+    pub(crate) fn has_selected_capability(self, core: CoreGroup, capability: Capability) -> bool {
+        self.enable.contains(&capability) || core.enable.contains(&capability)
     }
 
     /// 枚举已选择但未实现的能力，返回核心组下标和能力。

@@ -1,9 +1,10 @@
+use moa_boot::PsciConduit;
 use moa_sizes::Sizes;
 
 use crate::board::Sealed;
 use crate::{
     AARCH64, BoardId, BoardSpec, Build, Capability, Codegen, CoreGroup, CoreParameters, Cpu,
-    Parameters, PsciConduit, Qemu, QemuTopology, Range, Switch, TranslationMode, qemu,
+    Parameters, Qemu, QemuTopology, Range, Switch, TranslationMode, qemu,
 };
 
 /// 单簇、`GICv2` 的 `EL1` 基线草案；基础能力按 `QEMU` 10.2.1 寄存器及启动 `DTB` 核对。
@@ -20,8 +21,8 @@ impl QemuVirtCortexA53 {
             pa_bits: 40,
             sve_vl_bits: None,
             sme_svl_bits: None,
-            icache_maintenance_step_bytes: None,
-            dcache_maintenance_step_bytes: None,
+            icache_maintenance_step_bytes: u32::SZ_64,
+            dcache_maintenance_step_bytes: u32::SZ_64,
         },
         enable: &[Capability::Crc32],
         kernel_codegen: &[Codegen::Crc],

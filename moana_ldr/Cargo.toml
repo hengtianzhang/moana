@@ -8,5 +8,9 @@ rust-version.workspace = true
 repository.workspace = true
 description = "moana 启动加载器"
 
+[dependencies]
+moa_boot.workspace = true
+moa_uapi.workspace = true
+
 [lints]
 workspace = true

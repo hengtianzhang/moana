@@ -1,5 +1,6 @@
 //! 板级参数目录与取值规则。
 
+use moa_boot::PsciConduit;
 use moa_sizes::Sizes;
 
 use crate::catalog::catalog;
@@ -27,25 +28,6 @@ impl TranslationMode {
     }
 }
 
-/// 固件约定的 `PSCI` 调用方式。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PsciConduit {
-    /// `SMC`。
-    Smc,
-    /// `HVC`。
-    Hvc,
-}
-
-impl PsciConduit {
-    /// 参数目录中的取值文本。
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Smc => "smc",
-            Self::Hvc => "hvc",
-        }
-    }
-}
-
 /// 目标侧平台参数，全板共用；使用前仍须核验每个 CPU 的硬件与固件契约。
 #[derive(Clone, Copy, Debug)]
 pub struct Parameters {
@@ -59,7 +41,9 @@ pub struct Parameters {
     pub counter_frequency_hz: u64,
     /// `PSCI` 调用通道。
     pub psci_conduit: PsciConduit,
-    /// 非一致 `DMA` 缓冲区对齐，`byte`。
+    /// 板型支持的 `DMA` 路径所需的额外缓存隔离对齐，单位为字节。
+    ///
+    /// 无需额外隔离对齐时取 `None`；否则用 `Some` 声明覆盖所有路径的统一值。
     pub dma_cache_alignment_bytes: Option<u32>,
 }
 
@@ -75,9 +59,9 @@ pub struct CoreParameters {
     /// `SME` 流式向量长度，`bit`。
     pub sme_svl_bits: Option<u32>,
     /// `I`-`cache` 维护步长，`byte`。
-    pub icache_maintenance_step_bytes: Option<u32>,
+    pub icache_maintenance_step_bytes: u32,
     /// `D`-`cache` 维护步长，`byte`。
-    pub dcache_maintenance_step_bytes: Option<u32>,
+    pub dcache_maintenance_step_bytes: u32,
 }
 
 /// 参数的校验表示；实际 `Board` 使用有类型的字段。
@@ -279,9 +263,9 @@ DcacheMaintenanceStepBytes => ParameterRule {
             },
     /// 非一致 `DMA` 缓冲区的对齐及分配粒度，用于隔离无关脏数据，
     /// 须覆盖整个设备路径上的缓存行及写回粒度。
-    // 使用非一致 DMA 的最终工程须将本参数设为必填，并按设备/互连及相关勘误核验；
-    // 只使用一致设备时不强制填写。 CTR_EL0.CWG 为零表示未提供信息，不表示零字节；
-    // 结合缓存拓扑和平台资料确定安全值，不能以最小扫描步长代替。
+    // 按受支持的设备路径、互连及勘误确定隔离粒度；需要时必须声明覆盖全部路径的统一值。
+    // 无需额外隔离对齐时取 None。CTR_EL0.CWG 为零表示未提供信息，
+    // 须结合缓存拓扑和平台资料确定安全值，不能以最小扫描步长代替。
     // 软件防伪共享对齐另按布局评估；增加 DMA 对齐会增加内存占用，
     // 但不足的对齐可能在 invalidate 时丢弃无关数据。
 DmaCacheAlignmentBytes => ParameterRule {
@@ -345,8 +329,8 @@ impl Parameter {
             Parameter::CounterFrequencyHz => platform.counter_frequency_hz,
             Parameter::SveVlBits => u64::from(core.sve_vl_bits?),
             Parameter::SmeSvlBits => u64::from(core.sme_svl_bits?),
-            Parameter::IcacheMaintenanceStepBytes => u64::from(core.icache_maintenance_step_bytes?),
-            Parameter::DcacheMaintenanceStepBytes => u64::from(core.dcache_maintenance_step_bytes?),
+            Parameter::IcacheMaintenanceStepBytes => u64::from(core.icache_maintenance_step_bytes),
+            Parameter::DcacheMaintenanceStepBytes => u64::from(core.dcache_maintenance_step_bytes),
             Parameter::DmaCacheAlignmentBytes => u64::from(platform.dma_cache_alignment_bytes?),
             Parameter::TranslationMode => {
                 return Some(ParameterValue::Text(platform.translation_mode.as_str()));

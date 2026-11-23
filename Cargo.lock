@@ -215,6 +215,10 @@ name = "moa_bitflags"
 version = "0.9.0"
 
 [[package]]
+name = "moa_boot"
+version = "0.9.0"
+
+[[package]]
 name = "moa_rt_macros"
 version = "0.9.0"
 
@@ -247,6 +251,7 @@ dependencies = [
 name = "moaboards"
 version = "0.9.0"
 dependencies = [
+ "moa_boot",
  "moa_sizes",
  "toml",
 ]
@@ -267,6 +272,10 @@ version = "0.9.0"
 [[package]]
 name = "moana_ldr"
 version = "0.9.0"
+dependencies = [
+ "moa_boot",
+ "moa_uapi",
+]
 
 [[package]]
 name = "moana_std"

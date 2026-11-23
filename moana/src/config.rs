@@ -10,7 +10,7 @@ pub trait Config {
     /// `ASID` 的配置位宽，可小于硬件上限，组内每个核心均须满足。
     const ASID_BITS: u8;
 
-    /// 非一致 `DMA` 隔离粒度（字节）；`0` 表示板型未声明。
+    /// 额外的 `DMA` 缓存隔离对齐，单位为字节；`0` 表示无需额外对齐。
     const DMA_CACHE_ALIGNMENT: usize;
 
     /// 无需等待探测即可使用 `LSE` 原子指令。
