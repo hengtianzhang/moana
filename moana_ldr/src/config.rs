@@ -100,6 +100,13 @@ pub trait LdrConfig {
     /// 内核之间共享的物理 RAM。
     const SHARED_RAM: &'static [SharedRam];
 
+    /// 加载器按 Normal 内存属性恒等映射的 RAM 物理区间。
+    const LOADER_RAM: &'static [PhysRange];
+
+    /// 加载器按 Device 内存属性映射到高虚拟地址的 MMIO 物理区间。
+    /// 这些区间不得与 [`Self::LOADER_RAM`] 重叠。
+    const LOADER_MMIO: &'static [PhysRange];
+
     /// 启动时配置的 SPI 路由，每个 `INTID` 最多出现一次。
     const SPI_ROUTES: &'static [SpiRoute];
 
