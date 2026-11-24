@@ -211,12 +211,23 @@ name = "moa_align"
 version = "0.9.0"
 
 [[package]]
+name = "moa_barrier"
+version = "0.9.0"
+
+[[package]]
 name = "moa_bitflags"
 version = "0.9.0"
 
 [[package]]
 name = "moa_boot"
 version = "0.9.0"
+
+[[package]]
+name = "moa_mmio"
+version = "0.9.0"
+dependencies = [
+ "moa_barrier",
+]
 
 [[package]]
 name = "moa_rt_ldr_macros"
@@ -251,6 +262,13 @@ dependencies = [
 [[package]]
 name = "moa_sizes"
 version = "0.9.0"
+
+[[package]]
+name = "moa_sync"
+version = "0.9.0"
+dependencies = [
+ "moa_barrier",
+]
 
 [[package]]
 name = "moa_types"
@@ -300,10 +318,13 @@ name = "moana_ldr"
 version = "0.9.0"
 dependencies = [
  "moa_align",
+ "moa_barrier",
  "moa_boot",
+ "moa_mmio",
  "moa_rt_ldr_macros",
  "moa_sec_macros",
  "moa_sizes",
+ "moa_sync",
  "moa_uapi",
 ]
 

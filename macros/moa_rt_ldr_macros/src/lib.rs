@@ -14,6 +14,7 @@ use syn::{Error, Fields, ItemStruct, parse2};
 /// `struct Loader;`），并在所有目标上检查其已实现 `LdrConfig`。仅在 `AArch64` 裸机
 /// `softfloat` 目标注入 `.head.text.entry` 中的 `_head` 入口，直接跳转到
 /// `moana_ldr::__entry::<Self>`，并为 `CPU_MAP` 中的每个启动核分配栈槽。
+/// 同时生成使用此板型的 Rust panic 和 `__print` 入口。
 ///
 /// 每个加载器镜像最多标注一个结构体，重复定义会在链接阶段因 `_head` 符号冲突报错。
 #[proc_macro_attribute]
@@ -45,6 +46,28 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
         static mut __MOANA_LDR_BOOT_STACKS: [::moana_ldr::__BootStack; #nr_cpus] = {
             assert!(#nr_cpus != 0, "loader CPU map must contain the boot CPU");
             [const { ::moana_ldr::__BootStack::ZERO }; #nr_cpus]
+        };
+
+        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+        const _: () = {
+            use ::core::fmt::Arguments;
+
+            #[unsafe(no_mangle)]
+            unsafe extern "Rust" fn __print(args: Arguments<'_>) {
+                // SAFETY: 此入口与启动入口绑定同一板型，调用方保证串口初始化及映射。
+                unsafe { ::moana_ldr::__print_for::<#ident>(args) };
+            }
+        };
+
+        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat", not(test)))]
+        const _: () = {
+            use ::core::panic::PanicInfo;
+
+            #[panic_handler]
+            fn panic_handler(info: &PanicInfo<'_>) -> ! {
+                // SAFETY: 启动入口先初始化同一板型的串口，随后 Rust panic 才向串口输出。
+                unsafe { ::moana_ldr::__panic::<#ident>(info) }
+            }
         };
 
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]

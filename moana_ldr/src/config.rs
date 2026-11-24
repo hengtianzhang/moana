@@ -46,13 +46,21 @@ pub struct SpiRoute {
     pub trigger: IrqTrigger,
 }
 
-/// 由加载器二进制程序提供的早期串口接口。
-pub trait EarlySerial {
-    /// 初始化串口。
-    fn init();
+/// 加载器早期串口的轮询输出接口。
+pub trait EarlySerial: Sync {
+    /// 初始化设备并保存寄存器虚拟基址。
+    /// 此步骤在 Rust panic 输出可用前运行，满足启动前提时实现须正常返回。
+    ///
+    /// # Safety
+    /// 须在启动主核进入 Rust 后调用。设备须已建立有效的 Device 映射，
+    /// 电源、复位、时钟和引脚须就绪。调用期间须独占设备。
+    unsafe fn init(&self);
 
     /// 向串口写入字节。
-    fn write(bytes: &[u8]);
+    ///
+    /// # Safety
+    /// 初始化须已完成并对调用核可见。调用期间须保持 Device 映射有效，并独占设备。
+    unsafe fn write_bytes(&self, bytes: &[u8]);
 }
 
 /// 由加载器二进制程序提供的中断控制器初始化接口。
@@ -107,14 +115,18 @@ pub trait LdrConfig {
     /// 加载器按 Device 内存属性映射的 MMIO 物理区间。
     /// 其 1 GiB 块地址包络映射到 RAM 恒等映射之后，涵盖包络内的空洞。
     /// Device 与 [`Self::LOADER_RAM`] 的 1 GiB 块地址包络须互不重叠。
-    /// 将物理地址与建表时记录的 MMIO 偏移以 `u64` 环绕相加可得到虚拟地址。
+    /// 使用 [`crate::phys_to_device_virt`] 获取映射后的虚拟地址。
     const LOADER_MMIO: &'static [PhysRange];
 
     /// 启动时配置的 SPI 路由，每个 `INTID` 最多出现一次。
     const SPI_ROUTES: &'static [SpiRoute];
 
-    /// 早期串口实现。
-    type Serial: EarlySerial;
+    /// 早期串口的具体驱动类型。
+    type Serial: EarlySerial + 'static;
+
+    /// 板级代码构造的早期串口实例，其寄存器须在 [`Self::LOADER_MMIO`] 内。
+    /// 主核进入 Rust 时初始化该实例，届时串口的电源、时钟和引脚须已就绪。
+    const SERIAL: &'static Self::Serial;
 
     /// 中断控制器的初始化实现。
     type Irqchip: EarlyIrqchip;

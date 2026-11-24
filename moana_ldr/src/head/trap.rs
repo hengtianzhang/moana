@@ -43,10 +43,10 @@ cfg_select! {
 /// 裸机启动检查或异常失败时统一停等。
 ///
 /// # Safety
-/// 须由启动汇编在 `EL1` 或 `EL2` 跳入。
+/// 裸机目标上须在 `EL1` 或 `EL2` 调用。
 #[moa_sec_macros::naked]
 #[moa_sec_macros::head]
-pub(super) unsafe extern "C" fn __boot_panic() -> ! {
+pub(crate) unsafe extern "C" fn __boot_panic() -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             core::arch::naked_asm!("msr daifset, #0xf", "1: wfe", "wfi", "b 1b")

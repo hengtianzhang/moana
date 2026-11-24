@@ -1,6 +1,7 @@
 //! 根据加载器配置计算启动映射布局。
 
 use moa_align::align_down;
+use moa_uapi::PhysAddr;
 
 use super::geometry::PGD_WINDOW_SIZE;
 use super::{ENTRY_SIZE, PAGE_SIZE, PUD_BLOCK_SIZE};
@@ -113,3 +114,28 @@ impl BootMappings {
 
 #[allow(unused)]
 pub(crate) static mut BOOT_MMIO_OFFSET: u64 = 0;
+
+/// 将设备物理地址转换到加载器的 Device 映射。
+///
+/// `phys` 须位于板型的 [`LdrConfig::LOADER_MMIO`] 范围内。
+///
+/// # Safety
+/// 须在启动主核写入偏移后调用。其他核须先与该写入同步。
+///
+/// # Panics
+/// 在 `aarch64-unknown-none-softfloat` 目标之外调用时触发 panic。
+#[inline]
+pub unsafe fn phys_to_device_virt(phys: PhysAddr) -> usize {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            // SAFETY: 启动主核在进入 Rust 前写入偏移，调用期间只读。
+            let offset = unsafe { BOOT_MMIO_OFFSET };
+            let virt = phys.value().wrapping_add(offset);
+            usize::try_from(virt).expect("loader Device virtual address exceeds usize")
+        }
+        _ => {
+            let _ = phys;
+            unreachable!("device address translation requires an AArch64 bare-metal softfloat target")
+        }
+    }
+}

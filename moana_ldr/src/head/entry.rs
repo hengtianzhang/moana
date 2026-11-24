@@ -1,4 +1,5 @@
 use crate::LdrConfig;
+use crate::boot::primary;
 
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 unsafe extern "C" {
@@ -454,10 +455,6 @@ unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
 
             use super::trap::boot_vectors;
 
-            unsafe extern "Rust" {
-                fn primary() -> !;
-            }
-
             core::arch::naked_asm!(
                 // 启动主核使用栈数组的第一个槽。
                 "adrp x4, {boot_stacks}",
@@ -501,16 +498,12 @@ unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
                 _ebss = sym _ebss,
                 mmio_offset = sym BOOT_MMIO_OFFSET,
                 DEVICE_OFFSET = const BootMappings::for_loader::<C>().device_offset,
-                primary = sym primary,
+                primary = sym primary::<C>,
             )
         }
         _ => {
-            use core::any::type_name;
-
-            unreachable!(
-                "loader configuration {} requires an AArch64 bare-metal softfloat target",
-                type_name::<C>()
-            )
+            // SAFETY: 其他目标的 __entry 会在 entry_setup 阶段终止。
+            unsafe { primary::<C>() }
         }
     }
 }

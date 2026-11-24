@@ -3,6 +3,6 @@
 mod serial;
 
 pub use serial::{
-    Pl011, SerialConfig, SerialDataBits, SerialInitError, SerialMmio, SerialParity, SerialStopBits,
-    Uart16550, Uart16550IoWidth, Uart16550Registers,
+    Pl011, SerialBaudrate, SerialConfig, SerialDataBits, SerialParity, SerialStopBits, Uart16550,
+    Uart16550IoWidth, Uart16550Registers,
 };
