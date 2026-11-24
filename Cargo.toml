@@ -25,11 +25,14 @@ moa_types = { path = "crates/moa_types", version = "0.9", default-features = fal
 moa_uapi = { path = "crates/moa_uapi", version = "0.9", default-features = false }
 
 # macros
+moa_rt_ldr_macros = { path = "macros/moa_rt_ldr_macros", version = "0.9", default-features = false }
 moa_rt_macros = { path = "macros/moa_rt_macros", version = "0.9", default-features = false }
 moa_rt_std_macros = { path = "macros/moa_rt_std_macros", version = "0.9", default-features = false }
+moa_sec_macros = { path = "macros/moa_sec_macros", version = "0.9", default-features = false }
 
 # tools
 moaboards = { path = "tools/moaboards", version = "0.9", default-features = false }
+moalinker_ldr = { path = "tools/moalinker_ldr", version = "0.9", default-features = false }
 moalinker_std = { path = "tools/moalinker_std", version = "0.9", default-features = false }
 moaterm = { path = "tools/moaterm", version = "0.9", default-features = false }
 
@@ -42,6 +45,7 @@ serde_json = "1.0"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
 
 # 第三方依赖（macro）
+proc-macro2 = "1.0"
 quote = "1.0"
 syn = { version = "2.0", features = ["full"] }
 

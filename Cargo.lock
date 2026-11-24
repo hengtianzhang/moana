@@ -219,6 +219,15 @@ name = "moa_boot"
 version = "0.9.0"
 
 [[package]]
+name = "moa_rt_ldr_macros"
+version = "0.9.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "moa_rt_macros"
 version = "0.9.0"
 
@@ -226,6 +235,15 @@ version = "0.9.0"
 name = "moa_rt_std_macros"
 version = "0.9.0"
 dependencies = [
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "moa_sec_macros"
+version = "0.9.0"
+dependencies = [
+ "proc-macro2",
  "quote",
  "syn 2.0.119",
 ]
@@ -257,6 +275,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "moalinker_ldr"
+version = "0.9.0"
+dependencies = [
+ "moa_align",
+ "moa_sizes",
+]
+
+[[package]]
 name = "moalinker_std"
 version = "0.9.0"
 dependencies = [
@@ -273,7 +299,11 @@ version = "0.9.0"
 name = "moana_ldr"
 version = "0.9.0"
 dependencies = [
+ "moa_align",
  "moa_boot",
+ "moa_rt_ldr_macros",
+ "moa_sec_macros",
+ "moa_sizes",
  "moa_uapi",
 ]
 

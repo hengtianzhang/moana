@@ -1,0 +1,16 @@
+[package]
+name = "moalinker_ldr"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Moana 裸机加载器 ELF 链接支持"
+
+[dependencies]
+moa_align.workspace = true
+moa_sizes.workspace = true
+
+[lints]
+workspace = true

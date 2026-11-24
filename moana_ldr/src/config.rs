@@ -86,6 +86,7 @@ pub trait LdrConfig {
     const HAS_CRC32: bool;
 
     /// 平台提供 `GICv3` 系统寄存器接口。
+    /// 为 `true` 且从 `EL2` 启动时，CPU 的 `ID_AA64PFR0_EL1.GIC` 字段须非零。
     const HAS_GICV3: bool;
 
     /// 系统计数器的频率，单位为 `Hz`。
@@ -94,7 +95,7 @@ pub trait LdrConfig {
     /// 平台提供的 `PSCI` 0.2 或更新版本的调用通道。
     const PSCI_CONDUIT: PsciConduit;
 
-    /// 每核一条，表长为本次启动的核心数。各私有 RAM 区间不得重叠。
+    /// 每个启动核一条，须包含启动主核。各私有 RAM 区间不得重叠。
     const CPU_MAP: &'static [CpuMapEntry];
 
     /// 内核之间共享的物理 RAM。
@@ -103,8 +104,10 @@ pub trait LdrConfig {
     /// 加载器按 Normal 内存属性恒等映射的 RAM 物理区间。
     const LOADER_RAM: &'static [PhysRange];
 
-    /// 加载器按 Device 内存属性映射到高虚拟地址的 MMIO 物理区间。
-    /// 这些区间不得与 [`Self::LOADER_RAM`] 重叠。
+    /// 加载器按 Device 内存属性映射的 MMIO 物理区间。
+    /// 其 1 GiB 块地址包络映射到 RAM 恒等映射之后，涵盖包络内的空洞。
+    /// Device 与 [`Self::LOADER_RAM`] 的 1 GiB 块地址包络须互不重叠。
+    /// 将物理地址与建表时记录的 MMIO 偏移以 `u64` 环绕相加可得到虚拟地址。
     const LOADER_MMIO: &'static [PhysRange];
 
     /// 启动时配置的 SPI 路由，每个 `INTID` 最多出现一次。
