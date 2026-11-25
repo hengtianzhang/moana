@@ -48,31 +48,11 @@ mod tests {
     use std::process::{Command, Output};
     use std::{env, fs, process};
 
+    use moa_elf::{Elf64, PT_TLS, ProgramHeader};
     use moa_sizes::Sizes;
     use moaboards::AARCH64;
 
     use super::render;
-
-    #[derive(Debug)]
-    struct Header {
-        kind: u32,
-        flags: u32,
-        offset: usize,
-        address: u64,
-        file_size: u64,
-        memory_size: u64,
-        align: u64,
-    }
-
-    impl Header {
-        fn bytes<'a>(&self, elf: &'a [u8], address: u64, size: usize) -> Option<&'a [u8]> {
-            let offset = usize::try_from(address.checked_sub(self.address)?).ok()?;
-            if offset.checked_add(size)? > usize::try_from(self.file_size).ok()? {
-                return None;
-            }
-            elf.get(self.offset + offset..self.offset + offset + size)
-        }
-    }
 
     #[derive(Clone, Copy, Debug)]
     struct Layout {
@@ -212,83 +192,64 @@ mod tests {
         usize::try_from(word(bytes, offset)).unwrap()
     }
 
-    fn headers(elf: &[u8]) -> Vec<Header> {
-        let offset = number(elf, 32);
-        let stride = usize::from(half(elf, 54));
-        (0..usize::from(half(elf, 56)))
-            .map(|index| {
-                let header = offset + index * stride;
-                Header {
-                    kind: u32::from_le_bytes(elf[header..header + 4].try_into().unwrap()),
-                    flags: u32::from_le_bytes(elf[header + 4..header + 8].try_into().unwrap()),
-                    offset: number(elf, header + 8),
-                    address: word(elf, header + 16),
-                    file_size: word(elf, header + 32),
-                    memory_size: word(elf, header + 40),
-                    align: word(elf, header + 48),
-                }
-            })
-            .collect()
-    }
-
     fn find(symbols: &[(String, u64)], name: &str) -> u64 {
         symbols.iter().find(|(key, _)| key == name).unwrap_or_else(|| panic!("missing {name}")).1
     }
 
-    fn bytes_at(elf: &[u8], address: u64, size: usize, flags: u32) -> &[u8] {
-        for header in headers(elf).iter().filter(|header| header.kind == 1) {
-            if let Some(bytes) = header.bytes(elf, address, size) {
-                assert_eq!(header.flags, flags, "permissions at {address:#x}");
+    fn segment_bytes(header: ProgramHeader<'_>, address: u64, size: usize) -> Option<&[u8]> {
+        let offset = usize::try_from(address.checked_sub(header.vaddr())?).ok()?;
+        header.file_data()?.get(offset..offset.checked_add(size)?)
+    }
+
+    fn bytes_at(elf: Elf64<'_>, address: u64, size: usize, flags: u32) -> &[u8] {
+        for header in elf.load_segments() {
+            if let Some(bytes) = segment_bytes(header, address, size) {
+                assert_eq!(header.flags().value(), flags, "permissions at {address:#x}");
                 return bytes;
             }
         }
         panic!("no file-backed load segment at {address:#x}");
     }
 
-    fn check_loads(elf: &[u8]) {
-        assert_eq!(&elf[..6], b"\x7fELF\x02\x01");
-        assert_eq!(half(elf, 16), 2);
-        assert_eq!(half(elf, 18), 183);
-        assert_eq!(word(elf, 24), u64::SZ_4M);
-        let headers = headers(elf);
-        assert!(headers.iter().all(|header| !matches!(header.kind, 2 | 3 | 0x6474_e552)));
-        assert!(headers.iter().any(|header| header.kind == 0x6474_e551 && header.flags == 6));
-        let loads: Vec<_> = headers.iter().filter(|h| h.kind == 1 && h.memory_size != 0).collect();
-        for (index, load) in loads.iter().enumerate() {
-            assert!(load.file_size <= load.memory_size);
-            assert!(load.offset as u64 + load.file_size <= elf.len() as u64);
-            assert!(load.align.is_power_of_two());
-            assert_eq!(load.address % load.align, load.offset as u64 % load.align);
-            assert!(matches!(load.flags, 4..=6));
-            let start = moa_align::align_down(load.address, u64::SZ_4K);
-            let end = moa_align::align_up(load.address + load.memory_size, u64::SZ_4K);
-            for other in &loads[..index] {
-                let other_start = moa_align::align_down(other.address, u64::SZ_4K);
-                let other_end = moa_align::align_up(other.address + other.memory_size, u64::SZ_4K);
+    fn check_loads(elf: Elf64<'_>) {
+        assert_eq!(elf.entry(), u64::SZ_4M);
+        assert!(elf.program_headers().all(|header| header.kind() != 0x6474_e552));
+        assert!(
+            elf.program_headers()
+                .any(|header| { header.kind() == 0x6474_e551 && header.flags().value() == 6 })
+        );
+        let loads = elf.load_segments();
+        for (index, load) in loads.clone().enumerate() {
+            assert!(load.align().is_power_of_two());
+            assert!(matches!(load.flags().value(), 4..=6));
+            let start = moa_align::align_down(load.vaddr(), u64::SZ_4K);
+            let end = moa_align::align_up(load.vaddr() + load.memsz(), u64::SZ_4K);
+            for other in loads.clone().take(index) {
+                let other_start = moa_align::align_down(other.vaddr(), u64::SZ_4K);
+                let other_end = moa_align::align_up(other.vaddr() + other.memsz(), u64::SZ_4K);
                 assert!(
                     start >= other_end || other_start >= end,
                     "load pages overlap: {load:?}, {other:?}"
                 );
             }
         }
-        bytes_at(elf, word(elf, 24), 4, 5);
+        bytes_at(elf, elf.entry(), 4, 5);
     }
 
-    fn check_layout(elf: &[u8], layout: Layout) {
+    fn check_layout(bytes: &[u8], layout: Layout) {
+        let elf = Elf64::parse(bytes).unwrap();
         check_loads(elf);
-        let symbols = symbols(elf);
+        let symbols = symbols(bytes);
         assert_eq!(word(bytes_at(elf, find(&symbols, "ro_value"), 8, 4), 0), 42);
-        let loads = headers(elf).into_iter().filter(|h| h.kind == 1 && h.memory_size != 0).count();
+        let loads = elf.load_segments().count();
         assert_eq!(loads, if layout.data { 3 } else { 2 }, "{layout:?}");
         if layout.data {
             let data = find(&symbols, "data_value");
             let bss = find(&symbols, "bss_value");
             assert_eq!(word(bytes_at(elf, data, 8, 6), 0), 99);
-            assert!(headers(elf).iter().any(|h| {
-                h.kind == 1
-                    && h.flags == 6
-                    && bss >= h.address + h.file_size
-                    && bss + 8 <= h.address + h.memory_size
+            assert!(elf.load_segments().any(|header| {
+                let zero_fill = header.zero_fill().unwrap();
+                header.flags().value() == 6 && bss >= zero_fill.start && bss + 8 <= zero_fill.end
             }));
         }
         for name in ["init", "fini"] {
@@ -310,16 +271,15 @@ mod tests {
         check_tls(elf, &symbols, layout);
     }
 
-    fn check_tls(elf: &[u8], symbols: &[(String, u64)], layout: Layout) {
-        let headers = headers(elf);
-        let mut tls_headers = headers.iter().filter(|header| header.kind == 7);
+    fn check_tls(elf: Elf64<'_>, symbols: &[(String, u64)], layout: Layout) {
+        let mut tls_headers = elf.program_headers().filter(|header| header.kind() == PT_TLS);
         let tls = tls_headers.next();
         assert!(tls_headers.next().is_none());
         let start = find(symbols, "__tdata_start");
         let data_end = find(symbols, "__tdata_end");
         let end = find(symbols, "__tbss_end");
         if layout.tdata.is_none() && layout.tbss.is_none() {
-            assert!(tls.is_none_or(|header| header.file_size == 0 && header.memory_size == 0));
+            assert!(tls.is_none_or(|header| header.filesz() == 0 && header.memsz() == 0));
             assert_eq!(start, data_end);
             assert_eq!(start, end);
             assert_eq!(find(symbols, "__tls_align"), u64::SZ_16);
@@ -327,13 +287,13 @@ mod tests {
         }
         let tls = tls.unwrap();
         let align = u64::from(layout.tdata.unwrap_or(1).max(layout.tbss.unwrap_or(1)));
-        assert_eq!(tls.align, align, "{layout:?}");
-        assert!(moa_align::is_aligned(tls.address, align));
+        assert_eq!(tls.align(), align, "{layout:?}");
+        assert!(moa_align::is_aligned(tls.vaddr(), align));
         assert_eq!(find(symbols, "__tls_align"), align.max(u64::SZ_16));
-        assert_eq!(start, tls.address);
-        assert_eq!(data_end - start, tls.file_size);
-        assert_eq!(end - start, tls.memory_size);
-        assert_eq!(tls.file_size, if layout.tdata.is_some() { 8 } else { 0 });
+        assert_eq!(start, tls.vaddr());
+        assert_eq!(data_end - start, tls.filesz());
+        assert_eq!(end - start, tls.memsz());
+        assert_eq!(tls.filesz(), if layout.tdata.is_some() { 8 } else { 0 });
         let zero_offset = if layout.tdata.is_some() {
             let zero_align = u64::from(layout.tbss.unwrap_or(1));
             moa_align::align_up(u64::SZ_8, zero_align)
@@ -341,13 +301,13 @@ mod tests {
             0
         };
         assert_eq!(
-            tls.memory_size,
+            tls.memsz(),
             if layout.tbss.is_some() { zero_offset + u64::SZ_64 } else { u64::SZ_8 }
         );
         if layout.tdata.is_some() {
             let template = bytes_at(elf, start, 8, 4);
             assert_eq!(word(template, 0), 123);
-            assert_eq!(tls.bytes(elf, start, 8), Some(template));
+            assert_eq!(segment_bytes(tls, start, 8), Some(template));
         }
         for (name, present, offset) in
             [("tdata", layout.tdata, 0), ("tbss", layout.tbss, zero_offset)]

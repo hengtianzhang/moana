@@ -82,6 +82,10 @@ pub struct BootInfo {
     /// 对应内核链接基址 `__kernel_start` 的实际物理地址。
     /// 内核各 `PT_LOAD` 段使用相同的虚实地址偏移。
     pub kernel_phys_base: PhysAddr,
+    /// 本核临时 `TTBR1` 页表的物理区间，连续三页，每页 4 KiB。
+    /// 从按 4 KiB 对齐的 `start` 起依次存放 `PGD`、`PUD` 和 `PMD`。
+    /// `start` 是 `TTBR1_EL1` 的根页表物理基址。
+    pub boot_page_tables: PhysRange,
     /// 由加载器初始化为零的交接标记。
     /// 从核脱离加载器后以 `Release` 写入 [`LOADER_ACK_MAGIC`]。
     pub loader_ack: AtomicU32,

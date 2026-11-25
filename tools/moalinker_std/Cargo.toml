@@ -13,6 +13,7 @@ moa_sizes.workspace = true
 
 [dev-dependencies]
 moa_align.workspace = true
+moa_elf.workspace = true
 
 moaboards.workspace = true
 

@@ -233,6 +233,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "moa_elf"
+version = "0.9.0"
+dependencies = [
+ "moa_align",
+ "moa_bitflags",
+]
+
+[[package]]
 name = "moa_mmio"
 version = "0.9.0"
 dependencies = [
@@ -315,6 +323,7 @@ name = "moalinker_std"
 version = "0.9.0"
 dependencies = [
  "moa_align",
+ "moa_elf",
  "moa_sizes",
  "moaboards",
 ]
