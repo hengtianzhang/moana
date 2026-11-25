@@ -223,6 +223,13 @@ name = "moa_boot"
 version = "0.9.0"
 
 [[package]]
+name = "moa_cpio"
+version = "0.9.0"
+dependencies = [
+ "moa_align",
+]
+
+[[package]]
 name = "moa_mmio"
 version = "0.9.0"
 dependencies = [

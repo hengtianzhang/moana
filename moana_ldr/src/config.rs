@@ -26,15 +26,6 @@ pub struct CpuMapEntry {
     pub devices: &'static [PhysRange],
 }
 
-/// 多个内核可映射的同一物理内存区间。
-#[derive(Clone, Copy, Debug)]
-pub struct SharedRam {
-    /// 共享 RAM 范围。
-    pub range: PhysRange,
-    /// 可映射该范围的核心，编码与 [`CpuMapEntry::mpidr_affinity`] 相同。
-    pub cpu_affinities: &'static [u64],
-}
-
 /// 单个共享外设中断（SPI）的静态路由。
 #[derive(Clone, Copy, Debug)]
 pub struct SpiRoute {
@@ -119,10 +110,12 @@ pub trait LdrConfig {
 
     /// 每个启动核一条，须包含启动主核。表项下标是逻辑 CPU 编号。
     /// 各核的私有 RAM 区间不得重叠。
+    /// 加载器的完整运行区间须位于启动主核的私有 RAM 内，交接时序见 [`moa_boot`]。
     const CPU_MAP: &'static [CpuMapEntry];
 
-    /// 内核之间共享的物理 RAM。
-    const SHARED_RAM: &'static [SharedRam];
+    /// 所有启动核的内核共同使用的物理 RAM 区间。
+    /// 共享区间须与各核的私有 RAM 分开。
+    const SHARED_RAM: &'static [PhysRange];
 
     /// 加载器按 Normal 内存属性恒等映射的 RAM 物理区间。
     const LOADER_RAM: &'static [PhysRange];

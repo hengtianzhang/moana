@@ -47,6 +47,17 @@ SECTIONS
         _erodata = .;
     }
 
+    .boot.packages ALIGN(8) : SUBALIGN(8) {
+        __kernel_pkg_start = .;
+        KEEP(*(.boot.pkg.kernel))
+        __kernel_pkg_end = .;
+
+        . = ALIGN(8);
+        __app_pkg_start = .;
+        KEEP(*(.boot.pkg.app))
+        __app_pkg_end = .;
+    }
+
     .data : {
         _sdata = .;
         *(.data .data.*)

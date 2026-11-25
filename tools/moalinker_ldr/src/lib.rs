@@ -15,6 +15,7 @@ const INSTRUCTION_ALIGN: u64 = 4;
 /// 生成加载器链接脚本并向 Cargo 传入脚本路径。
 ///
 /// `load_address` 是 `_head` 的物理地址，须按 `AArch64` 指令对齐。
+/// `.boot.packages` 保留内核包和应用包的文件字节，并为两个包分别导出起止符号。
 /// BSS 前预留一张 PGD 和三张 PUD。填表前须清零 `boot_pgd` 到 `boot_pgtables_end`。
 /// BSS 只占内存，启动代码应清零 `_sbss` 到 `_ebss` 的字节区间。
 ///

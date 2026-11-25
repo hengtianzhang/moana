@@ -5,6 +5,7 @@ use moa_barrier::cpu_relax;
 use crate::config::{EarlyIrqchip, EarlySerial, LdrConfig};
 use crate::cpus::{bringup, cpus_init_cpu, publish_secondary_online, this_affinity};
 use crate::head::enable_exceptions;
+use crate::packages::BootPackages;
 
 /// 加载器主核的 Rust 入口。
 ///
@@ -30,6 +31,15 @@ pub(crate) unsafe extern "Rust" fn primary<C: LdrConfig>(cpuid: usize) -> ! {
         C::IRQCHIP.init_spi_routes(C::SPI_ROUTES);
     }
     enable_exceptions();
+
+    let packages = BootPackages::from_linker();
+    if !packages.kernel.is_empty() || !packages.app.is_empty() {
+        println!(
+            "Boot packages: kernel={} bytes, app={} bytes",
+            packages.kernel.len(),
+            packages.app.len()
+        );
+    }
 
     C::late_init();
     loop {
