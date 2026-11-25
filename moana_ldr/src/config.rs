@@ -1,17 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 加载器的编译期配置。
 
-use moa_boot::PsciConduit;
-use moa_uapi::{IrqTrigger, PhysAddr};
-
-/// 左闭右开的物理地址区间。
-#[derive(Clone, Copy, Debug)]
-pub struct PhysRange {
-    /// 起始物理地址，包含。
-    pub start: PhysAddr,
-    /// 结束物理地址，不包含。
-    pub end: PhysAddr,
-}
+use moa_boot::{PhysRange, PsciConduit};
+use moa_uapi::IrqTrigger;
 
 /// 一个启动核心及其专属资源。
 #[derive(Clone, Copy, Debug)]

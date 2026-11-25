@@ -1,10 +1,11 @@
 //! 根据加载器配置计算启动映射布局。
 
 use moa_align::align_down;
+use moa_boot::PhysRange;
 
 use super::geometry::PGD_WINDOW_SIZE;
 use super::{ENTRY_SIZE, PAGE_SIZE, PUD_BLOCK_SIZE};
-use crate::config::{LdrConfig, PhysRange};
+use crate::config::LdrConfig;
 
 /// 向外对齐到 1 GiB 后的物理地址包络。
 #[derive(Clone, Copy, Debug)]
