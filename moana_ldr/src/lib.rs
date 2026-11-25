@@ -24,8 +24,8 @@ pub use config::{
 pub use cpus::__BootStack;
 pub use cpus::{CpuMap, cpus_init_cpu, this_affinity};
 pub use drivers::{
-    Pl011, SerialBaudrate, SerialConfig, SerialDataBits, SerialParity, SerialStopBits, Uart16550,
-    Uart16550IoWidth, Uart16550Registers,
+    GicV2, GicV3, Pl011, SerialBaudrate, SerialConfig, SerialDataBits, SerialParity,
+    SerialStopBits, Uart16550, Uart16550IoWidth, Uart16550Registers,
 };
 #[doc(hidden)]
 pub use head::__entry;

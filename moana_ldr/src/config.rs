@@ -64,16 +64,27 @@ pub trait EarlySerial: Sync {
 }
 
 /// 由加载器二进制程序提供的中断控制器初始化接口。
-pub trait EarlyIrqchip {
+pub trait EarlyIrqchip: Sync {
     /// 启动核执行一次，初始化 Distributor，保持各条 SPI 禁用。
-    fn init_global();
+    ///
+    /// # Safety
+    /// 设备寄存器须已有有效的 Device 映射，调用期间须独占控制器并屏蔽本地 IRQ。
+    unsafe fn init_global(&self);
 
     /// 每个核在本核初始化中断接口。GICv2 在此读取并记录本核的硬件目标掩码。
-    fn init_cpu(mpidr_affinity: u64);
+    ///
+    /// # Safety
+    /// 全局初始化须已完成并对本核可见，调用时本地 IRQ 须屏蔽。
+    /// `mpidr_affinity` 须是当前核的 affinity。
+    unsafe fn init_cpu(&self, mpidr_affinity: u64);
 
-    /// 各核完成本地初始化后，启动核配置 SPI 的目标与触发方式。
-    /// 配置完成后，各条 SPI 仍保持禁用。
-    fn init_spi_routes(routes: &[SpiRoute]);
+    /// 启动核配置 SPI 的目标与触发方式，各条 SPI 保持禁用。
+    /// 对需要登记硬件目标的控制器，目标核须先完成本地初始化。
+    ///
+    /// # Safety
+    /// 全局初始化须已完成，已登记的本地初始化结果须对启动核可见。
+    /// 调用期间须独占 Distributor，设备映射须保持有效。
+    unsafe fn init_spi_routes(&self, routes: &[SpiRoute]);
 }
 
 /// 由加载器二进制程序实现的静态配置。
@@ -123,6 +134,7 @@ pub trait LdrConfig {
     const LOADER_MMIO: &'static [PhysRange];
 
     /// 启动时配置的 SPI 路由，每个 `INTID` 最多出现一次。
+    /// 每条需要投递到内核的 SPI 在此指定目标核和触发方式。
     const SPI_ROUTES: &'static [SpiRoute];
 
     /// 早期串口的具体驱动类型。
@@ -133,7 +145,10 @@ pub trait LdrConfig {
     const SERIAL: &'static Self::Serial;
 
     /// 中断控制器的初始化实现。
-    type Irqchip: EarlyIrqchip;
+    type Irqchip: EarlyIrqchip + 'static;
+
+    /// 板级代码构造的中断控制器实例，其 MMIO 寄存器须在 [`Self::LOADER_MMIO`] 内。
+    const IRQCHIP: &'static Self::Irqchip;
 
     /// 启动核在建立常规 MMIO 映射和初始化设备前执行一次。
     /// 调用时本地 IRQ 已屏蔽，钩子执行期间须保持屏蔽。

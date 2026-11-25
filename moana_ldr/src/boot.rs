@@ -4,7 +4,7 @@ use moa_barrier::cpu_relax;
 
 use crate::cpus::cpus_init_cpu;
 use crate::head::enable_exceptions;
-use crate::{EarlySerial, LdrConfig};
+use crate::{EarlyIrqchip, EarlySerial, LdrConfig, this_affinity};
 
 /// 加载器主核的 Rust 入口。
 ///
@@ -16,6 +16,13 @@ pub(crate) unsafe extern "Rust" fn primary<C: LdrConfig>() -> ! {
     enable_exceptions();
 
     println!("Entering Moana loader ({})", C::BOARDNAME);
+
+    // SAFETY: 启动主核独占控制器，Device 映射有效，本核 IRQ 已重新屏蔽。
+    unsafe {
+        C::IRQCHIP.init_global();
+        C::IRQCHIP.init_cpu(this_affinity());
+        C::IRQCHIP.init_spi_routes(C::SPI_ROUTES);
+    }
 
     cpus_init_cpu::<C>();
 
