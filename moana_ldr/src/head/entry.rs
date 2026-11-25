@@ -1,5 +1,5 @@
 use crate::LdrConfig;
-use crate::boot::primary;
+use crate::boot::{primary, secondary};
 
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 unsafe extern "C" {
@@ -51,6 +51,46 @@ pub unsafe extern "C" fn __entry<C: LdrConfig>() -> ! {
                 enable_mmu();
                 primary_switched::<C>()
             }
+        }
+    }
+}
+
+/// 加载器裸机从核物理入口，可作为 `PSCI CPU_ON` 的入口地址。
+///
+/// # Safety
+/// `C` 须与生成 `_head` 和启动栈数组的板型一致。
+/// 启动方须先发布主核建立的页表、静态数据、串口和中断控制器全局配置。
+/// 从核须在小端 `EL1` 或 `EL2` 进入，MMU 和数据缓存关闭，异常已屏蔽。
+/// `x0` 须为本核在 `C::CPU_MAP` 中的下标，同时也是本核独占的启动栈槽号。
+#[doc(hidden)]
+#[moa_sec_macros::naked]
+#[moa_sec_macros::head]
+pub(crate) unsafe extern "C" fn __secondary_entry<C: LdrConfig>() -> ! {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            core::arch::naked_asm!(
+                // PSCI 将逻辑 CPU 编号传入 x0。用 x20 保留该编号，跨过本核初始化调用。
+                "mov x20, x0",
+                "bl {entry_setup}",
+                "bl {cpu_setup}",
+
+                // x0 由 cpu_setup 留下 SCTLR_EL1，x1 传主核建好的 PGD 物理地址。
+                "adrp x1, {boot_pgd}",
+                "bl {enable_mmu}",
+                "mov x0, x20",
+                "ldr x8, ={secondary_switched}",
+                "br x8",
+
+                entry_setup = sym entry_setup::<C>,
+                cpu_setup = sym cpu_setup::<C>,
+                boot_pgd = sym boot_pgd,
+                enable_mmu = sym enable_mmu,
+                secondary_switched = sym secondary_switched::<C>,
+            )
+        }
+        _ => {
+            // SAFETY: 此目标上的 secondary_switched 直接报告不支持。
+            unsafe { secondary_switched::<C>() }
         }
     }
 }
@@ -453,13 +493,13 @@ unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
             use crate::cpus::{__BootStack, __MOANA_LDR_BOOT_STACKS};
             use crate::mmap::{BOOT_MMIO_OFFSET, BootMappings};
 
-            use super::trap::boot_vectors;
+            use super::trap::{__boot_panic, boot_vectors};
 
             core::arch::naked_asm!(
-                // 启动主核使用栈数组的第一个槽。
-                "adrp x4, {boot_stacks}",
-                "add x4, x4, :lo12:{boot_stacks}",
-                "add sp, x4, #{BOOT_STACK_SIZE}",
+                // 此时从核尚未启动，暂借数组中的一个槽来调用 CPU 编号查找函数。
+                "adrp x19, {boot_stacks}",
+                "add x19, x19, :lo12:{boot_stacks}",
+                "add sp, x19, #{BOOT_STACK_SIZE}",
 
                 // 安装启动期异常向量。
                 "adrp x8, {boot_vectors}",
@@ -487,23 +527,106 @@ unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
                 "str x1, [x0, :lo12:{mmio_offset}]",
                 "dsb ishst",
 
+                // 按本核 MPIDR affinity 得到逻辑 CPU 编号，再切换到它的专属栈槽。
+                "bl {boot_cpuid}",
+                "cmn x0, #1",
+                "b.eq {boot_panic}",
+                "add x5, x0, #1",
+                "add x4, x19, x5, lsl #{BOOT_STACK_SHIFT}",
+                "mov sp, x4",
+
                 "mov x29, xzr",
                 "mov x30, xzr",
                 "b {primary}",
 
                 boot_stacks = sym __MOANA_LDR_BOOT_STACKS,
                 BOOT_STACK_SIZE = const size_of::<__BootStack>(),
+                BOOT_STACK_SHIFT = const size_of::<__BootStack>().trailing_zeros(),
                 boot_vectors = sym boot_vectors,
                 _sbss = sym _sbss,
                 _ebss = sym _ebss,
                 mmio_offset = sym BOOT_MMIO_OFFSET,
                 DEVICE_OFFSET = const BootMappings::for_loader::<C>().device_offset,
+                boot_cpuid = sym boot_cpuid::<C>,
+                boot_panic = sym __boot_panic,
                 primary = sym primary::<C>,
             )
         }
         _ => {
-            // SAFETY: 其他目标的 __entry 会在 entry_setup 阶段终止。
-            unsafe { primary::<C>() }
+            let cpuid = boot_cpuid::<C>();
+            // SAFETY: 此目标上的 boot_cpuid 只会报告不支持。
+            unsafe { primary::<C>(cpuid) }
+        }
+    }
+}
+
+/// MMU 开启后为从核安装独占栈和启动期异常向量，再进入 Rust。
+///
+/// # Safety
+/// 须由 `__secondary_entry` 在开启 MMU 的 `EL1h` 下跳入，`x0` 为本核的逻辑 CPU 编号。
+#[moa_sec_macros::naked]
+#[moa_sec_macros::head]
+unsafe extern "C" fn secondary_switched<C: LdrConfig>() -> ! {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            use core::mem::size_of;
+
+            use crate::cpus::{__BootStack, __MOANA_LDR_BOOT_STACKS};
+
+            use super::trap::{__boot_panic, boot_vectors};
+
+            core::arch::naked_asm!(
+                // 逻辑 CPU 编号就是栈槽下标，取该槽末尾作为向下增长的栈顶。
+                "ldr x5, ={CPU_COUNT}",
+                "cmp x0, x5",
+                "b.hs {boot_panic}",
+                "adrp x4, {boot_stacks}",
+                "add x4, x4, :lo12:{boot_stacks}",
+                "add x5, x0, #1",
+                "add x4, x4, x5, lsl #{BOOT_STACK_SHIFT}",
+                "mov sp, x4",
+
+                // 每个核各自写入 VBAR_EL1，随后才进入可能触发 Rust panic 的代码。
+                "adrp x8, {boot_vectors}",
+                "add x8, x8, :lo12:{boot_vectors}",
+                "msr vbar_el1, x8",
+                "isb",
+
+                "mov x29, xzr",
+                "mov x30, xzr",
+                // 保留 x0 中的逻辑 CPU 编号，作为 Rust 入口的第一个参数。
+                "b {secondary}",
+
+                boot_panic = sym __boot_panic,
+                CPU_COUNT = const C::CPU_MAP.len(),
+                boot_stacks = sym __MOANA_LDR_BOOT_STACKS,
+                BOOT_STACK_SHIFT = const size_of::<__BootStack>().trailing_zeros(),
+                boot_vectors = sym boot_vectors,
+                secondary = sym secondary::<C>,
+            )
+        }
+        _ => {
+            // SAFETY: 此目标上的 secondary 在等待主核前报告不支持。
+            unsafe { secondary::<C>(0) }
+        }
+    }
+}
+
+/// 根据主核的 MPIDR affinity 查找逻辑 CPU 编号，找不到时让启动汇编停等。
+extern "C" fn boot_cpuid<C: LdrConfig>() -> usize {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            use crate::{CpuMap, this_affinity};
+
+            CpuMap::new::<C>().cpuid(this_affinity()).unwrap_or(usize::MAX)
+        }
+        _ => {
+            use core::any::type_name;
+
+            unreachable!(
+                "loader configuration {} requires an AArch64 bare-metal softfloat target",
+                type_name::<C>()
+            )
         }
     }
 }

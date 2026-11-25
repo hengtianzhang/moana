@@ -1,9 +1,12 @@
 //! 加载器的多核启动资源。
 
+mod bringup;
 mod cputype;
 mod mapping;
+mod psci;
 mod stack;
 
+pub(crate) use bringup::{bringup, publish_secondary_online};
 pub(crate) use cputype::CpuType;
 pub use mapping::{CpuMap, cpus_init_cpu, this_affinity};
 pub use stack::__BootStack;
