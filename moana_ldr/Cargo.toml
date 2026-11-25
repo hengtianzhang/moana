@@ -15,6 +15,7 @@ moa_boot.workspace = true
 moa_mmio.workspace = true
 moa_sizes.workspace = true
 moa_sync.workspace = true
+moa_types.workspace = true
 moa_uapi.workspace = true
 
 moa_rt_ldr_macros.workspace = true

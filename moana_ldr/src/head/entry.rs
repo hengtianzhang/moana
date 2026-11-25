@@ -450,8 +450,8 @@ unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::mem::size_of;
 
+            use crate::cpus::{__BootStack, __MOANA_LDR_BOOT_STACKS};
             use crate::mmap::{BOOT_MMIO_OFFSET, BootMappings};
-            use crate::smp::{__BootStack, __MOANA_LDR_BOOT_STACKS};
 
             use super::trap::boot_vectors;
 

@@ -2,6 +2,8 @@
 
 use moa_barrier::cpu_relax;
 
+use crate::cpus::cpus_init_cpu;
+use crate::head::enable_exceptions;
 use crate::{EarlySerial, LdrConfig};
 
 /// 加载器主核的 Rust 入口。
@@ -11,6 +13,11 @@ use crate::{EarlySerial, LdrConfig};
 pub(crate) unsafe extern "Rust" fn primary<C: LdrConfig>() -> ! {
     // SAFETY: 调用方保证启动环境和串口硬件已就绪，初始化期间由主核独占设备。
     unsafe { C::SERIAL.init() };
+    enable_exceptions();
+
+    println!("Entering Moana loader ({})", C::BOARDNAME);
+
+    cpus_init_cpu::<C>();
 
     loop {
         cpu_relax();

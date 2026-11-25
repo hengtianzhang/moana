@@ -78,6 +78,9 @@ pub trait EarlyIrqchip {
 
 /// 由加载器二进制程序实现的静态配置。
 pub trait LdrConfig {
+    /// 启动日志使用的板型名称，由加载器二进制程序指定。
+    const BOARDNAME: &'static str;
+
     /// 输出物理地址位宽。
     const PA_BITS: u8;
 
@@ -103,7 +106,8 @@ pub trait LdrConfig {
     /// 平台提供的 `PSCI` 0.2 或更新版本的调用通道。
     const PSCI_CONDUIT: PsciConduit;
 
-    /// 每个启动核一条，须包含启动主核。各私有 RAM 区间不得重叠。
+    /// 每个启动核一条，须包含启动主核。表项下标是逻辑 CPU 编号。
+    /// 各核的私有 RAM 区间不得重叠。
     const CPU_MAP: &'static [CpuMapEntry];
 
     /// 内核之间共享的物理 RAM。
