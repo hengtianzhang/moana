@@ -5,7 +5,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use moa_barrier::cpu_relax;
 
 use super::{cpus_init_cpu, psci};
-use crate::LdrConfig;
+use crate::config::LdrConfig;
 use crate::head::__secondary_entry;
 
 // 零表示还没有从核上线。非零值是最后上线的从核逻辑编号加一。

@@ -1,5 +1,5 @@
-use crate::LdrConfig;
 use crate::boot::{primary, secondary};
+use crate::config::LdrConfig;
 
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 unsafe extern "C" {
@@ -9,6 +9,8 @@ unsafe extern "C" {
 
     static _sbss: u8;
     static _ebss: u8;
+
+    static __MOANA_LDR_BOOT_STACKS: u8;
 }
 
 /// 加载器裸机主核物理入口。
@@ -490,8 +492,8 @@ unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::mem::size_of;
 
-            use crate::cpus::{__BootStack, __MOANA_LDR_BOOT_STACKS};
             use crate::mmap::{BOOT_MMIO_OFFSET, BootMappings};
+            use crate::stack::__BootStack;
 
             use super::trap::{__boot_panic, boot_vectors};
 
@@ -571,7 +573,7 @@ unsafe extern "C" fn secondary_switched<C: LdrConfig>() -> ! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::mem::size_of;
 
-            use crate::cpus::{__BootStack, __MOANA_LDR_BOOT_STACKS};
+            use crate::stack::__BootStack;
 
             use super::trap::{__boot_panic, boot_vectors};
 
@@ -616,7 +618,7 @@ unsafe extern "C" fn secondary_switched<C: LdrConfig>() -> ! {
 extern "C" fn boot_cpuid<C: LdrConfig>() -> usize {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use crate::{CpuMap, this_affinity};
+            use crate::cpus::{CpuMap, this_affinity};
 
             CpuMap::new::<C>().cpuid(this_affinity()).unwrap_or(usize::MAX)
         }

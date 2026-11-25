@@ -130,7 +130,6 @@ pub trait LdrConfig {
     /// 加载器按 Device 内存属性映射的 MMIO 物理区间。
     /// 其 1 GiB 块地址包络映射到 RAM 恒等映射之后，涵盖包络内的空洞。
     /// Device 与 [`Self::LOADER_RAM`] 的 1 GiB 块地址包络须互不重叠。
-    /// 使用 [`crate::phys_to_device_virt`] 获取映射后的虚拟地址。
     const LOADER_MMIO: &'static [PhysRange];
 
     /// 启动时配置的 SPI 路由，每个 `INTID` 最多出现一次。
@@ -141,7 +140,7 @@ pub trait LdrConfig {
     type Serial: EarlySerial + 'static;
 
     /// 板级代码构造的早期串口实例，其寄存器须在 [`Self::LOADER_MMIO`] 内。
-    /// 主核进入 Rust 时初始化该实例，届时串口的电源、时钟和引脚须已就绪。
+    /// 主核在 [`Self::early_init`] 返回后初始化串口，届时电源、时钟和引脚须已就绪。
     const SERIAL: &'static Self::Serial;
 
     /// 中断控制器的初始化实现。
@@ -150,15 +149,15 @@ pub trait LdrConfig {
     /// 板级代码构造的中断控制器实例，其 MMIO 寄存器须在 [`Self::LOADER_MMIO`] 内。
     const IRQCHIP: &'static Self::Irqchip;
 
-    /// 启动核在建立常规 MMIO 映射和初始化设备前执行一次。
+    /// 主核在常规 MMIO 映射建立后、串口和中断控制器初始化前执行一次。
     /// 调用时本地 IRQ 已屏蔽，钩子执行期间须保持屏蔽。
     fn early_init() {}
 
-    /// 启动核在所有从核钩子完成后执行一次，完成交接前的板级收尾。
-    /// 调用时本地 IRQ 已屏蔽，钩子执行期间须保持屏蔽。
+    /// 主核在所有从核上线、配置 SPI 路由并解除本核异常屏蔽后执行一次。
+    /// 此钩子可与从核的 [`Self::secondary_init`] 并行执行。
     fn late_init() {}
 
-    /// SPI 路由就绪后，各从核在本核执行一次，多个从核可以并发执行。
-    /// 调用时本地 IRQ 已屏蔽，钩子执行期间须保持屏蔽。
+    /// 各从核在本地中断接口初始化、解除异常屏蔽并发布上线状态后执行一次。
+    /// 多个从核可并发执行此钩子，主核可以同时配置 SPI 路由。
     fn secondary_init() {}
 }

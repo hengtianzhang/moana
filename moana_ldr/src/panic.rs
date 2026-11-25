@@ -2,7 +2,7 @@
 
 use core::panic::PanicInfo;
 
-use crate::LdrConfig;
+use crate::config::LdrConfig;
 use crate::head::{__boot_panic, disable_exceptions};
 use crate::print::{PRINT_LOCK, print_unlocked};
 

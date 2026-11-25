@@ -2,7 +2,8 @@
 
 use core::fmt::{self, Write};
 
-use crate::{EarlySerial, LdrConfig, Spinlock};
+use crate::config::{EarlySerial, LdrConfig};
+use crate::sync::Spinlock;
 
 unsafe extern "Rust" {
     /// 由 `runtime_ldr` 生成的板级打印入口。

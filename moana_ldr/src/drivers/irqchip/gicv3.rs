@@ -10,7 +10,9 @@ use moa_sizes::Sizes;
 use moa_sync::InitOnce;
 use moa_uapi::{IrqTrigger, PhysAddr};
 
-use crate::{CpuMap, EarlyIrqchip, LdrConfig, PhysRange, SpiRoute, phys_to_device_virt};
+use crate::config::{EarlyIrqchip, LdrConfig, PhysRange, SpiRoute};
+use crate::cpus::CpuMap;
+use crate::mmap::phys_to_device_virt;
 
 const GICD_CTLR: usize = 0x0000;
 const GICD_TYPER: usize = 0x0004;

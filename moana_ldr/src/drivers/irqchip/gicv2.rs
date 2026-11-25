@@ -11,7 +11,8 @@ use moa_mmio::{readl_relaxed, writel, writel_relaxed};
 use moa_sync::InitOnce;
 use moa_uapi::{IrqTrigger, PhysAddr};
 
-use crate::{EarlyIrqchip, SpiRoute, phys_to_device_virt};
+use crate::config::{EarlyIrqchip, SpiRoute};
+use crate::mmap::phys_to_device_virt;
 
 const NR_GIC_CPU_IF: usize = 8;
 const FIRST_SPI: usize = 32;

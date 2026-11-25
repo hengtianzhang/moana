@@ -1,19 +1,18 @@
 //! 根据加载器配置计算启动映射布局。
 
 use moa_align::align_down;
-use moa_uapi::PhysAddr;
 
 use super::geometry::PGD_WINDOW_SIZE;
 use super::{ENTRY_SIZE, PAGE_SIZE, PUD_BLOCK_SIZE};
-use crate::{LdrConfig, PhysRange};
+use crate::config::{LdrConfig, PhysRange};
 
 /// 向外对齐到 1 GiB 后的物理地址包络。
 #[derive(Clone, Copy, Debug)]
-pub struct PhysBlocks {
+pub(crate) struct PhysBlocks {
     /// 第一个物理块的基址。
-    pub first: u64,
+    pub(crate) first: u64,
     /// 最后一个物理块的基址，包含该块。
-    pub last: u64,
+    pub(crate) last: u64,
 }
 
 impl PhysBlocks {
@@ -46,19 +45,19 @@ impl PhysBlocks {
 
 /// 加载器在 48 位 `TTBR0` 虚拟地址空间内使用的启动映射布局。
 #[derive(Clone, Copy, Debug)]
-pub struct BootMappings {
+pub(crate) struct BootMappings {
     /// RAM 恒等映射的物理块包络。
-    pub ram: PhysBlocks,
+    pub(crate) ram: PhysBlocks,
     /// 紧接 RAM 映射的 Device 物理块包络，无 MMIO 时为 `None`。
-    pub device: Option<PhysBlocks>,
+    pub(crate) device: Option<PhysBlocks>,
     /// 首个已用表项相对于 PGD 基址的字节偏移。
-    pub first_pgd_offset: u64,
+    pub(crate) first_pgd_offset: u64,
     /// 首个已用表项相对于第一张 PUD 基址的字节偏移。
-    pub first_pud_offset: u64,
+    pub(crate) first_pud_offset: u64,
     /// RAM 和 Device 映射合计使用的 PUD 数。
-    pub pud_count: u64,
+    pub(crate) pud_count: u64,
     /// Device 虚拟地址与物理地址的环绕差，无 MMIO 时为零。
-    pub device_offset: u64,
+    pub(crate) device_offset: u64,
 }
 
 impl BootMappings {
@@ -66,7 +65,7 @@ impl BootMappings {
     ///
     /// # Panics
     /// 地址位宽或物理区间无效、RAM 为空、两个物理块包络重叠，或页表空间不足时触发。
-    pub const fn for_loader<C: LdrConfig>() -> Self {
+    pub(crate) const fn for_loader<C: LdrConfig>() -> Self {
         assert!(C::VA_BITS == 48, "loader boot page tables require 48-bit VA");
 
         let address_limit = 1u64 << C::PA_BITS.min(C::VA_BITS);
@@ -108,34 +107,6 @@ impl BootMappings {
             first_pud_offset: (first_block_index * ENTRY_SIZE) % PAGE_SIZE,
             pud_count,
             device_offset,
-        }
-    }
-}
-
-#[allow(unused)]
-pub(crate) static mut BOOT_MMIO_OFFSET: u64 = 0;
-
-/// 将设备物理地址转换到加载器的 Device 映射。
-///
-/// `phys` 须位于板型的 [`LdrConfig::LOADER_MMIO`] 范围内。
-///
-/// # Safety
-/// 须在启动主核写入偏移后调用。其他核须先与该写入同步。
-///
-/// # Panics
-/// 在 `aarch64-unknown-none-softfloat` 目标之外调用时触发 panic。
-#[inline]
-pub unsafe fn phys_to_device_virt(phys: PhysAddr) -> usize {
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 启动主核在进入 Rust 前写入偏移，调用期间只读。
-            let offset = unsafe { BOOT_MMIO_OFFSET };
-            let virt = phys.value().wrapping_add(offset);
-            usize::try_from(virt).expect("loader Device virtual address exceeds usize")
-        }
-        _ => {
-            let _ = phys;
-            unreachable!("device address translation requires an AArch64 bare-metal softfloat target")
         }
     }
 }

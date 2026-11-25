@@ -2,9 +2,9 @@
 
 use moa_barrier::cpu_relax;
 
-use crate::cpus::{bringup, cpus_init_cpu, publish_secondary_online};
+use crate::config::{EarlyIrqchip, EarlySerial, LdrConfig};
+use crate::cpus::{bringup, cpus_init_cpu, publish_secondary_online, this_affinity};
 use crate::head::enable_exceptions;
-use crate::{EarlyIrqchip, EarlySerial, LdrConfig, this_affinity};
 
 /// 加载器主核的 Rust 入口。
 ///
@@ -13,6 +13,8 @@ use crate::{EarlyIrqchip, EarlySerial, LdrConfig, this_affinity};
 /// 进入时本核 IRQ 须已屏蔽。
 /// `cpuid` 须为主核在 `C::CPU_MAP` 中的下标。
 pub(crate) unsafe extern "Rust" fn primary<C: LdrConfig>(cpuid: usize) -> ! {
+    C::early_init();
+
     // SAFETY: 调用方保证启动环境和串口硬件已就绪，初始化期间由主核独占设备。
     unsafe { C::SERIAL.init() };
     println!("Entering Moana loader ({})", C::BOARDNAME);
@@ -21,17 +23,15 @@ pub(crate) unsafe extern "Rust" fn primary<C: LdrConfig>(cpuid: usize) -> ! {
     unsafe {
         C::IRQCHIP.init_global();
     }
-
     bringup::<C>(cpuid);
-
     // SAFETY: 主核独占分发器，所有从核的本地初始化结果均已发布。
     unsafe {
         C::IRQCHIP.init_cpu(this_affinity());
         C::IRQCHIP.init_spi_routes(C::SPI_ROUTES);
     }
-
     enable_exceptions();
 
+    C::late_init();
     loop {
         cpu_relax();
     }
@@ -52,6 +52,7 @@ pub(crate) unsafe extern "Rust" fn secondary<C: LdrConfig>(cpuid: usize) -> ! {
     enable_exceptions();
     publish_secondary_online(cpuid);
 
+    C::secondary_init();
     loop {
         cpu_relax();
     }

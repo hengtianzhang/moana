@@ -29,23 +29,28 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
     let ident = &s.ident;
     let def_site: Span = ProcSpan::def_site().into();
     let check = Ident::new("check", def_site);
+    let config = Ident::new("config", def_site);
     let ty = Ident::new("T", def_site);
-    let nr_cpus = quote!(<#ident as ::moana_ldr::LdrConfig>::CPU_MAP.len());
+    let nr_cpus = quote!(<#ident as #config::LdrConfig>::CPU_MAP.len());
 
     Ok(quote! {
         #[allow(dead_code, reason = "加载器配置结构体仅作为类型参数传给泛型入口")]
         #s
 
-        const _: fn() = || {
-            fn #check<#ty: ::moana_ldr::LdrConfig>() {}
-            #check::<#ident>();
-        };
+        const _: () = {
+            use ::moana_ldr::config as #config;
 
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-        #[unsafe(no_mangle)]
-        static mut __MOANA_LDR_BOOT_STACKS: [::moana_ldr::__BootStack; #nr_cpus] = {
-            assert!(#nr_cpus != 0, "loader CPU map must contain the boot CPU");
-            [const { ::moana_ldr::__BootStack::ZERO }; #nr_cpus]
+            const _: fn() = || {
+                fn #check<#ty: #config::LdrConfig>() {}
+                #check::<#ident>();
+            };
+
+            #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+            #[unsafe(no_mangle)]
+            static mut __MOANA_LDR_BOOT_STACKS: [::moana_ldr::__BootStack; #nr_cpus] = {
+                assert!(#nr_cpus != 0, "loader CPU map must contain the boot CPU");
+                [const { ::moana_ldr::__BootStack::ZERO }; #nr_cpus]
+            };
         };
 
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]

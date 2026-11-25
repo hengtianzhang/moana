@@ -5,7 +5,8 @@ use moa_sync::InitOnce;
 use moa_uapi::PhysAddr;
 
 use super::config::{self, SerialConfig, SerialDataBits, SerialParity, SerialStopBits};
-use crate::{EarlySerial, phys_to_device_virt};
+use crate::config::EarlySerial;
+use crate::mmap::phys_to_device_virt;
 
 const UART_THR: usize = 0;
 const UART_IER: usize = 1;
