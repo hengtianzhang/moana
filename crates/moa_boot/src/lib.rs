@@ -10,28 +10,79 @@
 //! 内核映像、首个用户任务及 `BootInfo` 须与该区间分开，
 //! 内核交接后仍需访问的数据也须放在该区间之外。
 //! 共享 RAM 由所有启动核的内核共用，与各核私有 RAM 分开。
+//! 加载器原样传递板型配置中的本核私有 RAM、共享 RAM 和本核设备 MMIO 区间。
+//! 各核收到相同的 [`BootInfo::cpu_affinities`] 表，按逻辑 CPU 编号索引。
 //!
 //! ## 私有 RAM 布局
 //!
-//! 从低到高依次放置首个用户任务、内核的常驻部分、内核的 `.init*` 和 `BootInfo`。
-//! `BootInfo` 从内核块映射覆盖区间之后的页边界开始放置，
-//! [`BootInfo::usable_ram`] 须排除 `BootInfo` 占用的页。
+//! 在内核映像前的 32 MiB 前缀高端，依次放置 `BootInfo` 和临时页表。
+//! `BootInfo` 按类型对齐，头部和尾随表位于同一连续区间。
+//! 临时 `PGD`、`PUD` 和 `PMD` 各占一页，最后一页的末端紧接内核装载基址。
+//! 内核的 `.init.*` 段放在内核映像起点，常驻段随后放置。
+//! 首个用户任务紧贴本核私有 RAM 的高地址端，末端向下对齐到 4 KiB。
+//! 从首个用户任务起点减去按页对齐的内核映像大小，再向下对齐到 2 MiB，
+//! 得到内核装载基址。内核映像末尾到首个用户任务起点的间隔小于 2 MiB。
+//! 其中可分配的完整物理页最多占 2 MiB 减 4 KiB。
+//! [`BootInfo::byte_len`] 从 `BootInfo` 起点计到图中 Padding 2 的末尾，
+//! 即内核物理装载基址。
+//!
+//! 下图以连续的私有 RAM 为例，左侧为物理地址，右侧为临时 `TTBR1` 虚拟地址。
+//!
+//! ```text
+//! Low addresses
+//! 4 GiB - 30 MiB  0x0_fe20_0000  +--------------------------------+  0xffff_0000_0000_0000
+//!                                | Lower end of 32 MiB prefix     |
+//!                                +--------------------------------+
+//!                                | BootInfo header                |
+//!                                +--------------------------------+
+//!                                | Padding 0 (0 bytes)            |
+//!                                +--------------------------------+
+//!                                | Trailing tables                |
+//!                                +--------------------------------+
+//!                                | Padding 1 (0 bytes)            |
+//!                                +--------------------------------+
+//!                                | PGD                            |
+//!                                | PUD                            |
+//!                                | PMD                            |
+//!                                +--------------------------------+
+//!                                | Padding 2 (0 bytes)            |
+//! 4 GiB + 2 MiB   0x1_0020_0000  +--------------------------------+  0xffff_0000_0200_0000
+//!                                | Kernel .init.*                 |
+//!                                | Kernel resident segments       |
+//!                                +--------------------------------+
+//!                                | Padding 3 (< 2 MiB)            |
+//!                                +--------------------------------+
+//!                                | root task                      |
+//!                                +--------------------------------+
+//!                                | Padding 4 (< 4 KiB)            |
+//! Top of this CPU's private RAM  +--------------------------------+
+//! High addresses
+//! ```
+//!
+//! `BootInfo` 头部大小已满足尾随表的对齐要求，
+//! 因此对齐填充 0 为零。
+//! `BootInfo` 从 PGD 起点向低地址倒排，头部和各表的总长度满足类型对齐，
+//! 因此对齐填充 1 为零。
+//! 临时页表从 2 MiB 对齐的内核起点向低地址倒排，对齐填充 2 因此为零。
 //!
 //! ## 内核入口映射
 //!
-//! 各核的 `TTBR1` 入口映射均从虚拟地址 `0xffff_0000_0000_0000` 开始，
+//! 各核的 `TTBR1` 入口映射均从 [`KERNEL_WINDOW_BASE`] 开始，
 //! 对应各自私有 RAM 内按 2 MiB 对齐的物理映射起点。
 //! 窗口内的虚拟地址和物理地址相对于各自映射起点的偏移相同。
-//! 所有内核的链接虚拟基址固定为 `0xffff_0000_0200_0000`，
-//! 物理装载基址为本核的物理映射起点加 32 MiB。
+//! 所有内核的链接虚拟基址固定为 [`KERNEL_LINK_BASE`]，
+//! 物理装载基址为本核的物理映射起点加 [`KERNEL_OFFSET`]。
+//! 入口寄存器 `x0` 携带 `BootInfo` 的内核虚拟地址，
+//! 等于 [`KERNEL_LINK_BASE`] 减去 [`BootInfo::byte_len`]。
 //!
-//! 从映射起点按 2 MiB 块连续映射，覆盖所有内核 `PT_LOAD` 段（含 `.init*`）和整个 `BootInfo`。
+//! 从映射起点按 2 MiB 块连续映射，覆盖所有内核 `PT_LOAD` 段（含 `.init.*`）和整个 `BootInfo`。
 //! 所有映射块须完全位于本核私有 RAM 内，覆盖 `BootInfo` 的块须可写。
-//! 映射的虚拟末端（不含）至多为 `0xffff_0000_4000_0000`，
-//! 使内核和 `BootInfo` 共用同一个 1 GiB 虚拟窗口内的一张 PMD 表，由一个 PUD 表项指向。
+//! 内核和 `BootInfo` 须位于从入口映射起点开始的 1 GiB 虚拟窗口内，
+//! 共用一个 PUD 表项所指向的 PMD 表。
+//! 末尾的 2 MiB 映射块可能顺带覆盖首个用户任务的部分或全部物理页。
+//! 首个用户任务的用户态映射由内核根据 [`BootInfo::root_task`] 建立。
 //!
-//! 每核的临时页表位于本核私有 RAM 内，由 [`BootInfo::boot_page_tables`] 描述。
-//! [`BootInfo::usable_ram`] 须排除该区间。
+//! 每核的临时页表占内核装载基址前的连续 12 KiB，依次为 PGD、PUD 和 PMD。
 //! 内核切到正式页表并完成地址翻译同步后，可回收该区间。
 //!
 //! ## 逐核交接与回收
@@ -40,19 +91,28 @@
 //!    以及交接后仍需使用的页表。共享应用包须在第一个从核放行前准备完毕。
 //! 2. 从核进入内核后，切到自己的栈、异常向量和页表，并完成地址翻译同步。
 //!    脱离加载器资源后，从核以 `Release` 向本核 [`BootInfo::loader_ack`] 写入，
-//!    写入值为 [`LOADER_ACK_MAGIC`]。切换后的页表须提供该字段的可写映射。
+//!    写入值为 [`LOADER_ACK_MAGIC`]。切换后的页表须保留 `x0` 所指的映射，
+//!    并允许写入该字段。
 //! 3. 加载器和从核以一致的 Normal 内存及共享属性访问同一个标记。
 //!    加载器主核以 `Acquire` 读到确认值后，才继续装载或放行下一个从核。
 //!    所有从核都确认后，主核才进入自己的内核。
-//! 4. 主核内核完成本核的栈、异常向量和页表切换后，按 [`BootInfo::usable_ram`] 初始化分配器。
-//!    该表可以包含原加载器区间中可分配的完整物理页。
+//! 4. 各核根据 [`BootInfo::private_ram`] 初始化物理页分配器前，
+//!    须预留内核映像、`BootInfo`、仍在使用的临时页表和首个用户任务占用的页。
+//!    内核映像范围由 [`BootInfo::kernel_phys_base`] 和内核链接符号确定。
+//!    `BootInfo` 的物理起点等于 [`BootInfo::kernel_phys_base`] 减去 [`BootInfo::byte_len`]。
+//!    头部和尾随表的物理范围止于 PGD 起点。
+//!    首个用户任务的页范围由 [`BootInfo::root_task`] 中的物理地址和长度确定。
+//!    使用共享 RAM 时须保留仍在使用的 [`BootInfo::app_package`]。
+//!    主核完成本核的栈、异常向量和页表切换后，可以使用原加载器区间中的完整物理页。
 
 #![no_std]
 
 mod bootinfo;
+mod layout;
 mod psci;
 
 pub use bootinfo::{
-    BOOT_INFO_MAGIC, BootInfo, ImageRegion, LOADER_ACK_MAGIC, PhysRange, RangeTable, RootTaskImage,
+    BOOT_INFO_MAGIC, BootInfo, BootTable, ImageRegion, LOADER_ACK_MAGIC, PhysRange, RootTaskImage,
 };
+pub use layout::{KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_WINDOW_BASE};
 pub use psci::PsciConduit;

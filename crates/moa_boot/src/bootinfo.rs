@@ -21,15 +21,27 @@ pub struct PhysRange {
     pub end: PhysAddr,
 }
 
-/// [`BootInfo`] 块内连续存放的一组 [`PhysRange`]。
+impl PhysRange {
+    /// 从起止物理地址构造左闭右开区间。
+    pub const fn new(start: u64, end: u64) -> Self {
+        Self { start: PhysAddr::from(start), end: PhysAddr::from(end) }
+    }
+
+    /// 终点小于或等于起点时，区间为空。
+    pub const fn is_empty(&self) -> bool {
+        self.end.value() <= self.start.value()
+    }
+}
+
+/// [`BootInfo`] 块内连续存放的表。
 ///
-/// 表的起点须按 [`PhysRange`] 对齐，整张表须落在 [`BootInfo::byte_len`] 所限定的范围内。
+/// 表的起点须按元素类型对齐，整张表须位于固定头部末尾与 PGD 起点之间。
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
-pub struct RangeTable {
+pub struct BootTable {
     /// 相对于启动信息块起点的字节偏移。
     pub offset: u32,
-    /// 区间元素数。
+    /// 表项数。
     pub count: u32,
 }
 
@@ -63,29 +75,23 @@ pub struct RootTaskImage {
 
 /// 加载器通过 `x0` 传给内核的本核启动信息。
 ///
-/// `x0` 携带结构体的物理地址，内核入口可通过加载器的 RAM 恒等映射访问启动信息块。
-/// 启动信息块也由本核的 `TTBR1` 入口映射覆盖。
-/// 固定头部和尾随区间表存放在同一连续区间内。
-/// 内核先校验 [`Self::magic`] 和 [`Self::byte_len`]，再读取区间表。
+/// `x0` 携带结构体在内核 `TTBR1` 入口映射中的虚拟地址。
+/// 固定头部和尾随表存放在同一连续区间内。
+/// 内核先校验 [`Self::magic`] 和 [`Self::byte_len`]，再读取各表。
 #[derive(Debug)]
 #[repr(C)]
 pub struct BootInfo {
     /// 固定值 [`BOOT_INFO_MAGIC`]。
     pub magic: u64,
-    /// 整个启动信息块的字节数，包含头部、尾随区间表及其对齐填充。
+    /// 从 `BootInfo` 起点到内核物理装载基址的字节数。
+    /// 涵盖头部、尾随表、临时页表和这些区域之间的对齐填充。
     pub byte_len: u32,
     /// 在板型 CPU 映射表中的逻辑编号。
     pub cpuid: u32,
-    /// `MPIDR_EL1` 的 affinity 位，保留原寄存器位置。
-    pub mpidr_affinity: u64,
 
     /// 对应内核链接基址 `__kernel_start` 的实际物理地址。
     /// 内核各 `PT_LOAD` 段使用相同的虚实地址偏移。
     pub kernel_phys_base: PhysAddr,
-    /// 本核临时 `TTBR1` 页表的物理区间，连续三页，每页 4 KiB。
-    /// 从按 4 KiB 对齐的 `start` 起依次存放 `PGD`、`PUD` 和 `PMD`。
-    /// `start` 是 `TTBR1_EL1` 的根页表物理基址。
-    pub boot_page_tables: PhysRange,
     /// 由加载器初始化为零的交接标记。
     /// 从核脱离加载器后以 `Release` 写入 [`LOADER_ACK_MAGIC`]。
     pub loader_ack: AtomicU32,
@@ -95,10 +101,13 @@ pub struct BootInfo {
     /// 所有内核共用的应用包，区间须完全位于 `shared_ram` 中。
     pub app_package: PhysRange,
 
-    /// 本核完成入口交接后可分配的私有 RAM 区间表。
-    pub usable_ram: RangeTable,
-    /// 所有内核共用的共享 RAM 区间表。
-    pub shared_ram: RangeTable,
-    /// 分配给本核的设备 MMIO 区间表。
-    pub devices: RangeTable,
+    /// 所有启动核的 `MPIDR_EL1` affinity 表，元素为 `u64`，保留原寄存器位位置。
+    /// 表的下标就是逻辑 CPU 编号。
+    pub cpu_affinities: BootTable,
+    /// 板型分配给本核的完整私有 RAM 区间表，元素为 [`PhysRange`]。
+    pub private_ram: BootTable,
+    /// 所有内核共用的完整共享 RAM 区间表，元素为 [`PhysRange`]。
+    pub shared_ram: BootTable,
+    /// 板型分配给本核的设备 MMIO 区间表，元素为 [`PhysRange`]。
+    pub devices: BootTable,
 }

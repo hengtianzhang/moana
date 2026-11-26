@@ -201,9 +201,9 @@ unsafe extern "C" fn entry_setup<C: LdrConfig>() {
 unsafe extern "C" fn create_page_tables<C: LdrConfig>() {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use crate::mmap::{BootMappings, ENTRY_SIZE, PAGE_SIZE};
-
-            use super::regs;
+            use crate::mmap::{
+                BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, BootMappings, DESC_TABLE, ENTRY_SIZE, PAGE_SIZE,
+            };
 
             core::arch::naked_asm!(
                 "mov x28, lr",
@@ -267,9 +267,9 @@ unsafe extern "C" fn create_page_tables<C: LdrConfig>() {
                 map_memory_fn = sym __map_memory,
                 PAGE_SIZE = const PAGE_SIZE,
                 ENTRY_SIZE = const ENTRY_SIZE,
-                DESC_TABLE = const regs::DESC_TABLE,
-                BOOT_MM_NORMALFLAGS = const regs::BOOT_MM_NORMALFLAGS,
-                BOOT_MM_DEVICEFLAGS = const regs::BOOT_MM_DEVICEFLAGS,
+                DESC_TABLE = const DESC_TABLE,
+                BOOT_MM_NORMALFLAGS = const BOOT_MM_NORMALFLAGS,
+                BOOT_MM_DEVICEFLAGS = const BOOT_MM_DEVICEFLAGS,
                 FIRST_RAM_BLOCK = const BootMappings::for_loader::<C>().ram.first,
                 LAST_RAM_BLOCK = const BootMappings::for_loader::<C>().ram.last,
                 FIRST_PGD_OFFSET = const BootMappings::for_loader::<C>().first_pgd_offset,
@@ -289,6 +289,13 @@ unsafe extern "C" fn create_page_tables<C: LdrConfig>() {
         _ => {
             use core::any::type_name;
 
+            use crate::mmap::{BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, BootMappings, DESC_TABLE};
+
+            let _ = (BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, DESC_TABLE);
+            let _ = || {
+                let layout = BootMappings::for_loader::<C>();
+                (layout.ram, layout.device, layout.first_pgd_offset, layout.first_pud_offset, layout.pud_count)
+            };
             unreachable!(
                 "loader configuration {} requires an AArch64 bare-metal softfloat target",
                 type_name::<C>()
@@ -308,6 +315,7 @@ unsafe extern "C" fn cpu_setup<C: LdrConfig>() {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use super::regs;
             use super::trap::__boot_panic;
+            use crate::mmap::MAIR_ATTR;
 
             core::arch::naked_asm!(
                 // 清除本核 EL1 的旧地址翻译。
@@ -356,7 +364,7 @@ unsafe extern "C" fn cpu_setup<C: LdrConfig>() {
                 PMUVER_SHIFT = const regs::ID_AA64DFR0_PMUVER_SHIFT,
                 PMUVER_NI = const regs::ID_AA64DFR0_PMUVER_NI,
                 PMUVER_IMP_DEF = const regs::ID_AA64DFR0_PMUVER_IMP_DEF,
-                MAIR_ATTR = const regs::MAIR_ATTR,
+                MAIR_ATTR = const MAIR_ATTR,
                 SCTLR_EL1_SET = const regs::SCTLR_EL1_SET,
                 TCR_FLAGS = const (regs::TCR_FLAGS | (regs::pa_range(C::PA_BITS) << regs::TCR_IPS_SHIFT)),
                 TCR_IPS = const regs::pa_range(C::PA_BITS),
@@ -367,6 +375,9 @@ unsafe extern "C" fn cpu_setup<C: LdrConfig>() {
         _ => {
             use core::any::type_name;
 
+            use crate::mmap::MAIR_ATTR;
+
+            let _ = MAIR_ATTR;
             unreachable!(
                 "loader configuration {} requires an AArch64 bare-metal softfloat target",
                 type_name::<C>()
@@ -555,6 +566,10 @@ unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
             )
         }
         _ => {
+            use crate::mmap::{BOOT_MMIO_OFFSET, BootMappings};
+
+            let _ = &raw const BOOT_MMIO_OFFSET;
+            let _ = || BootMappings::for_loader::<C>().device_offset;
             let cpuid = boot_cpuid::<C>();
             // SAFETY: 此目标上的 boot_cpuid 只会报告不支持。
             unsafe { primary::<C>(cpuid) }

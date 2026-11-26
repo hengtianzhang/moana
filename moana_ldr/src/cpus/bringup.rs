@@ -7,6 +7,7 @@ use moa_barrier::cpu_relax;
 use super::{cpus_init_cpu, psci};
 use crate::config::LdrConfig;
 use crate::head::__secondary_entry;
+use crate::tick::tick;
 
 // 零表示还没有从核上线。非零值是最后上线的从核逻辑编号加一。
 static ONLINE: AtomicUsize = AtomicUsize::new(0);
@@ -29,10 +30,10 @@ pub(crate) fn bringup<C: LdrConfig>(primary: usize) {
         assert_eq!(status, 0, "PSCI CPU_ON failed for affinity {affinity:#010x}");
 
         let expected = cpuid + 1;
-        let start = counter();
+        let start = tick();
         while ONLINE.load(Ordering::Acquire) != expected {
             assert!(
-                counter().wrapping_sub(start) < C::COUNTER_FREQUENCY_HZ
+                tick().wrapping_sub(start) < C::COUNTER_FREQUENCY_HZ
                     || ONLINE.load(Ordering::Acquire) == expected,
                 "timed out waiting for CPU affinity {affinity:#010x}"
             );
@@ -45,22 +46,4 @@ pub(crate) fn bringup<C: LdrConfig>(primary: usize) {
 /// 在本地中断接口初始化后发布上线状态，供主核接着配置 SPI 路由。
 pub(crate) fn publish_secondary_online(cpuid: usize) {
     ONLINE.store(cpuid + 1, Ordering::Release);
-}
-
-fn counter() -> u64 {
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            let value: u64;
-            // SAFETY: 加载器在 EL1 运行，入口和固件允许读取虚拟计数器。
-            unsafe {
-                core::arch::asm!(
-                    "mrs {value}, cntvct_el0",
-                    value = out(reg) value,
-                    options(nomem, nostack, preserves_flags),
-                );
-            }
-            value
-        }
-        _ => unreachable!("the loader counter requires an AArch64 bare-metal softfloat target"),
-    }
 }

@@ -43,13 +43,14 @@ cfg_select! {
         pub(super) const SCTLR_EL1_SET: usize =
             SCTLR_EL1_INITIAL | SCTLR_ELX_M | SCTLR_ELX_C | SCTLR_ELX_SA | SCTLR_ELX_I;
 
-        // TCR_EL1：TTBR0 使用 48 位 VA、4 KiB 粒度和内共享 WBWA 页表遍历。
+        // TTBR0 和 TTBR1 均使用 48 位 VA、4 KiB 粒度和内共享 WBWA 页表遍历。
         const TCR_T0SZ: u64 = 64 - 48;
         const TCR_T1SZ_SHIFT: u64 = 16;
         const TCR_CACHE_FLAGS: u64 = (1 << 8) | (1 << 10);
         const TCR_SHARED: u64 = 3 << 12;
-        const TCR_EPD1: u64 = 1 << 23;
-        // TG0 的 4 KiB 编码为 0，TG1 为 2。EPD1 禁止 TTBR1 页表遍历。
+        pub(super) const TCR_EPD1: u64 = 1 << 23;
+        const TCR_TTBR1_CACHE_FLAGS: u64 = (1 << 24) | (1 << 26) | (3 << 28);
+        // TG0 的 4 KiB 编码为 0，TG1 为 2。
         const TCR_GRANULE_4K: u64 = 2 << 30;
         pub(super) const TCR_IPS_SHIFT: u64 = 32;
 
@@ -58,6 +59,7 @@ cfg_select! {
             | TCR_CACHE_FLAGS
             | TCR_SHARED
             | TCR_EPD1
+            | TCR_TTBR1_CACHE_FLAGS
             | TCR_GRANULE_4K;
 
         pub(super) const ID_AA64MMFR0_PARANGE_SHIFT: u64 = 0;
@@ -76,28 +78,6 @@ cfg_select! {
             }
         }
 
-        pub(super) const DESC_TABLE: u64 = 0b11;
-
-        const DESC_BLOCK: u64 = 0b01;
-        const DESC_INNER_SHAREABLE: u64 = 0b11 << 8;
-        const DESC_AF: u64 = 1 << 10;
-        const DESC_PXN: u64 = 1 << 53;
-        const DESC_UXN: u64 = 1 << 54;
-
-        const MAIR_DEVICE_NGNRE_INDEX: u64 = 1;
-        const MAIR_NORMAL_INDEX: u64 = 4;
-
-        /// `Attr1` 为 `Device-nGnRE`，`Attr4` 为内外层 WBWA 的 Normal 内存。
-        pub(super) const MAIR_ATTR: u64 =
-            (0x04 << (MAIR_DEVICE_NGNRE_INDEX * 8)) | (0xff << (MAIR_NORMAL_INDEX * 8));
-
-        /// 启动期 Normal 内存块的描述符属性，使用 `MAIR_EL1.Attr4`。
-        pub(super) const BOOT_MM_NORMALFLAGS: u64 =
-            DESC_BLOCK | DESC_INNER_SHAREABLE | DESC_AF | (MAIR_NORMAL_INDEX << 2);
-        /// 启动期 Device 内存块的描述符属性，使用 `MAIR_EL1.Attr1` 的 `Device-nGnRE`。
-        pub(super) const BOOT_MM_DEVICEFLAGS: u64 =
-            DESC_BLOCK | DESC_INNER_SHAREABLE | DESC_AF | (MAIR_DEVICE_NGNRE_INDEX << 2) |
-            DESC_PXN | DESC_UXN;
     }
     _ => {}
 }

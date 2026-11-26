@@ -1,4 +1,13 @@
-//! 根据链接符号借用加载器镜像里的启动包。
+//! 根据链接符号取得启动包，并校验供装载使用的布局。
+
+use core::ptr;
+
+use moa_boot::PhysRange;
+
+use super::load::PreparedPackages;
+use super::memory;
+use crate::config::LdrConfig;
+use crate::mmap::{PAGE_SIZE, phys_ranges};
 
 /// 借用加载器镜像内的两个启动包。
 #[derive(Debug)]
@@ -46,5 +55,31 @@ impl BootPackages {
                 Self { kernel: &[], app: &[] }
             }
         }
+    }
+
+    /// 校验所有核的启动包和装载布局，再把应用包写入共享区。
+    /// # Safety
+    /// 静态配置须如实描述本次启动可写的物理内存及其恒等映射。
+    /// 源包须位于 `loader` 区间内，调用期间须独占应用包的目标区间。
+    pub(crate) unsafe fn prepare<C: LdrConfig>(
+        &self,
+        primary: usize,
+        loader: PhysRange,
+    ) -> PreparedPackages<'_> {
+        memory::validate::<C>(primary, loader);
+        let app_range = memory::app_range::<C>(self.app.len() as u64, loader, PAGE_SIZE);
+        let packages = PreparedPackages::new::<C>(self.kernel, app_range, loader);
+        if !self.app.is_empty() {
+            // SAFETY: 校验已确认目标区域在共享 RAM 内，恒等映射且与加载器镜像分开。
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    self.app.as_ptr(),
+                    app_range.start.value() as *mut u8,
+                    self.app.len(),
+                );
+            }
+            phys_ranges("Loaded app.pkg", [app_range]);
+        }
+        packages
     }
 }

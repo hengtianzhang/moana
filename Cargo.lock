@@ -222,6 +222,7 @@ version = "0.9.0"
 name = "moa_boot"
 version = "0.9.0"
 dependencies = [
+ "moa_sizes",
  "moa_uapi",
 ]
 
@@ -339,6 +340,8 @@ dependencies = [
  "moa_align",
  "moa_barrier",
  "moa_boot",
+ "moa_cpio",
+ "moa_elf",
  "moa_mmio",
  "moa_rt_ldr_macros",
  "moa_sec_macros",

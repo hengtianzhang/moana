@@ -1,11 +1,32 @@
 //! 启动汇编完成本核初始化后进入的加载器 Rust 入口。
 
-use moa_barrier::cpu_relax;
+use core::mem::offset_of;
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+
+use moa_barrier::{cpu_relax, smp_store_complete};
+use moa_boot::{BootInfo, LOADER_ACK_MAGIC};
+use moa_uapi::PhysAddr;
 
 use crate::config::{EarlyIrqchip, EarlySerial, LdrConfig};
 use crate::cpus::{bringup, cpus_init_cpu, publish_secondary_online, this_affinity};
-use crate::head::enable_exceptions;
-use crate::packages::BootPackages;
+use crate::head::{enable_exceptions, enter_kernel, loader_range};
+use crate::mmap::phys_ranges;
+use crate::packages::{BootPackages, KernelLaunch};
+use crate::tick::tick;
+
+const KERNEL_ACK_TIMEOUT_SECS: u64 = 5;
+
+// 主核逐核发布。收到上一核 ACK 之后，才重用同一个交接槽。
+static TARGET: AtomicUsize = AtomicUsize::new(0);
+
+struct LaunchSlot {
+    entry: AtomicU64,
+    bootinfo: AtomicU64,
+    pgd: AtomicU64,
+}
+
+static LAUNCH: LaunchSlot =
+    LaunchSlot { entry: AtomicU64::new(0), bootinfo: AtomicU64::new(0), pgd: AtomicU64::new(0) };
 
 /// 加载器主核的 Rust 入口。
 ///
@@ -32,19 +53,55 @@ pub(crate) unsafe extern "Rust" fn primary<C: LdrConfig>(cpuid: usize) -> ! {
     }
     enable_exceptions();
 
+    phys_ranges("Shared RAM", C::SHARED_RAM.iter().copied());
+
     let packages = BootPackages::from_linker();
-    if !packages.kernel.is_empty() || !packages.app.is_empty() {
-        println!(
-            "Boot packages: kernel={} bytes, app={} bytes",
-            packages.kernel.len(),
-            packages.app.len()
-        );
+    assert!(!packages.kernel.is_empty(), "missing embedded kernel.pkg");
+    println!(
+        "Boot packages: kernel.pkg={} bytes, app.pkg={} bytes",
+        packages.kernel.len(),
+        packages.app.len(),
+    );
+
+    // SAFETY: 主核独占共享应用包的目标物理范围，尚未向任何内核交接。
+    let packages = unsafe { packages.prepare::<C>(cpuid, loader_range()) };
+
+    let ack_timeout = C::COUNTER_FREQUENCY_HZ
+        .checked_mul(KERNEL_ACK_TIMEOUT_SECS)
+        .expect("kernel ACK timeout exceeds counter range");
+    for secondary in (0..C::CPU_MAP.len()).filter(|&secondary| secondary != cpuid) {
+        // SAFETY: 目标从核仍在加载器等待，装载布局已在任何放行前校验。
+        let (launch, bootinfo_pa) = unsafe { packages.load_cpu::<C>(secondary) };
+        smp_store_complete();
+        LAUNCH.entry.store(launch.entry, Ordering::Relaxed);
+        LAUNCH.bootinfo.store(launch.bootinfo, Ordering::Relaxed);
+        LAUNCH.pgd.store(launch.pgd.value(), Ordering::Relaxed);
+        print!("Releasing CPU{secondary} to kernel ...");
+        let start = tick();
+        TARGET.store(secondary + 1, Ordering::Release);
+
+        let ack =
+            (bootinfo_pa.value() + offset_of!(BootInfo, loader_ack) as u64) as *const AtomicU32;
+        // SAFETY: 目标 BootInfo 已初始化。内核在确认前后都保留这页，交接标记只由原子操作访问。
+        let ack = unsafe { &*ack };
+        while ack.load(Ordering::Acquire) != LOADER_ACK_MAGIC {
+            assert!(
+                tick().wrapping_sub(start) < ack_timeout
+                    || ack.load(Ordering::Acquire) == LOADER_ACK_MAGIC,
+                "timed out waiting for CPU{secondary} to acknowledge kernel entry"
+            );
+            cpu_relax();
+        }
+        println!(" ACK received");
     }
 
+    // SAFETY: 全部从核均已脱离加载器，主核的装载布局已经校验。
+    let (launch, _) = unsafe { packages.load_cpu::<C>(cpuid) };
+
     C::late_init();
-    loop {
-        cpu_relax();
-    }
+    println!("Jumping to kernel on boot CPU{cpuid}");
+    // SAFETY: 本核的内核映像、入口页表和 BootInfo 已装载完成。
+    unsafe { enter_kernel(launch) }
 }
 
 /// 加载器从核的 Rust 入口。
@@ -62,8 +119,16 @@ pub(crate) unsafe extern "Rust" fn secondary<C: LdrConfig>(cpuid: usize) -> ! {
     enable_exceptions();
     publish_secondary_online(cpuid);
 
-    C::secondary_init();
-    loop {
+    while TARGET.load(Ordering::Acquire) != cpuid + 1 {
         cpu_relax();
     }
+    C::secondary_init();
+
+    let launch = KernelLaunch {
+        entry: LAUNCH.entry.load(Ordering::Relaxed),
+        bootinfo: LAUNCH.bootinfo.load(Ordering::Relaxed),
+        pgd: PhysAddr::from(LAUNCH.pgd.load(Ordering::Relaxed)),
+    };
+    // SAFETY: Acquire 已同步目标映像、BootInfo 和页表。主核等待本核 ACK 后才重用交接槽。
+    unsafe { enter_kernel(launch) }
 }

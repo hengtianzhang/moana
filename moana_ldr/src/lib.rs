@@ -11,12 +11,11 @@ mod print;
 mod boot;
 mod cpus;
 mod head;
-#[allow(unfulfilled_lint_expectations, reason = "裸机启动汇编会使用页表布局和偏移量")]
-#[expect(dead_code, unused_imports, reason = "宿主构建只使用设备地址转换")]
 mod mmap;
 mod packages;
 mod panic;
 mod stack;
+mod tick;
 
 pub mod config;
 pub mod drivers;

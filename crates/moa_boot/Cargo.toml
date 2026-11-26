@@ -9,6 +9,7 @@ repository.workspace = true
 description = "Moana 共享启动类型与交接协议"
 
 [dependencies]
+moa_sizes.workspace = true
 moa_uapi.workspace = true
 
 [lints]
