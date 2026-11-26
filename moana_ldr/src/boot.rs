@@ -8,11 +8,13 @@ use moa_boot::{BootInfo, LOADER_ACK_MAGIC};
 use moa_uapi::PhysAddr;
 
 use crate::config::{EarlyIrqchip, EarlySerial, LdrConfig};
-use crate::cpus::{bringup, cpus_init_cpu, publish_secondary_online, this_affinity};
+use crate::cpus::{
+    bringup, cpus_init_cpu, publish_secondary_online, this_affinity, validate_psci_version,
+};
 use crate::head::{enable_exceptions, enter_kernel, loader_range};
 use crate::mmap::phys_ranges;
 use crate::packages::{BootPackages, KernelLaunch};
-use crate::tick::tick;
+use crate::tick::{tick, validate_frequency};
 
 const KERNEL_ACK_TIMEOUT_SECS: u64 = 5;
 
@@ -40,6 +42,9 @@ pub(crate) unsafe extern "Rust" fn primary<C: LdrConfig>(cpuid: usize) -> ! {
     // SAFETY: 调用方保证启动环境和串口硬件已就绪，初始化期间由主核独占设备。
     unsafe { C::SERIAL.init() };
     println!("Entering Moana loader ({})", C::BOARDNAME);
+    validate_frequency(C::COUNTER_FREQUENCY_HZ);
+    // SAFETY: 板型配置提供了固件在当前异常级支持的 PSCI 调用通道。
+    unsafe { validate_psci_version(C::PSCI_CONDUIT) };
 
     // SAFETY: 启动主核独占控制器，Device 映射有效，本核 IRQ 仍处于屏蔽状态。
     unsafe {
@@ -53,6 +58,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LdrConfig>(cpuid: usize) -> ! {
     }
     enable_exceptions();
 
+    println!("Shared memory layout:");
     phys_ranges("Shared RAM", C::SHARED_RAM.iter().copied());
 
     let packages = BootPackages::from_linker();

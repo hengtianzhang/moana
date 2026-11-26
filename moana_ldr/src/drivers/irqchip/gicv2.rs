@@ -45,6 +45,8 @@ const GIC_CPU_IDENT: usize = 0x0fc;
 const GICC_ENABLE: u32 = 1;
 const GICC_INT_PRI_THRESHOLD: u32 = 0xf0;
 const GICC_DIS_BYPASS_MASK: u32 = 0x1e0;
+const GICC_IIDR_ARCH_SHIFT: u32 = 16;
+const GICC_IIDR_ARCH_MASK: u32 = 0xf << GICC_IIDR_ARCH_SHIFT;
 const GICC_IIDR_MASK: u32 = 0x00ff_0fff;
 const GICC_IIDR_GICV2: u32 = 0x0002_043b;
 
@@ -84,9 +86,10 @@ impl EarlyIrqchip for GicV2 {
     /// 两个 MMIO 基址须分别指向具备有效 Device 映射的 GICD 和 GICC。
     /// 要配置的中断须对加载器当前安全状态可见。
     /// 须从启动核调用一次，调用期间须独占控制器并屏蔽本地 IRQ。
+    /// 板级串口须已初始化。
     unsafe fn init_global(&self) {
         // SAFETY: 调用方保证寄存器映射有效，并独占控制器。
-        unsafe {
+        let (version, irqs) = unsafe {
             let dist = phys_to_device_virt(self.dist_phys);
             let cpu = phys_to_device_virt(self.cpu_phys);
 
@@ -108,7 +111,16 @@ impl EarlyIrqchip for GicV2 {
             // writel 的写前屏障保证上面的 SPI 配置先于 GICD_CTLR 的使能写入。
             writel(dist + GIC_DIST_CTRL, GICD_ENABLE);
             self.regs.set(Registers { dist, cpu, irqs });
-        }
+            let iidr = readl_relaxed(cpu + GIC_CPU_IDENT);
+            let version = (iidr & GICC_IIDR_ARCH_MASK) >> GICC_IIDR_ARCH_SHIFT;
+            (version, irqs)
+        };
+        println!(
+            "GICv{version}: GICD={:#018x}, GICC={:#018x}, SPIs={}",
+            self.dist_phys.value(),
+            self.cpu_phys.value(),
+            irqs - FIRST_SPI
+        );
     }
 
     /// 配置本核接口和优先级，启用 SGI，并记录硬件目标位。
@@ -152,31 +164,37 @@ impl EarlyIrqchip for GicV2 {
     ///
     /// # Safety
     /// 全局初始化须已完成，已登记的本核初始化结果须对调用核可见。
-    /// 调用期间须独占 Distributor。
+    /// 调用期间须独占 Distributor，板级串口须保持可用。
     unsafe fn init_spi_routes(&self, routes: &[SpiRoute]) {
-        // SAFETY: 全局初始化已发布基址，调用方持有分发器的独占访问权。
-        unsafe {
-            let Registers { dist, irqs, .. } = self.regs.get();
-            for route in routes {
-                let intid = route.intid as usize;
-                assert!((FIRST_SPI..irqs).contains(&intid), "invalid GICv2 SPI {intid}");
-                let affinity = route.target_mpidr_affinity;
-                let target = self
-                    .affinities
-                    .iter()
-                    .position(|cpu| {
-                        let registered = cpu.load(Ordering::Relaxed);
-                        registered != UNREGISTERED_AFFINITY && registered == affinity
-                    })
-                    .unwrap_or_else(|| {
-                        panic!("missing GICv2 CPU interface for affinity {affinity:#010x}")
-                    });
+        if routes.is_empty() {
+            return;
+        }
+        print!("SPI routes:");
+        // SAFETY: 全局初始化已发布寄存器基址和中断范围。
+        let Registers { dist, irqs, .. } = unsafe { self.regs.get() };
+        for route in routes {
+            let intid = route.intid as usize;
+            assert!((FIRST_SPI..irqs).contains(&intid), "invalid GICv2 SPI {intid}");
+            let affinity = route.target_mpidr_affinity;
+            let target = self
+                .affinities
+                .iter()
+                .position(|cpu| {
+                    let registered = cpu.load(Ordering::Relaxed);
+                    registered != UNREGISTERED_AFFINITY && registered == affinity
+                })
+                .unwrap_or_else(|| {
+                    panic!("missing GICv2 CPU interface for affinity {affinity:#010x}")
+                });
+            let target_mask = 1 << target;
 
+            // SAFETY: 分发器映射有效，调用方独占寄存器访问，且 INTID 已校验。
+            unsafe {
                 // 更新目标 SPI 所占的一个字节，保留同一寄存器中的其他三条路由。
                 let target_reg = dist + GIC_DIST_TARGET + (intid & !3);
                 let target_shift = (intid % 4) * 8;
                 let targets = readl_relaxed(target_reg) & !(0xff << target_shift);
-                writel_relaxed(target_reg, targets | ((1 << target) << target_shift));
+                writel_relaxed(target_reg, targets | (target_mask << target_shift));
 
                 // 每个 ICFGR 管 16 条中断。该 SPI 的触发位写零为电平，写一为边沿。
                 let config_reg = dist + GIC_DIST_CONFIG + (intid / 16) * 4;
@@ -188,7 +206,12 @@ impl EarlyIrqchip for GicV2 {
                 };
                 writel_relaxed(config_reg, config | trigger);
             }
+            print!(
+                "\n  SPI {intid}: affinity={affinity:#010x}, target-mask={target_mask:#04x}, trigger={:?}",
+                route.trigger
+            );
         }
+        println!();
     }
 }
 

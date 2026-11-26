@@ -13,7 +13,7 @@ use moa_uapi::{IrqTrigger, PhysAddr};
 
 use crate::config::{EarlyIrqchip, LdrConfig, SpiRoute};
 use crate::cpus::CpuMap;
-use crate::mmap::phys_to_device_virt;
+use crate::mmap::{phys_ranges, phys_to_device_virt};
 
 const GICD_CTLR: usize = 0x0000;
 const GICD_TYPER: usize = 0x0004;
@@ -32,6 +32,7 @@ const GICD_CTLR_ENABLE_G1A: u32 = 1 << 1;
 const GICD_CTLR_ENABLE_G1: u32 = 1;
 const GICD_TYPER_RSS: u32 = 1 << 26;
 const GICD_TYPER_LINES_MASK: u32 = 0x1f;
+const GIC_PIDR2_ARCH_SHIFT: u32 = 4;
 const GIC_PIDR2_ARCH_MASK: u32 = 0xf0;
 const GIC_PIDR2_ARCH_GICV3: u32 = 0x30;
 const GIC_PIDR2_ARCH_GICV4: u32 = 0x40;
@@ -165,9 +166,10 @@ impl EarlyIrqchip for GicV3 {
     /// # Safety
     /// GICD 须已有有效的 Device 映射，调用者须处于非安全状态或单安全状态平台。
     /// 须由启动核在屏蔽本地 IRQ 时独占调用一次。
+    /// 板级串口须已初始化。
     unsafe fn init_global(&self) {
         // SAFETY: 调用方保证寄存器映射有效，对分发器有独占访问权。
-        unsafe {
+        let (arch, irqs) = unsafe {
             let dist = phys_to_device_virt(self.dist_phys);
             let arch = readl_relaxed(dist + GICD_PIDR2) & GIC_PIDR2_ARCH_MASK;
             assert!(
@@ -195,7 +197,11 @@ impl EarlyIrqchip for GicV3 {
             writel(dist + GICD_CTLR, GICD_CTLR_ARE_NS | GICD_CTLR_ENABLE_G1A | GICD_CTLR_ENABLE_G1);
             wait_clear(dist + GICD_CTLR, GICD_CTLR_RWP, "GICD_CTLR.RWP");
             self.dist.set(Distributor { base: dist, irqs });
-        }
+            (arch, irqs)
+        };
+        let version = arch >> GIC_PIDR2_ARCH_SHIFT;
+        println!("GICv{version}: GICD={:#018x}, SPIs={}", self.dist_phys.value(), irqs - FIRST_SPI);
+        phys_ranges("GICR", self.rdist_regions.iter().copied());
     }
 
     /// 唤醒本核重分发器，配置本地中断和系统寄存器接口。
@@ -218,21 +224,27 @@ impl EarlyIrqchip for GicV3 {
     ///
     /// # Safety
     /// 全局初始化须已完成并对调用核可见，调用期间须独占分发器。
+    /// 板级串口须保持可用。
     unsafe fn init_spi_routes(&self, routes: &[SpiRoute]) {
-        // SAFETY: 全局初始化已保存分发器基址，调用方保证独占访问。
-        unsafe {
-            let Distributor { base, irqs } = self.dist.get();
-            for route in routes {
-                let intid = route.intid as usize;
-                assert!((FIRST_SPI..irqs).contains(&intid), "invalid GICv3 SPI {intid}");
-                let affinity = route.target_mpidr_affinity;
-                assert!(
-                    self.cpus.cpuid(affinity).is_some(),
-                    "GICv3: SPI {intid} targets unconfigured affinity {affinity:#010x}"
-                );
+        if routes.is_empty() {
+            return;
+        }
+        print!("SPI routes:");
+        // SAFETY: 全局初始化已发布分发器基址和中断范围。
+        let Distributor { base, irqs } = unsafe { self.dist.get() };
+        for route in routes {
+            let intid = route.intid as usize;
+            assert!((FIRST_SPI..irqs).contains(&intid), "invalid GICv3 SPI {intid}");
+            let affinity = route.target_mpidr_affinity;
+            let cpuid = self.cpus.cpuid(affinity).unwrap_or_else(|| {
+                panic!("GICv3: SPI {intid} targets unconfigured affinity {affinity:#010x}")
+            });
+            let affinity = affinity & MPIDR_AFFINITY_MASK;
 
+            // SAFETY: 分发器映射有效，调用方独占寄存器访问，且 INTID 已校验。
+            unsafe {
                 // IRM 保持为零，按 Aff3 至 Aff0 精确投递到配置中指定的一个核。
-                writeq_relaxed(base + GICD_IROUTER + intid * 8, affinity & MPIDR_AFFINITY_MASK);
+                writeq_relaxed(base + GICD_IROUTER + intid * 8, affinity);
 
                 // ICFGR 每条 SPI 的高位控制触发，写零为电平，写一为边沿。
                 let config_reg = base + GICD_ICFGR + (intid / 16) * 4;
@@ -244,7 +256,12 @@ impl EarlyIrqchip for GicV3 {
                 };
                 writel_relaxed(config_reg, config | trigger);
             }
+            print!(
+                "\n  SPI {intid}: CPU{cpuid}, affinity={affinity:#010x}, trigger={:?}",
+                route.trigger
+            );
         }
+        println!();
     }
 }
 

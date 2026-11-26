@@ -93,10 +93,10 @@ pub trait LdrConfig {
     /// 为 `true` 且从 `EL2` 启动时，CPU 的 `ID_AA64PFR0_EL1.GIC` 字段须非零。
     const HAS_GICV3: bool;
 
-    /// 系统计数器的频率，单位为 `Hz`。
+    /// 系统计数器的频率，单位为 `Hz`，须与 `CNTFRQ_EL0` 一致。
     const COUNTER_FREQUENCY_HZ: u64;
 
-    /// 平台提供的 `PSCI` 0.2 或更新版本的调用通道。
+    /// 平台提供的 `PSCI` 调用通道，固件版本须高于 0.2。
     const PSCI_CONDUIT: PsciConduit;
 
     /// 每个启动核一条，须包含启动主核。表项下标是逻辑 CPU 编号。
