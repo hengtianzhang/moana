@@ -76,6 +76,11 @@ SECTIONS
         *(.data .data.*)
         __data_end = .;
     } :data
+    .stack (NOLOAD) : ALIGN(16) {
+        __stack_bottom = .;
+        . += @KERNEL_STACK_SIZE@;
+        __stack_top = .;
+    } :data
     .bss (NOLOAD) : {
         __bss_start = .;
         *(.bss .bss.*)

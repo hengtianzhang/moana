@@ -114,5 +114,8 @@ mod psci;
 pub use bootinfo::{
     BOOT_INFO_MAGIC, BootInfo, BootTable, ImageRegion, LOADER_ACK_MAGIC, PhysRange, RootTaskImage,
 };
-pub use layout::{KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_WINDOW_BASE};
+pub use layout::{
+    KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_STACK_SIZE, KERNEL_WINDOW_BASE, LOADER_STACK_SIZE,
+    ROOT_TASK_STACK_SIZE,
+};
 pub use psci::PsciConduit;

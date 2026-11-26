@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 加载器、内核和链接器共用的启动地址布局。
+//! 加载器、内核和链接器共用的启动地址与栈大小。
 
 use moa_sizes::Sizes;
 
@@ -9,3 +9,10 @@ pub const KERNEL_WINDOW_BASE: u64 = 0xffff_0000_0000_0000;
 pub const KERNEL_OFFSET: u64 = u64::SZ_32M;
 /// 所有内核共用的链接虚拟基址。
 pub const KERNEL_LINK_BASE: u64 = KERNEL_WINDOW_BASE + KERNEL_OFFSET;
+
+/// 加载器每核启动栈的大小，单位为字节。
+pub const LOADER_STACK_SIZE: usize = usize::SZ_16K;
+/// 每个内核实例的启动栈大小，单位为字节。
+pub const KERNEL_STACK_SIZE: usize = usize::SZ_16K;
+/// 首个用户任务的初始栈大小，单位为字节。
+pub const ROOT_TASK_STACK_SIZE: usize = usize::SZ_16K;
