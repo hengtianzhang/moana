@@ -312,6 +312,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "moalinker"
+version = "0.9.0"
+dependencies = [
+ "moa_boot",
+ "moa_sizes",
+]
+
+[[package]]
 name = "moalinker_ldr"
 version = "0.9.0"
 dependencies = [

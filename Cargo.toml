@@ -37,6 +37,7 @@ moa_sec_macros = { path = "macros/moa_sec_macros", version = "0.9", default-feat
 
 # tools
 moaboards = { path = "tools/moaboards", version = "0.9", default-features = false }
+moalinker = { path = "tools/moalinker", version = "0.9", default-features = false }
 moalinker_ldr = { path = "tools/moalinker_ldr", version = "0.9", default-features = false }
 moalinker_std = { path = "tools/moalinker_std", version = "0.9", default-features = false }
 moaterm = { path = "tools/moaterm", version = "0.9", default-features = false }

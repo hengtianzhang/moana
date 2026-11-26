@@ -69,10 +69,9 @@
 //!
 //! # 启动与 QEMU
 //!
-//! 生成工程用 `objcopy` 生成无 Image 头的裸镜像，由 QEMU `-kernel` 直接加载，
-//! 首条指令为物理入口。
-//! [`BoardSpec::KERNEL_LOAD_ADDRESS`] 由生成器传给 `moalinker::MkLinker::set_start_offset`，
-//! 链接虚拟地址为内核基址加该物理地址。
+//! QEMU `-kernel` 直接加载无 Image 头的加载器裸镜像，首条指令为物理入口。
+//! [`BoardSpec::KERNEL_LOAD_ADDRESS`] 适用于 QEMU 直接加载的裸镜像，
+//! 内核 ELF 则由加载器按各核的私有 RAM 布局装载。
 //! 该字段不产生 QEMU 地址参数；当前 virt 要求加载地址为 RAM 起点加 `0x80000`。
 //! 链接后须核验镜像加载范围位于 RAM 内，且不与 DTB/initrd 等启动数据重叠。
 //!

@@ -74,7 +74,7 @@ SECTIONS
 
     .bss (NOLOAD) : ALIGN(64) {
         _sbss = .;
-        *(.bss .bss.* .sbss .sbss.*)
+        *(.bss .bss.*)
         *(COMMON)
         . = ALIGN(64);
         _ebss = .;

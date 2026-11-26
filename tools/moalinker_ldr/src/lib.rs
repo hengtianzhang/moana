@@ -40,10 +40,12 @@ pub fn genlinker(load_address: u64) -> io::Result<()> {
     let out =
         PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("missing OUT_DIR"))?);
     let path = out.join("moana-loader.lds");
+    let page_size = u64::SZ_4K;
     let script = include_str!("loader.lds")
         .replace("@LOAD_ADDRESS@", &format!("{load_address:#x}"))
-        .replace("@PAGE_SIZE@", &format!("{:#x}", u64::SZ_4K));
+        .replace("@PAGE_SIZE@", &format!("{page_size:#x}"));
     fs::write(&path, script)?;
+    println!("cargo::rustc-link-arg=-zmax-page-size={page_size}");
     println!("cargo::rustc-link-arg=-T{}", path.display());
     Ok(())
 }

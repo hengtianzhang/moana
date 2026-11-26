@@ -33,6 +33,7 @@ pub fn genlinker() -> io::Result<()> {
         PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("missing OUT_DIR"))?);
     let path = out.join("moana-user.lds");
     fs::write(&path, render())?;
+    println!("cargo::rustc-link-arg=-zmax-page-size={}", u64::SZ_4K);
     println!("cargo::rustc-link-arg=-T{}", path.display());
     Ok(())
 }
