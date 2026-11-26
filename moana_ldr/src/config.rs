@@ -4,16 +4,20 @@
 use moa_boot::{PhysRange, PsciConduit};
 use moa_uapi::IrqTrigger;
 
-/// 一个启动核心及其专属资源。
+/// 一个启动核心及其资源配置。
 #[derive(Clone, Copy, Debug)]
 pub struct CpuMapEntry {
     /// `MPIDR_EL1` 中 `Aff3` 至 `Aff0` 的位，保留其寄存器位置。
     pub mpidr_affinity: u64,
     /// 对应的内核配置组。
     pub core_group: usize,
-    /// 分配给本核的私有 RAM。
+    /// 分配给本核的私有 RAM，可包含多个不连续区间。
+    /// 每个区间须由 [`LdrConfig::LOADER_RAM`] 完整覆盖。
     pub ram: &'static [PhysRange],
-    /// 分配给本核的设备 MMIO。
+    /// 提供给本核内核的设备 MMIO 物理区间，可包含多个不连续区间。
+    /// 设备是否共享以及如何协调访问，由用户定义和管理。
+    /// 设备区间须与 [`LdrConfig::LOADER_RAM`] 互不重叠。
+    /// 加载器访问的设备由 [`LdrConfig::LOADER_MMIO`] 描述。
     pub devices: &'static [PhysRange],
 }
 
@@ -104,14 +108,17 @@ pub trait LdrConfig {
     /// 加载器的完整运行区间须位于启动主核的私有 RAM 内，交接时序见 [`moa_boot`]。
     const CPU_MAP: &'static [CpuMapEntry];
 
-    /// 所有启动核的内核共同使用的物理 RAM 区间。
-    /// 共享区间须与各核的私有 RAM 分开。
+    /// 所有启动核的内核共同使用的物理 RAM，可包含多个不连续区间。
+    /// 各区间须由 [`Self::LOADER_RAM`] 完整覆盖，且与私有 RAM 互不重叠。
     const SHARED_RAM: &'static [PhysRange];
 
-    /// 加载器按 Normal 内存属性恒等映射的 RAM 物理区间。
+    /// 板型提供的全部物理 RAM，可包含多个不连续区间。
+    /// 须完整覆盖各核的私有 RAM 和 [`Self::SHARED_RAM`]。
+    /// 加载器按 Normal 内存属性建立恒等映射。
     const LOADER_RAM: &'static [PhysRange];
 
-    /// 加载器按 Device 内存属性映射的 MMIO 物理区间。
+    /// 加载器访问的设备寄存器物理区间，可包含多个不连续区间。
+    /// 包括早期串口和中断控制器，按 Device 内存属性映射。
     /// 其 1 GiB 块地址包络映射到 RAM 恒等映射之后，涵盖包络内的空洞。
     /// Device 与 [`Self::LOADER_RAM`] 的 1 GiB 块地址包络须互不重叠。
     const LOADER_MMIO: &'static [PhysRange];

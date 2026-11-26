@@ -13,6 +13,10 @@ pub(super) fn validate<C: LdrConfig>(primary: usize, loader: PhysRange) {
     for (index, ram) in ranges.clone().enumerate() {
         assert!(!ram.is_empty() && ram.end <= limit, "invalid private or shared RAM range");
         assert!(
+            contiguous_end(C::LOADER_RAM, ram.start) >= ram.end,
+            "private or shared RAM range must be fully covered by LOADER_RAM"
+        );
+        assert!(
             !ranges.clone().take(index).any(|other| ram.start < other.end && other.start < ram.end),
             "private or shared RAM ranges overlap"
         );
@@ -21,6 +25,12 @@ pub(super) fn validate<C: LdrConfig>(primary: usize, loader: PhysRange) {
         contiguous_end(C::CPU_MAP[primary].ram, loader.start) >= loader.end,
         "loader image must be in boot CPU private RAM"
     );
+    for device in C::CPU_MAP.iter().flat_map(|cpu| cpu.devices).filter(|range| !range.is_empty()) {
+        assert!(
+            !C::LOADER_RAM.iter().any(|ram| device.start < ram.end && ram.start < device.end),
+            "kernel device MMIO overlaps LOADER_RAM"
+        );
+    }
 }
 
 pub(super) fn available<'a>(
