@@ -1,33 +1,17 @@
 //! 在开启 MMU 前建立加载器的 `TTBR0` 页表。
 
-use core::{mem, ptr};
+use core::ptr;
 
-use moa_align::{align_down, align_up, is_aligned};
+use moa_align::align_down;
 use moa_boot::PhysRange;
-use moa_uapi::PhysAddr;
 
 use super::handoff::loader_range;
 use super::trap::__boot_panic;
 use crate::config::LdrConfig;
 use crate::mmap::{
-    BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, DESC_TABLE, ENTRIES, PAGE_SIZE, PGD_WINDOW_SIZE,
-    PUD_BLOCK_SIZE, contiguous_end,
+    BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, DESC_TABLE, ENTRIES, LoaderLayout, PAGE_SIZE,
+    PGD_WINDOW_SIZE, PUD_BLOCK_SIZE, contiguous_end,
 };
-
-struct PageAllocator {
-    next: u64,
-    end: u64,
-}
-
-impl PageAllocator {
-    const fn allocate(&mut self) -> Option<u64> {
-        let next = self.next + PAGE_SIZE;
-        if next > self.end {
-            return None;
-        }
-        Some(mem::replace(&mut self.next, next))
-    }
-}
 
 /// 按 `AArch64` C ABI 在 `x0` 和 `x1` 中返回给主核入口的建表结果。
 #[derive(Debug)]
@@ -42,69 +26,43 @@ pub(super) struct LoaderTables {
 /// # Safety
 /// 只能由启动主核在 MMU 和数据缓存关闭时调用。
 /// `pgd` 须指向链接器预留的可写页，配置的分配区须为主核独占的可写 RAM。
+/// `primary` 为当前核在 `C::CPU_MAP` 中的下标，未找到时为 `usize::MAX`。
 #[moa_sec_macros::head]
-pub(super) unsafe extern "C" fn create_loader_tables<C: LdrConfig>(pgd: u64) -> LoaderTables {
-    // SAFETY: 调用方保证 PGD 和分配区对应本次启动可用的独占物理内存。
-    let tables = unsafe { build_tables::<C>(pgd, loader_range()) };
-    tables.unwrap_or_else(|| {
-        // SAFETY: 主核仍处于 EL1，串口和 BSS 尚未初始化，直接停等。
-        unsafe { __boot_panic() }
-    })
-}
-
-unsafe fn build_tables<C: LdrConfig>(pgd: u64, image: PhysRange) -> Option<LoaderTables> {
-    let ram = C::LOADER_RAM;
-    let mmio = C::LOADER_MMIO;
+pub(super) unsafe extern "C" fn create_loader_tables<C: LdrConfig>(
+    pgd: u64,
+    primary: usize,
+) -> LoaderTables {
+    let layout = const { LoaderLayout::for_loader::<C>() };
+    let image = loader_range();
     let area = C::LOADER_ALLOC_RAM;
-    if C::VA_BITS != 48 || ram.is_empty() {
-        return None;
-    }
-    let va_limit = 1 << C::VA_BITS;
-    let pa_limit = PhysAddr::from(1 << C::PA_BITS.min(C::VA_BITS));
-    if ram.iter().chain(mmio).any(|range| range.is_empty() || range.end > pa_limit)
-        || mmio.iter().any(|device| {
-            ram.iter().any(|memory| device.start < memory.end && memory.start < device.end)
-        })
-    {
-        return None;
-    }
-    if image.is_empty()
-        || contiguous_end(ram, image.start) < image.end
-        || area.is_empty()
-        || !is_aligned(area.start.value(), PAGE_SIZE)
-        || !is_aligned(area.end.value(), PAGE_SIZE)
-        || contiguous_end(ram, area.start) < area.end
+    let owner_ram = C::CPU_MAP[layout.allocation_owner].ram;
+    if primary != layout.allocation_owner
+        || image.is_empty()
+        || contiguous_end(owner_ram, image.start) < image.end
         || (area.start < image.end && image.start < area.end)
     {
-        return None;
+        // SAFETY: 主核仍处于 EL1，串口和 BSS 尚未初始化，直接停等。
+        unsafe { __boot_panic() }
     }
 
-    let ram_end = ram.iter().map(|range| range.end.value()).max()?;
-    let device_offset = if mmio.is_empty() {
-        0
-    } else {
-        let first = mmio.iter().map(|range| range.start.value()).min()?;
-        let end = mmio.iter().map(|range| range.end.value()).max()?;
-        let device_start = align_down(first, PUD_BLOCK_SIZE);
-        let virtual_start = align_up(ram_end, PUD_BLOCK_SIZE);
-        if virtual_start + (align_up(end, PUD_BLOCK_SIZE) - device_start) > va_limit {
-            return None;
-        }
-        virtual_start.wrapping_sub(device_start)
-    };
-
-    let start = area.start.value().max(PAGE_SIZE);
-    let mut allocator = PageAllocator { next: start, end: area.end.value() };
+    let start = layout.allocation_start;
+    let mut allocated_end = start;
     // SAFETY: PGD 位于映像内，所有新 PUD 均来自已校验的独占分配区。
     unsafe {
         clear_table(pgd);
-        map_blocks(pgd, ram, 0, BOOT_MM_NORMALFLAGS, &mut allocator)?;
-        map_blocks(pgd, mmio, device_offset, BOOT_MM_DEVICEFLAGS, &mut allocator)?;
+        map_blocks(pgd, C::LOADER_RAM, 0, BOOT_MM_NORMALFLAGS, &mut allocated_end);
+        map_blocks(
+            pgd,
+            C::LOADER_MMIO,
+            layout.device_offset,
+            BOOT_MM_DEVICEFLAGS,
+            &mut allocated_end,
+        );
         // 页表写入完成后，丢弃此期间可能进入缓存的旧行。
         invalidate_cache(pgd, PAGE_SIZE);
-        invalidate_cache(start, allocator.next - start);
+        invalidate_cache(start, allocated_end - start);
     }
-    Some(LoaderTables { device_offset, allocated_end: allocator.next })
+    LoaderTables { device_offset: layout.device_offset, allocated_end }
 }
 
 unsafe fn map_blocks(
@@ -112,8 +70,8 @@ unsafe fn map_blocks(
     ranges: &[PhysRange],
     offset: u64,
     flags: u64,
-    allocator: &mut PageAllocator,
-) -> Option<()> {
+    allocated_end: &mut u64,
+) {
     for range in ranges {
         let mut phys = align_down(range.start.value(), PUD_BLOCK_SIZE);
         while phys < range.end.value() {
@@ -125,7 +83,8 @@ unsafe fn map_blocks(
                 let pgd_entry = (pgd as *mut u64).add(root_slot);
                 let entry = pgd_entry.read();
                 let pud = if entry == 0 {
-                    let pud = allocator.allocate()?;
+                    let pud = *allocated_end;
+                    *allocated_end += PAGE_SIZE;
                     clear_table(pud);
                     pgd_entry.write(pud | DESC_TABLE);
                     pud
@@ -137,7 +96,6 @@ unsafe fn map_blocks(
             phys += PUD_BLOCK_SIZE;
         }
     }
-    Some(())
 }
 
 unsafe fn clear_table(phys: u64) {

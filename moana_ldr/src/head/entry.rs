@@ -37,6 +37,9 @@ pub unsafe extern "C" fn __entry<C: LdrConfig>() -> ! {
                 "adrp x9, {boot_stacks}",
                 "add x9, x9, :lo12:{boot_stacks}",
                 "add sp, x9, #{boot_stack_size}",
+                "bl {boot_cpuid}",
+                "mov x22, x0",
+                "mov x1, x0",
                 "adrp x0, {boot_pgd}",
                 "bl {create_loader_tables}",
                 "mov x20, x0",
@@ -49,6 +52,7 @@ pub unsafe extern "C" fn __entry<C: LdrConfig>() -> ! {
                 entry_setup = sym entry_setup::<C>,
                 boot_stacks = sym __MOANA_LDR_BOOT_STACKS,
                 boot_stack_size = const size_of::<__BootStack>(),
+                boot_cpuid = sym boot_cpuid::<C>,
                 create_loader_tables = sym create_loader_tables::<C>,
                 cpu_setup = sym cpu_setup::<C>,
                 boot_pgd = sym boot_pgd,
@@ -60,7 +64,7 @@ pub unsafe extern "C" fn __entry<C: LdrConfig>() -> ! {
             // SAFETY: 此目标上的 entry_setup 只会触发 panic，不访问硬件。
             unsafe {
                 entry_setup::<C>();
-                create_loader_tables::<C>(0);
+                create_loader_tables::<C>(0, boot_cpuid::<C>());
                 cpu_setup::<C>();
                 enable_mmu();
                 primary_switched::<C>()
@@ -320,6 +324,7 @@ unsafe extern "C" fn enable_mmu() {
 /// 加载器镜像和 BSS 须处于恒等映射范围内，其他核尚未访问 BSS。
 /// 早期 Rust 已返回，借用的栈槽中无活跃栈帧。
 /// `x20`、`x21` 分别携带 Device 地址偏移及已分配页表区间的末端。
+/// `x22` 携带建表前确认的主核逻辑 CPU 编号。
 #[moa_sec_macros::naked]
 #[moa_sec_macros::head]
 unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
@@ -330,7 +335,7 @@ unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
             use crate::mmap::BOOT_MMIO_OFFSET;
             use crate::stack::__BootStack;
 
-            use super::trap::{__boot_panic, boot_vectors};
+            use super::trap::boot_vectors;
 
             core::arch::naked_asm!(
                 // 安装启动期异常向量。
@@ -358,10 +363,8 @@ unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
                 "str x20, [x0, :lo12:{mmio_offset}]",
                 "dsb ishst",
 
-                // 查到主核的逻辑 CPU 编号后切换到它的专属栈槽。
-                "bl {boot_cpuid}",
-                "cmn x0, #1",
-                "b.eq {boot_panic}",
+                // 用建表前取得的逻辑 CPU 编号切换到主核的专属栈槽。
+                "mov x0, x22",
                 "adrp x19, {boot_stacks}",
                 "add x19, x19, :lo12:{boot_stacks}",
                 "add x5, x0, #1",
@@ -379,8 +382,6 @@ unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
                 _sbss = sym _sbss,
                 _ebss = sym _ebss,
                 mmio_offset = sym BOOT_MMIO_OFFSET,
-                boot_cpuid = sym boot_cpuid::<C>,
-                boot_panic = sym __boot_panic,
                 primary = sym primary::<C>,
             )
         }
@@ -447,7 +448,7 @@ unsafe extern "C" fn secondary_switched<C: LdrConfig>() -> ! {
     }
 }
 
-/// 根据主核的 MPIDR affinity 查找逻辑 CPU 编号，找不到时让启动汇编停等。
+/// 根据主核的 MPIDR affinity 查找逻辑 CPU 编号，找不到时返回 `usize::MAX`。
 extern "C" fn boot_cpuid<C: LdrConfig>() -> usize {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {

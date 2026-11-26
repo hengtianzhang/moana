@@ -7,14 +7,19 @@ use moa_sizes::Sizes;
 use moa_uapi::PhysAddr;
 
 /// 从起点开始，返回一组物理区间可连续覆盖的最远地址。
-pub(crate) fn contiguous_end(ranges: &[PhysRange], start: PhysAddr) -> PhysAddr {
-    let mut end = start;
+pub(crate) const fn contiguous_end(ranges: &[PhysRange], start: PhysAddr) -> PhysAddr {
+    let mut end = start.value();
     loop {
-        let next = ranges
-            .iter()
-            .fold(end, |limit, ram| if ram.start <= end { limit.max(ram.end) } else { limit });
+        let mut remaining = ranges;
+        let mut next = end;
+        while let Some((ram, rest)) = remaining.split_first() {
+            if ram.start.value() <= end && ram.end.value() > next {
+                next = ram.end.value();
+            }
+            remaining = rest;
+        }
         if next == end {
-            return end;
+            return PhysAddr::from(end);
         }
         end = next;
     }

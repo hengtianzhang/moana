@@ -63,11 +63,9 @@ impl BootPackages {
     /// 源包须位于 `loader` 区间内，调用期间须独占应用包的目标区间。
     pub(crate) unsafe fn prepare<C: LdrConfig>(
         &self,
-        primary: usize,
         loader: PhysRange,
         tables: PhysRange,
     ) -> PreparedPackages<'_> {
-        memory::validate::<C>(primary, loader);
         let app_range = memory::app_range::<C>(self.app.len() as u64, loader, PAGE_SIZE);
         let packages = PreparedPackages::new::<C>(self.kernel, app_range, loader, tables);
         if !self.app.is_empty() {

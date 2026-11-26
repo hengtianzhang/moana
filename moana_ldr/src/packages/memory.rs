@@ -1,44 +1,10 @@
-//! 启动时使用的物理区间校验和分配。
+//! 启动包的物理区间分配。
 
 use moa_align::align_up;
 use moa_boot::PhysRange;
-use moa_uapi::PhysAddr;
 
 use crate::config::LdrConfig;
 use crate::mmap::contiguous_end;
-
-pub(super) fn validate<C: LdrConfig>(primary: usize, loader: PhysRange) {
-    let limit = PhysAddr::from(1 << C::PA_BITS.min(48));
-    assert!(!loader.is_empty(), "empty loader image");
-    let ranges = C::CPU_MAP.iter().flat_map(|cpu| cpu.ram).chain(C::SHARED_RAM);
-    for (index, ram) in ranges.clone().enumerate() {
-        assert!(!ram.is_empty() && ram.end <= limit, "invalid private or shared RAM range");
-        assert!(
-            contiguous_end(C::LOADER_RAM, ram.start) >= ram.end,
-            "private or shared RAM range must be fully covered by LOADER_RAM"
-        );
-        assert!(
-            !ranges.clone().take(index).any(|other| ram.start < other.end && other.start < ram.end),
-            "private or shared RAM ranges overlap"
-        );
-    }
-    let primary_ram = C::CPU_MAP[primary].ram;
-    assert!(
-        contiguous_end(primary_ram, loader.start) >= loader.end,
-        "loader image must be in boot CPU private RAM"
-    );
-    let area = C::LOADER_ALLOC_RAM;
-    assert!(
-        contiguous_end(primary_ram, area.start) >= area.end,
-        "loader allocation area must be in boot CPU private RAM"
-    );
-    for device in C::CPU_MAP.iter().flat_map(|cpu| cpu.devices).filter(|range| !range.is_empty()) {
-        assert!(
-            !C::LOADER_RAM.iter().any(|ram| device.start < ram.end && ram.start < device.end),
-            "kernel device MMIO overlaps LOADER_RAM"
-        );
-    }
-}
 
 pub(super) fn available<'a>(
     ranges: &'a [PhysRange],
