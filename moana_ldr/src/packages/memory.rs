@@ -5,6 +5,7 @@ use moa_boot::PhysRange;
 use moa_uapi::PhysAddr;
 
 use crate::config::LdrConfig;
+use crate::mmap::contiguous_end;
 
 pub(super) fn validate<C: LdrConfig>(primary: usize, loader: PhysRange) {
     let limit = PhysAddr::from(1 << C::PA_BITS.min(48));
@@ -21,9 +22,15 @@ pub(super) fn validate<C: LdrConfig>(primary: usize, loader: PhysRange) {
             "private or shared RAM ranges overlap"
         );
     }
+    let primary_ram = C::CPU_MAP[primary].ram;
     assert!(
-        contiguous_end(C::CPU_MAP[primary].ram, loader.start) >= loader.end,
+        contiguous_end(primary_ram, loader.start) >= loader.end,
         "loader image must be in boot CPU private RAM"
+    );
+    let area = C::LOADER_ALLOC_RAM;
+    assert!(
+        contiguous_end(primary_ram, area.start) >= area.end,
+        "loader allocation area must be in boot CPU private RAM"
     );
     for device in C::CPU_MAP.iter().flat_map(|cpu| cpu.devices).filter(|range| !range.is_empty()) {
         assert!(
@@ -61,19 +68,6 @@ pub(super) fn mapped_ranges<'a>(
             (start < end).then_some(PhysRange { start, end })
         })
     })
-}
-
-fn contiguous_end(ranges: &[PhysRange], start: PhysAddr) -> PhysAddr {
-    let mut end = start;
-    loop {
-        let next = ranges
-            .iter()
-            .fold(end, |limit, ram| if ram.start <= end { limit.max(ram.end) } else { limit });
-        if next == end {
-            return end;
-        }
-        end = next;
-    }
 }
 
 pub(super) fn app_range<C: LdrConfig>(len: u64, loader: PhysRange, page: u64) -> PhysRange {

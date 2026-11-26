@@ -65,10 +65,11 @@ impl BootPackages {
         &self,
         primary: usize,
         loader: PhysRange,
+        tables: PhysRange,
     ) -> PreparedPackages<'_> {
         memory::validate::<C>(primary, loader);
         let app_range = memory::app_range::<C>(self.app.len() as u64, loader, PAGE_SIZE);
-        let packages = PreparedPackages::new::<C>(self.kernel, app_range, loader);
+        let packages = PreparedPackages::new::<C>(self.kernel, app_range, loader, tables);
         if !self.app.is_empty() {
             // SAFETY: 校验已确认目标区域在共享 RAM 内，恒等映射且与加载器镜像分开。
             unsafe {

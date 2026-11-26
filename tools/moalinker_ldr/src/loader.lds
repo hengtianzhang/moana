@@ -64,12 +64,9 @@ SECTIONS
         _edata = .;
     }
 
-    .boot.pgtables (NOLOAD) : ALIGN(@PAGE_SIZE@) {
+    .boot.pgd (NOLOAD) : ALIGN(@PAGE_SIZE@) {
         boot_pgd = .;
         . += @PAGE_SIZE@;
-        boot_pud = .;
-        . += 3 * @PAGE_SIZE@;
-        boot_pgtables_end = .;
     }
 
     .bss (NOLOAD) : ALIGN(64) {

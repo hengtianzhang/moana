@@ -19,12 +19,6 @@ impl CpuMap {
     pub(crate) fn cpuid(&self, affinity: u64) -> Option<usize> {
         self.entries.iter().position(|cpu| cpu.mpidr_affinity == affinity)
     }
-
-    /// 根据逻辑 CPU 编号查找硬件 affinity。
-    #[expect(dead_code, reason = "后续加载内核镜像时使用")]
-    pub(crate) fn affinity(&self, cpuid: usize) -> Option<u64> {
-        self.entries.get(cpuid).map(|cpu| cpu.mpidr_affinity)
-    }
 }
 
 /// 每个 CPU 在串口初始化后调用一次，打印本核信息并返回逻辑编号。

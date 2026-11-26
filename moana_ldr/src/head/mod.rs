@@ -1,5 +1,6 @@
 mod entry;
 mod handoff;
+mod loader;
 mod regs;
 mod trap;
 

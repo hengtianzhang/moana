@@ -1,11 +1,10 @@
+use super::loader::create_loader_tables;
 use crate::boot::{primary, secondary};
 use crate::config::LdrConfig;
 
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 unsafe extern "C" {
     static boot_pgd: u8;
-    static boot_pud: u8;
-    static boot_pgtables_end: u8;
 
     static _sbss: u8;
     static _ebss: u8;
@@ -28,16 +27,29 @@ unsafe extern "C" {
 pub unsafe extern "C" fn __entry<C: LdrConfig>() -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            use core::mem::size_of;
+
+            use crate::stack::__BootStack;
+
             core::arch::naked_asm!(
                 "bl {entry_setup}",
-                "bl {create_page_tables}",
+                // 从核尚未启动，临时用第一个栈槽在物理地址下调用 Rust。
+                "adrp x9, {boot_stacks}",
+                "add x9, x9, :lo12:{boot_stacks}",
+                "add sp, x9, #{boot_stack_size}",
+                "adrp x0, {boot_pgd}",
+                "bl {create_loader_tables}",
+                "mov x20, x0",
+                "mov x21, x1",
                 "bl {cpu_setup}",
                 "adrp x1, {boot_pgd}",
                 "bl {enable_mmu}",
                 "ldr x8, ={primary_switched}",
                 "br x8",
                 entry_setup = sym entry_setup::<C>,
-                create_page_tables = sym create_page_tables::<C>,
+                boot_stacks = sym __MOANA_LDR_BOOT_STACKS,
+                boot_stack_size = const size_of::<__BootStack>(),
+                create_loader_tables = sym create_loader_tables::<C>,
                 cpu_setup = sym cpu_setup::<C>,
                 boot_pgd = sym boot_pgd,
                 enable_mmu = sym enable_mmu,
@@ -48,7 +60,7 @@ pub unsafe extern "C" fn __entry<C: LdrConfig>() -> ! {
             // SAFETY: 此目标上的 entry_setup 只会触发 panic，不访问硬件。
             unsafe {
                 entry_setup::<C>();
-                create_page_tables::<C>();
+                create_loader_tables::<C>(0);
                 cpu_setup::<C>();
                 enable_mmu();
                 primary_switched::<C>()
@@ -191,119 +203,6 @@ unsafe extern "C" fn entry_setup<C: LdrConfig>() {
     }
 }
 
-/// 用 1 GiB 块恒等映射 RAM 的地址包络，并紧接着映射 Device 的地址包络。
-///
-/// # Safety
-/// 须由启动汇编在 MMU 和数据缓存关闭时调用。
-/// 链接器预留的页表区须可写且未被其他核使用。
-#[moa_sec_macros::naked]
-#[moa_sec_macros::head]
-unsafe extern "C" fn create_page_tables<C: LdrConfig>() {
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use crate::mmap::{
-                BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, BootMappings, DESC_TABLE, ENTRY_SIZE, PAGE_SIZE,
-            };
-
-            core::arch::naked_asm!(
-                "mov x28, lr",
-
-                // 无效化页表区的旧缓存行。
-                "adrp x0, {boot_pgd}",
-                "adrp x1, {boot_pgtables_end}",
-                "sub x1, x1, x0",
-                "bl {inval_dcache}",
-
-                // 清零 PGD 和三张预留的 PUD，未使用的表项保持无效。
-                "adrp x0, {boot_pgd}",
-                "adrp x1, {boot_pgtables_end}",
-                "sub x1, x1, x0",
-                "1: stp xzr, xzr, [x0], #16",
-                "stp xzr, xzr, [x0], #16",
-                "stp xzr, xzr, [x0], #16",
-                "stp xzr, xzr, [x0], #16",
-                "subs x1, x1, #64",
-                "b.ne 1b",
-
-                // 为 RAM 和 Device 使用的连续 PGD 表项挂上 PUD。
-                "adrp x0, {boot_pgd}",
-                "adrp x1, {boot_pud}",
-                "orr x2, x1, #{DESC_TABLE}",
-                "add x0, x0, #{FIRST_PGD_OFFSET}",
-                ".rept {PUD_COUNT}",
-                "str x2, [x0], #{ENTRY_SIZE}",
-                "add x2, x2, #{PAGE_SIZE}",
-                ".endr",
-
-                // 各张 PUD 在内存中连续，填到表尾时直接接着写下一张。
-                "add x0, x1, #{FIRST_PUD_OFFSET}",
-                "ldr x1, ={FIRST_RAM_BLOCK}",
-                "ldr x2, ={LAST_RAM_BLOCK}",
-                "mov x3, #{BOOT_MM_NORMALFLAGS}",
-                "bl {map_memory_fn}",
-
-                // map_memory 返回时，x0 已指向 RAM 之后的第一个表项。
-                ".if {HAS_DEVICE}",
-                "ldr x1, ={FIRST_DEVICE_BLOCK}",
-                "ldr x2, ={LAST_DEVICE_BLOCK}",
-                "ldr x3, ={BOOT_MM_DEVICEFLAGS}",
-                "bl {map_memory_fn}",
-                ".endif",
-
-                // 排序页表写入，再无效化可能被推测取入的缓存行。
-                "adrp x0, {boot_pgd}",
-                "adrp x1, {boot_pgtables_end}",
-                "sub x1, x1, x0",
-                "dmb sy",
-                "bl {inval_dcache}",
-
-                "ret x28",
-                ".ltorg",
-
-                boot_pgd = sym boot_pgd,
-                boot_pud = sym boot_pud,
-                boot_pgtables_end = sym boot_pgtables_end,
-                inval_dcache = sym __inval_dcache_area,
-                map_memory_fn = sym __map_memory,
-                PAGE_SIZE = const PAGE_SIZE,
-                ENTRY_SIZE = const ENTRY_SIZE,
-                DESC_TABLE = const DESC_TABLE,
-                BOOT_MM_NORMALFLAGS = const BOOT_MM_NORMALFLAGS,
-                BOOT_MM_DEVICEFLAGS = const BOOT_MM_DEVICEFLAGS,
-                FIRST_RAM_BLOCK = const BootMappings::for_loader::<C>().ram.first,
-                LAST_RAM_BLOCK = const BootMappings::for_loader::<C>().ram.last,
-                FIRST_PGD_OFFSET = const BootMappings::for_loader::<C>().first_pgd_offset,
-                FIRST_PUD_OFFSET = const BootMappings::for_loader::<C>().first_pud_offset,
-                PUD_COUNT = const BootMappings::for_loader::<C>().pud_count,
-                HAS_DEVICE = const BootMappings::for_loader::<C>().device.is_some() as u8,
-                FIRST_DEVICE_BLOCK = const match BootMappings::for_loader::<C>().device {
-                    Some(device) => device.first,
-                    None => 0,
-                },
-                LAST_DEVICE_BLOCK = const match BootMappings::for_loader::<C>().device {
-                    Some(device) => device.last,
-                    None => 0,
-                },
-            )
-        }
-        _ => {
-            use core::any::type_name;
-
-            use crate::mmap::{BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, BootMappings, DESC_TABLE};
-
-            let _ = (BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, DESC_TABLE);
-            let _ = || {
-                let layout = BootMappings::for_loader::<C>();
-                (layout.ram, layout.device, layout.first_pgd_offset, layout.first_pud_offset, layout.pud_count)
-            };
-            unreachable!(
-                "loader configuration {} requires an AArch64 bare-metal softfloat target",
-                type_name::<C>()
-            )
-        }
-    }
-}
-
 /// 初始化 `EL1` 的转换控制和内存属性，在 `x0` 留下开启 MMU 要用的 `SCTLR_EL1`。
 ///
 /// # Safety
@@ -414,88 +313,13 @@ unsafe extern "C" fn enable_mmu() {
     }
 }
 
-/// 在 MMU 关闭时无效化指定范围的数据缓存。
-///
-/// # Safety
-/// 启动汇编须在 `x0` 传入起始地址，在 `x1` 传入字节数。
-#[moa_sec_macros::naked]
-#[moa_sec_macros::head]
-unsafe extern "C" fn __inval_dcache_area() {
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            core::arch::naked_asm!(
-                "add x1, x1, x0",
-
-                // 本核 CTR_EL0.DminLine（位 19:16）给出步长编码，字节数为 4 << DminLine。
-                "mrs x3, ctr_el0",
-                "ubfm x3, x3, #16, #19",
-                "mov x2, #4",
-                "lsl x2, x2, x3",
-
-                // 部分覆盖的边界行用 DC CIVAC，先写回区间外同一行内的脏数据。
-                "sub x3, x2, #1",
-                "tst x1, x3",
-                "bic x1, x1, x3",
-                "b.eq 1f",
-                "dc civac, x1",
-                "1: tst x0, x3",
-                "bic x0, x0, x3",
-                "b.eq 2f",
-                "dc civac, x0",
-                "b 3f",
-
-                // 完整覆盖的缓存行用 DC IVAC，最后等待缓存维护完成。
-                "2: dc ivac, x0",
-                "3: add x0, x0, x2",
-                "cmp x0, x1",
-                "b.lo 2b",
-                "dsb sy",
-                "ret",
-            )
-        }
-        _ => {
-            unreachable!("data cache invalidation requires an AArch64 bare-metal softfloat target")
-        }
-    }
-}
-
-/// 从指定 PUD 表项开始，连续写入 1 GiB 块描述符。
-/// 返回时 `x0` 指向最后一个已写入表项的下一项。
-///
-/// # Safety
-/// `x0` 指向第一个可写表项，后续表项须连续且有足够空间。
-/// `x1`、`x2` 分别为首尾物理块的基址，均须按 1 GiB 对齐且首块不大于尾块。
-/// `x3` 为块描述符属性，须与输出地址字段分离。
-#[moa_sec_macros::naked]
-#[moa_sec_macros::head]
-unsafe extern "C" fn __map_memory() {
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use crate::mmap::{ENTRY_SIZE, PUD_BLOCK_SIZE};
-
-            core::arch::naked_asm!(
-                "mov x4, #{PUD_BLOCK_SIZE}",
-                "1: orr x5, x1, x3",
-                "str x5, [x0], #{ENTRY_SIZE}",
-                "add x1, x1, x4",
-                "cmp x1, x2",
-                "b.ls 1b",
-                "ret",
-                PUD_BLOCK_SIZE = const PUD_BLOCK_SIZE,
-                ENTRY_SIZE = const ENTRY_SIZE,
-            )
-        }
-        _ => {
-            unreachable!("boot memory mapping requires an AArch64 bare-metal softfloat target")
-        }
-    }
-}
-
 /// MMU 开启后初始化主核的栈、异常向量和静态数据。
 ///
 /// # Safety
 /// 须由启动主核在 `EL1h` 下跳入，且 MMU 和缓存已开启。
 /// 加载器镜像和 BSS 须处于恒等映射范围内，其他核尚未访问 BSS。
+/// 早期 Rust 已返回，借用的栈槽中无活跃栈帧。
+/// `x20`、`x21` 分别携带 Device 地址偏移及已分配页表区间的末端。
 #[moa_sec_macros::naked]
 #[moa_sec_macros::head]
 unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
@@ -503,17 +327,12 @@ unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::mem::size_of;
 
-            use crate::mmap::{BOOT_MMIO_OFFSET, BootMappings};
+            use crate::mmap::BOOT_MMIO_OFFSET;
             use crate::stack::__BootStack;
 
             use super::trap::{__boot_panic, boot_vectors};
 
             core::arch::naked_asm!(
-                // 此时从核尚未启动，暂借数组中的一个槽来调用 CPU 编号查找函数。
-                "adrp x19, {boot_stacks}",
-                "add x19, x19, :lo12:{boot_stacks}",
-                "add sp, x19, #{BOOT_STACK_SIZE}",
-
                 // 安装启动期异常向量。
                 "adrp x8, {boot_vectors}",
                 "add x8, x8, :lo12:{boot_vectors}",
@@ -536,43 +355,42 @@ unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
 
                 // 偏移也在 BSS 中，清零结束后再写入。
                 "2: adrp x0, {mmio_offset}",
-                "ldr x1, ={DEVICE_OFFSET}",
-                "str x1, [x0, :lo12:{mmio_offset}]",
+                "str x20, [x0, :lo12:{mmio_offset}]",
                 "dsb ishst",
 
-                // 按本核 MPIDR affinity 得到逻辑 CPU 编号，再切换到它的专属栈槽。
+                // 查到主核的逻辑 CPU 编号后切换到它的专属栈槽。
                 "bl {boot_cpuid}",
                 "cmn x0, #1",
                 "b.eq {boot_panic}",
+                "adrp x19, {boot_stacks}",
+                "add x19, x19, :lo12:{boot_stacks}",
                 "add x5, x0, #1",
                 "add x4, x19, x5, lsl #{BOOT_STACK_SHIFT}",
                 "mov sp, x4",
+                "mov x1, x21",
 
                 "mov x29, xzr",
                 "mov x30, xzr",
                 "b {primary}",
 
                 boot_stacks = sym __MOANA_LDR_BOOT_STACKS,
-                BOOT_STACK_SIZE = const size_of::<__BootStack>(),
                 BOOT_STACK_SHIFT = const size_of::<__BootStack>().trailing_zeros(),
                 boot_vectors = sym boot_vectors,
                 _sbss = sym _sbss,
                 _ebss = sym _ebss,
                 mmio_offset = sym BOOT_MMIO_OFFSET,
-                DEVICE_OFFSET = const BootMappings::for_loader::<C>().device_offset,
                 boot_cpuid = sym boot_cpuid::<C>,
                 boot_panic = sym __boot_panic,
                 primary = sym primary::<C>,
             )
         }
         _ => {
-            use crate::mmap::{BOOT_MMIO_OFFSET, BootMappings};
+            use crate::mmap::BOOT_MMIO_OFFSET;
 
             let _ = &raw const BOOT_MMIO_OFFSET;
-            let _ = || BootMappings::for_loader::<C>().device_offset;
             let cpuid = boot_cpuid::<C>();
             // SAFETY: 此目标上的 boot_cpuid 只会报告不支持。
-            unsafe { primary::<C>(cpuid) }
+            unsafe { primary::<C>(cpuid, 0) }
         }
     }
 }

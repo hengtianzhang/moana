@@ -3,7 +3,7 @@
 #![no_std]
 #![allow(internal_features)]
 #![feature(allow_internal_unstable)]
-#![feature(const_cmp, const_trait_impl)]
+#![feature(const_trait_impl)]
 
 #[macro_use]
 mod print;

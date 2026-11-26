@@ -4,7 +4,7 @@ use core::mem::offset_of;
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use moa_barrier::{cpu_relax, smp_store_complete};
-use moa_boot::{BootInfo, LOADER_ACK_MAGIC};
+use moa_boot::{BootInfo, LOADER_ACK_MAGIC, PhysRange};
 use moa_uapi::PhysAddr;
 
 use crate::config::{EarlyIrqchip, EarlySerial, LdrConfig};
@@ -12,7 +12,7 @@ use crate::cpus::{
     bringup, cpus_init_cpu, publish_secondary_online, this_affinity, validate_psci_version,
 };
 use crate::head::{enable_exceptions, enter_kernel, loader_range};
-use crate::mmap::phys_ranges;
+use crate::mmap::{PAGE_SIZE, phys_ranges};
 use crate::packages::{BootPackages, KernelLaunch};
 use crate::tick::{tick, validate_frequency};
 
@@ -36,7 +36,8 @@ static LAUNCH: LaunchSlot =
 /// 须由启动主核在建立 Device 映射、清零 BSS 并准备好板级串口后进入一次。
 /// 进入时本核 IRQ 须已屏蔽。
 /// `cpuid` 须为主核在 `C::CPU_MAP` 中的下标。
-pub(crate) unsafe extern "Rust" fn primary<C: LdrConfig>(cpuid: usize) -> ! {
+/// `allocated_end` 为早期建表消耗的物理页的末端。
+pub(crate) unsafe extern "Rust" fn primary<C: LdrConfig>(cpuid: usize, allocated_end: u64) -> ! {
     C::early_init();
 
     // SAFETY: 调用方保证启动环境和串口硬件已就绪，初始化期间由主核独占设备。
@@ -69,8 +70,9 @@ pub(crate) unsafe extern "Rust" fn primary<C: LdrConfig>(cpuid: usize) -> ! {
         packages.app.len(),
     );
 
+    let tables = PhysRange::new(C::LOADER_ALLOC_RAM.start.value().max(PAGE_SIZE), allocated_end);
     // SAFETY: 主核独占共享应用包的目标物理范围，尚未向任何内核交接。
-    let packages = unsafe { packages.prepare::<C>(cpuid, loader_range()) };
+    let packages = unsafe { packages.prepare::<C>(cpuid, loader_range(), tables) };
 
     let ack_timeout = C::COUNTER_FREQUENCY_HZ
         .checked_mul(KERNEL_ACK_TIMEOUT_SECS)

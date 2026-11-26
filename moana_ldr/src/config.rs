@@ -117,10 +117,15 @@ pub trait LdrConfig {
     /// 加载器按 Normal 内存属性建立恒等映射。
     const LOADER_RAM: &'static [PhysRange];
 
+    /// 加载器分配页表的物理 RAM，宜选在启动主核私有 RAM 的低地址处。
+    /// 区间须位于启动主核的私有 RAM 内，按页对齐，并与加载器映像分开。
+    const LOADER_ALLOC_RAM: PhysRange;
+
     /// 加载器访问的设备寄存器物理区间，可包含多个不连续区间。
     /// 包括早期串口和中断控制器，按 Device 内存属性映射。
-    /// 其 1 GiB 块地址包络映射到 RAM 恒等映射之后，涵盖包络内的空洞。
-    /// Device 与 [`Self::LOADER_RAM`] 的 1 GiB 块地址包络须互不重叠。
+    /// 各段使用相同的虚实地址差，映射到 RAM 恒等映射之后。
+    /// MMIO 与 [`Self::LOADER_RAM`] 的实际物理区间须互不重叠。
+    /// 1 GiB 块可能覆盖区间边缘的空洞，设备须经 Device 虚拟地址访问。
     const LOADER_MMIO: &'static [PhysRange];
 
     /// 启动时配置的 SPI 路由，每个 `INTID` 最多出现一次。

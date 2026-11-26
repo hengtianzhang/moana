@@ -76,6 +76,7 @@ pub(crate) struct PreparedPackages<'a> {
     kernel: CpioArchive<'a>,
     app_range: PhysRange,
     loader: PhysRange,
+    loader_tables: PhysRange,
 }
 
 impl<'a> PreparedPackages<'a> {
@@ -83,8 +84,9 @@ impl<'a> PreparedPackages<'a> {
         kernel: &'a [u8],
         app_range: PhysRange,
         loader: PhysRange,
+        loader_tables: PhysRange,
     ) -> Self {
-        let packages = Self { kernel: CpioArchive::new(kernel), app_range, loader };
+        let packages = Self { kernel: CpioArchive::new(kernel), app_range, loader, loader_tables };
         for cpuid in 0..C::CPU_MAP.len() {
             let _ = packages.plan_cpu::<C>(cpuid);
         }
@@ -188,6 +190,11 @@ impl<'a> PreparedPackages<'a> {
                 .any(|area| area.start <= root_range.start && root_range.end <= area.end),
             "CPU{cpuid} root task does not fit at the top of its private RAM"
         );
+        assert!(
+            root_range.end <= self.loader_tables.start
+                || self.loader_tables.end <= root_range.start,
+            "CPU{cpuid} root task overlaps loader page tables"
+        );
         let layout = Layout::place(root_range, kernel_len, info_len).unwrap_or_else(|| {
             panic!("CPU{cpuid} cannot place the kernel and boot metadata below its root task")
         });
@@ -196,10 +203,12 @@ impl<'a> PreparedPackages<'a> {
                 .any(|area| area.start <= layout.mapped.start && layout.mapped.end <= area.end),
             "CPU{cpuid} kernel entry window must fit in contiguous, mapped private RAM"
         );
-        // 入口映射可以覆盖加载器，实际写入的页须避开加载器。
+        // 入口映射可以覆盖加载器，实际写入的页须避开加载器的映像和页表。
         assert!(
-            layout.kernel.end <= self.loader.start || self.loader.end <= layout.bootinfo.start,
-            "CPU{cpuid} kernel and boot metadata overlap the loader"
+            [self.loader, self.loader_tables]
+                .iter()
+                .all(|range| layout.kernel.end <= range.start || range.end <= layout.bootinfo.start),
+            "CPU{cpuid} kernel and boot metadata overlap loader memory"
         );
 
         CpuImages { kernel, root, root_link_base: root_span.start, layout }
