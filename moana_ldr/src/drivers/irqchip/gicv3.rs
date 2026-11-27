@@ -358,7 +358,7 @@ unsafe fn cpu_interface_init(needs_rss: bool) {
 
             use moa_barrier::context_sync;
 
-            const ICC_SRE_ENABLE: u64 = 0x7;
+            const ICC_SRE_EL1_SRE: u64 = 1;
             const ICC_PMR_DEFAULT: u64 = 0xf0;
             const ICC_CTLR_EOIMODE: u64 = 1 << 1;
             const ICC_CTLR_RSS: u64 = 1 << 18;
@@ -366,19 +366,19 @@ unsafe fn cpu_interface_init(needs_rss: bool) {
 
             // SAFETY: 调用方保证 EL1 的 GIC 系统寄存器访问权限和本核 IRQ 屏蔽。
             unsafe {
-                // ICC_SRE_EL1 启用系统寄存器接口，并关闭 IRQ/FIQ bypass。
-                asm!(
-                    "mrs {sre}, icc_sre_el1",
-                    "orr {sre}, {sre}, #{enable}",
-                    "msr icc_sre_el1, {sre}",
-                    sre = out(reg) _,
-                    enable = const ICC_SRE_ENABLE,
-                    options(nomem, nostack, preserves_flags),
-                );
-                context_sync();
-                let sre: u64;
+                // SRE 已开启时直接沿用。启用时保留 DIB 和 DFB 的原值。
+                let mut sre: u64;
                 asm!("mrs {sre}, icc_sre_el1", sre = out(reg) sre, options(nomem, nostack, preserves_flags));
-                assert_eq!(sre & ICC_SRE_ENABLE, ICC_SRE_ENABLE, "GICv3: ICC_SRE_EL1 is unavailable");
+                if sre & ICC_SRE_EL1_SRE == 0 {
+                    asm!(
+                        "msr icc_sre_el1, {sre}",
+                        sre = in(reg) sre | ICC_SRE_EL1_SRE,
+                        options(nomem, nostack, preserves_flags),
+                    );
+                    context_sync();
+                    asm!("mrs {sre}, icc_sre_el1", sre = out(reg) sre, options(nomem, nostack, preserves_flags));
+                    assert!(sre & ICC_SRE_EL1_SRE != 0, "GICv3: ICC_SRE_EL1.SRE is unavailable");
+                }
 
                 // PMR 放行数值小于 0xf0 的优先级，BPR1 设为硬件允许的最小分界点。
                 asm!(
