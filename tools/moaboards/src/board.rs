@@ -3,7 +3,7 @@
 use crate::catalog::catalog;
 use crate::{
     Build, Capability, Codegen, CoreParameters, Parameters, Qemu, QemuVirtCortexA53,
-    QemuVirtCortexA53Up, QemuVirtCortexA72, QemuVirtCortexA76, Rk3588, Status,
+    QemuVirtCortexA53Up, QemuVirtCortexA72, QemuVirtCortexA76, Rk3399, Status,
 };
 
 mod sealed {
@@ -83,8 +83,8 @@ catalog! {
     QemuVirtCortexA72 => BoardInfo::of::<QemuVirtCortexA72>(),
     /// `Cortex`-`A76` / `GICv3` 草案。
     QemuVirtCortexA76 => BoardInfo::of::<QemuVirtCortexA76>(),
-    /// `Rockchip` `RK3588` 实体平台的多核配置。
-    Rk3588 => BoardInfo::of::<Rk3588>(),
+    /// `Rockchip` `RK3399` 实体平台的六核配置。
+    Rk3399 => BoardInfo::of::<Rk3399>(),
 }
 
 impl BoardId {

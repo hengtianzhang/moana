@@ -1,0 +1,97 @@
+use moa_boot::PsciConduit;
+use moa_sizes::Sizes;
+
+use crate::board::Sealed;
+use crate::{
+    AARCH64, BoardId, BoardSpec, Build, Capability, Codegen, CoreGroup, CoreParameters, Cpu,
+    Parameters, Qemu, TranslationMode,
+};
+
+/// Rockchip RK3399 的六核配置。
+/// CPU 拓扑、缓存行、GICv3 和 PSCI 通道参考 [Linux 设备树]。
+/// 系统计数器频率参考 [TF-A 平台定义]。
+/// Cortex-A72 的 Spectre-v4 和 BHB 缓解参考 [TF-A Cortex-A72 实现]。
+///
+/// [Linux 设备树]: https://github.com/torvalds/linux/blob/v7.0/arch/arm64/boot/dts/rockchip/rk3399-base.dtsi
+/// [TF-A 平台定义]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/plat/rockchip/rk3399/rk3399_def.h
+/// [TF-A Cortex-A72 实现]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/lib/cpus/aarch64/cortex_a72.S
+#[derive(Debug)]
+pub struct Rk3399;
+
+impl Sealed for Rk3399 {}
+
+impl BoardSpec for Rk3399 {
+    const BUILD: Build = AARCH64;
+    const CORE_GROUPS: &[CoreGroup] = &[
+        CoreGroup {
+            model: "cortex-a53",
+            parameters: CORE_PARAMETERS,
+            enable: &[
+                Capability::Evtstrm,
+                Capability::Aes,
+                Capability::Pmull,
+                Capability::Sha1,
+                Capability::Sha2,
+                Capability::Crc32,
+                Capability::Pmuv3,
+                // 板型未限定已修复此勘误的 REVIDR，保留链接器修复要求。
+                Capability::Erratum843419,
+                Capability::MitigationV1,
+            ],
+            kernel_codegen: &[Codegen::Crc],
+            user_codegen: USER_CODEGEN,
+        },
+        CoreGroup {
+            model: "cortex-a72",
+            parameters: CoreParameters { pa_bits: 44, ..CORE_PARAMETERS },
+            enable: &[
+                Capability::Evtstrm,
+                Capability::Aes,
+                Capability::Pmull,
+                Capability::Sha1,
+                Capability::Sha2,
+                Capability::Crc32,
+                Capability::Pmuv3,
+                Capability::MitigationV1,
+                Capability::MitigationV2,
+                Capability::MitigationV4,
+                Capability::MitigationBhb,
+            ],
+            kernel_codegen: &[Codegen::Crc],
+            user_codegen: USER_CODEGEN,
+        },
+    ];
+    const CPUS: &[Cpu] = &[
+        Cpu { mpidr_affinity: 0x000, core_group: 0 },
+        Cpu { mpidr_affinity: 0x001, core_group: 0 },
+        Cpu { mpidr_affinity: 0x002, core_group: 0 },
+        Cpu { mpidr_affinity: 0x003, core_group: 0 },
+        Cpu { mpidr_affinity: 0x100, core_group: 1 },
+        Cpu { mpidr_affinity: 0x101, core_group: 1 },
+    ];
+    const ENABLE: &[Capability] = &[Capability::Gicv3, Capability::ErratumRk3399Gic];
+    const ID: BoardId = BoardId::Rk3399;
+    const KERNEL_LOAD_ADDRESS: Option<u64> = None;
+    const NAME: &'static str = "rk3399";
+    const PARAMETERS: Parameters = Parameters {
+        va_bits: 48,
+        page_size: u64::SZ_4K,
+        translation_mode: TranslationMode::Standard,
+        counter_frequency_hz: 24_000_000,
+        psci_conduit: PsciConduit::Smc,
+        // 非一致 DMA 采用 Linux arm64 的保守分配对齐。
+        dma_cache_alignment_bytes: Some(u32::SZ_128),
+    };
+    const QEMU: Option<Qemu> = None;
+}
+
+const CORE_PARAMETERS: CoreParameters = CoreParameters {
+    asid_bits: 16,
+    pa_bits: 40,
+    sve_vl_bits: None,
+    sme_svl_bits: None,
+    icache_maintenance_step_bytes: u32::SZ_64,
+    dcache_maintenance_step_bytes: u32::SZ_64,
+};
+
+const USER_CODEGEN: &[Codegen] = &[Codegen::Aes, Codegen::Sha2, Codegen::Crc];

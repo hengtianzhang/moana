@@ -2,10 +2,11 @@
 
 use std::collections::BTreeSet;
 
+use moa_boot::PsciConduit;
 use moaboards::{
     BoardId, BoardInfo, BoardSpec, Capability, Codegen, ConfigError, CoreGroup, CoreParameters,
     Cpu, Parameter, QemuVirtCortexA53, QemuVirtCortexA53Up, QemuVirtCortexA72, QemuVirtCortexA76,
-    Range, Rk3588, Scope, Status, Switch, TranslationMode,
+    Range, Rk3399, Scope, Status, Switch, TranslationMode,
 };
 use toml::Value;
 
@@ -57,7 +58,8 @@ fn board_specs_are_the_single_parameter_source() {
     check::<QemuVirtCortexA53Up>();
     check::<QemuVirtCortexA72>();
     check::<QemuVirtCortexA76>();
-    check::<Rk3588>();
+    check::<Rk3399>();
+    assert!(BoardId::find("rk3588").is_none());
     assert!(BoardId::find("unknown").is_none());
 }
 
@@ -89,49 +91,38 @@ fn baseline_boards_require_kernel_cache_geometry() {
 }
 
 #[test]
-fn rk3588_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
-    let id = BoardId::find("rk3588").unwrap();
-    assert_eq!(id, BoardId::Rk3588);
+fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
+    let id = BoardId::find("rk3399").unwrap();
+    assert_eq!(id, BoardId::Rk3399);
     let board = id.info();
     board.validate().unwrap();
-    assert_eq!(board.cpus.len(), 8);
     assert_eq!(board.parameters.counter_frequency_hz, 24_000_000);
+    assert_eq!(board.parameters.psci_conduit, PsciConduit::Smc);
     assert_eq!(board.parameters.dma_cache_alignment_bytes, Some(128));
     assert!(board.kernel_load_address.is_none());
+    assert!(board.qemu.is_none());
 
     assert_eq!(
         board.cpus.iter().map(|cpu| (cpu.mpidr_affinity, cpu.core_group)).collect::<Vec<_>>(),
-        [
-            (0, 0),
-            (0x100, 0),
-            (0x200, 0),
-            (0x300, 0),
-            (0x400, 1),
-            (0x500, 1),
-            (0x600, 1),
-            (0x700, 1)
-        ]
+        [(0, 0), (1, 0), (2, 0), (3, 0), (0x100, 1), (0x101, 1),]
     );
-    let [a55, a76] = board.core_groups else { panic!("expected A55 and A76 core groups") };
-    assert_eq!(a55.model, "cortex-a55");
-    assert_eq!(a76.model, "cortex-a76");
-    assert!(board.has(*a55, Capability::Atomics));
-    assert!(board.has(*a76, Capability::Atomics));
-    assert!(board.has(*a55, Capability::CacheIdc));
-    assert!(board.has(*a76, Capability::CacheIdc));
-    assert!(!board.has(*a55, Capability::HwDbm));
-    assert!(board.has(*a76, Capability::HwDbm));
+    let [a53, a72] = board.core_groups else { panic!("expected A53 and A72 core groups") };
+    assert_eq!((a53.model, a53.parameters.pa_bits), ("cortex-a53", 40));
+    assert_eq!((a72.model, a72.parameters.pa_bits), ("cortex-a72", 44));
+    for &core in board.core_groups {
+        assert!(board.has(core, Capability::Crc32));
+        assert!(board.has(core, Capability::Gicv3));
+        assert!(!board.has(core, Capability::Atomics));
+        assert_eq!(core.parameters.icache_maintenance_step_bytes, 64);
+        assert_eq!(core.parameters.dcache_maintenance_step_bytes, 64);
+    }
 
     let blockers: Vec<_> = board.unimplemented_capabilities().collect();
     assert_eq!(blockers.first(), Some(&(0, Capability::Evtstrm)));
-    assert!(blockers.contains(&(0, Capability::Erratum1024718)));
-    assert!(blockers.contains(&(0, Capability::Erratum1530923)));
-    assert!(blockers.contains(&(0, Capability::Erratum2441007)));
-    assert!(!blockers.contains(&(1, Capability::Erratum1286807)));
-    assert!(blockers.contains(&(1, Capability::Erratum3194386)));
+    assert!(blockers.contains(&(0, Capability::Erratum843419)));
+    assert!(!blockers.contains(&(1, Capability::Erratum843419)));
     for group in 0..2 {
-        assert!(blockers.contains(&(group, Capability::ErratumRockchipErratum3588001)));
-        assert!(blockers.contains(&(group, Capability::ErratumCve202510263)));
+        assert!(blockers.contains(&(group, Capability::ErratumRk3399Gic)));
     }
     assert_eq!(id.build_plan().unwrap_err(), ConfigError::Unimplemented(Capability::Evtstrm));
 }
@@ -163,18 +154,21 @@ fn rejects_invalid_cpu_assignments() {
 
 #[test]
 fn mpidr_distinguishes_groups_with_the_same_cpu_model() {
-    const A76: CoreGroup = BoardId::Rk3588.info().core_groups[1];
-    const CORE_GROUPS: &[CoreGroup] =
-        &[A76, CoreGroup { parameters: CoreParameters { asid_bits: 8, ..A76.parameters }, ..A76 }];
+    const RK3399: BoardInfo = BoardId::Rk3399.info();
+    const RK_A72: CoreGroup = RK3399.core_groups[1];
+    const CORE_GROUPS: &[CoreGroup] = &[RK_A72, CoreGroup {
+        parameters: CoreParameters { asid_bits: 8, ..RK_A72.parameters },
+        ..RK_A72
+    }];
     const CPUS: &[Cpu] = &[Cpu { mpidr_affinity: 0x400, core_group: 0 }, Cpu {
         mpidr_affinity: (1 << 32) | 0x400,
         core_group: 1,
     }];
-    let board = BoardInfo { core_groups: CORE_GROUPS, cpus: CPUS, ..BoardId::Rk3588.info() };
+    let board = BoardInfo { core_groups: CORE_GROUPS, cpus: CPUS, ..RK3399 };
     board.validate().unwrap();
     for (&cpu, asid_bits) in CPUS.iter().zip([16, 8]) {
         let group = board.core_group_for_mpidr(cpu.mpidr_affinity).unwrap();
-        assert_eq!(group.model, "cortex-a76");
+        assert_eq!(group.model, "cortex-a72");
         assert_eq!(group.parameters.asid_bits, asid_bits);
     }
     assert!(board.core_group_for_mpidr(0x500).is_none());

@@ -2,7 +2,7 @@
 //!
 //! 每个板型通过 [`BoardSpec`] 定义平台参数、核心组、能力、勘误、编译策略和 QEMU 配置。
 //! 目前接入 QEMU virt 的 A53/A72/A76 基础组合，以及只有 1 个核心的 `qemu-virt-cortex-a53-up`。
-//! RK3588 实体平台用来校验异构分组和未实现能力的诊断。
+//! RK3399 实体平台用来校验异构分组和未实现能力的诊断。
 //! 生成工程的 xtask 在宿主依赖本库；
 //! 内核和用户程序分别依赖 `moana` 和 `moana_std`，不依赖板型目录。
 //!
@@ -61,7 +61,8 @@
 //! CRC、LSE、AES、FP16、SVE、SME 等扩展不由用户目标默认启用；
 //! 目标提供 128 位原子操作也不意味着硬件必须具备 LSE/LSE128，基础实现可使用独占访问。
 //!
-//! 当前内置板型仅选择 CRC/LSE 策略。扩展代码生成策略时，必须核验 LLVM 隐含扩展、
+//! `QEMU` 板型选择 CRC/LSE 策略。RK3399 的用户目标还选择 AES 和 SHA 指令策略。
+//! 扩展代码生成策略时，必须核验 LLVM 隐含扩展、
 //! 函数级 `target_feature`、手写汇编及预编译代码，不能只检查 flags 字符串。
 //! 勘误要求的 [`Implementation::target_features`]、
 //! [`Implementation::linker_fixes`] 不能被其他策略覆盖；
@@ -156,7 +157,7 @@ mod qemu;
 mod validation;
 pub use board::{BoardId, BoardInfo, BoardSpec, CoreGroup, Cpu};
 pub use boards::{
-    QemuVirtCortexA53, QemuVirtCortexA53Up, QemuVirtCortexA72, QemuVirtCortexA76, Rk3588,
+    QemuVirtCortexA53, QemuVirtCortexA53Up, QemuVirtCortexA72, QemuVirtCortexA76, Rk3399,
 };
 pub use build::{AARCH64, Build, Profile, Scope, Target};
 pub use capabilities::{Capability, CapabilityDef, Implementation, Status};
