@@ -110,4 +110,8 @@ pub struct BootInfo {
     pub shared_ram: BootTable,
     /// 板型分配给本核的设备 MMIO 区间表，元素为 [`PhysRange`]。
     pub devices: BootTable,
+    /// 板型分配给本核的 SPI 硬件 INTID 表，元素为 `u16`。
+    /// 每 8 字节存放四个 INTID，末组未使用的槽填零。
+    /// 表项数记录实际分配的 INTID 数量。
+    pub spi_intids: BootTable,
 }

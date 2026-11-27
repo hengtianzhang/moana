@@ -1,7 +1,7 @@
 //! 中断处理能力与 SGI 发送能力的领取，直接按 UAPI 编码并调用 `sys`。
 
+pub use moa_uapi::IrqControl;
 use moa_uapi::{Cap, IpcBuffer, IrqControlOp, MessageInfo};
-pub use moa_uapi::{IrqControl, IrqTrigger};
 
 use super::cnode::CapPath;
 use super::error::{Result, decode_status};
@@ -34,38 +34,6 @@ pub unsafe fn irq_control_get(ctl: Cap<IrqControl>, irq: u64, dest: CapPath) -> 
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { sys::call(ctl.erase(), info, irq, dest.index, dest.depth, 0) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
-}
-
-/// 领取中断处理能力，并配置电平或边沿触发。
-///
-/// 请求参数、权限及行为见 [`IrqControlOp::GetTrigger`]。
-///
-/// # Errors
-///
-/// 返回携带详情的能力错误。
-///
-/// # Safety
-///
-/// 同 [`irq_control_get`]。
-#[inline]
-pub unsafe fn irq_control_get_trigger(
-    ctl: Cap<IrqControl>,
-    irq: u64,
-    trigger: IrqTrigger,
-    dest: CapPath,
-) -> Result<()> {
-    let ptr = ipc_buffer();
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, dest.root);
-    }
-    let info = MessageInfo::new(IrqControlOp::GetTrigger.value(), 0, 1, 4);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(ctl.erase(), info, irq, trigger.value(), dest.index, dest.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
     unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
 }

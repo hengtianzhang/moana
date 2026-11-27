@@ -452,7 +452,8 @@ unsafe extern "C" fn secondary_switched<C: LdrConfig>() -> ! {
 extern "C" fn boot_cpuid<C: LdrConfig>() -> usize {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use crate::cpus::{CpuMap, this_affinity};
+            use crate::config::CpuMap;
+            use crate::cpus::this_affinity;
 
             CpuMap::new::<C>().cpuid(this_affinity()).unwrap_or(usize::MAX)
         }

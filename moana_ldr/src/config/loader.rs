@@ -1,77 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 加载器的编译期配置。
+//! 加载器板型配置及其通用校验。
 
 use moa_boot::{PhysRange, PsciConduit};
-use moa_uapi::IrqTrigger;
 
-/// 一个启动核心及其资源配置。
-#[derive(Clone, Copy, Debug)]
-pub struct CpuMapEntry {
-    /// `MPIDR_EL1` 中 `Aff3` 至 `Aff0` 的位，保留其寄存器位置。
-    pub mpidr_affinity: u64,
-    /// 对应的内核配置组。
-    pub core_group: usize,
-    /// 分配给本核的私有 RAM，可包含多个不连续区间。
-    /// 每个区间须由 [`LdrConfig::LOADER_RAM`] 完整覆盖。
-    pub ram: &'static [PhysRange],
-    /// 提供给本核内核的设备 MMIO 物理区间，可包含多个不连续区间。
-    /// 设备是否共享以及如何协调访问，由用户定义和管理。
-    /// 设备区间须与 [`LdrConfig::LOADER_RAM`] 互不重叠。
-    /// 加载器访问的设备由 [`LdrConfig::LOADER_MMIO`] 描述。
-    pub devices: &'static [PhysRange],
-}
-
-/// 单个共享外设中断（SPI）的静态路由。
-#[derive(Clone, Copy, Debug)]
-pub struct SpiRoute {
-    /// GIC 的实际中断号（INTID）。
-    pub intid: u32,
-    /// 目标核心，编码与 [`CpuMapEntry::mpidr_affinity`] 相同。
-    pub target_mpidr_affinity: u64,
-    /// GIC 输入的触发方式。
-    pub trigger: IrqTrigger,
-}
-
-/// 加载器早期串口的轮询输出接口。
-pub trait EarlySerial: Sync {
-    /// 初始化设备并保存寄存器虚拟基址。
-    /// 此步骤在 Rust panic 输出可用前运行，满足启动前提时实现须正常返回。
-    ///
-    /// # Safety
-    /// 须在启动主核进入 Rust 后调用。设备须已建立有效的 Device 映射，
-    /// 电源、复位、时钟和引脚须就绪。调用期间须独占设备。
-    unsafe fn init(&self);
-
-    /// 向串口写入字节。
-    ///
-    /// # Safety
-    /// 初始化须已完成并对调用核可见。调用期间须保持 Device 映射有效，并独占设备。
-    unsafe fn write_bytes(&self, bytes: &[u8]);
-}
-
-/// 由加载器二进制程序提供的中断控制器初始化接口。
-pub trait EarlyIrqchip: Sync {
-    /// 启动核执行一次，初始化 Distributor，保持各条 SPI 禁用。
-    ///
-    /// # Safety
-    /// 设备寄存器须已有有效的 Device 映射，调用期间须独占控制器并屏蔽本地 IRQ。
-    unsafe fn init_global(&self);
-
-    /// 每个核在本核初始化中断接口。GICv2 在此读取并记录本核的硬件目标掩码。
-    ///
-    /// # Safety
-    /// 全局初始化须已完成并对本核可见，调用时本地 IRQ 须屏蔽。
-    /// `mpidr_affinity` 须是当前核的 affinity。
-    unsafe fn init_cpu(&self, mpidr_affinity: u64);
-
-    /// 启动核配置 SPI 的目标与触发方式，各条 SPI 保持禁用。
-    /// 对需要登记硬件目标的控制器，目标核须先完成本地初始化。
-    ///
-    /// # Safety
-    /// 全局初始化须已完成，已登记的本地初始化结果须对启动核可见。
-    /// 调用期间须独占 Distributor，设备映射须保持有效。
-    unsafe fn init_spi_routes(&self, routes: &[SpiRoute]);
-}
+use super::cpu::CpuMapEntry;
+use super::irqchip::{self, EarlyIrqchip, SpiRoute};
+use super::serial::EarlySerial;
 
 /// 由加载器二进制程序实现的静态配置。
 pub trait LdrConfig {
@@ -87,7 +21,7 @@ pub trait LdrConfig {
     /// 按虚拟地址维护指令缓存的步长，单位为字节。
     const ICACHE_MAINTENANCE_STEP_BYTES: u32;
 
-    /// 按虚拟地址维护数据缓存的步长，单位为字节。
+    /// 按虚拟地址维护数据缓存的步长，单位为字节，须为非零的 2 的幂。
     const DCACHE_MAINTENANCE_STEP_BYTES: u32;
 
     /// 参与启动的核心均可执行 `CRC32` 指令。
@@ -97,7 +31,7 @@ pub trait LdrConfig {
     /// 为 `true` 且从 `EL2` 启动时，CPU 的 `ID_AA64PFR0_EL1.GIC` 字段须非零。
     const HAS_GICV3: bool;
 
-    /// 系统计数器的频率，单位为 `Hz`，须与 `CNTFRQ_EL0` 一致。
+    /// 系统计数器的非零频率，单位为 `Hz`，须与 `CNTFRQ_EL0` 一致。
     const COUNTER_FREQUENCY_HZ: u64;
 
     /// 平台提供的 `PSCI` 调用通道，固件版本须高于 0.2。
@@ -114,6 +48,7 @@ pub trait LdrConfig {
 
     /// 启动时配置的 SPI 路由，每个 `INTID` 最多出现一次。
     /// 每条需要投递到内核的 SPI 在此指定目标核和触发方式。
+    /// 加载器在各核的 [`moa_boot::BootInfo::spi_intids`] 中传递本核分配的 INTID。
     const SPI_ROUTES: &'static [SpiRoute];
 
     /// 板型提供的全部物理 RAM，可包含多个不连续区间。
@@ -156,4 +91,17 @@ pub trait LdrConfig {
     /// 各从核在本地中断接口初始化、解除异常屏蔽并发布上线状态后执行一次。
     /// 多个从核可并发执行此钩子，主核可以同时配置 SPI 路由。
     fn secondary_init() {}
+}
+
+/// 由 `runtime_ldr` 在绑定板型时校验静态配置。
+#[doc(hidden)]
+pub const fn __validate<C: LdrConfig>() {
+    assert!(!C::CPU_MAP.is_empty(), "loader CPU map must contain the boot CPU");
+    assert!(C::COUNTER_FREQUENCY_HZ != 0, "COUNTER_FREQUENCY_HZ must be nonzero");
+    assert!(
+        C::DCACHE_MAINTENANCE_STEP_BYTES.is_power_of_two(),
+        "DCACHE_MAINTENANCE_STEP_BYTES must be a nonzero power of two"
+    );
+
+    irqchip::validate::<C>();
 }

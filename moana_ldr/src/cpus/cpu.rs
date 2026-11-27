@@ -1,25 +1,7 @@
-//! 硬件 affinity 与逻辑 CPU 编号的对应关系。
+//! 读取当前核的硬件 affinity 和逻辑 CPU 编号。
 
-use crate::config::{CpuMapEntry, LdrConfig};
+use crate::config::{CpuMap, LdrConfig};
 use crate::cpus::CpuType;
-
-/// 板型 CPU 映射表的只读视图，表项下标是逻辑 CPU 编号。
-#[derive(Debug)]
-pub(crate) struct CpuMap {
-    entries: &'static [CpuMapEntry],
-}
-
-impl CpuMap {
-    /// 从板型配置的 CPU 表项构造只读映射。
-    pub(crate) const fn new<C: LdrConfig>() -> Self {
-        Self { entries: C::CPU_MAP }
-    }
-
-    /// 根据硬件 affinity 查找逻辑 CPU 编号。
-    pub(crate) fn cpuid(&self, affinity: u64) -> Option<usize> {
-        self.entries.iter().position(|cpu| cpu.mpidr_affinity == affinity)
-    }
-}
 
 /// 每个 CPU 在串口初始化后调用一次，打印本核信息并返回逻辑编号。
 ///

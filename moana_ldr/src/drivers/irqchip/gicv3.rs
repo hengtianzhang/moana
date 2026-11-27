@@ -9,10 +9,9 @@ use moa_boot::PhysRange;
 use moa_mmio::{readl_relaxed, readq_relaxed, writel, writel_relaxed, writeq_relaxed};
 use moa_sizes::Sizes;
 use moa_sync::InitOnce;
-use moa_uapi::{IrqTrigger, PhysAddr};
+use moa_uapi::PhysAddr;
 
-use crate::config::{EarlyIrqchip, LdrConfig, SpiRoute};
-use crate::cpus::CpuMap;
+use crate::config::{CpuMap, EarlyIrqchip, FIRST_SPI, IrqTrigger, LdrConfig, SpiRoute};
 use crate::mmap::{phys_ranges, phys_to_device_virt};
 
 const GICD_CTLR: usize = 0x0000;
@@ -58,7 +57,6 @@ const GICR_TYPER_LAST: u64 = 1 << 4;
 const GICR_FRAME_SIZE: usize = usize::SZ_128K;
 const GICR_VLPI_FRAME_SIZE: usize = usize::SZ_128K;
 
-const FIRST_SPI: usize = 32;
 const MAX_GIC_IRQS: usize = 1020;
 const GIC_INT_DEF_PRI_X4: u32 = 0xa0a0_a0a0;
 const GIC_INT_EN_SET_SGI: u32 = 0x0000_ffff;

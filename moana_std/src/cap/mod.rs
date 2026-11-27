@@ -43,9 +43,7 @@ pub use frame::{
     Frame, PhysAddr, VmAttributes, page_clean_data, page_clean_invalidate_data, page_get_address,
     page_invalidate_data, page_map, page_unify_instruction, page_unmap,
 };
-pub use irq_control::{
-    IrqControl, IrqTrigger, irq_control_get, irq_control_get_trigger, irq_control_issue_sgi_signal,
-};
+pub use irq_control::{IrqControl, irq_control_get, irq_control_issue_sgi_signal};
 pub use irq_handler::{
     IrqHandler, irq_handler_ack, irq_handler_clear, irq_handler_set_notification,
 };

@@ -7,10 +7,10 @@ use moa_boot::PhysRange;
 
 use super::handoff::loader_range;
 use super::trap::__boot_panic;
-use crate::config::LdrConfig;
+use crate::config::{LdrConfig, LoaderLayout};
 use crate::mmap::{
-    BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, DESC_TABLE, ENTRIES, LoaderLayout, PAGE_SIZE,
-    PGD_WINDOW_SIZE, PUD_BLOCK_SIZE, contiguous_end,
+    BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, DESC_TABLE, ENTRIES, PAGE_SIZE, PGD_WINDOW_SIZE,
+    PUD_BLOCK_SIZE, contiguous_end,
 };
 
 /// 按 `AArch64` C ABI 在 `x0` 和 `x1` 中返回给主核入口的建表结果。
@@ -32,7 +32,7 @@ pub(super) unsafe extern "C" fn create_loader_tables<C: LdrConfig>(
     pgd: u64,
     primary: usize,
 ) -> LoaderTables {
-    let layout = const { LoaderLayout::for_loader::<C>() };
+    let layout = const { LoaderLayout::new::<C>() };
     let image = loader_range();
     let area = C::LOADER_ALLOC_RAM;
     let owner_ram = C::CPU_MAP[layout.allocation_owner].ram;

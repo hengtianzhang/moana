@@ -4,16 +4,6 @@
 use moa_types::repr_enum;
 
 repr_enum! {
-    /// 中断触发方式。
-    pub enum IrqTrigger: u64 {
-        /// 电平触发。
-        Level = 0,
-        /// 边沿触发。
-        Edge = 1,
-    }
-}
-
-repr_enum! {
     /// [`IrqControl`](crate::IrqControl) 能力接受的方法编号。
     ///
     /// 通过 [`Syscall::Call`](crate::Syscall::Call) 调用，目标能力位于 `x0`。
@@ -34,24 +24,12 @@ repr_enum! {
         /// 中断号超过平台范围返回 `RangeError`；已领取或被内核占用返回 `RevokeFirst`。
         /// 已有 handler 的所有副本都删除后才能重新领取，不允许两个独立 handler。
         Get,
-        /// 领取中断处理能力，并配置电平或边沿触发。
-        ///
-        /// `pub fn irq_control_get_trigger(ctl: Cap<IrqControl>, irq: u64,
-        /// trigger: IrqTrigger, dest_root: Cap<CNode>, dest_index: u64,
-        /// dest_depth: u64) -> ErrorCode;`
-        ///
-        /// 请求为 `MessageInfo::new(2, 0, 1, 4)`。
-        /// MR0–MR3 为 `irq`、`trigger`、`dest_index`、`dest_depth`；附带能力 0 为 `dest_root`。
-        /// 中断归属和槽位规则同 [`Get`](Self::Get)，触发方式在全部参数检查通过后设置。
-        /// 触发值只接受 0、1，否则返回 `InvalidArgument`；
-        /// 平台不支持配置此中断的触发方式时返回 `IllegalOperation`。
-        GetTrigger,
         /// 创建固定目标与 SGI 编号的发送能力。
         ///
         /// `pub fn irq_control_issue_sgi_signal(ctl: Cap<IrqControl>, sgi: u64,
         /// target: u64, dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(3, 0, 1, 4)`。
+        /// 请求为 `MessageInfo::new(2, 0, 1, 4)`。
         /// MR0–MR3 为 `sgi`、`target`、`dest_index`、`dest_depth`；附带能力 0 为 `dest_root`。
         /// `sgi` 为 0–15，越界返回 `RangeError`；新能力类型为 [`SgiSignal`](crate::SgiSignal)。
         /// GICv2 的 `target` 是 0–7 的 CPU interface 编号；

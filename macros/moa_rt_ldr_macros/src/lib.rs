@@ -11,11 +11,12 @@ use syn::{Error, Fields, ItemStruct, parse2};
 
 /// 标记实现 `LdrConfig` 的单元结构体，生成加载器启动入口并绑定泛型配置。
 ///
-/// 展开后保留原结构体，仅要求其为无泛型、无 `where` 子句的单元结构体（例如
-/// `struct Loader;`），并在所有目标上检查其已实现 `LdrConfig`。仅在 `AArch64` 裸机
-/// `softfloat` 目标注入 `.head.text.entry` 中的 `_head` 入口，直接跳转到
-/// `moana_ldr::__entry::<Self>`，并为 `CPU_MAP` 中的每个启动核分配栈槽。
-/// 同时生成使用此板型的 Rust panic 和 `__print` 入口。
+/// 展开后保留原结构体，要求其为无泛型、无 `where` 子句的单元结构体。
+/// 在所有目标上检查该类型已实现 `LdrConfig` 并校验板型配置。
+/// 仅在 `AArch64` 裸机 `softfloat` 目标注入启动代码，
+/// 在 `.head.text.entry` 定义 `_head` 并直接跳转到 `moana_ldr::__entry::<Self>`。
+/// 此目标还会为 `CPU_MAP` 中的每个启动核分配栈槽，
+/// 并生成使用此板型的 Rust panic 和 `__print` 入口。
 ///
 /// 每个加载器镜像最多标注一个结构体，重复定义会在链接阶段因 `_head` 符号冲突报错。
 #[proc_macro_attribute]
@@ -38,9 +39,7 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
     };
     let def_site: Span = ProcSpan::def_site().into();
     let boot_stack = Ident::new("BootStack", def_site);
-    let check = Ident::new("check", def_site);
     let config = Ident::new("config", def_site);
-    let ty = Ident::new("T", def_site);
     let nr_cpus = quote!(<#ident as #config::LdrConfig>::CPU_MAP.len());
 
     Ok(quote! {
@@ -49,17 +48,13 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
         const _: () = {
             use #runtime::config as #config;
 
-            const _: fn() = || {
-                fn #check<#ty: #config::LdrConfig>() {}
-                #check::<#ident>();
-            };
+            const _: () = #config::__validate::<#ident>();
 
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             #[unsafe(no_mangle)]
             static mut __MOANA_LDR_BOOT_STACKS: [#runtime::__BootStack; #nr_cpus] = {
                 use #runtime::__BootStack as #boot_stack;
 
-                assert!(#nr_cpus != 0, "loader CPU map must contain the boot CPU");
                 [const { #boot_stack::ZERO }; #nr_cpus]
             };
         };

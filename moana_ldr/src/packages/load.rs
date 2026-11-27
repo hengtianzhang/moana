@@ -1,6 +1,7 @@
 //! 规划并装载各核的启动映像、启动信息和入口页表。
 
 use core::mem::{align_of, size_of};
+use core::ptr;
 use core::sync::atomic::AtomicU32;
 
 use moa_align::{align_down, align_up};
@@ -13,7 +14,7 @@ use moa_elf::{Elf64, SegmentFlags};
 use moa_uapi::PhysAddr;
 
 use super::{archive, image, memory};
-use crate::config::LdrConfig;
+use crate::config::{self, LdrConfig};
 use crate::head::clean_kernel_code;
 use crate::mmap::{PAGE_SIZE, PMD_BLOCK_SIZE, PUD_BLOCK_SIZE, phys_ranges, write_kernel_tables};
 
@@ -131,6 +132,10 @@ impl<'a> PreparedPackages<'a> {
             let private_ram = write_table(info, &mut table_offset, cpu.ram.iter().copied());
             let shared_ram = write_table(info, &mut table_offset, C::SHARED_RAM.iter().copied());
             let devices = write_table(info, &mut table_offset, cpu.devices.iter().copied());
+            let spi_intids =
+                write_table(info, &mut table_offset, config::spi_intids::<C>(cpu.mpidr_affinity));
+            let padding = align_up(table_offset, size_of::<u64>()) - table_offset;
+            ptr::write_bytes((info + table_offset as u64) as *mut u8, 0, padding);
             (info as *mut BootInfo).write(BootInfo {
                 magic: BOOT_INFO_MAGIC,
                 byte_len,
@@ -143,6 +148,7 @@ impl<'a> PreparedPackages<'a> {
                 private_ram,
                 shared_ram,
                 devices,
+                spi_intids,
             });
         }
 
@@ -175,9 +181,11 @@ impl<'a> PreparedPackages<'a> {
         let root_span = image::root_span(root, 1 << C::VA_BITS);
 
         let range_count = cpu.ram.len() + C::SHARED_RAM.len() + cpu.devices.len();
+        let spi_count = config::spi_intids::<C>(cpu.mpidr_affinity).count();
         let info_len = INFO_HEADER_SIZE
             + C::CPU_MAP.len() * size_of::<u64>()
-            + range_count * size_of::<PhysRange>();
+            + range_count * size_of::<PhysRange>()
+            + align_up(spi_count * size_of::<u16>(), size_of::<u64>());
         let info_len = u64::from(u32::try_from(info_len).expect("BootInfo exceeds maximum length"));
         let root_end = cpu.ram.iter().map(|range| range.end.value()).max().unwrap_or(0);
         let root_end = align_down(root_end, PAGE_SIZE);
@@ -220,19 +228,18 @@ impl<'a> PreparedPackages<'a> {
 unsafe fn write_table<T: Copy>(
     base: u64,
     offset: &mut usize,
-    entries: impl ExactSizeIterator<Item = T>,
+    entries: impl Iterator<Item = T>,
 ) -> BootTable {
-    let table = BootTable {
-        offset: u32::try_from(*offset).expect("BootInfo table offset"),
-        count: u32::try_from(entries.len()).expect("BootInfo table count"),
-    };
+    let start = u32::try_from(*offset).expect("BootInfo table offset");
     let dest = (base + *offset as u64) as *mut T;
-    for (index, entry) in entries.enumerate() {
+    let mut count = 0;
+    for entry in entries {
         // SAFETY: 调用方预留了足够、对齐且可独占写入的存储。
-        unsafe { dest.add(index).write(entry) };
+        unsafe { dest.add(count).write(entry) };
+        count += 1;
     }
-    *offset += table.count as usize * size_of::<T>();
-    table
+    *offset += count * size_of::<T>();
+    BootTable { offset: start, count: u32::try_from(count).expect("BootInfo table count") }
 }
 
 #[cfg(test)]

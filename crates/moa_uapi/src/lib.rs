@@ -46,9 +46,9 @@ pub use ipcbuf::IpcBuffer;
 pub use msginfo::MessageInfo;
 pub use object::{
     AsidControlOp, AsidPoolOp, Breakpoint, BreakpointAccess, BreakpointType, CNodeOp,
-    CopyRegistersFlags, DomainSetOp, FirmwareOp, FrameOp, IrqControlOp, IrqHandlerOp, IrqTrigger,
-    ObjectType, PageTableOp, PhysAddr, Priority, ReadRegistersFlags, SchedContextFlags,
-    SchedContextOp, SchedControlOp, TcbFlags, TcbOp, UntypedOp, VSpaceOp, WriteRegistersFlags,
+    CopyRegistersFlags, DomainSetOp, FirmwareOp, FrameOp, IrqControlOp, IrqHandlerOp, ObjectType,
+    PageTableOp, PhysAddr, Priority, ReadRegistersFlags, SchedContextFlags, SchedContextOp,
+    SchedControlOp, TcbFlags, TcbOp, UntypedOp, VSpaceOp, WriteRegistersFlags,
 };
 pub use rights::CapRights;
 pub use syscall::Syscall;

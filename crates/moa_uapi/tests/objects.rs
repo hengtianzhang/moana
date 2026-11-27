@@ -4,7 +4,7 @@ use core::mem::{align_of, size_of};
 
 use moa_uapi::{
     AsidControlOp, AsidPoolOp, BreakpointAccess, BreakpointType, CopyRegistersFlags, DomainSetOp,
-    FirmwareOp, FrameOp, IrqControlOp, IrqHandlerOp, IrqTrigger, PageTableOp, PhysAddr, Priority,
+    FirmwareOp, FrameOp, IrqControlOp, IrqHandlerOp, PageTableOp, PhysAddr, Priority,
     ReadRegistersFlags, SchedContextFlags, SchedContextOp, SchedControlOp, TcbFlags, TcbOp, Time,
     VSpaceOp, VmAttributes, WriteRegistersFlags,
 };
@@ -87,10 +87,9 @@ fn virtual_memory_method_numbers_are_fixed() {
 
 #[test]
 fn interrupt_and_firmware_method_numbers_are_fixed() {
-    check_numbers!(IrqControlOp, [Get = 1, GetTrigger = 2, IssueSgiSignal = 3]);
+    check_numbers!(IrqControlOp, [Get = 1, IssueSgiSignal = 2]);
     check_numbers!(IrqHandlerOp, [SetNotification = 1, Ack = 2, Clear = 3]);
     check_numbers!(FirmwareOp, [Call = 1]);
-    check_numbers!(IrqTrigger, [Level = 0, Edge = 1]);
 }
 
 #[test]

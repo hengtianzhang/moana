@@ -9,13 +9,12 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use moa_mmio::{readl_relaxed, writel, writel_relaxed};
 use moa_sync::InitOnce;
-use moa_uapi::{IrqTrigger, PhysAddr};
+use moa_uapi::PhysAddr;
 
-use crate::config::{EarlyIrqchip, SpiRoute};
+use crate::config::{EarlyIrqchip, FIRST_SPI, IrqTrigger, SpiRoute};
 use crate::mmap::phys_to_device_virt;
 
 const NR_GIC_CPU_IF: usize = 8;
-const FIRST_SPI: usize = 32;
 const MAX_GIC_IRQS: usize = 1020;
 const UNREGISTERED_AFFINITY: u64 = u64::MAX;
 
