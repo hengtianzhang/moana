@@ -1,12 +1,12 @@
-//! 从经过校验的板型生成配置常量和编译选项。
+//! 校验部署目标并生成配置常量和编译选项。
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use moa_sizes::Sizes;
 
 use crate::{
-    BoardId, BoardInfo, Build, Capability, Codegen, ConfigError, CoreGroup, Parameter,
-    ParameterValue, Scope, Status, TranslationMode,
+    BuildConfig, Capability, Codegen, ConfigError, CoreGroup, Parameter, ParameterValue, Scope,
+    Status, TargetId, TargetSpec, TranslationMode,
 };
 
 /// 配置常量的取值，类型与运行库配置 trait 中的声明一致。
@@ -43,63 +43,63 @@ pub struct ConstItem {
 /// 构建计划中一个核心组的视图，对应一份内核镜像。调用者不能自行构造。
 #[derive(Clone, Copy, Debug)]
 pub struct CorePlan {
-    board: BoardInfo,
+    target: TargetSpec,
     core: CoreGroup,
 }
 
 impl CorePlan {
-    /// 返回所属 `board` 的配置副本。
-    pub const fn board(self) -> BoardInfo {
-        self.board
+    /// 返回所属部署目标的配置。
+    pub const fn target(self) -> TargetSpec {
+        self.target
     }
 
     /// 返回该核心组的定义。
-    pub const fn core(self) -> CoreGroup {
+    pub const fn core_group(self) -> CoreGroup {
         self.core
     }
 
     /// 查询该核心组的最终能力集合。
     pub fn has(self, capability: Capability) -> bool {
-        self.board.has(self.core, capability)
+        self.target.has(self.core, capability)
     }
 
-    /// 该核心组此侧运行库配置 trait 应给出的全部常量；不包含任何板型标识。
+    /// 该核心组此侧运行库配置 trait 应给出的全部常量；不包含任何目标标识。
     ///
     /// 数值参数在前，能力常量按名称排序在后。凡是已实现且声明了常量的能力都会输出，
     /// 未选择的取 `false`，因此配置 trait 不需要默认值，遗漏会在编译期暴露。
     pub fn constants(self, scope: Scope) -> Vec<ConstItem> {
-        core_constants(&self.board, self.core, scope)
+        core_constants(&self.target, self.core, scope)
     }
 
     /// 该核心组仅对指定目标生效的 rustflags，宿主工具不继承。
     pub fn rustflags(self, scope: Scope) -> Vec<String> {
-        core_rustflags(&self.board, self.core, scope)
+        core_rustflags(&self.target, self.core, scope)
     }
 }
 
 /// 通过完整校验的构建计划。调用者不能自行构造或修改。
 #[derive(Clone, Copy, Debug)]
 pub struct BuildPlan {
-    board: BoardInfo,
+    target: TargetSpec,
 }
 
 impl BuildPlan {
-    /// 返回所选 `board` 的配置副本。
-    pub const fn board(self) -> BoardInfo {
-        self.board
+    /// 返回所选部署目标的配置。
+    pub const fn target(self) -> TargetSpec {
+        self.target
     }
 
-    /// 各核心组的构建计划，顺序与 [`BoardInfo::core_groups`] 一致。
-    pub fn cores(self) -> impl Iterator<Item = CorePlan> {
-        let board = self.board;
-        board.core_groups.iter().map(move |&core| CorePlan { board, core })
+    /// 各核心组的构建计划，顺序与 [`TargetSpec::core_groups`] 一致。
+    pub fn core_groups(self) -> impl Iterator<Item = CorePlan> {
+        let target = self.target;
+        target.core_groups.iter().map(move |&core| CorePlan { target, core })
     }
 
-    fn new(board: &BoardInfo) -> Result<Self, ConfigError> {
-        board.validate()?;
+    fn new(target: &TargetSpec) -> Result<Self, ConfigError> {
+        target.validate()?;
         // Moana 固定采用普通描述符、4 KiB 基础页和 48 位 VA 的构建契约。
         // 目标侧的页表层级、启动 TCR 和地址布局须遵守同一契约。
-        let parameters = board.parameters;
+        let parameters = target.parameters;
         if parameters.translation_mode != TranslationMode::Standard {
             return Err(ConfigError::UnimplementedParameter(Parameter::TranslationMode));
         }
@@ -109,14 +109,14 @@ impl BuildPlan {
         if parameters.va_bits != 48 {
             return Err(ConfigError::UnimplementedParameter(Parameter::VaBits));
         }
-        if let Some((_, capability)) = board.unimplemented_capabilities().next() {
+        if let Some((_, capability)) = target.unimplemented_capabilities().next() {
             return Err(ConfigError::Unimplemented(capability));
         }
-        Ok(Self { board: *board })
+        Ok(Self { target: *target })
     }
 }
 
-impl BoardId {
+impl TargetId {
     /// 取得可执行计划；不会把草案能力静默忽略，也不会自动增加能力。
     /// 构建契约固定采用普通描述符、4 `KiB` 页和 48 位虚拟地址。
     ///
@@ -124,7 +124,7 @@ impl BoardId {
     /// 参数、依赖、互斥或实现状态不满足时返回原因。
     /// 未实现的能力及参数布局不能绕过检查进入计划。
     pub fn build_plan(self) -> Result<BuildPlan, ConfigError> {
-        BuildPlan::new(&self.info())
+        BuildPlan::new(&self.spec())
     }
 }
 
@@ -139,10 +139,10 @@ pub struct LoaderRequirements<'a> {
     pub workarounds: &'a [Capability],
 }
 
-/// 一份加载器镜像的目标、共同编译策略和已校验的构建参数。
+/// 一份加载器镜像的 Rust 目标三元组、共同编译策略和已校验的构建参数。
 #[derive(Debug)]
 pub struct LoaderPlan {
-    target: &'static str,
+    target_triple: &'static str,
     common_codegen: Vec<Codegen>,
     capabilities: Vec<Capability>,
     rustflags: Vec<String>,
@@ -151,9 +151,9 @@ pub struct LoaderPlan {
 }
 
 impl LoaderPlan {
-    /// 加载器使用的内核侧 Rust 目标。
-    pub const fn target(&self) -> &'static str {
-        self.target
+    /// 加载器使用的内核侧 Rust 目标三元组。
+    pub const fn target_triple(&self) -> &'static str {
+        self.target_triple
     }
 
     /// 所有执行核心组共同选择的内核侧策略。
@@ -184,7 +184,7 @@ impl LoaderPlan {
     }
 }
 
-impl BoardInfo {
+impl TargetSpec {
     /// 为指定处理器生成共用加载器计划，处理器用完整 MPIDR affinity 指定。
     ///
     /// 按执行组取内核编译策略交集，并合并这些组的强制编译和链接修复。
@@ -243,7 +243,7 @@ impl BoardInfo {
         let capabilities = self.loader_capabilities(&groups, requirements)?;
         let rustflags = loader_rustflags(self.build, requirements.codegen, &capabilities)?;
         Ok(LoaderPlan {
-            target: self.build.kernel.triple,
+            target_triple: self.build.kernel.triple,
             common_codegen,
             capabilities,
             rustflags,
@@ -319,7 +319,7 @@ impl BoardInfo {
     }
 }
 
-fn core_constants(board: &BoardInfo, core: CoreGroup, scope: Scope) -> Vec<ConstItem> {
+fn core_constants(target: &TargetSpec, core: CoreGroup, scope: Scope) -> Vec<ConstItem> {
     let mut items = Vec::new();
     if scope == Scope::Kernel {
         items.push(ConstItem {
@@ -327,7 +327,7 @@ fn core_constants(board: &BoardInfo, core: CoreGroup, scope: Scope) -> Vec<Const
             value: ConstValue::U8(core.parameters.asid_bits),
         });
         // 构建计划已校验对齐不超过 4096，转换不会失败；无需额外对齐时取 0。
-        let alignment = board
+        let alignment = target
             .parameters
             .dma_cache_alignment_bytes
             .map_or(0, |bytes| usize::try_from(bytes).unwrap_or(usize::MAX));
@@ -347,7 +347,7 @@ fn core_constants(board: &BoardInfo, core: CoreGroup, scope: Scope) -> Vec<Const
         let Some(name) = implementation.constant else {
             continue;
         };
-        *flags.entry(name).or_default() |= board.has(core, capability);
+        *flags.entry(name).or_default() |= target.has(core, capability);
     }
     items.extend(
         flags
@@ -357,8 +357,8 @@ fn core_constants(board: &BoardInfo, core: CoreGroup, scope: Scope) -> Vec<Const
     items
 }
 
-fn core_rustflags(board: &BoardInfo, core: CoreGroup, scope: Scope) -> Vec<String> {
-    let mut flags = build_rustflags(board.build);
+fn core_rustflags(target: &TargetSpec, core: CoreGroup, scope: Scope) -> Vec<String> {
+    let mut flags = build_rustflags(target.build);
     let strategies = match scope {
         Scope::Kernel => core.kernel_codegen,
         Scope::User => core.user_codegen,
@@ -372,14 +372,14 @@ fn core_rustflags(board: &BoardInfo, core: CoreGroup, scope: Scope) -> Vec<Strin
     flags
 }
 
-fn build_rustflags(build: Build) -> Vec<String> {
+fn build_rustflags(build: BuildConfig) -> Vec<String> {
     let mut flags: Vec<_> = build.rustc_args.iter().map(|arg| (*arg).to_owned()).collect();
     flags.extend(build.linker_args.iter().map(|arg| format!("-Clink-arg={arg}")));
     flags
 }
 
 fn loader_rustflags(
-    build: Build,
+    build: BuildConfig,
     codegen: &[Codegen],
     capabilities: &[Capability],
 ) -> Result<Vec<String>, ConfigError> {
@@ -409,8 +409,8 @@ fn loader_rustflags(
 mod tests {
     use super::{BuildPlan, ConstValue, core_constants, core_rustflags, loader_rustflags};
     use crate::{
-        AARCH64, BoardId, BoardInfo, Capability, Codegen, ConfigError, CoreGroup, CoreParameters,
-        Cpu, Parameter, Scope, TranslationMode,
+        AARCH64, Capability, Codegen, ConfigError, CoreGroup, CoreParameters, Cpu, CpuModel,
+        Parameter, Scope, TargetId, TargetSpec, TranslationMode,
     };
 
     const TWO_GROUP_CPUS: &[Cpu] =
@@ -433,13 +433,13 @@ mod tests {
             (4096, 47, Parameter::VaBits),
             (16384, 39, Parameter::PageSize),
         ] {
-            let mut board = BoardId::QemuVirtCortexA72.info();
-            board.parameters.page_size = page_size;
-            board.parameters.va_bits = va_bits;
+            let mut target = TargetId::QemuVirtCortexA72.spec();
+            target.parameters.page_size = page_size;
+            target.parameters.va_bits = va_bits;
             // 草案结构仍合法，但不能据此生成构建参数。
-            board.validate().unwrap();
+            target.validate().unwrap();
             assert_eq!(
-                BuildPlan::new(&board).unwrap_err(),
+                BuildPlan::new(&target).unwrap_err(),
                 ConfigError::UnimplementedParameter(unsupported)
             );
         }
@@ -449,18 +449,18 @@ mod tests {
     fn build_permission_rejects_unimplemented_descriptor_modes() {
         const LPA2_CORES: &[CoreGroup] = &[CoreGroup {
             enable: &[Capability::Crc32, Capability::Lpa2],
-            ..BoardId::QemuVirtCortexA72.info().core_groups[0]
+            ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
         }];
         for (mode, page_size) in [(TranslationMode::Lpa, 65536), (TranslationMode::Lpa2, 4096)] {
-            let mut board = BoardId::QemuVirtCortexA72.info();
-            board.parameters.translation_mode = mode;
-            board.parameters.page_size = page_size;
+            let mut target = TargetId::QemuVirtCortexA72.spec();
+            target.parameters.translation_mode = mode;
+            target.parameters.page_size = page_size;
             if mode == TranslationMode::Lpa2 {
-                board.core_groups = LPA2_CORES;
+                target.core_groups = LPA2_CORES;
             }
-            board.validate().unwrap();
+            target.validate().unwrap();
             assert_eq!(
-                BuildPlan::new(&board).unwrap_err(),
+                BuildPlan::new(&target).unwrap_err(),
                 ConfigError::UnimplementedParameter(Parameter::TranslationMode)
             );
         }
@@ -469,40 +469,38 @@ mod tests {
     #[test]
     fn build_diagnostics_include_unimplemented_capabilities_in_other_groups() {
         const CORE_GROUPS: &[CoreGroup] =
-            &[BoardId::QemuVirtCortexA72.info().core_groups[0], CoreGroup {
+            &[TargetId::QemuVirtCortexA72.spec().core_groups[0], CoreGroup {
                 enable: &[Capability::Crc32, Capability::Aes, Capability::Pmull],
-                ..BoardId::QemuVirtCortexA72.info().core_groups[0]
+                ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
             }];
-        let mut board = BoardId::QemuVirtCortexA72.info();
-        board.core_groups = CORE_GROUPS;
-        board.cpus = TWO_GROUP_CPUS;
-        board.validate().unwrap();
-        assert!(board.unimplemented_capabilities().any(|entry| entry == (1, Capability::Aes)));
+        let mut target = TargetId::QemuVirtCortexA72.spec();
+        target.core_groups = CORE_GROUPS;
+        target.cpus = TWO_GROUP_CPUS;
+        target.validate().unwrap();
+        assert!(target.unimplemented_capabilities().any(|entry| entry == (1, Capability::Aes)));
         assert_eq!(
-            BuildPlan::new(&board).unwrap_err(),
+            BuildPlan::new(&target).unwrap_err(),
             ConfigError::Unimplemented(Capability::CacheGeometry)
         );
     }
 
     #[test]
     fn heterogeneous_plan_outputs_follow_each_core_group() {
-        const A72: CoreGroup = BoardId::QemuVirtCortexA72.info().core_groups[0];
+        const A72: CoreGroup = TargetId::QemuVirtCortexA72.spec().core_groups[0];
         const CORE_GROUPS: &[CoreGroup] = &[A72, CoreGroup {
-            model: "cortex-a76",
+            model: CpuModel::CortexA76,
             parameters: CoreParameters { asid_bits: 8, ..A72.parameters },
             enable: &[Capability::Crc32, Capability::Atomics],
             kernel_codegen: &[Codegen::Crc, Codegen::Lse],
             user_codegen: &[Codegen::Crc],
         }];
-        let mut board = BoardId::QemuVirtCortexA72.info();
-        board.core_groups = CORE_GROUPS;
-        board.cpus = TWO_GROUP_CPUS;
-        board.validate().unwrap();
+        let mut target = TargetId::QemuVirtCortexA72.spec();
+        target.core_groups = CORE_GROUPS;
+        target.cpus = TWO_GROUP_CPUS;
+        target.validate().unwrap();
         let [first, second] = *CORE_GROUPS else { panic!("expected two core groups") };
-        assert_eq!(first.model, "cortex-a72");
-        assert_eq!(second.model, "cortex-a76");
-        let value = |core, name| constant(&board, core, Scope::Kernel, name).unwrap();
-        // 板级 Gicv3 两组都有；Atomics 只属于第二组，但第一组也要给出 false。
+        let value = |core, name| constant(&target, core, Scope::Kernel, name).unwrap();
+        // 平台级 Gicv3 两组都有；Atomics 只属于第二组，但第一组也要给出 false。
         for core in [first, second] {
             assert_eq!(value(core, "GICV3"), ConstValue::Bool(true));
         }
@@ -513,29 +511,29 @@ mod tests {
         assert_eq!(value(second, "ASID_BITS"), ConstValue::U8(8));
         // 编译策略按组、按作用侧生成。
         assert!(
-            !core_rustflags(&board, first, Scope::Kernel)
+            !core_rustflags(&target, first, Scope::Kernel)
                 .iter()
                 .any(|flag| flag == "-Ctarget-feature=+lse")
         );
         assert!(
-            core_rustflags(&board, second, Scope::Kernel)
+            core_rustflags(&target, second, Scope::Kernel)
                 .iter()
                 .any(|flag| flag == "-Ctarget-feature=+lse")
         );
         assert!(
-            !core_rustflags(&board, second, Scope::User)
+            !core_rustflags(&target, second, Scope::User)
                 .iter()
                 .any(|flag| flag == "-Ctarget-feature=+lse")
         );
     }
 
     fn constant(
-        board: &BoardInfo,
+        target: &TargetSpec,
         core: CoreGroup,
         scope: Scope,
         name: &str,
     ) -> Option<ConstValue> {
-        core_constants(board, core, scope)
+        core_constants(target, core, scope)
             .into_iter()
             .find(|item| item.name == name)
             .map(|item| item.value)
@@ -556,14 +554,14 @@ mod tests {
 
     #[test]
     fn dma_alignment_is_emitted_for_kernel_only() {
-        for board in BoardId::ALL.iter().map(|id| id.info()) {
-            let alignment = board.parameters.dma_cache_alignment_bytes.unwrap_or(0) as usize;
-            for &core in board.core_groups {
+        for target in TargetId::ALL.iter().map(|id| id.spec()) {
+            let alignment = target.parameters.dma_cache_alignment_bytes.unwrap_or(0) as usize;
+            for &core in target.core_groups {
                 assert_eq!(
-                    constant(&board, core, Scope::Kernel, "DMA_CACHE_ALIGNMENT"),
+                    constant(&target, core, Scope::Kernel, "DMA_CACHE_ALIGNMENT"),
                     Some(ConstValue::Usize(alignment))
                 );
-                assert_eq!(constant(&board, core, Scope::User, "DMA_CACHE_ALIGNMENT"), None);
+                assert_eq!(constant(&target, core, Scope::User, "DMA_CACHE_ALIGNMENT"), None);
             }
         }
     }
@@ -573,32 +571,31 @@ mod tests {
         let kernel = trait_constants(include_str!("../../../moana/src/config.rs"), "Config");
         // 多内核下每个内核实例只管理一个核心，配置 trait 不声明 CPU 容量常量。
         assert!(!kernel.iter().any(|(name, _)| name.starts_with("CPUS")));
-        for board in BoardId::ALL.iter().map(|id| id.info()) {
-            for &core in board.core_groups {
+        for target in TargetId::ALL.iter().map(|id| id.spec()) {
+            for &core in target.core_groups {
                 // 生成清单与 trait 声明逐项一致：名称、类型和顺序都相同，不多也不少。
-                let generated: Vec<(String, String)> = core_constants(&board, core, Scope::Kernel)
+                let generated: Vec<(String, String)> = core_constants(&target, core, Scope::Kernel)
                     .into_iter()
                     .map(|item| (item.name.to_owned(), item.value.ty().to_owned()))
                     .collect();
-                assert_eq!(generated, kernel, "{}", board.name);
+                assert_eq!(generated, kernel, "{}", target.name);
                 // moana_std 尚未声明配置 trait，用户侧不得生成常量。
-                assert!(core_constants(&board, core, Scope::User).is_empty(), "{}", board.name);
+                assert!(core_constants(&target, core, Scope::User).is_empty(), "{}", target.name);
             }
         }
     }
 
     #[test]
     fn cache_idc_is_emitted_per_kernel_core_group() {
-        for board in BoardId::ALL.iter().map(|id| id.info()) {
-            for &core in board.core_groups {
+        for target in TargetId::ALL.iter().map(|id| id.spec()) {
+            for (index, &core) in target.core_groups.iter().enumerate() {
                 assert_eq!(
-                    constant(&board, core, Scope::Kernel, "CACHE_IDC"),
-                    Some(ConstValue::Bool(board.has(core, Capability::CacheIdc))),
-                    "{} {}",
-                    board.name,
-                    core.model
+                    constant(&target, core, Scope::Kernel, "CACHE_IDC"),
+                    Some(ConstValue::Bool(target.has(core, Capability::CacheIdc))),
+                    "{} core group {index}",
+                    target.name
                 );
-                assert_eq!(constant(&board, core, Scope::User, "CACHE_IDC"), None);
+                assert_eq!(constant(&target, core, Scope::User, "CACHE_IDC"), None);
             }
         }
     }

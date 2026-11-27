@@ -95,7 +95,7 @@ fn definition -> CapabilityDef;
 // user:
 // 程序及其依赖采用匹配的目标和浮点 ABI，可通过 f32/f64 等运算使用基础浮点。
 // 无需自行开启硬件，也不负责操作系统任务切换时的浮点状态保存恢复。
-// 当前用户目标已要求基础 FP，不能仅通过 board 禁用 FP 后继续使用该目标。
+// 基础 FP 是当前 Rust 用户态目标的必选能力。
 Fp => CapabilityDef { id: "features.fp", status: Status::Implemented,
  hwcap: Some("HWCAP_FP"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 /// `AArch64` 用户态 `Advanced` `SIMD`（`NEON`）能力，
@@ -129,8 +129,7 @@ Fp => CapabilityDef { id: "features.fp", status: Status::Implemented,
 // 允许编译器生成基础 NEON 指令，可使用自动向量化、相应 intrinsic 或汇编；
 // 并不保证每段代码都会向量化。
 // 程序及其依赖遵守匹配的目标和 ABI，无需自行开启硬件，也不负责操作系统任务切换时的寄存器保存恢复。
-// 当前用户目标已要求基础 ASIMD，不能仅通过 board 禁用它后继续使用该目标；
-// 额外指令扩展仍需分别满足条件。
+// 基础 ASIMD 是当前 Rust 用户态目标的必选能力。额外指令扩展须分别满足条件。
 Asimd => CapabilityDef { id: "features.asimd", status: Status::Implemented,
  hwcap: Some("HWCAP_ASIMD"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 /// 通用计时器事件流：周期性产生可使 `WFE` 等待退出的事件；事件本身不投递定时器中断，
@@ -682,7 +681,7 @@ Sha512 => CapabilityDef { id: "features.sha512", status: Status::Unimplemented,
 // 检查每个 CPU 的 SVE 与可用 VL，配置 CPACR_EL1.ZEN、ZCR_EL1；为任务保存 Z0–Z31、P0–P15、FFR、
 // FPCR/FPSR 及 VL 控制。
 // V 寄存器与 Z 低位重叠，须保持唯一一致状态。
-// 板级必须给出 sve-vl-bits；配置 ZCR_EL1 后逐核核验实际 VL 等于所选值，不接受静默缩短。
+// 核心组须给出 sve-vl-bits。配置 ZCR_EL1 后逐核确认实际 VL 与配置值相同。
 // 按固定 VL 预留上下文，切换路径不临时分配；与 SME 共用的向量保存区须覆盖两种模式所需长度。
 // 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
 //
@@ -878,7 +877,7 @@ Sb => CapabilityDef { id: "features.sb", status: Status::Unimplemented,
 // kernel:
 // 检查地址认证算法及跨核兼容性，配置 SCTLR_EL1 的地址认证使能；
 // 初始化并隔离 APIA/APIB/APDA/APDB 密钥，处理任务切换。
-// 算法兼容检查是本能力的必要实现，任务迁移必须核验；板级算法约束的具体参数仍待定义，
+// 任务迁移时须核验算法兼容性。平台算法约束的具体参数仍待定义，
 // 不另设能力开关。
 // 内核密钥必须在首段签名代码之前建立，不能与用户任务混用。
 // 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
@@ -909,7 +908,7 @@ Paca => CapabilityDef { id: "features.paca", status: Status::Unimplemented,
 // 检查通用认证算法及跨核兼容性，初始化并隔离 APGAKey_EL1，保存和恢复任务密钥；
 // 内核使用时建立独立密钥生命周期。
 // 算法兼容检查是本能力的必要实现，避免迁移后同一认证码验证结果不同；
-// 板级算法约束的具体参数仍待定义，不另设能力开关。
+// 平台算法约束的具体参数仍待定义，不另设能力开关。
 // 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
 //
 //
@@ -1385,7 +1384,8 @@ SmeSmop4 => CapabilityDef { id: "features.sme_smop4", status: Status::Unimplemen
 //
 //
 // user:
-// 用 DC CVADP 清到深持久化点，并执行协议要求的屏障；持久化范围须由板级存储和电源域共同保证。
+// 用 DC CVADP 清到深持久化点，并执行协议要求的屏障。
+// 持久化范围须由平台的存储和电源域共同保证。
 Dcpodp => CapabilityDef { id: "features.dcpodp", status: Status::Unimplemented,
  hwcap: Some("HWCAP2_DCPODP"), requires: &[Capability::Dcpop], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("DCPODP"), user: Implementation::constant("DCPODP") },
 /// `SVE` 2
@@ -2009,7 +2009,7 @@ Mte3 => CapabilityDef { id: "features.mte3", status: Status::Unimplemented,
 // kernel:
 // 检查 SME、流式 VL 和固件授权，配置 CPACR_EL1.SMEN、SMCR_EL1 及 TPIDR2 访问；管理 SVCR.SM/ZA、
 // 流式 Z/P、ZA、TPIDR2_EL0 和浮点状态。
-// 板级必须给出 sme-svl-bits；配置 SMCR_EL1 后逐核核验实际 SVL 等于所选值，不接受静默缩短。
+// 核心组须给出 sme-svl-bits。配置 SMCR_EL1 后逐核确认实际 SVL 与配置值相同。
 // ZA 寄存器数据占 (SVL / 8)² 字节，连同流式 Z/P、控制状态及适用的 FFR/ZT0 一并预算并预分配；
 // 切换路径不分配。
 // 流式 FFR 按 FA64 能力处理；非流式 SVE 另选，本项不隐含其支持。
@@ -3476,7 +3476,7 @@ Gicv3 => CapabilityDef { id: "features.gicv3", status: Status::Implemented,
 /// `GICv5` `CPU` `interface`
 //
 // hardware:
-// 检查 ID_AA64PFR2_EL1.GCIE、实际 GICv5 控制器和板级连接及固件授权；CPU 字段不能替代设备探测。
+// 核对 ID_AA64PFR2_EL1.GCIE、平台连接及固件授权，并探测实际 GICv5 控制器。
 //
 //
 // compiler:
@@ -3568,7 +3568,7 @@ Lpa2 => CapabilityDef { id: "features.lpa2", status: Status::Unimplemented,
 //
 // kernel:
 // 固定 VA 位宽与页粒度，调整页表层级、规范地址检查、地址掩码及内核/用户边界；
-// 地址布局参数仍须在板级定义。
+// 地址布局参数由目标配置定义。
 //
 //
 // user:
@@ -3594,7 +3594,7 @@ Va52 => CapabilityDef { id: "features.va52", status: Status::Unimplemented,
 //
 //
 // user:
-// 在板级明确支持的设备地址用 ST64BV 读取事务状态，按协议处理失败且限制重试次数；
+// 在平台声明支持的设备地址用 ST64BV 读取事务状态，按协议处理失败且限制重试次数；
 // 无 HWCAP 通告可替代每个设备地址的能力契约。
 Ls64V => CapabilityDef { id: "features.ls64_v", status: Status::Unimplemented,
  hwcap: None, requires: &[Capability::Ls64], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LS64_V"), user: Implementation::constant("LS64_V") },
@@ -3838,7 +3838,7 @@ HwDbm => CapabilityDef { id: "features.hw_dbm", status: Status::Unimplemented,
 // 使用两个维护步长参数扫描 I/D 缓存范围，处理首尾部分行及别名；不能简单取异构 CPU 的最大行宽。
 // IDC/DIC 优化与缓存勘误沿用对应 features/errata 条目，
 // DMA 对齐另由实际设备要求 dma-cache-alignment-bytes。
-// 较小步长会增加维护次数；参数在初始化时核验，正常维护路径不重新解析板级配置。
+// 较小步长会增加维护次数。初始化时核验步长，后续维护使用核验后的值。
 //
 //
 // user:
@@ -4258,7 +4258,7 @@ ErratumCaviumErratum22375 => CapabilityDef { id: "errata.cavium_erratum_22375", 
 // ThunderX 多节点 ITS；IO 来源、collection/CPU 位于不同节点时。
 //
 // kernel:
-// 按板级多节点拓扑约束 ITS/LPI 路由、collection/CPU 绑定及表分配，避免错误的跨节点 SYNC。
+// 按平台的多节点拓扑约束 ITS/LPI 路由、collection/CPU 绑定及表分配，避免错误的跨节点 SYNC。
 // 规避须在配置路由时落实，不能以无限等待或重发 SYNC 替代；可能限制中断亲和性选择。
 ErratumCaviumErratum23144 => CapabilityDef { id: "errata.cavium_erratum_23144", status: Status::Unimplemented,
  hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_23144"), user: Implementation::NONE },
@@ -4384,7 +4384,7 @@ ErratumRockchipErratum3568002 => CapabilityDef { id: "errata.rockchip_erratum_35
 //
 // kernel:
 // 对相关 ITS/redistributor 表使用 non-shareable 属性，更新后执行设备可见所需的显式缓存维护。
-// 不得把整个板级系统都视为非一致 DMA；维护成本由表更新与中断路由配置路径承担。
+// 按设备路径判断 DMA 一致性。维护成本由表更新与中断路由配置路径承担。
 ErratumRockchipErratum3588001 => CapabilityDef { id: "errata.rockchip_erratum_3588001", status: Status::Unimplemented,
  hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ROCKCHIP_3588001"), user: Implementation::NONE },
 /// `CVE-2025-10263` 的跨核地址翻译勘误。
@@ -4394,7 +4394,7 @@ ErratumRockchipErratum3588001 => CapabilityDef { id: "errata.rockchip_erratum_35
 // 整个平台仍须满足规避要求。TF-A 为 RK3588 启用了 EL3 的规避。
 //
 // kernel:
-// 核验实际启动固件及内核的规避契约。板型选择该项不表示已核验固件版本。
+// 目标选择该项后，仍须核验实际启动固件及内核的规避契约。
 ErratumCve202510263 => CapabilityDef { id: "errata.cve_2025_10263", status: Status::Unimplemented,
  hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 /// 通用计数器可能返回错误值，破坏单调时间和 `deadline`；连续双读相等才接受结果，
@@ -4402,11 +4402,11 @@ ErratumCve202510263 => CapabilityDef { id: "errata.cve_2025_10263", status: Stat
 //
 // affected:
 // NXP LS2080A/LS1043A；Linux 使用 timer 节点 fsl,erratum-a008585 属性识别。
-// 具体修订须由板级资料确认。
+// 具体修订须由平台资料确认。
 //
 // kernel:
 // 连续读计数器，直到相邻两次读值相等才接受；读时钟和计算 deadline 共用规避实现。
-// 按板级时钟条件确定有限重试上界及耗尽处理，不能返回未经验证的值；重试增加执行时间波动。
+// 按平台的时钟条件确定重试上界，耗尽时报告失败。重试增加执行时间波动。
 //
 //
 // user:
@@ -4421,7 +4421,7 @@ ErratumFslErratumA008585 => CapabilityDef { id: "errata.fsl_erratum_a008585", st
 //
 // kernel:
 // 连续读取并按相邻读值的无符号差小于 32 筛选有效计数；内核计时与定时器编程共用实现。
-// 重试须有经板级条件核定的上界与明确的失败处理，不能接受耗尽时仍不稳定的值。
+// 按平台条件确定重试上界，并在耗尽且读值仍不稳定时报告失败。
 //
 //
 // user:
@@ -4452,7 +4452,7 @@ Erratum858921 => CapabilityDef { id: "errata.858921", status: Status::Unimplemen
 //
 // kernel:
 // 若 ((value + 1) & 0x1ff) <= 1 则丢弃本次读值并重试；运算采用计数器宽度的回卷语义。
-// 参考实现上限为 150 次，不能直接作为 Moana 默认值；须按板级计数器/CPU 频率关系证明有限重试界限。
+// 参考实现上限为 150 次。Moana 须按平台的计数器和 CPU 频率关系证明重试上界。
 // 耗尽时返回明确错误或进入故障处理，不把异常值用作时间或 deadline。
 //
 //
@@ -4592,7 +4592,7 @@ ErratumMmu500582743 => CapabilityDef { id: "errata.mmu500_582743", status: Statu
 //
 // kernel:
 // 按 SPI/ESPI 所属芯片计算 GICD alias，集中处理受影响的 distributor 寄存器访问。
-// 别名布局由板级拓扑固定并在初始化时核验；不能把全部中断路由到同一个 GICD base。
+// 别名布局由平台拓扑决定，初始化时须核验各芯片的 GICD 基址。
 ErratumT241Fabric4 => CapabilityDef { id: "errata.t241_fabric_4", status: Status::Unimplemented,
  hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_T241_FABRIC_4"), user: Implementation::NONE },
 /// `SMMU` 配置预取命令有缺陷，应跳过预取而保留实际配置、失效与完成同步；预取不能作为正确性前提。
@@ -4722,7 +4722,7 @@ MitigationV1 => CapabilityDef { id: "mitigations.v1", status: Status::Unimplemen
 //
 //
 // kernel:
-// 按板级 CPU/固件约定落实预测器缓解，在用户进入内核、地址空间切换等所需信任边界执行。
+// 按 CPU 与固件的约定落实预测器缓解，在用户进入内核和地址空间切换等信任边界执行。
 // 具体使用 ARCH_WORKAROUND_1 或已核实的 CPU 专用序列；
 // 专用序列不能自动替代更高异常级别所需的固件修复。
 // 硬件已保证不受影响的 CPU 只需完成核验；其他 CPU 的清理或固件调用会增加入口和切换延迟。
@@ -4743,7 +4743,7 @@ MitigationV2 => CapabilityDef { id: "mitigations.v2", status: Status::Unimplemen
 //
 //
 // kernel:
-// 先确认板级 CPU、运行异常级别及需保护的系统寄存器，再确定 EL1 所需的软件与固件职责。
+// 先确认 CPU、运行异常级别及需保护的系统寄存器，再确定 EL1 的软件与固件职责。
 // 目前没有已确认的 Moana EL1 完整方案，因此不分配规避 cfg，也不把 Linux 的 EL2 跳板当作现成实现。
 // 固件或更高异常级别的保护须由其自身落实；本条保持未实现，不能用选择开关宣称已缓解。
 MitigationV3a => CapabilityDef { id: "mitigations.v3a", status: Status::Unimplemented,
@@ -4755,7 +4755,7 @@ MitigationV3a => CapabilityDef { id: "mitigations.v3a", status: Status::Unimplem
 // 不支持硬件控制时，核验 SMCCC ARCH_FEATURES 对 ARCH_WORKAROUND_2 的返回值及固件实际行为。
 // 硬件 PSTATE 控制与用户直接读写 SSBS 的能力等级不同，
 // 本项不强制依赖提供 HWCAP_SSBS 的 features.ssbs。
-// 使用 SSBS 时还须核对 errata.3194386 的适用性；受影响的 board 必须同时选择并落实该勘误。
+// 使用 SSBS 时还须核对 errata.3194386。受影响的目标须同时选择并落实该勘误。
 //
 //
 // compiler:
@@ -4764,7 +4764,7 @@ MitigationV3a => CapabilityDef { id: "mitigations.v3a", status: Status::Unimplem
 //
 //
 // kernel:
-// 选中本项后按板级约定落实固定的 SSB 限制策略，不引入 Linux 式按任务选择启停的控制接口。
+// 选中本项后，按平台约定为全部任务设置固定的 SSB 限制策略。
 // 硬件路径核验 SSBS 后设置 PSTATE.SSBS=0，并配置异常入口的 SCTLR_EL1.DSSBS=0；
 // 正确维护任务保存状态和返回状态。
 // 不能依赖用户遗留的 SSBS 值保护内核；受同步勘误影响的写入必须执行相应屏障。

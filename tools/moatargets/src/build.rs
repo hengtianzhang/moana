@@ -13,16 +13,16 @@ pub enum Scope {
 
 /// 一侧的 `Rust` 目标及必选能力。
 #[derive(Clone, Copy, Debug)]
-pub struct Target {
+pub struct RustTarget {
     /// `Rust` 内置目标三元组。
     pub triple: &'static str,
-    /// 必选能力，不能被板型禁用。
+    /// 必选能力，不能被目标禁用。
     pub requires: &'static [Capability],
 }
 
 /// `Cargo` `profile` 配置。
 #[derive(Clone, Copy, Debug)]
-pub struct Profile {
+pub struct CargoProfile {
     /// 优化等级。
     pub opt_level: u8,
     /// 调试信息等级。
@@ -49,30 +49,33 @@ pub struct Profile {
 
 /// 内核与用户态共用的构建设置；指令集策略按作用侧另选。
 #[derive(Clone, Copy, Debug)]
-pub struct Build {
+pub struct BuildConfig {
     /// 架构名。
     pub arch: &'static str,
     /// 内核目标。
-    pub kernel: Target,
+    pub kernel: RustTarget,
     /// 用户目标。
-    pub user: Target,
+    pub user: RustTarget,
     /// `Cargo` `release` `profile`。
-    pub release: Profile,
+    pub release: CargoProfile,
     /// 两侧共同的 `rustc` 参数，不包含 `CPU` 指令扩展。
     pub rustc_args: &'static [&'static str],
     /// 最终 `ELF` 的链接参数，调用方逐项转换为 -`Clink`-`arg`。
     pub linker_args: &'static [&'static str],
 }
 
-/// `AArch64` 公共设置；所有板型复用同一份定义。
-pub const AARCH64: Build = Build {
+/// `AArch64` 公共设置；所有目标复用同一份定义。
+pub const AARCH64: BuildConfig = BuildConfig {
     arch: "aarch64",
-    kernel: Target {
+    kernel: RustTarget {
         triple: "aarch64-unknown-none-softfloat",
         requires: &[Capability::CacheGeometry],
     },
-    user: Target { triple: "aarch64-unknown-none", requires: &[Capability::Fp, Capability::Asimd] },
-    release: Profile {
+    user: RustTarget {
+        triple: "aarch64-unknown-none",
+        requires: &[Capability::Fp, Capability::Asimd],
+    },
+    release: CargoProfile {
         opt_level: 3,
         debug: 2,
         split_debuginfo: "off",

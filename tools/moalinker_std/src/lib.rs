@@ -51,7 +51,7 @@ mod tests {
 
     use moa_elf::{Elf64, PT_TLS, ProgramHeader};
     use moa_sizes::Sizes;
-    use moaboards::AARCH64;
+    use moatargets::AARCH64;
 
     use super::render;
 

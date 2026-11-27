@@ -15,7 +15,7 @@ moa_sizes.workspace = true
 moa_align.workspace = true
 moa_elf.workspace = true
 
-moaboards.workspace = true
+moatargets.workspace = true
 
 [lints]
 workspace = true

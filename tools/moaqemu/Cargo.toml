@@ -6,12 +6,12 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Moana 板型的 QEMU 运行配置与参数生成"
+description = "Moana 目标的 QEMU 运行配置与参数生成"
 
 [dependencies]
 moa_sizes.workspace = true
 
-moaboards.workspace = true
+moatargets.workspace = true
 
 [lints]
 workspace = true

@@ -2,18 +2,18 @@
 
 use core::{error, fmt};
 
-use moaboards::ConfigError;
+use moatargets::ConfigError;
 
 /// `QEMU` 配置或运行参数无法接受的原因。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QemuError {
-    /// 板型配置本身无效。
-    Board(ConfigError),
+    /// 目标配置本身无效。
+    Target(ConfigError),
     /// `virt` 只支持一种核心组。
     CoreGroups,
-    /// 板型 `CPU` 数量、范围或拓扑不符合 `virt` 约束。
+    /// 目标 `CPU` 数量、范围或拓扑不符合 `virt` 约束。
     CpuRange,
-    /// 内存参数格式或板型内存范围无效。
+    /// 内存参数格式或目标内存范围无效。
     MemoryRange,
     /// 运行 `CPU` 数超出配置范围。
     RuntimeCpus(usize),
@@ -30,7 +30,7 @@ impl fmt::Display for QemuError {
 impl error::Error for QemuError {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
-            Self::Board(error) => Some(error),
+            Self::Target(error) => Some(error),
             _ => None,
         }
     }

@@ -1,13 +1,13 @@
-//! 板型组合约束与配置错误。
+//! 目标组合约束与配置错误。
 
 use core::{error, fmt};
 use std::collections::BTreeSet;
 
 use moa_sizes::Sizes;
 
-use crate::{BoardInfo, Capability, Codegen, CoreGroup, Parameter, Scope, TranslationMode};
+use crate::{Capability, Codegen, CoreGroup, Parameter, Scope, TargetSpec, TranslationMode};
 
-/// 板级配置无法接受的原因。
+/// 平台级配置无法接受的原因。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigError {
     /// 参数取值不合法或缺失。
@@ -26,7 +26,7 @@ pub enum ConfigError {
     CodegenScope(Codegen, Scope),
     /// 加载器没有执行核心。
     NoLoaderCpus,
-    /// 加载器引用了板型中未声明的处理器。
+    /// 加载器引用了目标中未声明的处理器。
     UnknownLoaderCpu(u64),
     /// 并非所有执行加载器的核心组都选择了该编译策略。
     LoaderCodegenUnavailable(Codegen),
@@ -52,7 +52,7 @@ impl fmt::Display for ConfigError {
 
 impl error::Error for ConfigError {}
 
-impl BoardInfo {
+impl TargetSpec {
     /// 校验配置结构，允许检查尚未实现的草案；不会据此授予构建许可。
     ///
     /// # Errors

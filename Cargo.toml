@@ -36,11 +36,11 @@ moa_rt_std_macros = { path = "macros/moa_rt_std_macros", version = "0.9", defaul
 moa_sec_macros = { path = "macros/moa_sec_macros", version = "0.9", default-features = false }
 
 # tools
-moaboards = { path = "tools/moaboards", version = "0.9", default-features = false }
 moalinker = { path = "tools/moalinker", version = "0.9", default-features = false }
 moalinker_ldr = { path = "tools/moalinker_ldr", version = "0.9", default-features = false }
 moalinker_std = { path = "tools/moalinker_std", version = "0.9", default-features = false }
 moaqemu = { path = "tools/moaqemu", version = "0.9", default-features = false }
+moatargets = { path = "tools/moatargets", version = "0.9", default-features = false }
 moaterm = { path = "tools/moaterm", version = "0.9", default-features = false }
 
 # 第三方依赖（std）

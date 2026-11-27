@@ -1,12 +1,12 @@
 [package]
-name = "moaboards"
+name = "moatargets"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Moana 宿主板级目录、编译策略与配置校验"
+description = "Moana 部署目标目录、配置校验与构建计划"
 
 [dependencies]
 moa_boot.workspace = true

@@ -1,8 +1,8 @@
 //! `QEMU` `virt` 的宿主运行配置。
 //!
-//! [`Qemu::for_board`] 通过 [`moaboards::BoardId`] 查找板型的运行配置。
-//! `virt` 支持一个核心组，`-cpu` 取自 [`moaboards::CoreGroup::model`]。
-//! 运行 CPU 数上限受板型处理器数约束，GICv2 最多支持 8 个 CPU。
+//! [`Qemu::for_target`] 通过 [`moatargets::TargetId`] 查找目标的运行配置。
+//! `virt` 支持一个核心组，`-cpu` 取自 [`moatargets::CoreGroup::model`]。
+//! 运行 CPU 数上限受目标处理器数约束，GICv2 最多支持 8 个 CPU。
 //!
 //! CPU 和内存范围包含端点，合法值为 `min + n * step`。
 //! [`Qemu::args`] 接受整数内存值和可选的 `K`/`M`/`G`/`T` 后缀，

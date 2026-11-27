@@ -1,4 +1,4 @@
-//! 板级参数目录与取值规则。
+//! 平台级参数目录与取值规则。
 
 use moa_boot::PsciConduit;
 use moa_sizes::Sizes;
@@ -28,9 +28,9 @@ impl TranslationMode {
     }
 }
 
-/// 目标侧平台参数，全板共用；使用前仍须核验每个 CPU 的硬件与固件契约。
+/// 部署目标中所有核心组共用的平台参数。
 #[derive(Clone, Copy, Debug)]
-pub struct Parameters {
+pub struct TargetParameters {
     /// `TTBR0`/`TTBR1` 虚拟地址位宽。
     pub va_bits: u8,
     /// 基础页字节数。
@@ -41,7 +41,7 @@ pub struct Parameters {
     pub counter_frequency_hz: u64,
     /// `PSCI` 调用通道。
     pub psci_conduit: PsciConduit,
-    /// 板型支持的 `DMA` 路径所需的额外缓存隔离对齐，单位为字节。
+    /// 目标支持的 `DMA` 路径所需的额外缓存隔离对齐，单位为字节。
     ///
     /// 无需额外隔离对齐时取 `None`；否则用 `Some` 声明覆盖所有路径的统一值。
     pub dma_cache_alignment_bytes: Option<u32>,
@@ -64,7 +64,7 @@ pub struct CoreParameters {
     pub dcache_maintenance_step_bytes: u32,
 }
 
-/// 参数的校验表示；实际 `Board` 使用有类型的字段。
+/// 参数校验使用的值。目标配置通过具体类型声明各项参数。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ParameterValue {
     /// 非负整数。
@@ -108,7 +108,7 @@ const PSCI_CONDUITS: &[ParameterValue] = &[
 ];
 
 catalog! {
-    /// 板级参数目录。
+    /// 平台级参数目录。
     pub enum Parameter;
 
     /// 条目的取值规则。
@@ -285,7 +285,7 @@ DmaCacheAlignmentBytes => ParameterRule {
     // 回卷和中间乘法溢出；deadline 取整不能提前触发要求的最早到期时间。
     // 用户直读 CNTVCT 的接口使用同一频率、偏移和勘误规避；
     // 只用内核时间服务的程序无需再次维护原始频率转换。
-    // 不能根据不同 CPU 的读值悄悄改变固定基准，也不能用板级常量掩盖错误的固件计时声明。
+    // 不能根据不同 CPU 的读值悄悄改变固定基准，也不能用平台级常量掩盖错误的固件计时声明。
 CounterFrequencyHz => ParameterRule {
                 name: "counter-frequency-hz",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -298,7 +298,7 @@ CounterFrequencyHz => ParameterRule {
             },
     /// `PSCI` 调用通道，由固件/设备树约定确定并核验；不通过试探另一种指令回退，
     /// `EL1` 使用 `HVC` 要求上层提供服务。
-    // 实际使用 PSCI 的最终工程须将本参数设为必填；采用其他启动协议的板级工程无需填写。
+    // 实际使用 PSCI 的最终工程须将本参数设为必填；采用其他启动协议的平台级工程无需填写。
     // 本目录以 PSCI 0.2 及以上标准接口为基础，确认通道后核验 PSCI_VERSION；
     // PSCI_FEATURES 从 1.0 起提供。 CPU_ON/OFF、SYSTEM_RESET/OFF、低功耗服务按使用情况分别检查，
     // 版本号不代替服务能力，也不证明 SMCCC 缓解服务可用。 CPU_ON 成功只表示请求已接受，
@@ -320,7 +320,7 @@ impl Parameter {
     /// 参数校验和宿主显示使用的统一视图；消费者仍可直接读取有类型的字段。
     ///
     /// 平台参数取自 `platform`，核心组参数取自 `core`。
-    pub fn value(self, platform: Parameters, core: CoreParameters) -> Option<ParameterValue> {
+    pub fn value(self, platform: TargetParameters, core: CoreParameters) -> Option<ParameterValue> {
         let number = match self {
             Parameter::AsidBits => u64::from(core.asid_bits),
             Parameter::PaBits => u64::from(core.pa_bits),

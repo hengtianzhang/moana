@@ -1,51 +1,49 @@
-//! 宿主使用的板级目录、构建策略与约束校验。
+//! Moana 部署目标的静态配置、能力校验与构建计划。
 //!
-//! 每个板型通过 [`BoardSpec`] 定义平台参数、核心组、能力、勘误和编译策略。
-//! 目前接入 QEMU virt 的 A53/A72/A76 基础组合，以及只有 1 个核心的 `qemu-virt-cortex-a53-up`。
-//! QEMU 的运行参数由 `moaqemu` 提供。
-//! RK3399 实体平台用来校验异构分组和未实现能力的诊断。
-//! 生成工程的 xtask 在宿主依赖本库；
-//! 内核和用户程序分别依赖 `moana` 和 `moana_std`，不依赖板型目录。
+//! [`TargetId`] 从目录选择部署目标，例如 RK3399 或 QEMU virt 的 A53 配置。
+//! [`TargetSpec`] 保存目标的共用参数、核心组和构建设置。
+//! [`RustTarget`] 描述内核或用户态使用的 Rust 目标三元组及其必选能力。
+//! QEMU 的运行参数由 `moaqemu` 提供。构建工具在宿主使用这个目录。
 //!
 //! # 核心组与异构
 //!
-//! 板型的核心按 [`CoreGroup`] 分组，同一组的核心型号、参数、能力选择和代码生成策略相同，
-//! [`BoardSpec::CPUS`] 逐核记录 MPIDR affinity 和配置组下标。
+//! [`CoreGroup`] 定义组内共享的参数、能力选择和代码生成策略。
+//! [`TargetSpec::cpus`] 逐核记录 MPIDR affinity 和核心组下标。
 //! 核心数取自该表，不生成内核容量常量；每个内核实例只管理一个核心。
 //!
-//! 异构板型按核心类型分为多个核心组，每个核心组对应一份内核镜像；
+//! 异构目标按核心类型分为多个核心组，每个核心组对应一份内核镜像；
 //! 运行在某个核心上的用户程序按该核心组的策略编译。
-//! [`BuildPlan::cores`] 按核心组给出各自的 [`CorePlan`]。
+//! [`BuildPlan::core_groups`] 按核心组给出各自的 [`CorePlan`]。
 //!
 //! # 配置与构建许可
 //!
-//! [`BoardSpec`] 是密封 trait，外部只能选择已登记板型。型号不自动推导能力、勘误或安全缓解；
-//! 一个核心组的最终能力集合为内核和用户目标的 [`Target::requires`]、
-//! 板级 [`BoardSpec::ENABLE`] 与该组 [`CoreGroup::enable`] 的并集，不自动补齐依赖。
-//! 板级选择放中断控制器、平台勘误等全板共用的条目，核心级选择放 CPU 能力、
+//! 一个核心组的最终能力集合取两侧 [`RustTarget::requires`]、
+//! 平台级 [`TargetSpec::enable`] 和该组 [`CoreGroup::enable`] 的并集。
+//! 能力、勘误和缓解均由配置显式选择，校验会报告缺失的依赖。
+//! 平台级选择放中断控制器、平台勘误等整个平台共用的条目，核心级选择放 CPU 能力、
 //! CPU 勘误和缓解。
 //!
-//! [`BoardId::build_plan`] 逐个核心组校验依赖、互斥和实现状态，
+//! [`TargetId::build_plan`] 逐个核心组校验依赖、互斥和实现状态，
 //! 工具通过返回的 [`BuildPlan`] 生成运行库配置 trait 的常量和目标编译选项。
 //! [`CorePlan::constants`] 给出该核心组 `impl Config` 应写出的全部常量：
 //! ASID 位宽、DMA 对齐等数值参数，以及每项已实现能力的 `bool` 常量，未选择的取 `false`。
 //! 配置 trait 不提供默认值，生成结果与 trait 声明不一致时在编译期报错。
 //! FP/ASIMD 已由用户 ABI 固定要求，不设置可关闭的常量。
 //! 配置常量选择支持代码，目标指令扩展由 [`CorePlan::rustflags`] 单独启用。
-//! 运行库只声明通用常量，不声明板型标识。
+//! 运行库只声明通用常量，不声明目标标识。
 //! 能力定义中的 [`Implementation::constant`] 必须对应真实实现，
 //! 不能在配置 trait 中增加空常量绕过 [`Status::Unimplemented`]。
 //!
-//! [`BoardInfo::validate`] 允许校验草案结构；构建计划固定采用普通页表描述符、
+//! [`TargetSpec::validate`] 允许校验草案结构；构建计划固定采用普通页表描述符、
 //! 4 KiB 基础页和 48 位 VA。合法但尚未实现的页表参数返回 [`ConfigError::UnimplementedParameter`]；
 //! 未实现的能力和勘误也不能进入构建计划。
 //! 页表位宽和粒度必须与分配器、ELF 及用户 ABI 一致，修改常量不能代替对应实现。
-//! 修改板型参数后，须重新生成工程，使配置常量与板型定义保持一致。
+//! 修改目标参数后，须重新生成工程，使配置常量与目标定义保持一致。
 //!
 //! # 目标 ABI 与代码生成
 //!
-//! 板型复用 [`AARCH64`] 的公共构建设置，数值参数由各自的 [`BoardSpec`] 定义。
-//! `cargo-moana` 将其写入生成工程；[`Profile`] 使用 Cargo 字段名，
+//! 目标复用 [`AARCH64`] 的公共构建设置，数值参数由各自的 [`TargetSpec`] 定义。
+//! [`CargoProfile`] 使用 Cargo 字段名，
 //! `trim-paths` 需要相应 nightly 功能。
 //! 构建入口按内核和用户侧显式传入 `--target`，宿主工具不继承目标选项。
 //!
@@ -62,7 +60,7 @@
 //! CRC、LSE、AES、FP16、SVE、SME 等扩展不由用户目标默认启用；
 //! 目标提供 128 位原子操作也不意味着硬件必须具备 LSE/LSE128，基础实现可使用独占访问。
 //!
-//! `QEMU` 板型选择 CRC/LSE 策略。RK3399 的用户目标还选择 AES 和 SHA 指令策略。
+//! `QEMU` 目标选择 CRC/LSE 策略。RK3399 的用户目标还选择 AES 和 SHA 指令策略。
 //! 扩展代码生成策略时，必须核验 LLVM 隐含扩展、
 //! 函数级 `target_feature`、手写汇编及预编译代码，不能只检查 flags 字符串。
 //! 勘误要求的 [`Implementation::target_features`]、
@@ -71,19 +69,19 @@
 //!
 //! # 启动
 //!
-//! boot 阶段信任板型配置，配置错误应修正板型；进入 Rust 初始化后再核验硬件，
-//! 该核验不保护已违反板型契约的 boot 阶段。ASID 配置位宽可小于硬件上限，
+//! boot 阶段信任目标配置，配置错误应修正目标；进入 Rust 初始化后再核验硬件，
+//! 该核验不保护已违反目标契约的 boot 阶段。ASID 配置位宽可小于硬件上限，
 //! 但组内每个核心均须满足。构建参数不能代替硬件检查。
 //!
 //! # DMA 对齐
 //!
-//! [`Parameters::dma_cache_alignment_bytes`] 声明板型支持的 DMA 路径是否需要额外缓存隔离对齐。
+//! [`TargetParameters::dma_cache_alignment_bytes`] 声明目标支持的 DMA 路径是否需要额外缓存隔离对齐。
 //! 无需额外对齐时取 `None`，构建计划生成内核常量 `DMA_CACHE_ALIGNMENT = 0`。
 //! 需要额外对齐时取 `Some(n)`，其中 `n` 为 4 至 4096 字节的二次幂。
 //! 用户态通过系统查询取得内核核验后的值。
 //! 启动后仍须逐核核验所声明的隔离粒度，但 CPU 寄存器核验不能替代平台保证：
 //! 平台声明须覆盖设备路径上的缓存行、写回粒度及勘误要求。
-//! 当前逐页维护只支持不超过 4096 字节基础页的粒度，超出范围的板型参数在构建计划校验时拒绝。
+//! 当前逐页维护只支持不超过 4096 字节基础页的粒度，超出范围的目标参数在构建计划校验时拒绝。
 //!
 //! # 目录维护参考
 //!
@@ -122,24 +120,21 @@
 //! `AArch64SLSHardening.cpp` 核对 SLS 指令覆盖、跳板和屏障生成。
 //! 上游源码不一定包含 rustc 的全部补丁；最终硬件语义仍须对照 Arm DDI 0487 与芯片手册。
 
-mod board;
-mod boards;
 mod build;
 mod capabilities;
 mod catalog;
 mod codegen;
 mod parameters;
 mod plan;
+mod target;
+mod targets;
 mod validation;
-pub use board::{BoardId, BoardInfo, BoardSpec, CoreGroup, Cpu};
-pub use boards::{
-    QemuVirtCortexA53, QemuVirtCortexA53Up, QemuVirtCortexA72, QemuVirtCortexA76, Rk3399,
-};
-pub use build::{AARCH64, Build, Profile, Scope, Target};
+pub use build::{AARCH64, BuildConfig, CargoProfile, RustTarget, Scope};
 pub use capabilities::{Capability, CapabilityDef, Implementation, Status};
 pub use codegen::{Codegen, CodegenDef, ConditionalRequirement};
 pub use parameters::{
-    CoreParameters, Parameter, ParameterRule, ParameterValue, Parameters, TranslationMode,
+    CoreParameters, Parameter, ParameterRule, ParameterValue, TargetParameters, TranslationMode,
 };
 pub use plan::{BuildPlan, ConstItem, ConstValue, CorePlan, LoaderPlan, LoaderRequirements};
+pub use target::{CoreGroup, Cpu, CpuModel, TargetId, TargetSpec};
 pub use validation::ConfigError;

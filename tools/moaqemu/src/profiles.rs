@@ -1,12 +1,12 @@
-//! 内置板型的 `QEMU` `virt` 运行参数。
+//! 内置目标的 `QEMU` `virt` 运行参数。
 
 use moa_sizes::Sizes;
-use moaboards::BoardId;
+use moatargets::TargetId;
 
 use crate::{Qemu, QemuTopology, Range, Switch};
 
 pub(super) const A53: Qemu = Qemu {
-    board: BoardId::QemuVirtCortexA53.info(),
+    target: TargetId::QemuVirtCortexA53.spec(),
     executable: "qemu-system-aarch64",
     minimum_version: "10.2.0",
     machine: "virt-10.2",
@@ -29,13 +29,13 @@ pub(super) const A53: Qemu = Qemu {
 };
 
 pub(super) const A53_UP: Qemu = Qemu {
-    board: BoardId::QemuVirtCortexA53Up.info(),
+    target: TargetId::QemuVirtCortexA53Up.spec(),
     cpus: Range { default: 1, min: 1, max: 1, step: 1 },
     ..A53
 };
 
 pub(super) const A72: Qemu = Qemu {
-    board: BoardId::QemuVirtCortexA72.info(),
+    target: TargetId::QemuVirtCortexA72.spec(),
     executable: "qemu-system-aarch64",
     minimum_version: "10.2.0",
     machine: "virt-10.2",
@@ -58,7 +58,7 @@ pub(super) const A72: Qemu = Qemu {
 };
 
 pub(super) const A76: Qemu = Qemu {
-    board: BoardId::QemuVirtCortexA76.info(),
+    target: TargetId::QemuVirtCortexA76.spec(),
     executable: "qemu-system-aarch64",
     minimum_version: "10.2.0",
     machine: "virt-10.2",

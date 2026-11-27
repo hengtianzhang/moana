@@ -10,7 +10,7 @@ description = "moana 构建任务"
 publish = false
 
 [dependencies]
-moaboards.workspace = true
+moatargets.workspace = true
 moaterm.workspace = true
 
 clap.workspace = true
