@@ -1,10 +1,11 @@
 //! 初始化 TLS，依次执行构造、用户入口、析构和退出处理。
 
 use super::linksym;
+use super::termination::ExitCode;
 use crate::tls::TlsImage;
 
 unsafe extern "Rust" {
-    fn __moana_user_main(argument: usize) -> i32;
+    fn __moana_user_main(argument: usize) -> ExitCode;
 
     fn __moana_user_exit(code: i32) -> !;
 }
@@ -53,7 +54,7 @@ pub unsafe extern "C" fn __start(argument: usize) -> ! {
         }
     }
     // SAFETY: main 宏生成了正确签名的入口包装，运行时初始化已完成。
-    let code = unsafe { __moana_user_main(argument) };
+    let code = unsafe { __moana_user_main(argument) }.value();
     let start = linksym::fini_array_start();
     let mut next = linksym::fini_array_end();
     // 析构表按升序优先级存储，反向执行以撤销构造时的依赖顺序。

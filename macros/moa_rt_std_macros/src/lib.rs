@@ -3,14 +3,17 @@
 #![feature(proc_macro_def_site)]
 
 use proc_macro::{Span, TokenStream};
+use proc_macro_crate::{FoundCrate, crate_name};
 use quote::{format_ident, quote};
 use syn::parse::Nothing;
 use syn::{Error, ItemFn, ReturnType, Type, parse_macro_input};
 
-/// 标记用户程序入口，可接受一个 `usize` 参数，返回 `()`、`i32` 或 `!`。
+/// 标记用户程序入口，可接受一个 `usize` 参数。
 ///
-/// 返回 `()` 时退出码为零，返回 `i32` 时以该值作为退出码。
-/// 返回后逆序执行 `.fini_array`，再调用 [`exit`] 标记的函数；
+/// 返回类型须实现 `moana_std::Termination`。
+/// 内置实现包括 `()`、`ExitCode`、`Result<T, ExitCode>` 和 `!`。
+/// 入口返回后调用 `Termination::report` 取得退出状态。
+/// 随后逆序执行 `.fini_array`，再调用 [`exit`] 标记的函数；
 /// 未定义退出函数时携带退出码进入 panic。
 ///
 /// 可选参数原样接收启动时的 x0，由应用解释；本宏不定义 `BootInfo`。
@@ -26,7 +29,8 @@ use syn::{Error, ItemFn, ReturnType, Type, parse_macro_input};
 /// 全部就绪后再恢复线程，直接进入自己的入口。
 ///
 /// 函数须为安全、非 async、无泛型的 Rust ABI 函数。
-/// 只有 `AArch64` 裸机用户态目标生成启动桥接，其他目标仍检查函数签名。
+/// 只有 `AArch64` 裸机用户态目标生成 `_start` 并导出入口符号。
+/// 所有目标均检查函数签名。
 #[proc_macro_attribute]
 pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
     let _ = parse_macro_input!(attr as Nothing);
@@ -45,28 +49,27 @@ pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
         .into();
     }
     let name = &f.sig.ident;
-    let wrapper = format_ident!("{}_moana_entry_bridge", name);
-    // 参数使用定义位置的卫生标识符，避免被调用方的同名常量解析为模式。
+    let runtime = match crate_name("moana_std") {
+        // 同包的可执行目标也会得到 Itself，入口仍须引用运行库。
+        Ok(FoundCrate::Itself) => quote!(::moana_std),
+        Ok(FoundCrate::Name(name)) => {
+            let name = format_ident!("r#{name}");
+            quote!(::#name)
+        },
+        Err(error) => return Error::new_spanned(name, error).to_compile_error().into(),
+    };
+    // 生成的绑定使用定义位置的卫生标识符，避免与调用方同名项冲突。
+    let wrapper = format_ident!("__moana_entry_bridge", span = Span::def_site().into());
     let argument = format_ident!("argument", span = Span::def_site().into());
-    let unit = match &f.sig.output {
-        ReturnType::Default => true,
-        ReturnType::Type(_, ty) => matches!(&**ty, Type::Tuple(tuple) if tuple.elems.is_empty()),
-    };
-    let output = match &f.sig.output {
-        _ if unit => quote!(()),
-        ReturnType::Type(_, ty) if matches!(**ty, Type::Never(_)) => quote!(!),
-        _ => quote!(i32),
-    };
-    let (signature, call) = if f.sig.inputs.is_empty() {
-        (quote!(fn() -> #output), quote!((#name as fn() -> #output)()))
+    let entry = format_ident!("entry", span = Span::def_site().into());
+    let report = format_ident!("report", span = Span::def_site().into());
+    let (parameters, arguments) = if f.sig.inputs.is_empty() {
+        (quote!(), quote!())
     } else {
-        (quote!(fn(usize) -> #output), quote!((#name as fn(usize) -> #output)(#argument)))
+        (quote!(usize), quote!(#argument))
     };
-    let code = if unit { quote!({ #call; 0 }) } else { call };
     quote! {
         #f
-
-        const _: #signature = #name;
 
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = ""))]
         ::core::arch::global_asm!(
@@ -85,18 +88,25 @@ pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
             "b {start}",
             ".size _start, . - _start",
             ".popsection",
-            tls_base = sym ::moana_std::__tls_base,
-            prepare_tls = sym ::moana_std::__prepare_tls,
-            start = sym ::moana_std::__start,
+            tls_base = sym #runtime::__tls_base,
+            prepare_tls = sym #runtime::__prepare_tls,
+            start = sym #runtime::__start,
         );
 
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = ""))]
         const _: () = {
-            #[unsafe(export_name = "__moana_user_main")]
-            fn #wrapper(#argument: usize) -> i32 {
+            use #runtime::{ExitCode, Termination};
+
+            #[cfg_attr(
+                all(target_arch = "aarch64", target_os = "none", target_abi = ""),
+                unsafe(export_name = "__moana_user_main")
+            )]
+            fn #wrapper(#argument: usize) -> ExitCode {
                 let _ = #argument;
-                #code
+                let #report = |#entry: fn(#parameters) -> _| Termination::report(#entry(#arguments));
+                #report(#name)
             }
+
+            const _: fn(usize) -> ExitCode = #wrapper;
         };
     }
     .into()
@@ -119,7 +129,7 @@ pub fn exit(attr: TokenStream, input: TokenStream) -> TokenStream {
         Err(error) => return error,
     };
     let name = &f.sig.ident;
-    let wrapper = format_ident!("{}_moana_exit_bridge", name);
+    let wrapper = format_ident!("__moana_exit_bridge", span = Span::def_site().into());
     let code = format_ident!("code", span = Span::def_site().into());
     quote! {
         #f
@@ -153,7 +163,7 @@ pub fn panic(attr: TokenStream, input: TokenStream) -> TokenStream {
         Err(error) => return error,
     };
     let name = &f.sig.ident;
-    let wrapper = format_ident!("{}_moana_panic_bridge", name);
+    let wrapper = format_ident!("__moana_panic_bridge", span = Span::def_site().into());
     let info = format_ident!("info", span = Span::def_site().into());
     let info_type = format_ident!("PanicInfo", span = Span::def_site().into());
     quote! {

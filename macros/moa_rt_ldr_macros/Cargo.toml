@@ -12,6 +12,7 @@ description = "moana 启动加载器运行时过程宏"
 proc-macro = true
 
 [dependencies]
+proc-macro-crate.workspace = true
 proc-macro2.workspace = true
 quote.workspace = true
 syn.workspace = true

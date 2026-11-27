@@ -3,6 +3,7 @@
 #![feature(proc_macro_def_site)]
 
 use proc_macro::{Span as ProcSpan, TokenStream};
+use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::{Ident, Span, TokenStream as TokenStream2};
 use quote::quote;
 use syn::parse::Nothing;
@@ -27,7 +28,16 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
     let s = parse_unit_struct(attr, input)?;
 
     let ident = &s.ident;
+    let runtime = match crate_name("moana_ldr").map_err(|error| Error::new_spanned(ident, error))? {
+        // 同包的可执行目标也会得到 Itself，入口仍须引用运行库。
+        FoundCrate::Itself => quote!(::moana_ldr),
+        FoundCrate::Name(name) => {
+            let name = Ident::new_raw(&name, Span::call_site());
+            quote!(::#name)
+        },
+    };
     let def_site: Span = ProcSpan::def_site().into();
+    let boot_stack = Ident::new("BootStack", def_site);
     let check = Ident::new("check", def_site);
     let config = Ident::new("config", def_site);
     let ty = Ident::new("T", def_site);
@@ -37,7 +47,7 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
         #s
 
         const _: () = {
-            use ::moana_ldr::config as #config;
+            use #runtime::config as #config;
 
             const _: fn() = || {
                 fn #check<#ty: #config::LdrConfig>() {}
@@ -46,9 +56,11 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
 
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             #[unsafe(no_mangle)]
-            static mut __MOANA_LDR_BOOT_STACKS: [::moana_ldr::__BootStack; #nr_cpus] = {
+            static mut __MOANA_LDR_BOOT_STACKS: [#runtime::__BootStack; #nr_cpus] = {
+                use #runtime::__BootStack as #boot_stack;
+
                 assert!(#nr_cpus != 0, "loader CPU map must contain the boot CPU");
-                [const { ::moana_ldr::__BootStack::ZERO }; #nr_cpus]
+                [const { #boot_stack::ZERO }; #nr_cpus]
             };
         };
 
@@ -59,7 +71,7 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
             #[unsafe(no_mangle)]
             unsafe extern "Rust" fn __print(args: Arguments<'_>) {
                 // SAFETY: 此入口与启动入口绑定同一板型，调用方保证串口初始化及映射。
-                unsafe { ::moana_ldr::__print_for::<#ident>(args) };
+                unsafe { #runtime::__print_for::<#ident>(args) };
             }
         };
 
@@ -70,7 +82,7 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
             #[panic_handler]
             fn panic_handler(info: &PanicInfo<'_>) -> ! {
                 // SAFETY: 启动入口先初始化同一板型的串口，随后 Rust panic 才向串口输出。
-                unsafe { ::moana_ldr::__panic::<#ident>(info) }
+                unsafe { #runtime::__panic::<#ident>(info) }
             }
         };
 
@@ -81,7 +93,7 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
             "_head:",
             "b {entry}",
             ".popsection",
-            entry = sym ::moana_ldr::__entry::<#ident>,
+            entry = sym #runtime::__entry::<#ident>,
         );
     })
 }

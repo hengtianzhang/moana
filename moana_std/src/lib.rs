@@ -15,7 +15,8 @@
 //! [`main`] 生成的 `_start` 固定在初始栈下方建立 TLS，不依赖初始 TP。
 //! TLS 区域位于后续执行栈之外，SP 保持 16 字节对齐，TLS 满足镜像的对齐要求。
 //! 不访问 TLS 的 Rust 函数完成模板复制、清零后返回汇编，再设置 TP 并进入运行时。
-//! 后续 TLS 地址计算不会越过汇编边界，用户函数允许返回 `()`、`i32` 或 `!`。
+//! 后续 TLS 地址计算不会越过汇编边界。
+//! 用户入口的返回值由 [`Termination`] 转换为 [`ExitCode`]。
 //! TLS 就绪后顺序执行 `.init_array`，入口正常返回后逆序执行 `.fini_array`。
 //! 析构完成后调用 [`exit`] 标记的退出函数，未定义时携带退出码进入 panic。
 //! 这些表只执行显式登记的函数，不自动析构 Rust 静态变量或线程局部变量。
@@ -29,7 +30,7 @@
 //! 调用者须维护正在执行的 Rust 程序所需的内存、引用及线程上下文不变量。
 
 #![no_std]
-#![feature(linkage, thread_local)]
+#![feature(linkage, never_type, thread_local)]
 
 mod cap;
 mod ipc;
@@ -74,5 +75,6 @@ pub use linksym::{
 pub use moa_rt_std_macros::{exit, main, panic};
 #[doc(hidden)]
 pub use rt::{__prepare_tls, __start, __tls_base};
+pub use rt::{ExitCode, Termination};
 pub use sched::yield_budget;
 pub use tls::{Result as TlsResult, TlsError, TlsImage};
