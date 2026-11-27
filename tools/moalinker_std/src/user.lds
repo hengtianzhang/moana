@@ -12,7 +12,7 @@ PHDRS
 
 SECTIONS
 {
-    . = 0x00400000;
+    . = @USER_LINK_BASE@;
     .text : {
         __text_start = .;
         KEEP(*(.text.entry))

@@ -323,6 +323,7 @@ name = "moalinker_std"
 version = "0.9.0"
 dependencies = [
  "moa_align",
+ "moa_boot",
  "moa_elf",
  "moa_sizes",
  "moatargets",

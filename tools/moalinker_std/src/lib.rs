@@ -11,11 +11,12 @@
 use std::path::PathBuf;
 use std::{env, fs, io};
 
+use moa_boot::USER_LINK_BASE;
 use moa_sizes::Sizes;
 
 /// 生成用户链接脚本并传入脚本路径，只接受 `AArch64` 裸机用户态目标。
 ///
-/// 固定从 `0x0040_0000` 链接，按 4 KiB 分隔读写执行权限。
+/// 从 [`USER_LINK_BASE`] 链接，按 4 KiB 分隔读写执行权限。
 /// TLS 模板只读映射，线程实例由运行库或线程创建者提供存储。
 /// 构造与析构表保留在只读段，按数字优先级排序，无后缀的条目排在最后。
 ///
@@ -39,7 +40,9 @@ pub fn genlinker() -> io::Result<()> {
 }
 
 fn render() -> String {
-    include_str!("user.lds").replace("@PAGE_SIZE@", &u64::SZ_4K.to_string())
+    include_str!("user.lds")
+        .replace("@USER_LINK_BASE@", &format!("{USER_LINK_BASE:#x}"))
+        .replace("@PAGE_SIZE@", &u64::SZ_4K.to_string())
 }
 
 #[cfg(test)]
@@ -49,6 +52,7 @@ mod tests {
     use std::process::{Command, Output};
     use std::{env, fs, process};
 
+    use moa_boot::USER_LINK_BASE;
     use moa_elf::{Elf64, PT_TLS, ProgramHeader};
     use moa_sizes::Sizes;
     use moatargets::AARCH64;
@@ -213,7 +217,7 @@ mod tests {
     }
 
     fn check_loads(elf: Elf64<'_>) {
-        assert_eq!(elf.entry(), u64::SZ_4M);
+        assert_eq!(elf.entry(), USER_LINK_BASE);
         assert!(elf.program_headers().all(|header| header.kind() != 0x6474_e552));
         assert!(
             elf.program_headers()
