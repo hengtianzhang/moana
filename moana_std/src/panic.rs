@@ -17,17 +17,15 @@ fn panic_handler(info: &PanicInfo<'_>) -> ! {
     unsafe { __moana_user_panic(info) }
 }
 
-/// 默认通过软件断点产生用户故障，不依赖 TLS、IPC 或分配器。
-/// 故障处理者恢复执行后再次触发，不在 panic 处理内部递归发起 panic。
+/// 默认跳转到未映射的零页，由内核处理取指故障。
+/// 此路径不依赖 TLS、IPC 或分配器。
 #[linkage = "weak"]
 #[unsafe(export_name = "__moana_user_panic")]
-fn default_panic(_info: &PanicInfo<'_>) -> ! {
+fn default_panic(_: &PanicInfo<'_>) -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
-            loop {
-                // SAFETY: BRK 在用户态产生同步异常，不直接访问内存。
-                unsafe { asm!("brk #0", options(nostack)) };
-            }
+            // SAFETY: 目标地址未映射，跳转将产生取指故障，控制流不会返回此处。
+            unsafe { asm!("mov x16, #0x0de0", "br x16", options(noreturn, nostack)) }
         }
         _ => { unreachable!() }
     }

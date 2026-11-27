@@ -149,7 +149,8 @@ pub fn exit(attr: TokenStream, input: TokenStream) -> TokenStream {
 
 /// 标记 panic 处理函数，签名为 `fn(&PanicInfo<'_>) -> !`，使用 `core` 的 `PanicInfo`。
 ///
-/// 覆盖运行库的默认弱符号，接收原始 panic 信息；未定义时通过软件断点产生用户故障。
+/// 覆盖运行库的默认弱符号，接收原始 panic 信息。
+/// 未定义时跳转到未映射的零页，产生用户态取指故障。
 /// 每个用户镜像最多定义一个，重复定义会在构建时报错。
 /// panic 不执行析构表或退出回调；处理函数不得再次 panic，
 /// 也不能假定 TLS、IPC buffer 或其他运行时状态已经就绪。
