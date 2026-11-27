@@ -2,7 +2,7 @@
 
 use super::linksym;
 use super::termination::ExitCode;
-use crate::tls::TlsImage;
+use crate::tls::{TlsImage, TlsLayout};
 
 unsafe extern "Rust" {
     fn __moana_user_main(argument: usize) -> ExitCode;
@@ -15,8 +15,8 @@ unsafe extern "Rust" {
 #[doc(hidden)]
 #[inline(always)]
 pub extern "C" fn __tls_base(sp: usize) -> usize {
-    let size = TlsImage::current_size().expect("invalid TLS image layout");
-    moa_align::align_down(sp - size, linksym::tls_align())
+    let layout = TlsLayout::current(linksym::tdata_start()).expect("invalid TLS image layout");
+    moa_align::align_down(sp - layout.size, layout.align)
 }
 
 /// 为入口汇编初始化首线程的 TLS，返回待安装的 TP。
