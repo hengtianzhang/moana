@@ -1,4 +1,4 @@
-//! 板级关联常量、核心组、依赖约束与运行参数边界。
+//! 板级关联常量、核心组和依赖约束。
 
 use std::collections::BTreeSet;
 
@@ -6,7 +6,7 @@ use moa_boot::PsciConduit;
 use moaboards::{
     BoardId, BoardInfo, BoardSpec, Capability, Codegen, ConfigError, CoreGroup, CoreParameters,
     Cpu, Parameter, QemuVirtCortexA53, QemuVirtCortexA53Up, QemuVirtCortexA72, QemuVirtCortexA76,
-    Range, Rk3399, Scope, Status, Switch, TranslationMode,
+    Rk3399, Scope, Status, TranslationMode,
 };
 use toml::Value;
 
@@ -28,18 +28,9 @@ const MIXED_CPUS: &[Cpu] =
         core_group: 1,
     }];
 
-/// 不带 `QEMU` 配置的两组异构板型。
+/// 测试使用的两组异构板型。
 const fn heterogeneous() -> BoardInfo {
-    BoardInfo {
-        core_groups: TWO_GROUPS,
-        cpus: MIXED_CPUS,
-        qemu: None,
-        ..BoardId::QemuVirtCortexA72.info()
-    }
-}
-
-fn qemu_boards() -> impl Iterator<Item = BoardId> {
-    BoardId::ALL.iter().copied().filter(|id| id.info().qemu.is_some())
+    BoardInfo { core_groups: TWO_GROUPS, cpus: MIXED_CPUS, ..BoardId::QemuVirtCortexA72.info() }
 }
 
 #[test]
@@ -49,9 +40,6 @@ fn board_specs_are_the_single_parameter_source() {
         assert_eq!(info.name, B::NAME);
         assert_eq!(info.cpus, B::CPUS);
         assert_eq!(info.parameters.va_bits, B::PARAMETERS.va_bits);
-        if let Some(qemu) = info.qemu {
-            assert!(qemu.cpus.max <= info.cpus.len());
-        }
         assert_eq!(BoardId::find(info.name), Some(info.id));
     }
     check::<QemuVirtCortexA53>();
@@ -64,24 +52,28 @@ fn board_specs_are_the_single_parameter_source() {
 }
 
 #[test]
-fn qemu_range_cannot_exceed_board_cores() {
-    let mut info = BoardId::QemuVirtCortexA76.info();
-    let mut qemu = info.qemu.unwrap();
-    qemu.cpus.max = 20;
-    info.qemu = Some(qemu);
-    assert_eq!(info.validate(), Err(ConfigError::CpuRange));
-}
-
-#[test]
-fn baseline_boards_require_kernel_cache_geometry() {
-    for id in qemu_boards() {
+fn qemu_boards_have_expected_cache_settings() {
+    for id in [
+        BoardId::QemuVirtCortexA53,
+        BoardId::QemuVirtCortexA53Up,
+        BoardId::QemuVirtCortexA72,
+        BoardId::QemuVirtCortexA76,
+    ] {
         let board = id.info();
         board.validate().unwrap();
         assert_eq!(board.parameters.va_bits, 48);
+        assert_eq!(board.parameters.dma_cache_alignment_bytes, None, "{}", board.name);
         for &core in board.core_groups {
             assert!(board.has(core, Capability::CacheGeometry));
             assert_eq!(core.parameters.icache_maintenance_step_bytes, 64);
             assert_eq!(core.parameters.dcache_maintenance_step_bytes, 64);
+            assert_eq!(
+                board.has(core, Capability::CacheIdc),
+                id == BoardId::QemuVirtCortexA76,
+                "{}",
+                board.name
+            );
+            assert!(!board.has(core, Capability::CacheDic), "{}", board.name);
         }
         assert_eq!(
             id.build_plan().unwrap_err(),
@@ -99,8 +91,6 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
     assert_eq!(board.parameters.counter_frequency_hz, 24_000_000);
     assert_eq!(board.parameters.psci_conduit, PsciConduit::Smc);
     assert_eq!(board.parameters.dma_cache_alignment_bytes, Some(128));
-    assert!(board.kernel_load_address.is_none());
-    assert!(board.qemu.is_none());
 
     assert_eq!(
         board.cpus.iter().map(|cpu| (cpu.mpidr_affinity, cpu.core_group)).collect::<Vec<_>>(),
@@ -175,18 +165,11 @@ fn mpidr_distinguishes_groups_with_the_same_cpu_model() {
 }
 
 #[test]
-fn qemu_boards_have_exactly_one_core_group() {
-    let info = BoardInfo { qemu: BoardId::QemuVirtCortexA72.info().qemu, ..heterogeneous() };
-    assert_eq!(info.validate(), Err(ConfigError::Cores));
-}
-
-#[test]
-fn boards_without_qemu_build_but_cannot_run() {
+fn heterogeneous_board_accepts_valid_cpu_assignments() {
     let info = heterogeneous();
     info.validate().unwrap();
     assert_eq!(info.cpus.len(), 3);
     assert_eq!(info.cpus.iter().map(|cpu| cpu.core_group).collect::<Vec<_>>(), [0, 1, 1]);
-    assert_eq!(info.validate_run(1, 512), Err(ConfigError::NoQemu));
 }
 
 #[test]
@@ -220,25 +203,6 @@ fn dma_alignment_must_fit_supported_page_granularity() {
 }
 
 #[test]
-fn runtime_ranges_enforce_topology_and_limits() {
-    for id in qemu_boards() {
-        let info = id.info();
-        let qemu = info.qemu.unwrap();
-        let cpus = qemu.cpus;
-        let memory = qemu.memory_mib;
-        info.validate_run(cpus.min, memory.min).unwrap();
-        info.validate_run(cpus.max, memory.max).unwrap();
-        info.validate_run(cpus.default, memory.default).unwrap();
-        assert!(matches!(info.validate_run(0, memory.default), Err(ConfigError::RuntimeCpus(0))));
-        assert!(info.validate_run(cpus.max + 1, memory.default).is_err());
-        assert!(info.validate_run(cpus.default, memory.max + 1).is_err());
-    }
-    let info = BoardId::QemuVirtCortexA76.info();
-    assert!(info.validate_run(6, 4096).is_err());
-    assert!(info.validate_run(8, 1536).is_err());
-}
-
-#[test]
 fn rejects_invalid_numeric_and_joint_translation_parameters() {
     const NARROW_ASID: &[CoreGroup] =
         &[CoreGroup { parameters: CoreParameters { asid_bits: 12, ..A72.parameters }, ..A72 }];
@@ -254,14 +218,6 @@ fn rejects_invalid_numeric_and_joint_translation_parameters() {
     info = original;
     info.parameters.translation_mode = TranslationMode::Lpa;
     assert_eq!(info.validate(), Err(ConfigError::Translation));
-    info = original;
-    let mut qemu = info.qemu.unwrap();
-    qemu.topology.clusters_per_socket = 3;
-    info.qemu = Some(qemu);
-    assert_eq!(info.validate(), Err(ConfigError::CpuRange));
-    info = original;
-    info.kernel_load_address = info.kernel_load_address.map(|address| address + 4096);
-    assert_eq!(info.validate(), Err(ConfigError::LoadAddress));
 }
 
 #[test]
@@ -327,15 +283,6 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
 }
 
 #[test]
-fn memory_range_overflow_is_rejected() {
-    let mut info = BoardId::QemuVirtCortexA76.info();
-    let mut qemu = info.qemu.unwrap();
-    qemu.memory_mib = Range { default: 1, min: 1, max: usize::MAX, step: 1 };
-    info.qemu = Some(qemu);
-    assert_eq!(info.validate(), Err(ConfigError::MemoryRange));
-}
-
-#[test]
 fn runtime_manifests_only_depend_on_runtime_interfaces() {
     let kernel: Value = toml::from_str(include_str!("../../../moana/Cargo.toml")).unwrap();
     let user: Value = toml::from_str(include_str!("../../../moana_std/Cargo.toml")).unwrap();
@@ -347,78 +294,4 @@ fn runtime_manifests_only_depend_on_runtime_interfaces() {
             assert!(!deps.is_some_and(|deps| deps.contains_key(forbidden)));
         }
     }
-}
-
-#[test]
-fn qemu_arguments_validate_memory_and_cpu_topology() {
-    for id in qemu_boards() {
-        let board = id.info();
-        let qemu = board.qemu.unwrap();
-        let args =
-            board.qemu_args(qemu.cpus.default, &format!("{}M", qemu.memory_mib.default)).unwrap();
-        assert!(args.iter().any(|a| a.contains(&format!("maxcpus={}", qemu.cpus.default))));
-        assert!(args.windows(2).any(|pair| pair == ["-cpu", board.core_groups[0].model]));
-        assert!(board.qemu_args(board.cpus.len() + 1, "2G").is_err());
-        assert!(board.qemu_args(qemu.cpus.default, "18446744073709551615T").is_err());
-    }
-}
-
-#[test]
-fn qemu_cpu_topology_uses_the_selected_cpu_count() {
-    let board = BoardId::QemuVirtCortexA76.info();
-    let members = |cpus| {
-        board
-            .qemu_cpu_topology(cpus)
-            .unwrap()
-            .map(|(socket, cluster, cpu)| (socket, cluster, cpu.mpidr_affinity))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(members(4), [(0, 0, 0), (0, 1, 1), (1, 0, 2), (1, 1, 3)]);
-    assert_eq!(members(8), [
-        (0, 0, 0),
-        (0, 0, 1),
-        (0, 1, 2),
-        (0, 1, 3),
-        (1, 0, 4),
-        (1, 0, 5),
-        (1, 1, 6),
-        (1, 1, 7)
-    ]);
-    assert_eq!(members(16).len(), board.cpus.len());
-    assert_eq!(board.qemu_cpu_topology(6).err(), Some(ConfigError::RuntimeCpus(6)));
-}
-
-#[test]
-fn qemu_memory_without_a_suffix_uses_mib() {
-    let board = BoardId::QemuVirtCortexA72.info();
-    let expected = board.qemu_args(4, "2048M").unwrap();
-    for memory in ["2048", "2048m", "2G", "2g", "2097152K", "2097152k"] {
-        assert_eq!(board.qemu_args(4, memory).unwrap(), expected, "{memory}");
-    }
-    assert!(expected.windows(2).any(|pair| pair == ["-m", "2048M"]));
-    for mib in [0, 2049, 8704] {
-        assert_eq!(board.qemu_args(4, &mib.to_string()), Err(ConfigError::RuntimeMemory(mib)));
-    }
-}
-
-#[test]
-fn qemu_memory_rejects_invalid_units_alignment_and_overflow() {
-    let board = BoardId::QemuVirtCortexA72.info();
-    for memory in ["", "M", "+2048", "2048B", "1K", "18446744073709551615", "18446744073709551615T"]
-    {
-        assert_eq!(board.qemu_args(4, memory), Err(ConfigError::MemoryRange), "{memory}");
-    }
-}
-
-#[test]
-fn virt_ram_range_accounts_for_ram_base() {
-    let mut info = BoardId::QemuVirtCortexA72.info();
-    let mut qemu = info.qemu.unwrap();
-    qemu.highmem = Switch::Off;
-    qemu.memory_mib = Range { default: 3072, min: 3072, max: 3072, step: 1 };
-    info.qemu = Some(qemu);
-    info.validate().unwrap();
-    qemu.memory_mib = Range { default: 3073, min: 3073, max: 3073, step: 1 };
-    info.qemu = Some(qemu);
-    assert_eq!(info.validate(), Err(ConfigError::MemoryRange));
 }

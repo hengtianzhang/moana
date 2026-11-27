@@ -4,7 +4,7 @@ use moa_sizes::Sizes;
 use crate::board::Sealed;
 use crate::{
     AARCH64, BoardId, BoardSpec, Build, Capability, Codegen, CoreGroup, CoreParameters, Cpu,
-    Parameters, Qemu, TranslationMode,
+    Parameters, TranslationMode,
 };
 
 /// Rockchip RK3399 的六核配置。
@@ -71,7 +71,6 @@ impl BoardSpec for Rk3399 {
     ];
     const ENABLE: &[Capability] = &[Capability::Gicv3, Capability::ErratumRk3399Gic];
     const ID: BoardId = BoardId::Rk3399;
-    const KERNEL_LOAD_ADDRESS: Option<u64> = None;
     const NAME: &'static str = "rk3399";
     const PARAMETERS: Parameters = Parameters {
         va_bits: 48,
@@ -82,7 +81,6 @@ impl BoardSpec for Rk3399 {
         // 非一致 DMA 采用 Linux arm64 的保守分配对齐。
         dma_cache_alignment_bytes: Some(u32::SZ_128),
     };
-    const QEMU: Option<Qemu> = None;
 }
 
 const CORE_PARAMETERS: CoreParameters = CoreParameters {

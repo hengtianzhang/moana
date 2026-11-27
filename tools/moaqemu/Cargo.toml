@@ -1,0 +1,17 @@
+[package]
+name = "moaqemu"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Moana 板型的 QEMU 运行配置与参数生成"
+
+[dependencies]
+moa_sizes.workspace = true
+
+moaboards.workspace = true
+
+[lints]
+workspace = true

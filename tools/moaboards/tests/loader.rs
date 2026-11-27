@@ -15,7 +15,6 @@ const MIXED_BOARD: BoardInfo = BoardInfo {
         Cpu { mpidr_affinity: 0x400, core_group: 1 },
         Cpu { mpidr_affinity: 0x600, core_group: 1 },
     ],
-    qemu: None,
     ..BoardId::QemuVirtCortexA53.info()
 };
 

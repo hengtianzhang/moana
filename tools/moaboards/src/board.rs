@@ -2,8 +2,8 @@
 
 use crate::catalog::catalog;
 use crate::{
-    Build, Capability, Codegen, CoreParameters, Parameters, Qemu, QemuVirtCortexA53,
-    QemuVirtCortexA53Up, QemuVirtCortexA72, QemuVirtCortexA76, Rk3399, Status,
+    Build, Capability, Codegen, CoreParameters, Parameters, QemuVirtCortexA53, QemuVirtCortexA53Up,
+    QemuVirtCortexA72, QemuVirtCortexA76, Rk3399, Status,
 };
 
 mod sealed {
@@ -38,6 +38,19 @@ pub struct Cpu {
     pub core_group: usize,
 }
 
+impl Cpu {
+    /// 为 affinity 等于索引的同构板型构造处理器表。
+    pub(crate) const fn sequential<const N: usize>() -> [Self; N] {
+        let mut cpus = [Self { mpidr_affinity: 0, core_group: 0 }; N];
+        let mut index = 0;
+        while index < N {
+            cpus[index].mpidr_affinity = index as u64;
+            index += 1;
+        }
+        cpus
+    }
+}
+
 /// 板型的唯一配置定义；生成工程据此为运行库写出配置 trait 的实现。
 pub trait BoardSpec: Sealed {
     /// 板型名称。
@@ -60,12 +73,6 @@ pub trait BoardSpec: Sealed {
 
     /// 逐核列出 MPIDR affinity 和配置组归属。
     const CPUS: &'static [Cpu];
-
-    /// 板型固定的裸镜像物理加载地址；由启动工程选择时为 `None`。
-    const KERNEL_LOAD_ADDRESS: Option<u64>;
-
-    /// QEMU 运行环境及可调范围；实体板为 `None`。
-    const QEMU: Option<Qemu>;
 }
 
 catalog! {
@@ -88,7 +95,7 @@ catalog! {
 }
 
 impl BoardId {
-    /// 工具默认板型；未指定运行参数时使用该板型自己的默认值。
+    /// 工具默认板型。
     pub const DEFAULT: Self = Self::QemuVirtCortexA72;
 
     /// 稳定的命令行名称。
@@ -119,10 +126,6 @@ pub struct BoardInfo {
     pub core_groups: &'static [CoreGroup],
     /// 逐核配置归属表。
     pub cpus: &'static [Cpu],
-    /// 裸镜像物理加载地址。
-    pub kernel_load_address: Option<u64>,
-    /// `QEMU` 配置；实体板为 `None`。
-    pub qemu: Option<Qemu>,
 }
 
 impl BoardInfo {
@@ -136,8 +139,6 @@ impl BoardInfo {
             enable: B::ENABLE,
             core_groups: B::CORE_GROUPS,
             cpus: B::CPUS,
-            kernel_load_address: B::KERNEL_LOAD_ADDRESS,
-            qemu: B::QEMU,
         }
     }
 

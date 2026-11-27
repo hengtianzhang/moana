@@ -476,7 +476,6 @@ mod tests {
         let mut board = BoardId::QemuVirtCortexA72.info();
         board.core_groups = CORE_GROUPS;
         board.cpus = TWO_GROUP_CPUS;
-        board.qemu = None;
         board.validate().unwrap();
         assert!(board.unimplemented_capabilities().any(|entry| entry == (1, Capability::Aes)));
         assert_eq!(
@@ -498,7 +497,6 @@ mod tests {
         let mut board = BoardId::QemuVirtCortexA72.info();
         board.core_groups = CORE_GROUPS;
         board.cpus = TWO_GROUP_CPUS;
-        board.qemu = None;
         board.validate().unwrap();
         let [first, second] = *CORE_GROUPS else { panic!("expected two core groups") };
         assert_eq!(first.model, "cortex-a72");
@@ -529,11 +527,6 @@ mod tests {
                 .iter()
                 .any(|flag| flag == "-Ctarget-feature=+lse")
         );
-        assert_eq!(board.qemu_args(1, "512"), Err(ConfigError::NoQemu));
-    }
-
-    fn qemu_boards() -> impl Iterator<Item = BoardInfo> {
-        BoardId::ALL.iter().map(|id| id.info()).filter(|board| board.qemu.is_some())
     }
 
     fn constant(
@@ -562,13 +555,13 @@ mod tests {
     }
 
     #[test]
-    fn qemu_does_not_require_extra_dma_alignment() {
-        for board in qemu_boards() {
-            assert_eq!(board.parameters.dma_cache_alignment_bytes, None);
+    fn dma_alignment_is_emitted_for_kernel_only() {
+        for board in BoardId::ALL.iter().map(|id| id.info()) {
+            let alignment = board.parameters.dma_cache_alignment_bytes.unwrap_or(0) as usize;
             for &core in board.core_groups {
                 assert_eq!(
                     constant(&board, core, Scope::Kernel, "DMA_CACHE_ALIGNMENT"),
-                    Some(ConstValue::Usize(0))
+                    Some(ConstValue::Usize(alignment))
                 );
                 assert_eq!(constant(&board, core, Scope::User, "DMA_CACHE_ALIGNMENT"), None);
             }
@@ -580,7 +573,7 @@ mod tests {
         let kernel = trait_constants(include_str!("../../../moana/src/config.rs"), "Config");
         // 多内核下每个内核实例只管理一个核心，配置 trait 不声明 CPU 容量常量。
         assert!(!kernel.iter().any(|(name, _)| name.starts_with("CPUS")));
-        for board in qemu_boards() {
+        for board in BoardId::ALL.iter().map(|id| id.info()) {
             for &core in board.core_groups {
                 // 生成清单与 trait 声明逐项一致：名称、类型和顺序都相同，不多也不少。
                 let generated: Vec<(String, String)> = core_constants(&board, core, Scope::Kernel)
@@ -595,17 +588,15 @@ mod tests {
     }
 
     #[test]
-    fn only_a76_enables_effective_idc_and_no_board_enables_dic() {
-        for board in qemu_boards() {
+    fn cache_idc_is_emitted_per_kernel_core_group() {
+        for board in BoardId::ALL.iter().map(|id| id.info()) {
             for &core in board.core_groups {
                 assert_eq!(
-                    board.has(core, Capability::CacheIdc),
-                    board.id == BoardId::QemuVirtCortexA76
-                );
-                assert!(!board.has(core, Capability::CacheDic));
-                assert_eq!(
                     constant(&board, core, Scope::Kernel, "CACHE_IDC"),
-                    Some(ConstValue::Bool(board.id == BoardId::QemuVirtCortexA76))
+                    Some(ConstValue::Bool(board.has(core, Capability::CacheIdc))),
+                    "{} {}",
+                    board.name,
+                    core.model
                 );
                 assert_eq!(constant(&board, core, Scope::User, "CACHE_IDC"), None);
             }

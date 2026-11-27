@@ -34,7 +34,6 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
     let nr_cpus = quote!(<#ident as #config::LdrConfig>::CPU_MAP.len());
 
     Ok(quote! {
-        #[allow(dead_code, reason = "加载器配置结构体仅作为类型参数传给泛型入口")]
         #s
 
         const _: () = {

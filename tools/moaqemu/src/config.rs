@@ -1,14 +1,12 @@
 //! QEMU virt 的执行配置、固定内存布局和环境约束。
 
 use moa_sizes::Sizes;
+use moaboards::{BoardId, BoardInfo, Cpu};
 
-use crate::{BoardInfo, ConfigError, Cpu};
+use crate::{QemuError, profiles};
 
 /// `QEMU` `virt` 的 `RAM` 起始物理地址。
 const RAM_BASE: u64 = 0x4000_0000;
-
-/// `QEMU` `virt` 直接 -`kernel` 加载裸镜像的物理地址：`RAM` 起始之后 512 `KiB`。
-pub(crate) const KERNEL_LOAD_ADDRESS: u64 = RAM_BASE + u64::SZ_512K;
 
 /// QEMU virt 按 GIC 目标列表宽度分配 MPIDR，与 `-smp` 的簇边界独立。
 const fn cpu_mpidr(index: usize, gic_version: u8) -> u64 {
@@ -16,17 +14,6 @@ const fn cpu_mpidr(index: usize, gic_version: u8) -> u64 {
     let aff1 = index / target_list_bits;
     let aff0 = index % target_list_bits;
     ((aff1 as u64) << 8) | aff0 as u64
-}
-
-/// 构造同构 virt 板型的逐核列表。
-pub(crate) const fn cpus<const N: usize>(gic_version: u8) -> [Cpu; N] {
-    let mut cpus = [Cpu { mpidr_affinity: 0, core_group: 0 }; N];
-    let mut index = 0;
-    while index < N {
-        cpus[index].mpidr_affinity = cpu_mpidr(index, gic_version);
-        index += 1;
-    }
-    cpus
 }
 
 /// 允许运行时选择的整数范围。
@@ -75,9 +62,11 @@ pub enum Switch {
 /// `QEMU` `virt` 执行契约；不能从 `CPU` 型号自动推导能力选择。
 ///
 /// `virt` 只适用于恰好一个核心组的板型，
-/// `CPU` 型号取自该核心组的 [`crate::CoreGroup::model`]。
+/// `CPU` 型号取自该核心组的 [`moaboards::CoreGroup::model`]。
 #[derive(Clone, Copy, Debug)]
 pub struct Qemu {
+    /// 运行配置对应的板型。
+    pub board: BoardInfo,
     /// 可执行文件名。
     pub executable: &'static str,
     /// 最低 `QEMU` 版本。
@@ -109,11 +98,34 @@ pub struct Qemu {
 }
 
 impl Qemu {
-    /// 校验 virt 的核心组、拓扑、运行范围和裸镜像加载地址。
-    pub(crate) fn validate(self, board: &BoardInfo) -> Result<(), ConfigError> {
+    /// `virt` 的裸加载器物理入口，位于 `RAM` 起点之后 512 `KiB`。
+    pub const KERNEL_LOAD_ADDRESS: u64 = RAM_BASE + u64::SZ_512K;
+
+    /// 查找指定板型的运行配置。
+    #[expect(
+        clippy::match_wildcard_for_single_variants,
+        reason = "未登记 QEMU 配置的板型统一返回 None"
+    )]
+    pub const fn for_board(board: BoardId) -> Option<Self> {
+        match board {
+            BoardId::QemuVirtCortexA53Up => Some(profiles::A53_UP),
+            BoardId::QemuVirtCortexA53 => Some(profiles::A53),
+            BoardId::QemuVirtCortexA72 => Some(profiles::A72),
+            BoardId::QemuVirtCortexA76 => Some(profiles::A76),
+            _ => None,
+        }
+    }
+
+    /// 校验板型及 `virt` 的核心组、拓扑和运行范围。
+    ///
+    /// # Errors
+    /// 板型参数无效，或核心组、拓扑与运行范围不符合 `virt` 的约束时返回错误。
+    pub fn validate(self) -> Result<(), QemuError> {
+        let board = self.board;
+        board.validate().map_err(QemuError::Board)?;
         // QEMU virt 只能指定一种 -cpu。
         let [core] = board.core_groups else {
-            return Err(ConfigError::Cores);
+            return Err(QemuError::CoreGroups);
         };
         let topology = self
             .topology
@@ -121,7 +133,7 @@ impl Qemu {
             .checked_mul(self.topology.clusters_per_socket)
             .and_then(|n| n.checked_mul(self.topology.threads_per_core));
         let Some(factor) = topology.filter(|&n| n > 0) else {
-            return Err(ConfigError::CpuRange);
+            return Err(QemuError::CpuRange);
         };
         if self.cpus.max > board.cpus.len()
             || self.cpus.min == 0
@@ -132,7 +144,7 @@ impl Qemu {
             || !board.cpus.len().is_multiple_of(factor)
             || (self.gic_version == 2 && self.cpus.max > 8)
         {
-            return Err(ConfigError::CpuRange);
+            return Err(QemuError::CpuRange);
         }
         if board
             .cpus
@@ -140,64 +152,58 @@ impl Qemu {
             .enumerate()
             .any(|(index, cpu)| cpu.mpidr_affinity != cpu_mpidr(index, self.gic_version))
         {
-            return Err(ConfigError::CpuRange);
+            return Err(QemuError::CpuRange);
         }
         if self.memory_mib.min == 0
             || !self.memory_mib.contains(self.memory_mib.default)
             || !self.memory_mib.contains(self.memory_mib.max)
         {
-            return Err(ConfigError::MemoryRange);
+            return Err(QemuError::MemoryRange);
         }
         let ram_end = u64::try_from(self.memory_mib.max)
             .ok()
             .and_then(|mib| mib.checked_mul(u64::SZ_1M))
             .and_then(|bytes| bytes.checked_add(RAM_BASE))
-            .ok_or(ConfigError::MemoryRange)?;
+            .ok_or(QemuError::MemoryRange)?;
         if ram_end > 1u64 << core.parameters.pa_bits
             || (self.highmem == Switch::Off && ram_end > u64::SZ_4G)
         {
-            return Err(ConfigError::MemoryRange);
-        }
-        if board.kernel_load_address != Some(KERNEL_LOAD_ADDRESS) {
-            return Err(ConfigError::LoadAddress);
+            return Err(QemuError::MemoryRange);
         }
         Ok(())
     }
 
     /// 取得已校验的运行配置中每簇处理器数，含 SMT 线程。
-    pub(crate) const fn cpus_per_cluster(self, cpus: usize) -> usize {
+    const fn cpus_per_cluster(self, cpus: usize) -> usize {
         cpus / (self.topology.sockets * self.topology.clusters_per_socket)
     }
 
     /// 只检查处理器数量，调用方须已完成板型校验。
-    pub(crate) const fn check_cpu_count(self, cpus: usize) -> Result<(), ConfigError> {
+    const fn check_cpu_count(self, cpus: usize) -> Result<(), QemuError> {
         if !self.cpus.contains(cpus) {
-            return Err(ConfigError::RuntimeCpus(cpus));
+            return Err(QemuError::RuntimeCpus(cpus));
         }
         Ok(())
     }
 
     /// 只检查运行参数是否落在本配置范围内；调用方须已完成板型校验。
-    pub(crate) const fn check_run(self, cpus: usize, memory_mib: usize) -> Result<(), ConfigError> {
+    const fn check_run(self, cpus: usize, memory_mib: usize) -> Result<(), QemuError> {
         if let Err(error) = self.check_cpu_count(cpus) {
             return Err(error);
         }
         if !self.memory_mib.contains(memory_mib) {
-            return Err(ConfigError::RuntimeMemory(memory_mib));
+            return Err(QemuError::RuntimeMemory(memory_mib));
         }
         Ok(())
     }
-}
 
-impl BoardInfo {
-    /// 检查运行参数，不能越过 `board` 给出的范围及步长。
+    /// 检查运行参数是否在配置范围内，并满足步长。
     ///
     /// # Errors
-    /// 板型没有 `QEMU` 配置，或 `CPU` 数、内存超出范围时返回错误。
-    pub fn validate_run(self, cpus: usize, memory_mib: usize) -> Result<(), ConfigError> {
+    /// 配置无效，或 `CPU` 数、内存超出范围时返回错误。
+    pub fn validate_run(self, cpus: usize, memory_mib: usize) -> Result<(), QemuError> {
         self.validate()?;
-        let qemu = self.qemu.ok_or(ConfigError::NoQemu)?;
-        qemu.check_run(cpus, memory_mib)
+        self.check_run(cpus, memory_mib)
     }
 
     /// 取得所选 QEMU CPU 数对应的逐核拓扑。
@@ -206,17 +212,16 @@ impl BoardInfo {
     ///
     /// # Errors
     ///
-    /// 板型没有 QEMU 配置，或 CPU 数超出允许范围时返回错误。
-    pub fn qemu_cpu_topology(
+    /// 配置无效，或 CPU 数超出允许范围时返回错误。
+    pub fn cpu_topology(
         self,
         cpus: usize,
-    ) -> Result<impl Iterator<Item = (usize, usize, Cpu)>, ConfigError> {
-        let qemu = self.qemu.ok_or(ConfigError::NoQemu)?;
+    ) -> Result<impl Iterator<Item = (usize, usize, Cpu)>, QemuError> {
         self.validate()?;
-        qemu.check_cpu_count(cpus)?;
-        let width = qemu.cpus_per_cluster(cpus);
-        let clusters_per_socket = qemu.topology.clusters_per_socket;
-        Ok(self.cpus[..cpus].iter().copied().enumerate().map(move |(index, cpu)| {
+        self.check_cpu_count(cpus)?;
+        let width = self.cpus_per_cluster(cpus);
+        let clusters_per_socket = self.topology.clusters_per_socket;
+        Ok(self.board.cpus[..cpus].iter().copied().enumerate().map(move |(index, cpu)| {
             let cluster = index / width;
             (cluster / clusters_per_socket, cluster % clusters_per_socket, cpu)
         }))
@@ -227,9 +232,8 @@ impl BoardInfo {
     /// 无后缀时与 QEMU 一致，按 `MiB` 解释；输出统一为显式 `M` 后缀。
     ///
     /// # Errors
-    /// 板型没有 QEMU 配置，或内存格式、容量、CPU 范围、拓扑不满足板型约定时拒绝运行。
-    pub fn qemu_args(self, cpus: usize, memory: &str) -> Result<Vec<String>, ConfigError> {
-        let qemu = self.qemu.ok_or(ConfigError::NoQemu)?;
+    /// 配置无效，或内存格式、容量、CPU 数不符合配置范围时返回错误。
+    pub fn args(self, cpus: usize, memory: &str) -> Result<Vec<String>, QemuError> {
         self.validate()?;
         let (digits, unit) = match memory.as_bytes().last() {
             Some(b'K' | b'k') => (&memory[..memory.len() - 1], u64::SZ_1K),
@@ -240,33 +244,33 @@ impl BoardInfo {
         };
         // `u64::from_str` 接受前导 `+`，这里只允许十进制数字。
         if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(ConfigError::MemoryRange);
+            return Err(QemuError::MemoryRange);
         }
         let bytes = digits
             .parse::<u64>()
             .ok()
             .and_then(|v| v.checked_mul(unit))
-            .ok_or(ConfigError::MemoryRange)?;
+            .ok_or(QemuError::MemoryRange)?;
         if !bytes.is_multiple_of(u64::SZ_1M) {
-            return Err(ConfigError::MemoryRange);
+            return Err(QemuError::MemoryRange);
         }
-        let mib = usize::try_from(bytes / u64::SZ_1M).map_err(|_| ConfigError::MemoryRange)?;
-        qemu.check_run(cpus, mib)?;
+        let mib = usize::try_from(bytes / u64::SZ_1M).map_err(|_| QemuError::MemoryRange)?;
+        self.check_run(cpus, mib)?;
         // 板型校验确保 QEMU 恰好有一个核心组。
-        let cpu = self.core_groups[0].model;
+        let cpu = self.board.core_groups[0].model;
         let switch = |s| if s == Switch::On { "on" } else { "off" };
         let machine = format!(
             "{},gic-version={},secure={},virtualization={},highmem={},its={},iommu={}",
-            qemu.machine,
-            qemu.gic_version,
-            switch(qemu.secure),
-            switch(qemu.virtualization),
-            switch(qemu.highmem),
-            switch(qemu.its),
-            qemu.iommu
+            self.machine,
+            self.gic_version,
+            switch(self.secure),
+            switch(self.virtualization),
+            switch(self.highmem),
+            switch(self.its),
+            self.iommu
         );
-        let topology = qemu.topology;
-        let cores = qemu.cpus_per_cluster(cpus) / topology.threads_per_core;
+        let topology = self.topology;
+        let cores = self.cpus_per_cluster(cpus) / topology.threads_per_core;
         let smp = format!(
             "cpus={cpus},maxcpus={cpus},sockets={},clusters={},cores={cores},threads={}",
             topology.sockets, topology.clusters_per_socket, topology.threads_per_core
@@ -277,7 +281,7 @@ impl BoardInfo {
             "-cpu".into(),
             cpu.into(),
             "-accel".into(),
-            format!("{},thread={}", qemu.accelerator, qemu.tcg_thread),
+            format!("{},thread={}", self.accelerator, self.tcg_thread),
             "-smp".into(),
             smp,
             "-m".into(),

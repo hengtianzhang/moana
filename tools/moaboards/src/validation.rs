@@ -34,7 +34,7 @@ pub enum ConfigError {
     LoaderTargetFeatureConflict(&'static str),
     /// 翻译模式、页粒度及位宽不相容。
     Translation,
-    /// 处理器列表或核心组为空，某组没有成员，或 `QEMU` 板型的组数不为一。
+    /// 处理器列表或核心组为空，或某组没有成员。
     Cores,
     /// 处理器引用了未声明的核心组。
     InvalidCoreGroup(usize),
@@ -42,18 +42,6 @@ pub enum ConfigError {
     InvalidMpidr(u64),
     /// 多个处理器使用了相同的 MPIDR affinity。
     DuplicateMpidr(u64),
-    /// `CPU` 数量、范围或拓扑不合法。
-    CpuRange,
-    /// 内存范围不合法。
-    MemoryRange,
-    /// 裸镜像加载地址不符合 `QEMU` `virt` 契约。
-    LoadAddress,
-    /// 板型没有 `QEMU` 配置。
-    NoQemu,
-    /// 运行 `CPU` 数超出 `board` 边界。
-    RuntimeCpus(usize),
-    /// 运行内存超出 `board` 边界，单位 `MiB`。
-    RuntimeMemory(usize),
 }
 
 impl fmt::Display for ConfigError {
@@ -68,14 +56,11 @@ impl BoardInfo {
     /// 校验配置结构，允许检查尚未实现的草案；不会据此授予构建许可。
     ///
     /// # Errors
-    /// 核心组、参数范围、能力依赖、互斥、拓扑或地址翻译组合无效时返回错误。
+    /// 处理器归属、参数范围、能力依赖、互斥或地址翻译组合无效时返回错误。
     pub fn validate(self) -> Result<(), ConfigError> {
         self.validate_cpu_assignments()?;
         for &core in self.core_groups {
             self.validate_core(core)?;
-        }
-        if let Some(qemu) = self.qemu {
-            qemu.validate(&self)?;
         }
         Ok(())
     }

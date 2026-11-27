@@ -1,7 +1,8 @@
 //! 宿主使用的板级目录、构建策略与约束校验。
 //!
-//! 每个板型通过 [`BoardSpec`] 定义平台参数、核心组、能力、勘误、编译策略和 QEMU 配置。
+//! 每个板型通过 [`BoardSpec`] 定义平台参数、核心组、能力、勘误和编译策略。
 //! 目前接入 QEMU virt 的 A53/A72/A76 基础组合，以及只有 1 个核心的 `qemu-virt-cortex-a53-up`。
+//! QEMU 的运行参数由 `moaqemu` 提供。
 //! RK3399 实体平台用来校验异构分组和未实现能力的诊断。
 //! 生成工程的 xtask 在宿主依赖本库；
 //! 内核和用户程序分别依赖 `moana` 和 `moana_std`，不依赖板型目录。
@@ -68,35 +69,11 @@
 //! [`Implementation::linker_fixes`] 不能被其他策略覆盖；
 //! 冲突须拒绝，不能由参数顺序决定。
 //!
-//! # 启动与 QEMU
-//!
-//! QEMU `-kernel` 直接加载无 Image 头的加载器裸镜像，首条指令为物理入口。
-//! [`BoardSpec::KERNEL_LOAD_ADDRESS`] 适用于 QEMU 直接加载的裸镜像，
-//! 内核 ELF 则由加载器按各核的私有 RAM 布局装载。
-//! 该字段不产生 QEMU 地址参数；当前 virt 要求加载地址为 RAM 起点加 `0x80000`。
-//! 链接后须核验镜像加载范围位于 RAM 内，且不与 DTB/initrd 等启动数据重叠。
+//! # 启动
 //!
 //! boot 阶段信任板型配置，配置错误应修正板型；进入 Rust 初始化后再核验硬件，
 //! 该核验不保护已违反板型契约的 boot 阶段。ASID 配置位宽可小于硬件上限，
-//! 但组内每个核心均须满足。构建参数不能代替硬件检查，
-//! QEMU 配置也不能证明内核已经支持相应入口 EL 或设备。
-//!
-//! 实体板的 [`BoardSpec::QEMU`] 为 `None`。QEMU virt 只能指定一种 `-cpu`，
-//! 因此 QEMU 板型必须恰好有一个核心组，`-cpu` 取自该组的 [`CoreGroup::model`]，
-//! 运行 CPU 数上限不得超过板型声明的处理器数。
-//! [`BoardInfo::qemu_args`] 根据板型生成 QEMU 参数并校验 CPU 拓扑、数量及步长。
-//! 内存参数接受整数及可选的 `K`/`M`/`G`/`T` 后缀，按二进制单位解析，不区分大小写；
-//! 无后缀按 MiB 解释，与 QEMU 一致。例如 `2048`、`2048M` 和 `2G` 均生成 `-m 2048M`。
-//! CPU 和内存的范围为闭区间，合法值为 `min + n * step`；
-//! 生成工程省略运行配置时使用板型默认值，QEMU 固定项不可由运行参数覆盖。
-//! `GICv2` 的 CPU 上限不得超过 8。拓扑固定插槽数、每插槽簇数和每核线程数，
-//! 每簇核心数为 `cpus / (sockets * clusters * threads)`，范围和步长须保证结果为正整数。
-//! 输出完整 `-smp` 拓扑，`maxcpus` 等于实际 CPU 数，不预留热插拔 CPU。
-//!
-//! `secure` 和 `virtualization` 暴露 EL3/EL2；实际入口还取决于固件与加载方式。
-//! [`Qemu::minimum_version`] 是支持基线，机器版本由 [`Qemu::machine`] 固定，
-//! 不能解释为 CPU 首次引入的版本。板型配置按 QEMU 10.2.1 核对，
-//! 未覆盖全部 CPU/内存组合的运行行为。
+//! 但组内每个核心均须满足。构建参数不能代替硬件检查。
 //!
 //! # DMA 对齐
 //!
@@ -153,7 +130,6 @@ mod catalog;
 mod codegen;
 mod parameters;
 mod plan;
-mod qemu;
 mod validation;
 pub use board::{BoardId, BoardInfo, BoardSpec, CoreGroup, Cpu};
 pub use boards::{
@@ -166,5 +142,4 @@ pub use parameters::{
     CoreParameters, Parameter, ParameterRule, ParameterValue, Parameters, TranslationMode,
 };
 pub use plan::{BuildPlan, ConstItem, ConstValue, CorePlan, LoaderPlan, LoaderRequirements};
-pub use qemu::{Qemu, QemuTopology, Range, Switch};
 pub use validation::ConfigError;

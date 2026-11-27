@@ -4,7 +4,7 @@ use moa_sizes::Sizes;
 use crate::board::Sealed;
 use crate::{
     AARCH64, BoardId, BoardSpec, Build, Capability, Codegen, CoreGroup, CoreParameters, Cpu,
-    Parameters, Qemu, QemuTopology, Range, Switch, TranslationMode, qemu,
+    Parameters, TranslationMode,
 };
 
 /// 单簇、`GICv2` 的 `EL1` 基线草案；基础能力按 `QEMU` 10.2.1 寄存器及启动 `DTB` 核对。
@@ -35,10 +35,9 @@ impl Sealed for QemuVirtCortexA53 {}
 impl BoardSpec for QemuVirtCortexA53 {
     const BUILD: Build = AARCH64;
     const CORE_GROUPS: &[CoreGroup] = &[Self::CORE];
-    const CPUS: &'static [Cpu] = &qemu::cpus::<8>(2);
+    const CPUS: &'static [Cpu] = &Cpu::sequential::<8>();
     const ENABLE: &[Capability] = &[];
     const ID: BoardId = BoardId::QemuVirtCortexA53;
-    const KERNEL_LOAD_ADDRESS: Option<u64> = Some(qemu::KERNEL_LOAD_ADDRESS);
     const NAME: &'static str = "qemu-virt-cortex-a53";
     const PARAMETERS: Parameters = Parameters {
         va_bits: 48,
@@ -48,25 +47,4 @@ impl BoardSpec for QemuVirtCortexA53 {
         psci_conduit: PsciConduit::Hvc,
         dma_cache_alignment_bytes: None,
     };
-    const QEMU: Option<Qemu> = Some(Qemu {
-        executable: "qemu-system-aarch64",
-        minimum_version: "10.2.0",
-        machine: "virt-10.2",
-        accelerator: "tcg",
-        tcg_thread: "multi",
-        gic_version: 2,
-        secure: Switch::Off,
-        virtualization: Switch::Off,
-        highmem: Switch::Off,
-        its: Switch::Off,
-        iommu: "none",
-        cpus: Range { default: 2, min: 1, max: 8, step: 1 },
-        memory_mib: Range {
-            default: usize::SZ_512M / usize::SZ_1M,
-            min: usize::SZ_256M / usize::SZ_1M,
-            max: usize::SZ_2G / usize::SZ_1M,
-            step: usize::SZ_256M / usize::SZ_1M,
-        },
-        topology: QemuTopology { sockets: 1, clusters_per_socket: 1, threads_per_core: 1 },
-    });
 }

@@ -370,6 +370,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "moaqemu"
+version = "0.9.0"
+dependencies = [
+ "moa_sizes",
+ "moaboards",
+]
+
+[[package]]
 name = "moaterm"
 version = "0.9.0"
 dependencies = [
