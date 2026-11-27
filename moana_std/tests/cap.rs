@@ -2,7 +2,7 @@
 
 use core::mem::size_of;
 
-use moana_std::{CapError as Error, CapResult as Result, ErrorCode, LookupError};
+use moana_std::cap::{Error, ErrorCode, LookupError, Result};
 
 #[test]
 fn typed_errors_preserve_their_code_and_details() {

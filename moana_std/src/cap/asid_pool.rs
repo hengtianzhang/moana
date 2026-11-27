@@ -4,8 +4,7 @@ pub use moa_uapi::AsidPool;
 use moa_uapi::{AsidPoolOp, Cap, IpcBuffer, MessageInfo, VSpace};
 
 use super::error::{Result, decode_status};
-use crate::call0_4;
-use crate::ipc::ipc_buffer;
+use crate::ipc::{call0_4, ipc_buffer};
 
 /// 给尚未登记的 `VSpace` 分配一个非零 ASID。
 ///

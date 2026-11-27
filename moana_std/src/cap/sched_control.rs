@@ -5,8 +5,7 @@ use moa_uapi::{Badge, Cap, IpcBuffer, MessageInfo, SchedContext, SchedControlOp,
 pub use moa_uapi::{SchedContextFlags, SchedControl};
 
 use super::error::{Result, decode_status};
-use crate::call4_4;
-use crate::ipc::ipc_buffer;
+use crate::ipc::{call4_4, ipc_buffer};
 
 /// 调度上下文的预算配置，所有时间均以纳秒表示。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

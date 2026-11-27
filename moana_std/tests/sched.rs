@@ -4,5 +4,7 @@
 #[test]
 #[should_panic(expected = "internal error: entered unreachable code")]
 fn unsupported_target_syscall_panics() {
-    moana_std::yield_budget();
+    use moana_std::sched;
+
+    sched::yield_budget();
 }

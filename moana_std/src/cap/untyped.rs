@@ -5,8 +5,7 @@ pub use moa_uapi::{ObjectType, Untyped};
 
 use super::cnode::CapPath;
 use super::error::{Result, decode_status};
-use crate::call4_4;
-use crate::ipc::ipc_buffer;
+use crate::ipc::{call4_4, ipc_buffer};
 
 /// 从 `Untyped` 创建对象，并把新能力放入目标 `CNode` 的连续空槽。
 ///

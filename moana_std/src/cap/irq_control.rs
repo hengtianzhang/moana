@@ -5,8 +5,7 @@ use moa_uapi::{Cap, IpcBuffer, IrqControlOp, MessageInfo};
 
 use super::cnode::CapPath;
 use super::error::{Result, decode_status};
-use crate::ipc::ipc_buffer;
-use crate::{call3_4, call4_4};
+use crate::ipc::{call3_4, call4_4, ipc_buffer};
 
 /// 领取一个中断的处理能力，保留现有触发方式。
 ///

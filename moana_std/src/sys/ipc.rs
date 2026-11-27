@@ -135,7 +135,11 @@ macro_rules! define_ipc {
         $(#[$doc])*
         #[inline(always)]
         pub unsafe fn $name($($arg: $ty,)+ $($mr: u64,)*)
-            -> ($crate::Badge, $crate::MessageInfo, $($crate::sys::define_ipc!(@word $out),)*)
+            -> (
+                $crate::ipc::Badge,
+                $crate::ipc::MessageInfo,
+                $($crate::sys::define_ipc!(@word $out),)*
+            )
         {
             use moa_uapi::Syscall;
 
@@ -144,7 +148,11 @@ macro_rules! define_ipc {
                 [$($reg => $arg.value(),)+ $($mr_reg => $mr,)*],
                 ["x0" => badge, "x1" => reply_info, $($out_reg => $out,)*],
                 [$($discard),*]
-                => ($crate::Badge::from(badge), $crate::MessageInfo::from(reply_info), $($out,)*)
+                => (
+                    $crate::ipc::Badge::from(badge),
+                    $crate::ipc::MessageInfo::from(reply_info),
+                    $($out,)*
+                )
             )
         }
     };

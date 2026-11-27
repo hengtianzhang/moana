@@ -66,7 +66,7 @@ impl<'a> TlsImage<'a> {
 
     /// 初始化指定区域并返回 TP，不修改当前线程指针，供创建者准备目标线程的 TLS。
     /// 返回值使用调用者的虚拟地址；跨地址空间传递时，须换成目标线程的映射地址。
-    /// 设置目标上下文时用 [`UserContext::WORDS`](crate::UserContext::WORDS) 写入全部寄存器，
+    /// 用 [`UserContext::WORDS`](crate::cap::UserContext::WORDS) 写入目标线程的全部寄存器，
     /// 才能包含末尾的 `tpidr_el0`；此操作不绑定 IPC buffer 或设置其中的用户指针。
     ///
     /// # Safety

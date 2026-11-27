@@ -4,8 +4,7 @@ pub use moa_uapi::IrqHandler;
 use moa_uapi::{Cap, IpcBuffer, IrqHandlerOp, MessageInfo, Notification};
 
 use super::error::{Result, decode_status};
-use crate::call0_4;
-use crate::ipc::ipc_buffer;
+use crate::ipc::{call0_4, ipc_buffer};
 
 /// 设置中断到达时发送信号的 Notification。
 ///

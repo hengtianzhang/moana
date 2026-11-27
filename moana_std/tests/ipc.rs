@@ -4,7 +4,7 @@ use core::mem::MaybeUninit;
 use core::ptr;
 use std::thread;
 
-use moana_std::{IpcBuffer, ipc_buffer, set_ipc_buffer};
+use moana_std::ipc::{IpcBuffer, ipc_buffer, set_ipc_buffer};
 
 fn buffer() -> Box<MaybeUninit<IpcBuffer>> {
     let mut storage = Box::<IpcBuffer>::new_uninit();

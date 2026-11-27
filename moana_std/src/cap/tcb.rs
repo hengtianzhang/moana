@@ -16,8 +16,7 @@ use moa_uapi::{
 };
 
 use super::error::{Error, Result, decode_error, decode_status};
-use crate::ipc::ipc_buffer;
-use crate::{call0_4, call1_4, call2_4, call3_4, call4_4};
+use crate::ipc::{call0_4, call1_4, call2_4, call3_4, call4_4, ipc_buffer};
 
 /// 线程的地址空间和 IPC buffer 配置。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

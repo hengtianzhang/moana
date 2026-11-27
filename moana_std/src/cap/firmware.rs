@@ -5,8 +5,7 @@ pub use moa_uapi::Firmware;
 use moa_uapi::{Cap, FirmwareOp, IpcBuffer, MessageInfo};
 
 use super::error::{Error, Result, decode_error};
-use crate::call4_4;
-use crate::ipc::ipc_buffer;
+use crate::ipc::{call4_4, ipc_buffer};
 
 /// 调用 [`FirmwareOp::Call`]，返回固件的八个寄存器。
 ///

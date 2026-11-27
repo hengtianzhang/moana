@@ -8,7 +8,7 @@ pub use moa_uapi::VSpace;
 use moa_uapi::{Cap, MessageInfo, VSpaceOp};
 
 use super::error::{Result, decode_status};
-use crate::call2_4;
+use crate::ipc::call2_4;
 
 /// 将脏数据缓存写回到一致性点，见 [`VSpaceOp::CleanData`]。
 ///

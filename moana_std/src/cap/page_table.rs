@@ -7,8 +7,7 @@ pub use moa_uapi::PageTable;
 use moa_uapi::{Cap, IpcBuffer, MessageInfo, PageTableOp, VSpace, VmAttributes};
 
 use super::error::{Result, decode_status};
-use crate::ipc::ipc_buffer;
-use crate::{call0_4, call2_4};
+use crate::ipc::{call0_4, call2_4, ipc_buffer};
 
 /// 把页表挂到指定虚拟地址路径上的首个缺失层级，见 [`PageTableOp::Map`]。
 ///

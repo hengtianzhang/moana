@@ -5,8 +5,7 @@ use moa_uapi::{AsidControlOp, Cap, IpcBuffer, MessageInfo, Untyped};
 
 use super::cnode::CapPath;
 use super::error::{Result, decode_status};
-use crate::call2_4;
-use crate::ipc::ipc_buffer;
+use crate::ipc::{call2_4, ipc_buffer};
 
 /// 从普通 `Untyped` 创建 ASID 池，把能力写入目标空槽。
 ///

@@ -5,8 +5,7 @@ pub use moa_uapi::DomainSet;
 use moa_uapi::{Cap, DomainSetOp, IpcBuffer, MessageInfo, Tcb, Time};
 
 use super::error::{Result, decode_status};
-use crate::ipc::ipc_buffer;
-use crate::{call1_4, call3_4};
+use crate::ipc::{call1_4, call3_4, ipc_buffer};
 
 /// 将线程移入指定调度域。
 ///

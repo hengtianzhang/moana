@@ -5,8 +5,7 @@ use moa_uapi::{Cap, IpcBuffer, MessageInfo, SchedContextOp};
 pub use moa_uapi::{SchedBindable, SchedContext, Time};
 
 use super::error::{Result, decode_error, decode_status};
-use crate::call0_4;
-use crate::ipc::ipc_buffer;
+use crate::ipc::{call0_4, ipc_buffer};
 
 /// 绑定到线程或通知对象。
 ///

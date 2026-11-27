@@ -9,8 +9,7 @@ use moa_uapi::{Cap, CapRights, FrameOp, IpcBuffer, MessageInfo, VSpace};
 pub use moa_uapi::{Frame, PhysAddr, VmAttributes};
 
 use super::error::{Result, decode_error, decode_status};
-use crate::ipc::ipc_buffer;
-use crate::{call0_4, call2_4, call3_4};
+use crate::ipc::{call0_4, call2_4, call3_4, ipc_buffer};
 
 /// 建立或更新一个物理页映射，见 [`FrameOp::Map`]。
 ///

@@ -7,8 +7,7 @@ pub use moa_uapi::{CNode, CapData, CapRights};
 use moa_uapi::{CNodeOp, Cap, IpcBuffer, MessageInfo};
 
 use super::error::{Result, decode_status};
-use crate::ipc::ipc_buffer;
-use crate::{call2_4, call4_4};
+use crate::ipc::{call2_4, call4_4, ipc_buffer};
 
 /// 相对一个 `CNode` 根能力寻址的槽或子节点。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

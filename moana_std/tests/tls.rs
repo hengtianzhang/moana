@@ -1,6 +1,6 @@
 //! TLS 模板布局、边界及区域初始化的公开接口测试。
 
-use moana_std::TlsImage;
+use moana_std::tls::TlsImage;
 
 #[repr(align(64))]
 struct Area([u8; 256]);
