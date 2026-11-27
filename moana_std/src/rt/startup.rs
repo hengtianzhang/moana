@@ -1,7 +1,7 @@
 //! 初始化 TLS，依次执行构造、用户入口、析构和退出处理。
 
-use super::linksym;
 use super::termination::ExitCode;
+use crate::section;
 use crate::tls::{TlsImage, TlsLayout};
 
 unsafe extern "Rust" {
@@ -15,7 +15,7 @@ unsafe extern "Rust" {
 #[doc(hidden)]
 #[inline(always)]
 pub extern "C" fn __tls_base(sp: usize) -> usize {
-    let layout = TlsLayout::current(linksym::tdata_start()).expect("invalid TLS image layout");
+    let layout = TlsLayout::current(section::tdata_start()).expect("invalid TLS image layout");
     moa_align::align_down(sp - layout.size, layout.align)
 }
 
@@ -35,6 +35,50 @@ pub unsafe extern "C" fn __prepare_tls(area: usize) -> *mut u8 {
     unsafe { image.init(area as *mut u8) }
 }
 
+type ArrayFn = unsafe extern "C" fn();
+
+unsafe extern "C" {
+    // 两个表的末端都是排他边界，空表的起止地址相等。
+    static __init_array_start: ArrayFn;
+    static __init_array_end: ArrayFn;
+    static __fini_array_start: ArrayFn;
+    static __fini_array_end: ArrayFn;
+}
+
+/// 按表中顺序执行 `.init_array`。
+///
+/// # Safety
+/// 镜像须已映射并完成全局数据初始化，当前线程须已安装 TLS。
+#[inline(always)]
+unsafe fn run_init_array() {
+    let mut next = &raw const __init_array_start;
+    let end = &raw const __init_array_end;
+    while next < end {
+        // SAFETY: 链接器保留并对齐构造函数表，next 指向表中的有效项。
+        unsafe {
+            next.read()();
+            next = next.add(1);
+        }
+    }
+}
+
+/// 逆序执行 `.fini_array`。
+///
+/// # Safety
+/// 用户入口须已正常返回，镜像和当前线程的 TLS 须仍有效。
+#[inline(always)]
+unsafe fn run_fini_array() {
+    let start = &raw const __fini_array_start;
+    let mut next = &raw const __fini_array_end;
+    while start < next {
+        // SAFETY: 链接器保留并对齐析构表，回退后 next 指向表中的有效项。
+        unsafe {
+            next = next.sub(1);
+            next.read()();
+        }
+    }
+}
+
 /// TLS 安装后运行构造、用户入口、析构与退出处理。
 /// 每个程序实例只进入一次，普通线程不重复执行全局构造与析构。
 ///
@@ -44,27 +88,12 @@ pub unsafe extern "C" fn __prepare_tls(area: usize) -> *mut u8 {
 /// 从进入本函数起，线程须保持 TP 不变。
 #[doc(hidden)]
 pub unsafe extern "C" fn __start(argument: usize) -> ! {
-    let mut next = linksym::init_array_start();
-    let end = linksym::init_array_end();
-    while next < end {
-        // SAFETY: 链接器保留并对齐构造函数表，模板及全局数据已由加载者映射。
-        unsafe {
-            next.read()();
-            next = next.add(1);
-        }
-    }
+    // SAFETY: 入口汇编已安装 TLS，镜像已映射并完成全局数据初始化。
+    unsafe { run_init_array() };
     // SAFETY: main 宏生成了正确签名的入口包装，运行时初始化已完成。
     let code = unsafe { __moana_user_main(argument) }.value();
-    let start = linksym::fini_array_start();
-    let mut next = linksym::fini_array_end();
-    // 析构表按升序优先级存储，反向执行以撤销构造时的依赖顺序。
-    while start < next {
-        // SAFETY: 链接器保留并对齐析构表；先回退到有效元素，再读取并调用。
-        unsafe {
-            next = next.sub(1);
-            next.read()();
-        }
-    }
+    // SAFETY: 用户入口已正常返回，镜像和 TLS 仍有效。
+    unsafe { run_fini_array() };
     // SAFETY: 退出宏导出的强符号或下方默认弱符号均遵循此 ABI，且不返回。
     unsafe { __moana_user_exit(code) }
 }

@@ -16,7 +16,8 @@
 //! 能力函数直接编码参数并执行调用，例如 [`cap::cnode_copy`]、[`cap::untyped_retype`]、
 //! [`cap::tcb_configure`]。
 //! 系统调用只在 `AArch64` 裸机用户态目标执行。
-//! 系统调用、启动和链接符号接口在其他目标上可编译，执行时触发 `unreachable!()`。
+//! 系统调用和启动接口在其他目标上可编译，执行时触发 `unreachable!()`。
+//! [`section`] 提供当前用户镜像的节边界。
 //! TLS 模板初始化和线程局部 IPC buffer 指针读写可在宿主验证。
 //!
 //! [`main`] 生成的 `_start` 固定在初始栈下方建立 TLS，不依赖初始 TP。
@@ -45,8 +46,8 @@ mod sys;
 
 pub mod cap;
 pub mod ipc;
-pub mod linksym;
 pub mod sched;
+pub mod section;
 pub mod tls;
 
 pub use moa_rt_std_macros::{exit, main, panic};

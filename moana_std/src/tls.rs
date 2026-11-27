@@ -4,7 +4,12 @@ use core::{error, fmt, ptr, result, slice};
 
 use moa_sizes::Sizes;
 
-use crate::linksym;
+use crate::section;
+
+unsafe extern "C" {
+    // 绝对符号的地址数值表示 TLS 对齐要求。
+    static __tls_align: u8;
+}
 
 /// 无效的 TLS 模板布局。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,8 +48,9 @@ impl TlsLayout {
 
     /// 从当前镜像的 TLS 起始地址及其余链接符号计算区域布局。
     pub(crate) fn current(start: usize) -> Result<Self> {
-        let memory_size = linksym::tbss_end().checked_sub(start).ok_or(TlsError)?;
-        Self::new(memory_size, linksym::tls_align())
+        let memory_size = section::tbss_end().checked_sub(start).ok_or(TlsError)?;
+        let align = &raw const __tls_align as usize;
+        Self::new(memory_size, align)
     }
 
     const fn template_len(self, start: usize, end: usize) -> Result<usize> {
@@ -118,7 +124,7 @@ impl TlsImage {
     ///
     /// TLS 数据区边界无效、对齐无效或区域大小超限时返回错误。
     pub fn current_size() -> Result<usize> {
-        Ok(TlsLayout::current(linksym::tdata_start())?.size)
+        Ok(TlsLayout::current(section::tdata_start())?.size)
     }
 
     /// 从当前镜像的链接边界取得 TLS 模板布局，不初始化线程存储。
@@ -130,9 +136,9 @@ impl TlsImage {
     ///
     /// 模板边界无效，或 TLS 区域不满足 [`current_size`](Self::current_size) 的要求时返回错误。
     pub fn current() -> Result<Self> {
-        let start = linksym::tdata_start();
+        let start = section::tdata_start();
         let layout = TlsLayout::current(start)?;
-        let data_len = layout.template_len(start, linksym::tdata_end())?;
+        let data_len = layout.template_len(start, section::tdata_end())?;
         // SAFETY: moalinker_std 把 TLS 模板放入已映射的只读段，链接符号给出其边界。
         let data = unsafe { slice::from_raw_parts(start as *const u8, data_len) };
         Ok(Self { data, layout })
