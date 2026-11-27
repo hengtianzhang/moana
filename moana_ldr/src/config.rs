@@ -112,6 +112,10 @@ pub trait LdrConfig {
     /// 各区间须由 [`Self::LOADER_RAM`] 完整覆盖，且与私有 RAM 互不重叠。
     const SHARED_RAM: &'static [PhysRange];
 
+    /// 启动时配置的 SPI 路由，每个 `INTID` 最多出现一次。
+    /// 每条需要投递到内核的 SPI 在此指定目标核和触发方式。
+    const SPI_ROUTES: &'static [SpiRoute];
+
     /// 板型提供的全部物理 RAM，可包含多个不连续区间。
     /// 须完整覆盖各核的私有 RAM 和 [`Self::SHARED_RAM`]。
     /// 加载器按 Normal 内存属性建立恒等映射。
@@ -127,10 +131,6 @@ pub trait LdrConfig {
     /// MMIO 与 [`Self::LOADER_RAM`] 的实际物理区间须互不重叠。
     /// 1 GiB 块可能覆盖区间边缘的空洞，设备须经 Device 虚拟地址访问。
     const LOADER_MMIO: &'static [PhysRange];
-
-    /// 启动时配置的 SPI 路由，每个 `INTID` 最多出现一次。
-    /// 每条需要投递到内核的 SPI 在此指定目标核和触发方式。
-    const SPI_ROUTES: &'static [SpiRoute];
 
     /// 早期串口的具体驱动类型。
     type Serial: EarlySerial + 'static;
