@@ -6,7 +6,7 @@ use moa_uapi::{Cap, IpcBuffer, IrqControlOp, MessageInfo};
 use super::cnode::CapPath;
 use super::error::{Result, decode_status};
 use crate::ipc::ipc_buffer;
-use crate::sys;
+use crate::{call3_4, call4_4};
 
 /// 领取一个中断的处理能力，保留现有触发方式。
 ///
@@ -33,9 +33,9 @@ pub unsafe fn irq_control_get(ctl: Cap<IrqControl>, irq: u64, dest: CapPath) -> 
     let info = MessageInfo::new(IrqControlOp::Get.value(), 0, 1, 3);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(ctl.erase(), info, irq, dest.index, dest.depth, 0) };
+        unsafe { call3_4(ctl.erase(), info, irq, dest.index, dest.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 创建固定目标与 SGI 编号的发送能力。
@@ -65,7 +65,7 @@ pub unsafe fn irq_control_issue_sgi_signal(
     let info = MessageInfo::new(IrqControlOp::IssueSgiSignal.value(), 0, 1, 4);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(ctl.erase(), info, sgi, target, dest.index, dest.depth) };
+        unsafe { call4_4(ctl.erase(), info, sgi, target, dest.index, dest.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }

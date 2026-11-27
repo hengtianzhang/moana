@@ -6,7 +6,7 @@ use moa_uapi::{Cap, DomainSetOp, IpcBuffer, MessageInfo, Tcb, Time};
 
 use super::error::{Result, decode_status};
 use crate::ipc::ipc_buffer;
-use crate::sys;
+use crate::{call1_4, call3_4};
 
 /// 将线程移入指定调度域。
 ///
@@ -31,9 +31,9 @@ pub unsafe fn domain_set(ctl: Cap<DomainSet>, tcb: Cap<Tcb>, domain: u64) -> Res
     }
     let info = MessageInfo::new(DomainSetOp::Set.value(), 0, 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { sys::call(ctl.erase(), info, domain, 0, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(ctl.erase(), info, domain) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 修改循环调度表的一项。
@@ -54,13 +54,12 @@ pub unsafe fn domain_schedule_configure(
     domain: u64,
     duration: Time,
 ) -> Result<()> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(DomainSetOp::ScheduleConfigure.value(), 0, 0, 3);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(ctl.erase(), info, index, domain, duration.value(), 0) };
+        unsafe { call3_4(ctl.erase(), info, index, domain, duration.value()) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 选择起始项并立即结束当前域窗口。
@@ -76,10 +75,9 @@ pub unsafe fn domain_schedule_configure(
 /// 同 [`domain_set`]。
 #[inline]
 pub unsafe fn domain_schedule_set_start(ctl: Cap<DomainSet>, index: u64) -> Result<()> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(DomainSetOp::ScheduleSetStart.value(), 0, 0, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { sys::call(ctl.erase(), info, index, 0, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(ctl.erase(), info, index) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }

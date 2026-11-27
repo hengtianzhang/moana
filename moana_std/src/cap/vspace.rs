@@ -8,8 +8,7 @@ pub use moa_uapi::VSpace;
 use moa_uapi::{Cap, MessageInfo, VSpaceOp};
 
 use super::error::{Result, decode_status};
-use crate::ipc::ipc_buffer;
-use crate::sys;
+use crate::call2_4;
 
 /// 将脏数据缓存写回到一致性点，见 [`VSpaceOp::CleanData`]。
 ///
@@ -24,13 +23,11 @@ use crate::sys;
 /// 调用者须协调其他 CPU 和设备对相关缓存行的访问，维护 Rust 内存与引用不变量。
 #[inline]
 pub unsafe fn vspace_clean_data(vspace: Cap<VSpace>, start: u64, end: u64) -> Result<()> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(VSpaceOp::CleanData.value(), 0, 0, 2);
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(vspace.erase(), info, start, end, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(vspace.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 使数据缓存失效，见 [`VSpaceOp::InvalidateData`]。
@@ -44,13 +41,11 @@ pub unsafe fn vspace_clean_data(vspace: Cap<VSpace>, start: u64, end: u64) -> Re
 /// 同 [`vspace_clean_data`]；丢弃脏数据不得破坏存活的 Rust 值或引用。
 #[inline]
 pub unsafe fn vspace_invalidate_data(vspace: Cap<VSpace>, start: u64, end: u64) -> Result<()> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(VSpaceOp::InvalidateData.value(), 0, 0, 2);
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(vspace.erase(), info, start, end, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(vspace.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 写回脏数据并使数据缓存失效，见 [`VSpaceOp::CleanInvalidateData`]。
@@ -68,13 +63,11 @@ pub unsafe fn vspace_clean_invalidate_data(
     start: u64,
     end: u64,
 ) -> Result<()> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(VSpaceOp::CleanInvalidateData.value(), 0, 0, 2);
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(vspace.erase(), info, start, end, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(vspace.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 将数据写到统一点并使对应指令缓存失效，见 [`VSpaceOp::UnifyInstruction`]。
@@ -88,11 +81,9 @@ pub unsafe fn vspace_clean_invalidate_data(
 /// 同 [`vspace_clean_data`]；调用者须同步代码修改与执行，保证取到的指令有效。
 #[inline]
 pub unsafe fn vspace_unify_instruction(vspace: Cap<VSpace>, start: u64, end: u64) -> Result<()> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(VSpaceOp::UnifyInstruction.value(), 0, 0, 2);
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(vspace.erase(), info, start, end, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(vspace.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }

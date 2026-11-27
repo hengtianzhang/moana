@@ -8,7 +8,7 @@ use moa_uapi::{CNodeOp, Cap, IpcBuffer, MessageInfo};
 
 use super::error::{Result, decode_status};
 use crate::ipc::ipc_buffer;
-use crate::sys;
+use crate::{call2_4, call4_4};
 
 /// 相对一个 `CNode` 根能力寻址的槽或子节点。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,9 +44,9 @@ pub unsafe fn cnode_copy(dest: CapPath, src: CapPath, rights: CapRights) -> Resu
     let info = MessageInfo::new(CNodeOp::Copy.value(), 0, 1, 5);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
+        unsafe { call4_4(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 派生并减权，同时设置新能力的附加数据，见 [`CNodeOp::Mint`]。
@@ -76,9 +76,9 @@ pub unsafe fn cnode_mint(
     let info = MessageInfo::new(CNodeOp::Mint.value(), 0, 1, 6);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
+        unsafe { call4_4(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 把源能力移入目标空槽，见 [`CNodeOp::Move`]。
@@ -98,9 +98,9 @@ pub unsafe fn cnode_move(dest: CapPath, src: CapPath) -> Result<()> {
     let info = MessageInfo::new(CNodeOp::Move.value(), 0, 1, 4);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
+        unsafe { call4_4(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 移动能力，同时更新附加数据，见 [`CNodeOp::Mutate`]。
@@ -124,9 +124,9 @@ pub unsafe fn cnode_mutate(dest: CapPath, src: CapPath, data: CapData) -> Result
     let info = MessageInfo::new(CNodeOp::Mutate.value(), 0, 1, 5);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
+        unsafe { call4_4(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 将中间槽移到目标槽，再将源槽移到中间槽，见 [`CNodeOp::Rotate`]。
@@ -160,10 +160,10 @@ pub unsafe fn cnode_rotate(
     let info = MessageInfo::new(CNodeOp::Rotate.value(), 0, 2, 8);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe {
-        sys::call(dest.root.erase(), info, dest.index, dest.depth, pivot_data.value(), pivot.index)
+        call4_4(dest.root.erase(), info, dest.index, dest.depth, pivot_data.value(), pivot.index)
     };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 删除一个能力并清空其槽，见 [`CNodeOp::Delete`]。
@@ -177,13 +177,12 @@ pub unsafe fn cnode_rotate(
 /// 同 [`cnode_copy`]。
 #[inline]
 pub unsafe fn cnode_delete(slot: CapPath) -> Result<()> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(CNodeOp::Delete.value(), 0, 0, 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(slot.root.erase(), info, slot.index, slot.depth, 0, 0) };
+        unsafe { call2_4(slot.root.erase(), info, slot.index, slot.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 删除目标能力的可撤销派生后代，见 [`CNodeOp::Revoke`]。
@@ -197,13 +196,12 @@ pub unsafe fn cnode_delete(slot: CapPath) -> Result<()> {
 /// 同 [`cnode_copy`]。
 #[inline]
 pub unsafe fn cnode_revoke(slot: CapPath) -> Result<()> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(CNodeOp::Revoke.value(), 0, 0, 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(slot.root.erase(), info, slot.index, slot.depth, 0, 0) };
+        unsafe { call2_4(slot.root.erase(), info, slot.index, slot.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 取消指定 Endpoint 与 badge 上尚未交付的发送，见 [`CNodeOp::CancelBadgedSends`]。
@@ -217,11 +215,10 @@ pub unsafe fn cnode_revoke(slot: CapPath) -> Result<()> {
 /// 同 [`cnode_copy`]。
 #[inline]
 pub unsafe fn cnode_cancel_badged_sends(slot: CapPath) -> Result<()> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(CNodeOp::CancelBadgedSends.value(), 0, 0, 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(slot.root.erase(), info, slot.index, slot.depth, 0, 0) };
+        unsafe { call2_4(slot.root.erase(), info, slot.index, slot.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }

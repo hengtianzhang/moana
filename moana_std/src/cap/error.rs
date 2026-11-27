@@ -8,7 +8,9 @@ use core::fmt::Display;
 use core::{error, fmt, result};
 
 pub use moa_uapi::ErrorCode;
-use moa_uapi::{IpcBuffer, LookupFailure, MessageInfo};
+use moa_uapi::{LookupFailure, MessageInfo};
+
+use crate::ipc::ipc_buffer;
 
 /// 能力查找失败的具体原因，编码见 [`LookupFailure`]。
 ///
@@ -148,10 +150,9 @@ pub type Result<T> = result::Result<T, Error>;
 ///
 /// # Safety
 ///
-/// ptr 须满足 [`decode_error`] 的缓冲区读取要求；成功时不访问缓冲区。
+/// 调用者须满足 [`decode_error`] 对缓冲区的要求。
 #[inline(always)]
 pub(super) unsafe fn decode_status(
-    ptr: *const IpcBuffer,
     info: MessageInfo,
     mr0: u64,
     mr1: u64,
@@ -162,7 +163,7 @@ pub(super) unsafe fn decode_status(
         Ok(())
     } else {
         // SAFETY: 查找错误可能读取 MR4，调用者保证缓冲区的读取条件。
-        unsafe { decode_error(ptr, info, mr0, mr1, mr2, mr3) }
+        unsafe { decode_error(info, mr0, mr1, mr2, mr3) }
     }
 }
 
@@ -170,12 +171,11 @@ pub(super) unsafe fn decode_status(
 ///
 /// # Safety
 ///
-/// `GuardMismatch` 的五字回复要求 ptr 指向有效、已初始化且无并发写入的 IPC buffer。
-/// 其他错误不解引用 ptr；内核必须已完成回复写入。
+/// `GuardMismatch` 的五字回复要求当前线程的 IPC buffer 有效且无并发写入。
+/// 内核须已完成回复写入，缓冲区的 MR4 须已初始化。
 #[cold]
 #[inline(never)]
 pub(super) unsafe fn decode_error<T>(
-    ptr: *const IpcBuffer,
     info: MessageInfo,
     mr0: u64,
     mr1: u64,
@@ -183,18 +183,20 @@ pub(super) unsafe fn decode_error<T>(
     mr3: u64,
 ) -> Result<T> {
     // 直接返回调用方的 Result 布局，使大结果的失败分支也可尾调用。
-    // SAFETY: 缓冲区的读取要求由调用者保证。
-    Err(unsafe { error_from_reply(ptr, info, mr0, mr1, mr2, mr3) })
+    Err(error_from_reply(info, mr0, mr1, mr2, mr3, || {
+        // SAFETY: 仅五字 guard 回复需要 MR4，调用者保证缓冲区有效且已完成写入。
+        unsafe { (*ipc_buffer()).mr(4) }
+    }))
 }
 
 #[inline(always)]
-unsafe fn error_from_reply(
-    ptr: *const IpcBuffer,
+fn error_from_reply(
     info: MessageInfo,
     mr0: u64,
     mr1: u64,
     mr2: u64,
     mr3: u64,
+    mr4: impl FnOnce() -> u64,
 ) -> Error {
     let count = info.nr_mrs();
     match ErrorCode::try_from(info.label()) {
@@ -204,8 +206,7 @@ unsafe fn error_from_reply(
         Some(ErrorCode::RangeError) if count >= 2 => Error::OutOfRange { min: mr0, max: mr1 },
         Some(ErrorCode::AlignmentError) => Error::Unaligned,
         Some(ErrorCode::FailedLookup) if count >= 2 => {
-            // SAFETY: 调用者保证五字回复所需的缓冲区有效，其他情况不访问内存。
-            match unsafe { decode_lookup(ptr, count, mr1, mr2, mr3) } {
+            match decode_lookup(count, mr1, mr2, mr3, mr4) {
                 Some(reason) => Error::FailedLookup { is_source: mr0 != 0, reason },
                 None => Error::InvalidReply,
             }
@@ -228,12 +229,12 @@ fn lookup_bits(value: u64) -> Option<u8> {
 }
 
 #[inline(always)]
-unsafe fn decode_lookup(
-    ptr: *const IpcBuffer,
+fn decode_lookup(
     count: u64,
     kind: u64,
     bits_left: u64,
     detail: u64,
+    mr4: impl FnOnce() -> u64,
 ) -> Option<LookupError> {
     match LookupFailure::try_from(kind) {
         Some(LookupFailure::InvalidRoot) => Some(LookupError::InvalidRoot),
@@ -246,8 +247,7 @@ unsafe fn decode_lookup(
         }),
         Some(LookupFailure::GuardMismatch) if count >= 5 => {
             let bits_left = lookup_bits(bits_left)?;
-            // SAFETY: 五字回复含 MR4，调用者保证缓冲区有效且已完成内核写入。
-            let bits_found = lookup_bits(unsafe { (*ptr).mr(4) })?;
+            let bits_found = lookup_bits(mr4())?;
             Some(LookupError::GuardMismatch { bits_left, bits_found, guard: detail })
         },
         _ => None,
@@ -257,11 +257,14 @@ unsafe fn decode_lookup(
 #[cfg(test)]
 mod tests {
     use core::mem::MaybeUninit;
-    use core::ptr;
 
     use moa_uapi::{ErrorCode, IpcBuffer, LookupFailure, MessageInfo};
 
     use super::{Error, LookupError, error_from_reply};
+
+    fn unexpected_mr4() -> u64 {
+        panic!("this reply does not use MR4")
+    }
 
     #[test]
     fn register_errors_decode_without_accessing_the_buffer() {
@@ -279,8 +282,7 @@ mod tests {
             (ErrorCode::RevokeFirst, 0, 91, 92, Error::RevokeFirst),
         ] {
             let info = MessageInfo::new(code.value(), 0, 0, count);
-            // SAFETY: 这些错误的全部详情位于寄存器中，解码不访问 ptr。
-            let error = unsafe { error_from_reply(ptr::null(), info, mr0, mr1, 93, 94) };
+            let error = error_from_reply(info, mr0, mr1, 93, 94, unexpected_mr4);
             assert_eq!(error, expected);
         }
     }
@@ -299,17 +301,14 @@ mod tests {
         ] {
             for is_source in [false, true] {
                 let info = MessageInfo::new(ErrorCode::FailedLookup.value(), 0, 0, count);
-                // SAFETY: 这些查找详情不使用 MR4，无需缓冲区。
-                let error = unsafe {
-                    error_from_reply(
-                        ptr::null(),
-                        info,
-                        u64::from(is_source),
-                        kind.value(),
-                        mr2,
-                        mr3,
-                    )
-                };
+                let error = error_from_reply(
+                    info,
+                    u64::from(is_source),
+                    kind.value(),
+                    mr2,
+                    mr3,
+                    unexpected_mr4,
+                );
                 assert_eq!(error, Error::FailedLookup { is_source, reason });
             }
         }
@@ -324,10 +323,10 @@ mod tests {
         buffer.msg[4] = 64;
         let before = buffer.msg;
         let info = MessageInfo::new(ErrorCode::FailedLookup.value(), 0, 0, 5);
-        // SAFETY: 五字回复含有效的 MR4；整个缓冲区已初始化且独占。
-        let error = unsafe {
-            error_from_reply(buffer, info, 0, LookupFailure::GuardMismatch.value(), 64, u64::MAX)
-        };
+        let error =
+            error_from_reply(info, 0, LookupFailure::GuardMismatch.value(), 64, u64::MAX, || {
+                buffer.mr(4)
+            });
         assert_eq!(buffer.msg, before);
         buffer.msg.fill(0);
         assert_eq!(error, Error::FailedLookup {
@@ -336,10 +335,10 @@ mod tests {
         });
         for bits_found in [65, 256, u64::MAX] {
             buffer.msg[4] = bits_found;
-            // SAFETY: 缓冲区仍有效，错误的位数值不会影响 MR4 的读取范围。
-            let error = unsafe {
-                error_from_reply(buffer, info, 0, LookupFailure::GuardMismatch.value(), 64, 0)
-            };
+            let error =
+                error_from_reply(info, 0, LookupFailure::GuardMismatch.value(), 64, 0, || {
+                    buffer.mr(4)
+                });
             assert_eq!(error, Error::InvalidReply);
             assert_eq!(buffer.msg[4], bits_found);
         }
@@ -363,13 +362,11 @@ mod tests {
             (ErrorCode::FailedLookup, 2, 0, 777, 0, 0),
         ] {
             let info = MessageInfo::new(code.value(), 0, 0, count);
-            // SAFETY: 所有用例都不含五字 guard 回复，不解引用指针。
-            let error = unsafe { error_from_reply(ptr::null(), info, mr0, mr1, mr2, mr3) };
+            let error = error_from_reply(info, mr0, mr1, mr2, mr3, unexpected_mr4);
             assert_eq!(error, Error::InvalidReply);
         }
         let info = MessageInfo::new(777, 0, 0, 0);
-        // SAFETY: 未定义的错误码不解释消息字，也不访问缓冲区。
-        assert_eq!(unsafe { error_from_reply(ptr::null(), info, 0, 0, 0, 0) }, Error::Unknown {
+        assert_eq!(error_from_reply(info, 0, 0, 0, 0, unexpected_mr4), Error::Unknown {
             label: 777
         });
     }

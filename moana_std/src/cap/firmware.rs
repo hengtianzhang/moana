@@ -5,8 +5,8 @@ pub use moa_uapi::Firmware;
 use moa_uapi::{Cap, FirmwareOp, IpcBuffer, MessageInfo};
 
 use super::error::{Error, Result, decode_error};
+use crate::call4_4;
 use crate::ipc::ipc_buffer;
-use crate::sys;
 
 /// 调用 [`FirmwareOp::Call`]，返回固件的八个寄存器。
 ///
@@ -34,14 +34,14 @@ pub unsafe fn firmware_call(firmware: Cap<Firmware>, args: [u64; 8]) -> Result<[
     let info = MessageInfo::new(FirmwareOp::Call.value(), 0, 0, 8);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(firmware.erase(), info, args[0], args[1], args[2], args[3]) };
+        unsafe { call4_4(firmware.erase(), info, args[0], args[1], args[2], args[3]) };
     if info.label() == 0 {
         // SAFETY: 调用返回后缓冲区仍有效且独占，MR4–MR7 保存其余结果。
         let buffer = unsafe { &*ptr };
         call_result(info.nr_mrs(), [mr0, mr1, mr2, mr3], buffer)
     } else {
         // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-        unsafe { decode_error(ptr, info, mr0, mr1, mr2, mr3) }
+        unsafe { decode_error(info, mr0, mr1, mr2, mr3) }
     }
 }
 

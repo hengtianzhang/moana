@@ -5,8 +5,8 @@ pub use moa_uapi::{ObjectType, Untyped};
 
 use super::cnode::CapPath;
 use super::error::{Result, decode_status};
+use crate::call4_4;
 use crate::ipc::ipc_buffer;
-use crate::sys;
 
 /// 从 `Untyped` 创建对象，并把新能力放入目标 `CNode` 的连续空槽。
 ///
@@ -44,7 +44,7 @@ pub unsafe fn untyped_retype(
     let info = MessageInfo::new(UntypedOp::Retype.value(), 0, 1, 6);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(untyped.erase(), info, ty.value(), log2_size, dest.index, dest.depth) };
+        unsafe { call4_4(untyped.erase(), info, ty.value(), log2_size, dest.index, dest.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }

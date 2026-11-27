@@ -1,6 +1,12 @@
 //! Moana 用户态的能力调用与程序运行支持。
 //!
-//! [`send`]、[`recv`] 等函数直接传递寄存器消息字，不访问 TLS 或搬运 IPC buffer。
+//! [`send0`]–[`send4`] 的后缀指定传入的寄存器 MR 数量，
+//! [`recv0`]–[`recv4`] 的后缀指定保留的寄存器 MR 数量。
+//! [`call2_1`] 发送两个寄存器 MR，保留回复的 MR0，并返回 badge 和消息头。
+//! 消息头的 `nr_mrs` 记录全部消息字。发送长消息时选用接收四个 MR 参数的函数，
+//! 并将 MR4 起的消息字写入 IPC buffer。
+//! 接收函数保留原始消息头，返回的 MR 须在其 `nr_mrs` 范围内才有效。
+//! 这些函数直接传递寄存器消息字，不访问 TLS 或搬运 IPC buffer。
 //! 需要缓冲区时，通过 [`ipc_buffer`] 获取地址，使用 [`IpcBuffer`] 自行组装消息。
 //! [`TlsImage`] 提供静态 TLS 模板布局与初始化，运行库不分配内存。
 //! 普通线程由创建者初始化 TLS，并通过 [`UserContext::integer`] 中的 `tpidr_el0` 设置 TP。
@@ -30,7 +36,7 @@
 //! 调用者须维护正在执行的 Rust 程序所需的内存、引用及线程上下文不变量。
 
 #![no_std]
-#![feature(linkage, never_type, thread_local)]
+#![feature(linkage, macro_metavar_expr_concat, never_type, thread_local)]
 
 mod cap;
 mod ipc;
@@ -64,9 +70,8 @@ pub use cap::{
     vspace_unify_instruction,
 };
 pub use ipc::{
-    Badge, Endpoint, IpcBuffer, MessageInfo, Notification, Reply, SgiSignal, Waitable, call,
-    ipc_buffer, recv, recv_call, reply, reply_recv_call, send, set_ipc_buffer, sgi_signal, signal,
-    try_recv, try_recv_call, try_send, try_send_recv, try_send_recv_call, try_wait, wait,
+    Badge, Endpoint, IpcBuffer, MessageInfo, Notification, Reply, SgiSignal, Waitable, ipc_buffer,
+    set_ipc_buffer, sgi_signal, signal, try_wait, wait,
 };
 pub use linksym::{
     bss_end, bss_start, data_end, data_start, rodata_end, rodata_start, tbss_end, tbss_start,
@@ -78,3 +83,5 @@ pub use rt::{__prepare_tls, __start, __tls_base};
 pub use rt::{ExitCode, Termination};
 pub use sched::yield_budget;
 pub use tls::{Result as TlsResult, TlsError, TlsImage};
+
+ipc::define_transfers!();

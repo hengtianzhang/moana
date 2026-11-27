@@ -5,8 +5,8 @@ use moa_uapi::{Cap, IpcBuffer, MessageInfo, SchedContextOp};
 pub use moa_uapi::{SchedBindable, SchedContext, Time};
 
 use super::error::{Result, decode_error, decode_status};
+use crate::call0_4;
 use crate::ipc::ipc_buffer;
-use crate::sys;
 
 /// 绑定到线程或通知对象。
 ///
@@ -31,9 +31,9 @@ pub unsafe fn sched_context_bind(sc: Cap<SchedContext>, obj: Cap<SchedBindable>)
     }
     let info = MessageInfo::new(SchedContextOp::Bind.value(), 0, 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { sys::call(sc.erase(), info, 0, 0, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(sc.erase(), info) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 解除 SC 的线程、通知对象及回复链关联。
@@ -49,12 +49,11 @@ pub unsafe fn sched_context_bind(sc: Cap<SchedContext>, obj: Cap<SchedBindable>)
 /// 同 [`sched_context_bind`]。
 #[inline]
 pub unsafe fn sched_context_unbind(sc: Cap<SchedContext>) -> Result<()> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(SchedContextOp::Unbind.value(), 0, 0, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { sys::call(sc.erase(), info, 0, 0, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(sc.erase(), info) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 只解除与指定对象的绑定。
@@ -81,9 +80,9 @@ pub unsafe fn sched_context_unbind_object(
     }
     let info = MessageInfo::new(SchedContextOp::UnbindObject.value(), 0, 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { sys::call(sc.erase(), info, 0, 0, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(sc.erase(), info) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 调用 [`SchedContextOp::Consumed`]，结果以纳秒计。
@@ -99,15 +98,14 @@ pub unsafe fn sched_context_unbind_object(
 /// 同 [`sched_context_bind`]。
 #[inline]
 pub unsafe fn sched_context_consumed(sc: Cap<SchedContext>) -> Result<Time> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(SchedContextOp::Consumed.value(), 0, 0, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { sys::call(sc.erase(), info, 0, 0, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(sc.erase(), info) };
     if info.label() == 0 {
         Ok(Time::from(mr0))
     } else {
         // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-        unsafe { decode_error(ptr, info, mr0, mr1, mr2, mr3) }
+        unsafe { decode_error(info, mr0, mr1, mr2, mr3) }
     }
 }
 
@@ -124,14 +122,13 @@ pub unsafe fn sched_context_consumed(sc: Cap<SchedContext>) -> Result<Time> {
 /// 同 [`sched_context_bind`]。
 #[inline]
 pub unsafe fn sched_context_yield_to(sc: Cap<SchedContext>) -> Result<Time> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(SchedContextOp::YieldTo.value(), 0, 0, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { sys::call(sc.erase(), info, 0, 0, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(sc.erase(), info) };
     if info.label() == 0 {
         Ok(Time::from(mr0))
     } else {
         // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-        unsafe { decode_error(ptr, info, mr0, mr1, mr2, mr3) }
+        unsafe { decode_error(info, mr0, mr1, mr2, mr3) }
     }
 }

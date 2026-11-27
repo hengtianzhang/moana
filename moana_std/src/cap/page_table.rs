@@ -8,7 +8,7 @@ use moa_uapi::{Cap, IpcBuffer, MessageInfo, PageTableOp, VSpace, VmAttributes};
 
 use super::error::{Result, decode_status};
 use crate::ipc::ipc_buffer;
-use crate::sys;
+use crate::{call0_4, call2_4};
 
 /// 把页表挂到指定虚拟地址路径上的首个缺失层级，见 [`PageTableOp::Map`]。
 ///
@@ -35,10 +35,9 @@ pub unsafe fn page_table_map(
     unsafe { IpcBuffer::from_ptr(ptr) }.set_cap(0, vspace);
     let info = MessageInfo::new(PageTableOp::Map.value(), 0, 1, 2);
     // SAFETY: 调用者保证页表操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { sys::call(pt.erase(), info, vaddr, attr.value(), 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(pt.erase(), info, vaddr, attr.value()) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 摘下页表并清空其中的页表项，见 [`PageTableOp::Unmap`]。
@@ -53,10 +52,9 @@ pub unsafe fn page_table_map(
 /// 不得移除当前代码、栈、TLS、IPC buffer 或存活引用所依赖的映射。
 #[inline]
 pub unsafe fn page_table_unmap(pt: Cap<PageTable>) -> Result<()> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(PageTableOp::Unmap.value(), 0, 0, 0);
     // SAFETY: 调用者保证页表操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { sys::call(pt.erase(), info, 0, 0, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(pt.erase(), info) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }

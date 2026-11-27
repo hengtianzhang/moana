@@ -4,8 +4,8 @@ pub use moa_uapi::AsidPool;
 use moa_uapi::{AsidPoolOp, Cap, IpcBuffer, MessageInfo, VSpace};
 
 use super::error::{Result, decode_status};
+use crate::call0_4;
 use crate::ipc::ipc_buffer;
-use crate::sys;
 
 /// 给尚未登记的 `VSpace` 分配一个非零 ASID。
 ///
@@ -30,7 +30,7 @@ pub unsafe fn asid_pool_assign(pool: Cap<AsidPool>, vspace: Cap<VSpace>) -> Resu
     }
     let info = MessageInfo::new(AsidPoolOp::Assign.value(), 0, 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { sys::call(pool.erase(), info, 0, 0, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(pool.erase(), info) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }

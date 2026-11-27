@@ -4,8 +4,8 @@ pub use moa_uapi::IrqHandler;
 use moa_uapi::{Cap, IpcBuffer, IrqHandlerOp, MessageInfo, Notification};
 
 use super::error::{Result, decode_status};
+use crate::call0_4;
 use crate::ipc::ipc_buffer;
-use crate::sys;
 
 /// 设置中断到达时发送信号的 Notification。
 ///
@@ -34,9 +34,9 @@ pub unsafe fn irq_handler_set_notification(
     }
     let info = MessageInfo::new(IrqHandlerOp::SetNotification.value(), 0, 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { sys::call(handler.erase(), info, 0, 0, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(handler.erase(), info) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 完成中断处理，使后续中断可以再次交付。
@@ -52,12 +52,11 @@ pub unsafe fn irq_handler_set_notification(
 /// 同 [`irq_handler_set_notification`]。
 #[inline]
 pub unsafe fn irq_handler_ack(handler: Cap<IrqHandler>) -> Result<()> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(IrqHandlerOp::Ack.value(), 0, 0, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { sys::call(handler.erase(), info, 0, 0, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(handler.erase(), info) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 解除通知对象绑定。
@@ -73,10 +72,9 @@ pub unsafe fn irq_handler_ack(handler: Cap<IrqHandler>) -> Result<()> {
 /// 同 [`irq_handler_set_notification`]。
 #[inline]
 pub unsafe fn irq_handler_clear(handler: Cap<IrqHandler>) -> Result<()> {
-    let ptr = ipc_buffer();
     let info = MessageInfo::new(IrqHandlerOp::Clear.value(), 0, 0, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { sys::call(handler.erase(), info, 0, 0, 0, 0) };
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(handler.erase(), info) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }

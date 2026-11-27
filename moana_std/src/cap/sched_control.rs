@@ -5,8 +5,8 @@ use moa_uapi::{Badge, Cap, IpcBuffer, MessageInfo, SchedContext, SchedControlOp,
 pub use moa_uapi::{SchedContextFlags, SchedControl};
 
 use super::error::{Result, decode_status};
+use crate::call4_4;
 use crate::ipc::ipc_buffer;
-use crate::sys;
 
 /// 调度上下文的预算配置，所有时间均以纳秒表示。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +52,7 @@ pub unsafe fn sched_control_configure(
     let info = MessageInfo::new(SchedControlOp::Configure.value(), 0, 1, 5);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe {
-        sys::call(
+        call4_4(
             ctl.erase(),
             info,
             params.budget.value(),
@@ -62,5 +62,5 @@ pub unsafe fn sched_control_configure(
         )
     };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(ptr, info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
