@@ -13,7 +13,7 @@
 //! | `tcb_configure_single_step` | `bool`，MR0 |
 //! | `tcb_read_registers` | 实际字数，并更新 `UserContext` 的对应前缀 |
 //! | `tcb_get_breakpoint` | `Breakpoint`，MR0–MR4 |
-//! | `firmware_call` | `()`，按切片长度原地写回回复前缀 |
+//! | `firmware_call` | `()`，将固件 `x0`–`x7` 原地写回数组 |
 
 mod asid_control;
 mod asid_pool;
