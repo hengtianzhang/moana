@@ -14,9 +14,9 @@
 //! 成功回复的 `badge`、`extra_caps` 和 `caps_unwrapped` 均为零，
 //! `nr_mrs` 为实际返回的结果字数；没有结果数据的方法返回零个消息字。
 //! 失败时 MR 保存错误详情，不得解释为该方法的成功结果。
-//! [`Endpoint`]、[`Notification`]、[`Reply`] 和 [`SgiSignal`] 不定义方法编号，
+//! [`Endpoint`]、[`Notification`]、[`Reply`] 和 [`IpiSignal`] 不定义方法编号，
 //! 直接使用现有 syscall，各自的发送、接收和权限契约附在标记类型上。
-//! 所有时间参数和结果统一使用纳秒单位的 [`Time`]。
+//! 所有时间参数和结果统一使用纳秒单位的 [`TimeNs`]。
 
 #![no_std]
 
@@ -35,9 +35,9 @@ mod vmattr;
 
 pub use badge::Badge;
 pub use cap::{
-    AnyObject, AsidControl, AsidPool, CNode, Cap, DomainSet, Endpoint, Firmware, Frame, IrqControl,
-    IrqHandler, Notification, PageTable, Reply, SchedBindable, SchedContext, SchedControl,
-    SgiSignal, Tcb, Untyped, VSpace, Waitable,
+    AnyObject, AsidControl, AsidPool, CNode, Cap, DomainSet, Endpoint, Firmware, Frame, IpiSignal,
+    IrqControl, IrqHandler, Notification, PageTable, Reply, SchedBindable, SchedContext,
+    SchedControl, Tcb, Untyped, VSpace, Waitable,
 };
 pub use capdata::CapData;
 pub use context::{FrameRegisters, IntegerRegisters, UserContext};
@@ -52,5 +52,5 @@ pub use object::{
 };
 pub use rights::CapRights;
 pub use syscall::Syscall;
-pub use time::Time;
+pub use time::TimeNs;
 pub use vmattr::VmAttributes;

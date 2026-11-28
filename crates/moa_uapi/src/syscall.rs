@@ -17,8 +17,8 @@ repr_enum! {
     /// 也可用 [`Send`](Syscall::Send) 或 [`TrySend`](Syscall::TrySend) 调用而不接收结果。
     /// 对象方法不单独占用 syscall 编号。
     ///
-    /// `signal`、`wait`、`try_wait`、`reply` 和 `sgi_signal` 是用户态封装：
-    /// 它们分别对 notification、reply 或 SGI 能力使用已有的发送、接收调用。
+    /// `signal`、`wait`、`try_wait`、`reply` 和 `ipi_signal` 是用户态封装，
+    /// 它们分别对 notification、reply 或 IPI 发送能力使用已有的发送、接收调用。
     ///
     /// # 寄存器
     ///
@@ -83,17 +83,15 @@ repr_enum! {
     ///
     /// # 编号
     ///
-    /// 编号从 -1 连续递减到 -11，`x8` 保存有符号 64 位编号的完整补码表示。
-    /// 编号与内核配置和板型无关，与 Linux 的非负 syscall 编号分离。
-    /// [`Syscall::COUNT`] 是已定义编号范围的长度，不是运行时能力探测结果。
-    /// 解码须检查完整的 64 位编号，不能截断后分派；有效编号的按位取反值可作为分派下标。
+    /// 编号从 0 连续递增，`x8` 保存完整的 `u64` 编号。编号与内核配置和板型无关。
+    /// 内核检查完整编号小于 [`Syscall::COUNT`] 后，可直接用编号作为分派下标。
     ///
     /// [`Syscall::try_from`] 对范围外的值返回 `None`，
     /// 内核将它转为未知 syscall 故障，交给线程的故障处理者。
     /// 故障消息须携带 `x0`–`x8`、PC 和 SP，具体布局另行定义。
     /// 故障 PC 指向 `svc` 指令本身，模拟调用后通常需把恢复 PC 加 4；
     /// 原样恢复 PC 会重新执行该调用。
-    pub enum Syscall: i64, start = -1, step = -1 {
+    pub enum Syscall: u64, start = 0, step = 1 {
         /// 发送消息、通知或调用对象。
         ///
         /// `pub fn send(dest: Cap<AnyObject>, info: MessageInfo,
@@ -280,7 +278,7 @@ repr_enum! {
 }
 
 impl Syscall {
-    /// 已定义的调用数量，也是连续负数编号范围的长度。
+    /// 已定义的调用数量，也是系统调用编号的排他上界。
     ///
     /// 此常量描述编译期 ABI，不是运行时能力探测结果。
     pub const COUNT: usize = Self::ALL.len();

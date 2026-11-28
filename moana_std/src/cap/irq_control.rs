@@ -1,4 +1,4 @@
-//! 中断处理能力与 SGI 发送能力的领取，直接按 UAPI 编码并调用 `sys`。
+//! 中断处理能力与核间中断发送能力的领取，直接按 UAPI 编码并调用 `sys`。
 
 pub use moa_uapi::IrqControl;
 use moa_uapi::{Cap, IpcBuffer, IrqControlOp, MessageInfo};
@@ -37,9 +37,9 @@ pub unsafe fn irq_control_get(ctl: Cap<IrqControl>, irq: u64, dest: CapPath) -> 
     unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 创建固定目标与 SGI 编号的发送能力。
+/// 创建固定目标和编号的核间中断发送能力。
 ///
-/// 请求参数、权限及行为见 [`IrqControlOp::IssueSgiSignal`]。
+/// 请求参数、权限及行为见 [`IrqControlOp::IssueIpiSignal`]。
 ///
 /// # Errors
 ///
@@ -49,9 +49,9 @@ pub unsafe fn irq_control_get(ctl: Cap<IrqControl>, irq: u64, dest: CapPath) -> 
 ///
 /// 同 [`irq_control_get`]。
 #[inline]
-pub unsafe fn irq_control_issue_sgi_signal(
+pub unsafe fn irq_control_issue_ipi_signal(
     ctl: Cap<IrqControl>,
-    sgi: u64,
+    ipi: u64,
     target: u64,
     dest: CapPath,
 ) -> Result<()> {
@@ -61,10 +61,10 @@ pub unsafe fn irq_control_issue_sgi_signal(
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_cap(0, dest.root);
     }
-    let info = MessageInfo::new(IrqControlOp::IssueSgiSignal.value(), 0, 1, 4);
+    let info = MessageInfo::new(IrqControlOp::IssueIpiSignal.value(), 0, 1, 4);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { call4_4(ctl.erase(), info, sgi, target, dest.index, dest.depth) };
+        unsafe { call4_4(ctl.erase(), info, ipi, target, dest.index, dest.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
     unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
 }

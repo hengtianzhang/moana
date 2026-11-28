@@ -21,17 +21,17 @@ repr_enum! {
         /// offset: u64, count: u64) -> ErrorCode;`
         ///
         /// `untyped`（`x0`）为调用目标，请求消息头为 `MessageInfo::new(1, 0, 1, 6)`。
-        /// 参数按下表传递；MR4、MR5 要求调用线程具有可读的 IPC buffer。
+        /// 调用线程须提供可读的 IPC buffer，供内核读取 MR4、MR5 和附带能力 0。
         ///
-        /// | 参数 | 传递位置 | 含义 |
-        /// | --- | --- | --- |
-        /// | `ty` | MR0，`x2` | [`ObjectType`](crate::ObjectType) 的整数值 |
-        /// | `log2_size` | MR1，`x3` | 可变大小对象的大小参数 |
-        /// | `dest_index` | MR2，`x4` | 相对 `dest_root` 寻址目标 CNode |
-        /// | `dest_depth` | MR3，`x5` | 解析 `dest_index` 的位数，范围为 0–64 |
-        /// | `offset` | MR4，`msg[4]` | 目标 CNode 内第一个接收槽的下标 |
-        /// | `count` | MR5，`msg[5]` | 连续创建的对象和能力数量 |
-        /// | `dest_root` | `caps_or_badges[0]` | 查找目标 CNode 的起点 |
+        /// | 消息项 | 传递位置 | 参数 | 含义 |
+        /// | --- | --- | --- | --- |
+        /// | MR0 | `x2` | `ty` | [`ObjectType`](crate::ObjectType) 的整数值 |
+        /// | MR1 | `x3` | `log2_size` | 可变大小对象的大小参数 |
+        /// | MR2 | `x4` | `dest_index` | 从 `dest_root` 查找目标 CNode 的索引 |
+        /// | MR3 | `x5` | `dest_depth` | 解析 `dest_index` 的位数，范围为 0–64 |
+        /// | MR4 | `msg[4]` | `offset` | 目标 CNode 中首个接收槽的下标 |
+        /// | MR5 | `msg[5]` | `count` | 连续创建的对象和能力数量 |
+        /// | 附带能力 0 | `caps_or_badges[0]` | `dest_root` | 查找目标 CNode 的起点 |
         ///
         /// 回复的 `x0` 为零，`x1` 的 label 按 [`ErrorCode`](crate::ErrorCode) 解释。
         /// 成功时返回 `NoError`，回复的 `nr_mrs`、`extra_caps` 和 `caps_unwrapped` 均为零。

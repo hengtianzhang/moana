@@ -1,13 +1,14 @@
 //! 按内核对象组织的能力调用，遵循 `moa_uapi`。
 //!
 //! MR0–MR3 直接走寄存器。需要传输额外消息字或能力时访问当前线程的 IPC buffer。
-//! 成功结果由具体方法提取，失败时返回携带详情的 [`Error`]。
+//! 对象方法调用成功时返回具体结果，失败时返回携带详情的 [`Error`]。
+//! 通知收发和核间中断发送使用 [`signal`]、[`wait`]、[`try_wait`] 和 [`ipi_signal`]。
 //!
 //! | 调用 | 成功结果 |
 //! | --- | --- |
 //! | 创建、配置、映射、删除、绑定等操作 | `()` |
 //! | `page_get_address` | `PhysAddr`，MR0 |
-//! | `sched_context_consumed`、`sched_context_yield_to` | 纳秒单位的 `Time`，MR0 |
+//! | `sched_context_consumed`、`sched_context_yield_to` | 纳秒单位的 `TimeNs`，MR0 |
 //! | `tcb_set_flags` | `TcbFlags`，MR0 |
 //! | `tcb_configure_single_step` | `bool`，MR0 |
 //! | `tcb_read_registers` | 实际字数，并更新 `UserContext` 的对应前缀 |
@@ -21,8 +22,10 @@ mod domain;
 mod error;
 mod firmware;
 mod frame;
+mod ipi;
 mod irq_control;
 mod irq_handler;
+mod notification;
 mod page_table;
 mod sched_context;
 mod sched_control;
@@ -43,14 +46,16 @@ pub use frame::{
     Frame, PhysAddr, VmAttributes, page_clean_data, page_clean_invalidate_data, page_get_address,
     page_invalidate_data, page_map, page_unify_instruction, page_unmap,
 };
-pub use irq_control::{IrqControl, irq_control_get, irq_control_issue_sgi_signal};
+pub use ipi::{IpiSignal, ipi_signal};
+pub use irq_control::{IrqControl, irq_control_get, irq_control_issue_ipi_signal};
 pub use irq_handler::{
     IrqHandler, irq_handler_ack, irq_handler_clear, irq_handler_set_notification,
 };
 pub use moa_uapi::{AnyObject, Cap};
+pub use notification::{Notification, signal, try_wait, wait};
 pub use page_table::{PageTable, page_table_map, page_table_unmap};
 pub use sched_context::{
-    SchedBindable, SchedContext, Time, sched_context_bind, sched_context_consumed,
+    SchedBindable, SchedContext, TimeNs, sched_context_bind, sched_context_consumed,
     sched_context_unbind, sched_context_unbind_object, sched_context_yield_to,
 };
 pub use sched_control::{SchedContextFlags, SchedControl, SchedParams, sched_control_configure};

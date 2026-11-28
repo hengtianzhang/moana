@@ -2,7 +2,7 @@
 //! 所有时间参数和结果均以纳秒表示。
 
 pub use moa_uapi::DomainSet;
-use moa_uapi::{Cap, DomainSetOp, IpcBuffer, MessageInfo, Tcb, Time};
+use moa_uapi::{Cap, DomainSetOp, IpcBuffer, MessageInfo, Tcb, TimeNs};
 
 use super::error::{Result, decode_status};
 use crate::ipc::{call1_4, call3_4, ipc_buffer};
@@ -51,7 +51,7 @@ pub unsafe fn domain_schedule_configure(
     ctl: Cap<DomainSet>,
     index: u64,
     domain: u64,
-    duration: Time,
+    duration: TimeNs,
 ) -> Result<()> {
     let info = MessageInfo::new(DomainSetOp::ScheduleConfigure.value(), 0, 0, 3);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。

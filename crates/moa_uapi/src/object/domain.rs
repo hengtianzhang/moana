@@ -24,7 +24,7 @@ repr_enum! {
         /// 修改循环调度表的一项。
         ///
         /// `pub fn domain_schedule_configure(ctl: Cap<DomainSet>, index: u64,
-        /// domain: u64, duration: Time) -> ErrorCode;`
+        /// domain: u64, duration: TimeNs) -> ErrorCode;`
         ///
         /// 请求为 `MessageInfo::new(2, 0, 0, 3)`，MR0–MR2 为 `index`、`domain`、`duration`。
         /// `index` 是调度表下标，不是能力槽地址；最后一项保留为结束标记，不可修改。

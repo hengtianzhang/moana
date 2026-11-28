@@ -1,7 +1,7 @@
 //! 调度预算的配置，直接按 UAPI 编码并调用 `sys`。
 //! 所有时间参数和结果均以纳秒表示。
 
-use moa_uapi::{Badge, Cap, IpcBuffer, MessageInfo, SchedContext, SchedControlOp, Time};
+use moa_uapi::{Badge, Cap, IpcBuffer, MessageInfo, SchedContext, SchedControlOp, TimeNs};
 pub use moa_uapi::{SchedContextFlags, SchedControl};
 
 use super::error::{Result, decode_status};
@@ -11,9 +11,9 @@ use crate::ipc::{call4_4, ipc_buffer};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SchedParams {
     /// 每周期预算。
-    pub budget: Time,
+    pub budget: TimeNs,
     /// 补充周期。
-    pub period: Time,
+    pub period: TimeNs,
     /// 额外补充记录数量。
     pub extra_refills: u64,
     /// 超时故障的标识。

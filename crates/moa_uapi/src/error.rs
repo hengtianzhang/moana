@@ -9,12 +9,12 @@ repr_enum! {
     /// MR0 为源／目标标记；下表的字数包含 MR0 和 MR1。
     /// 所有位数均在 0–64 之间，仍按完整的 64 位消息字传输。
     ///
-    /// | 种类 | 总字数 | 详情 |
-    /// | --- | --- | --- |
-    /// | `InvalidRoot` | 2 | 无 |
-    /// | `MissingCapability` | 3 | MR2：剩余位数 |
-    /// | `DepthMismatch` | 4 | MR2：剩余位数；MR3：当前层的位数 |
-    /// | `GuardMismatch` | 5 | MR2：剩余位数；MR3：能力的 guard；MR4：guard 位数 |
+    /// | 种类 | 总字数 | MR2 | MR3 | MR4 |
+    /// | --- | ---: | --- | --- | --- |
+    /// | `InvalidRoot` | 2 | — | — | — |
+    /// | `MissingCapability` | 3 | 剩余位数 | — | — |
+    /// | `DepthMismatch` | 4 | 剩余位数 | 当前层的位数 | — |
+    /// | `GuardMismatch` | 5 | 剩余位数 | 能力的 guard 值 | guard 位数 |
     ///
     /// MR4 通过 IPC buffer 交付；没有可写缓冲区时，回复可能不足完整的五个字。
     pub enum LookupFailure: u64, start = 1, step = 1 {

@@ -5,7 +5,7 @@ use core::mem::{align_of, size_of};
 use moa_uapi::{
     AsidControlOp, AsidPoolOp, BreakpointAccess, BreakpointType, CopyRegistersFlags, DomainSetOp,
     FirmwareOp, FrameOp, IrqControlOp, IrqHandlerOp, PageTableOp, PhysAddr, Priority,
-    ReadRegistersFlags, SchedContextFlags, SchedContextOp, SchedControlOp, TcbFlags, TcbOp, Time,
+    ReadRegistersFlags, SchedContextFlags, SchedContextOp, SchedControlOp, TcbFlags, TcbOp, TimeNs,
     VSpaceOp, VmAttributes, WriteRegistersFlags,
 };
 
@@ -87,7 +87,7 @@ fn virtual_memory_method_numbers_are_fixed() {
 
 #[test]
 fn interrupt_and_firmware_method_numbers_are_fixed() {
-    check_numbers!(IrqControlOp, [Get = 1, IssueSgiSignal = 2]);
+    check_numbers!(IrqControlOp, [Get = 1, IssueIpiSignal = 2]);
     check_numbers!(IrqHandlerOp, [SetNotification = 1, Ack = 2, Clear = 3]);
     check_numbers!(FirmwareOp, [Call = 1]);
 }
@@ -122,17 +122,17 @@ fn register_transfer_flags_select_the_documented_groups() {
 fn scheduling_and_memory_flags_have_fixed_wire_bits() {
     assert_eq!(TcbFlags::FPU_DISABLED.value(), 1);
     assert_eq!(SchedContextFlags::SPORADIC.value(), 1);
-    assert_eq!(VmAttributes::NO_CACHE.value(), 1);
-    assert_eq!(VmAttributes::IO.value(), 2);
-    assert_eq!(VmAttributes::EXECUTE_NEVER.value(), 4);
+    assert_eq!(VmAttributes::NOCACHE.value(), 1);
+    assert_eq!(VmAttributes::DEVICE.value(), 2);
+    assert_eq!(VmAttributes::UXN.value(), 4);
     assert_eq!(VmAttributes::DEFAULT.value(), 0);
     assert_eq!(VmAttributes::all().value(), 7);
-    let attributes = VmAttributes::NO_CACHE | VmAttributes::EXECUTE_NEVER;
+    let attributes = VmAttributes::NOCACHE | VmAttributes::UXN;
     assert_eq!(attributes.value(), 5);
-    assert!(!attributes.contains(VmAttributes::IO));
-    let device = VmAttributes::IO | VmAttributes::EXECUTE_NEVER;
+    assert!(!attributes.contains(VmAttributes::DEVICE));
+    let device = VmAttributes::DEVICE | VmAttributes::UXN;
     assert_eq!(device.value(), 6);
-    assert!(!device.contains(VmAttributes::NO_CACHE));
+    assert!(!device.contains(VmAttributes::NOCACHE));
     assert_eq!(VmAttributes::try_from(8), None);
     assert_eq!(VmAttributes::from(8).value(), 8);
     assert_eq!(size_of::<VmAttributes>(), 8);
@@ -140,23 +140,23 @@ fn scheduling_and_memory_flags_have_fixed_wire_bits() {
     assert_eq!(size_of::<SchedContextFlags>(), 8);
 }
 
-const ONE_NANOSECOND: Time = Time::from(1);
-const SUB_MICROSECOND: Time = Time::from(999);
+const ONE_NANOSECOND: TimeNs = TimeNs::from(1);
+const SUB_MICROSECOND: TimeNs = TimeNs::from(999);
 
 #[test]
 fn time_priority_and_physical_address_preserve_full_message_words() {
     assert_eq!(ONE_NANOSECOND.value(), 1);
     assert_eq!(SUB_MICROSECOND.value(), 999);
-    assert_eq!(Time::from(u64::MAX).value(), u64::MAX);
+    assert_eq!(TimeNs::from(u64::MAX).value(), u64::MAX);
     assert_eq!(Priority::MIN.value(), 0);
     assert_eq!(Priority::MAX.value(), 255);
     assert_eq!(Priority::from(256).value(), 256);
     assert_eq!(Priority::from(u64::MAX).value(), u64::MAX);
     assert_eq!(PhysAddr::from(u64::MAX).value(), u64::MAX);
-    assert_eq!(size_of::<Time>(), 8);
+    assert_eq!(size_of::<TimeNs>(), 8);
     assert_eq!(size_of::<Priority>(), 8);
     assert_eq!(size_of::<PhysAddr>(), 8);
-    assert_eq!(align_of::<Time>(), align_of::<u64>());
+    assert_eq!(align_of::<TimeNs>(), align_of::<u64>());
     assert_eq!(align_of::<Priority>(), align_of::<u64>());
     assert_eq!(align_of::<PhysAddr>(), align_of::<u64>());
 }

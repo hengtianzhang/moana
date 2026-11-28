@@ -148,22 +148,22 @@ cap_markers! {
     ///
     /// 接受 [`IrqHandlerOp`](crate::IrqHandlerOp) 定义的对象方法。
     IrqHandler,
-    /// 向固定目标发送固定 SGI 的能力。
+    /// 向固定目标发送指定核间中断（IPI）的能力。
     ///
-    /// 由 [`IrqControlOp::IssueSgiSignal`](crate::IrqControlOp::IssueSgiSignal) 创建，
+    /// 由 [`IrqControlOp::IssueIpiSignal`](crate::IrqControlOp::IssueIpiSignal) 创建，
     /// 能力内固定中断号与目标，发送时不能另选目标或中断号。
-    /// `SgiSignal` 没有对象方法 label，也不使用 `CapRights` 的四位权限掩码。
+    /// `IpiSignal` 没有对象方法 label，也不使用 `CapRights` 的四位权限掩码。
     /// 复制能力保留同一个目标与编号，不建立共享内存通道或接收中断的 handler。
     ///
     /// 对能力使用 [`Syscall::Send`](crate::Syscall::Send) 或 [`Syscall::TrySend`](crate::Syscall::TrySend)，
-    /// 即可发送 SGI；通常以 `MessageInfo::new(0, 0, 0, 0)` 和零 MR 调用。
+    /// 即可发送 IPI。通常以 `MessageInfo::new(0, 0, 0, 0)` 和零 MR 调用。
     /// 消息 label 和 MR 不作为中断参数，不传递附带能力或 badge，不等待远端处理或确认。
     /// Call 也只触发发送，不建立远端回复关系。
     /// 返回不证明远端内核已经处理该中断，多次发送可能被中断控制器合并。
     ///
     /// 中断触发不代替共享数据的发布协议；核间通信仍须由双方约定内存顺序、缓存维护与应答机制。
     /// 能力查找及调用错误按 syscall 契约处理。寄存器写入开销和远端响应时间须分别评估。
-    SgiSignal,
+    IpiSignal,
     /// 创建 ASID 池的控制能力。
     ///
     /// 接受 [`AsidControlOp`](crate::AsidControlOp) 定义的对象方法。

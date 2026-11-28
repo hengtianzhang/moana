@@ -35,9 +35,9 @@ repr_enum! {
         /// 权限受 Frame 能力自身读写权限限制，Grant 和 GrantReply 不参与页权限计算。
         /// AArch64 不支持仅写的用户页；没有 Read 权限时不会得到用户可写映射。
         /// 内存类型和执行权限由 [`VmAttributes`](crate::VmAttributes) 决定。
-        /// 默认使用普通可缓存内存，NO_CACHE 选择普通不可缓存内存，IO 选择设备内存。
-        /// NO_CACHE 与 IO 同时设置返回 `InvalidArgument`。
-        /// 普通内存的执行限制由 EXECUTE_NEVER 指定，IO 映射始终禁止执行。
+        /// 默认使用普通可缓存内存。`NOCACHE` 选择普通不可缓存内存，
+        /// `DEVICE` 选择设备内存。两位同时设置返回 `InvalidArgument`。
+        /// `UXN` 禁止用户态执行普通内存页，`DEVICE` 映射始终禁止执行。
         ///
         /// 已记录映射的能力只能更新同一 ASID、同一地址；建立其他映射需先 Unmap 或复制能力。
         /// 目标相同大小的叶槽即使已有映射也会被替换，不返回 `DeleteFirst`；

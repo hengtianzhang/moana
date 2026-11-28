@@ -4,25 +4,25 @@ use core::mem::{align_of, size_of};
 
 use moa_uapi::Syscall;
 
-const ABI: [(Syscall, i64); 11] = [
-    (Syscall::Send, -1),
-    (Syscall::TrySend, -2),
-    (Syscall::Recv, -3),
-    (Syscall::TryRecv, -4),
-    (Syscall::Call, -5),
-    (Syscall::RecvCall, -6),
-    (Syscall::TryRecvCall, -7),
-    (Syscall::ReplyRecvCall, -8),
-    (Syscall::TrySendRecvCall, -9),
-    (Syscall::TrySendRecv, -10),
-    (Syscall::YieldBudget, -11),
+const ABI: [(Syscall, u64); 11] = [
+    (Syscall::Send, 0),
+    (Syscall::TrySend, 1),
+    (Syscall::Recv, 2),
+    (Syscall::TryRecv, 3),
+    (Syscall::Call, 4),
+    (Syscall::RecvCall, 5),
+    (Syscall::TryRecvCall, 6),
+    (Syscall::ReplyRecvCall, 7),
+    (Syscall::TrySendRecvCall, 8),
+    (Syscall::TrySendRecv, 9),
+    (Syscall::YieldBudget, 10),
 ];
 
 const _: () = {
-    assert!(Syscall::Call.value() == -5);
-    assert!(matches!(Syscall::try_from(-5), Some(Syscall::Call)));
-    assert!(matches!(Syscall::from(-5), Syscall::Call));
-    assert!(Syscall::try_from(i64::MIN).is_none());
+    assert!(Syscall::Call.value() == 4);
+    assert!(matches!(Syscall::try_from(4), Some(Syscall::Call)));
+    assert!(matches!(Syscall::from(4), Syscall::Call));
+    assert!(Syscall::try_from(u64::MAX).is_none());
 };
 
 #[test]
@@ -33,34 +33,19 @@ fn syscall_numbers_match_the_register_abi() {
         assert_eq!(Syscall::try_from(number), Some(syscall));
         assert_eq!(Syscall::from(number), syscall);
         assert_eq!(Syscall::ALL[index], syscall);
-        assert_eq!(!number, i64::try_from(index).expect("syscall index fits i64"));
+        assert_eq!(number, u64::try_from(index).expect("syscall index fits u64"));
     }
 }
 
 #[test]
 fn unknown_numbers_do_not_alias_known_calls() {
-    for raw in [
-        i64::MIN,
-        i64::MIN + 1,
-        -0x1_0000_0001,
-        -0x1_0000_000b,
-        -257,
-        -267,
-        -12,
-        0,
-        1,
-        63,
-        255,
-        0xffff_fff5,
-        0xffff_ffff,
-        i64::MAX,
-    ] {
+    for raw in [11, 63, 0x100, 0x10a, 0x1_0000_0000, 0x1_0000_000a, 1 << 63, u64::MAX] {
         assert_eq!(Syscall::try_from(raw), None, "unexpected syscall for {raw}");
     }
 }
 
 #[test]
-fn syscall_representation_is_a_signed_64_bit_word() {
-    assert_eq!(size_of::<Syscall>(), size_of::<i64>());
-    assert_eq!(align_of::<Syscall>(), align_of::<i64>());
+fn syscall_representation_is_an_unsigned_64_bit_word() {
+    assert_eq!(size_of::<Syscall>(), size_of::<u64>());
+    assert_eq!(align_of::<Syscall>(), align_of::<u64>());
 }
