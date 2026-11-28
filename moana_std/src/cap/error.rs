@@ -86,7 +86,7 @@ pub enum Error {
         /// 剩余字节数。
         remaining: u64,
     },
-    /// 输入的寄存器数量超过上下文容量。
+    /// 输入的寄存器数量不符合该操作的要求。
     RegisterCount,
     /// 回复缺少所需字段，或字段编码不符合该结果类型。
     InvalidReply,
@@ -115,7 +115,7 @@ impl Display for Error {
             Self::NotEnoughMemory { remaining } => {
                 write!(f, "not enough memory: {remaining} bytes remaining")
             },
-            Self::RegisterCount => f.write_str("register count exceeds context capacity"),
+            Self::RegisterCount => f.write_str("invalid register count"),
             Self::InvalidReply => f.write_str("invalid object reply"),
             Self::Unknown { label } => write!(f, "unknown object error {label}"),
         }

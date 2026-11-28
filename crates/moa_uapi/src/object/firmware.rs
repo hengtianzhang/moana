@@ -13,19 +13,19 @@ repr_enum! {
     pub enum FirmwareOp: u64 {
         /// 通过平台选择的 SMCCC 通道调用固件。
         ///
-        /// `pub fn firmware_call(firmware: Cap<Firmware>, args: [u64; 8])
-        /// -> (ErrorCode, [u64; 8]);`
+        /// `pub fn firmware_call(firmware: Cap<Firmware>, args: &mut [u64]) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(1, 0, 0, 8)`。
-        /// MR0–MR7 对应固件的 `x0`–`x7`，MR0 为功能号。
-        /// 前四个 MR 在 syscall 的 `x2`–`x5`，其余在 IPC buffer 的 `msg[4..8]`。
+        /// 请求为 `MessageInfo::new(1, 0, 0, nr_mrs)`。
+        /// `nr_mrs` 为 `args` 的长度，参数和返回值布局由平台及固件功能约定。
+        /// 消息长度上限为 [`MessageInfo::MAX_MRS`](crate::MessageInfo::MAX_MRS)。
+        /// 前四个 MR 走 syscall 寄存器，其余在 IPC buffer 的 `msg[4..nr_mrs]`。
         /// 使用 SMC 或 HVC 由平台决定，不由调用者在消息中选择。
-        /// badge 为零允许该能力授权范围内的功能；badge 非零时，功能号必须等于 badge，
-        /// 否则返回 `IllegalOperation`。只允许从零 badge 源能力 Mint 出限定功能号的副本。
+        /// badge 为零允许该能力授权范围内的功能。badge 非零时，
+        /// 按平台调用约定识别的功能号必须等于 badge，否则返回 `IllegalOperation`。
+        /// 只允许从零 badge 源能力 Mint 出限定功能号的副本。
         ///
-        /// 请求不足八个 MR 返回 `TruncatedMessage`。
         /// 成功回复 `x0` 为零，label 为 [`ErrorCode::NoError`](crate::ErrorCode::NoError)，
-        /// MR0–MR7 为固件返回的八个寄存器，不返回能力。
+        /// MR 为固件返回的数据，不返回能力。
         /// 没有可写 IPC buffer 时只交付前四个 MR，实际数量以回复 `nr_mrs` 为准。
         /// 内核错误时 MR 改为错误详情；固件自身的错误码保留在结果中，不转成 ErrorCode。
         ///
