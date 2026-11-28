@@ -3,7 +3,7 @@
 //! [`repr_enum!`] 生成带 `#[repr]` 的枚举，以及 `ALL`、`try_from`、`from` 和 `value`，
 //! 用于 ABI 编号和操作码等类型，支持逐项赋值或按固定步长自动编号。
 //! 判别值、转换和枚举列表由同一份声明生成。
-//! [`newtype!`] 生成透明包装类型及 `from`、`value`，用于为原始值提供语义类型。
+//! [`newtype!`] 生成透明包装类型及构造和读取方法，用于为原始值提供语义类型。
 
 #![no_std]
 // 声明宏为参数名提供完全卫生的绑定，避免解析成调用方的同名常量。
@@ -154,21 +154,28 @@ macro_rules! repr_enum {
 ///
 /// 语法为 `$vis struct Name(Inner);`。类型附加 `#[repr(transparent)]`，
 /// 以及 `Clone`、`Copy`、`Debug`、`PartialEq`、`Eq`、`Hash`、`PartialOrd`、`Ord` 派生。
-/// `from` 和 `value` 均为安全的 `const fn`，可见性与类型相同，构造不校验原始值。
+/// 直接声明生成 `from`，保留传入的原始值。
+/// 整数可使用 `$vis struct Name(Inner), range = Min..=Max;` 声明取值范围。
+/// 此写法生成 `try_from`，越界时返回 `None`。
+/// 构造函数和 `value` 均为安全的 `const fn`，可见性与类型相同。
 ///
 /// 调用方可以给类型追加属性。宏内不支持条件编译属性，
 /// 如需条件编译整个声明，应把条件放在宏调用或外围模块上。
 #[macro_export]
 macro_rules! newtype {
-    ($(#[$meta:meta])* $vis:vis struct $name:ident($inner:ty);) => {
+    (
+        $(#[$meta:meta])* $vis:vis struct $name:ident($inner:ty)
+        $(, range = $min:literal ..= $max:literal)?;
+    ) => {
         $(#[$meta])*
         #[repr(transparent)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         $vis struct $name($inner);
 
         impl $name {
+            // 构造函数名在进入卫生绑定前捕获，使调用方可以访问。
             $crate::__with_binding!($crate::newtype,
-                [@constructor $vis $name, $inner, from;]);
+                [@constructor $vis, $inner, from, try_from $(, $min, $max)?;]);
 
             /// 获取原始值。
             #[inline(always)]
@@ -177,11 +184,26 @@ macro_rules! newtype {
             }
         }
     };
-    (@constructor $vis:vis $name:ident, $inner:ty, $constructor:ident; [$value:ident]) => {
+    (@constructor $vis:vis, $inner:ty, $from:ident, $try_from:ident; [$value:ident]) => {
         /// 从原始值构造，不校验内容。
         #[inline(always)]
-        $vis const fn $constructor($value: $inner) -> Self {
+        $vis const fn $from($value: $inner) -> Self {
             Self($value)
+        }
+    };
+    (
+        @constructor $vis:vis, $inner:ty, $from:ident, $try_from:ident,
+        $min:literal, $max:literal; [$value:ident]
+    ) => {
+        /// 构造范围内的值，越界时返回 `None`。
+        #[inline(always)]
+        $vis const fn $try_from($value: $inner) -> $crate::__Option<Self> {
+            use $crate::__Option;
+
+            match $value {
+                $min..=$max => __Option::Some(Self($value)),
+                _ => __Option::None,
+            }
         }
     };
 }

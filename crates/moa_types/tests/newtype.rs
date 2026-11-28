@@ -34,6 +34,20 @@ fn wrapping_preserves_values_and_layout() {
 }
 
 #[test]
+fn a_ranged_newtype_checks_both_bounds_in_const_contexts() {
+    newtype! {
+        struct Offset(i64), range = -3..=2;
+    }
+
+    const MIN: Option<Offset> = Offset::try_from(-3);
+    const MAX: Option<Offset> = Offset::try_from(2);
+    assert_eq!(MIN.unwrap().value(), -3);
+    assert_eq!(MAX.unwrap().value(), 2);
+    assert_eq!(Offset::try_from(-4), None);
+    assert_eq!(Offset::try_from(3), None);
+}
+
+#[test]
 fn forwarded_declarations_keep_their_public_method_names() {
     macro_rules! declaration {
         ($name:ident) => {

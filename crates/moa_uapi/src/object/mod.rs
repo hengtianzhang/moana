@@ -23,7 +23,7 @@ pub use cnode::CNodeOp;
 pub use domain::DomainSetOp;
 pub use firmware::FirmwareOp;
 pub use frame::{FrameOp, PhysAddr};
-pub use irq_control::IrqControlOp;
+pub use irq_control::{IpiNumber, IrqControlOp};
 pub use irq_handler::IrqHandlerOp;
 pub use kind::ObjectType;
 pub use page_table::PageTableOp;

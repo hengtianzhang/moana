@@ -4,7 +4,7 @@ use core::mem::{align_of, size_of};
 
 use moa_uapi::{
     AsidControlOp, AsidPoolOp, BreakpointAccess, BreakpointType, CopyRegistersFlags, DomainSetOp,
-    FirmwareOp, FrameOp, IrqControlOp, IrqHandlerOp, PageTableOp, PhysAddr, Priority,
+    FirmwareOp, FrameOp, IpiNumber, IrqControlOp, IrqHandlerOp, PageTableOp, PhysAddr, Priority,
     ReadRegistersFlags, SchedContextFlags, SchedContextOp, SchedControlOp, TcbFlags, TcbOp, TimeNs,
     VSpaceOp, VmAttributes, WriteRegistersFlags,
 };
@@ -90,6 +90,16 @@ fn interrupt_and_firmware_method_numbers_are_fixed() {
     check_numbers!(IrqControlOp, [Get = 1, IssueIpiSignal = 2]);
     check_numbers!(IrqHandlerOp, [SetNotification = 1, Ack = 2, Clear = 3]);
     check_numbers!(FirmwareOp, [Call = 1]);
+}
+
+#[test]
+fn ipi_numbers_accept_only_gic_sgis() {
+    for raw in 0..=15 {
+        assert_eq!(IpiNumber::try_from(raw).unwrap().value(), raw);
+    }
+    for raw in [16, 1 << 32, u64::MAX] {
+        assert_eq!(IpiNumber::try_from(raw), None);
+    }
 }
 
 #[test]

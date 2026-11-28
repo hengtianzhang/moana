@@ -47,7 +47,7 @@ pub use frame::{
     page_invalidate_data, page_map, page_unify_instruction, page_unmap,
 };
 pub use ipi::{IpiSignal, ipi_signal};
-pub use irq_control::{IrqControl, irq_control_get, irq_control_issue_ipi_signal};
+pub use irq_control::{IpiNumber, IrqControl, irq_control_get, irq_control_issue_ipi_signal};
 pub use irq_handler::{
     IrqHandler, irq_handler_ack, irq_handler_clear, irq_handler_set_notification,
 };

@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 中断处理能力与核间中断发送能力的领取。
 
-use moa_types::repr_enum;
+use moa_types::{newtype, repr_enum};
+
+newtype! {
+    /// 核间中断编号，对应 GIC 的 SGI 号，范围为 `0..=15`。
+    pub struct IpiNumber(u64), range = 0..=15;
+}
 
 repr_enum! {
     /// [`IrqControl`](crate::IrqControl) 能力接受的方法编号。
@@ -24,20 +29,30 @@ repr_enum! {
         /// 中断号超过平台范围返回 `RangeError`；已领取或被内核占用返回 `RevokeFirst`。
         /// 已有 handler 的所有副本都删除后才能重新领取，不允许两个独立 handler。
         Get,
-        /// 创建固定目标和编号的核间中断发送能力。
+        /// 创建绑定编号和目标核集合的核间中断发送能力。
         ///
-        /// `pub fn irq_control_issue_ipi_signal(ctl: Cap<IrqControl>, ipi: u64,
-        /// target: u64, dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64) -> ErrorCode;`
+        /// `pub fn irq_control_issue_ipi_signal(ctl: Cap<IrqControl>, number: IpiNumber,
+        /// cpumask: &[u64], dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(2, 0, 1, 4)`。
-        /// MR0–MR3 为 `ipi`、`target`、`dest_index`、`dest_depth`，附带能力 0 为 `dest_root`。
+        /// 请求为 `MessageInfo::new(2, 0, 1, 3 + cpumask.len() as u64)`。
+        /// MR0–MR2 为 `number`、`dest_index`、`dest_depth`，MR3 起为 `cpumask`。
+        /// 附带能力 0 为 `dest_root`。
+        /// 请求字数上限为 [`MessageInfo::MAX_MRS`](crate::MessageInfo::MAX_MRS)。
+        ///
+        /// 掩码使用逻辑 `cpuid`。核 `n` 对应第 `n / 64` 个字的第 `n % 64` 位。
+        /// 字数为启动核数除以 64 向上取整。内核按启动 CPU 映射表解析选中的目标。
+        /// 缺少掩码字时返回 `TruncatedMessage`。
+        /// 掩码过长、未选择任何核或置位超出启动核数时返回 `InvalidArgument`，参数序号为 3。
+        /// 中断号越界返回 `RangeError`，平台不支持 IPI 发送时返回 `IllegalOperation`。
+        ///
         /// 新能力类型为 [`IpiSignal`](crate::IpiSignal)。
-        /// 在 GIC 上，`ipi` 对应 SGI 编号 0–15，越界返回 `RangeError`。
-        /// GICv2 的 `target` 是 0–7 的 CPU interface 编号；
-        /// GICv3 使用紧凑的 32 位 Aff3:Aff2:Aff1:Aff0，每级占八位。
-        /// 它不是内核逻辑 CPU 下标，也不是未经整理的 MPIDR 值。
-        /// 目标编码无效返回 `InvalidArgument`，平台不支持 IPI 发送时返回 `IllegalOperation`。
-        /// 编码合法不保证物理核存在或已经启动。创建能力不发送中断，也不领取接收 handler。
+        /// 同一编号可重复在不同空槽创建能力，各能力的目标集合可以相同或不同。
+        /// 创建只授予发送权限，接收端的 handler 由 [`Get`](Self::Get) 单独领取。
         IssueIpiSignal,
     }
+}
+
+impl IrqControlOp {
+    /// `IssueIpiSignal` 请求中第一个 CPU 掩码字的 MR 下标。
+    pub const IPI_MASK_START: u64 = 3;
 }
