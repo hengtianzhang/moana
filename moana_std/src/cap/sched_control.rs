@@ -5,7 +5,7 @@ use moa_uapi::{Badge, Cap, IpcBuffer, MessageInfo, SchedContext, SchedControlOp,
 pub use moa_uapi::{SchedContextFlags, SchedControl};
 
 use super::error::{Result, decode_status};
-use crate::ipc::{call4_4, ipc_buffer};
+use crate::ipc::{call4_2, ipc_buffer};
 
 /// 调度上下文的预算配置，所有时间均以纳秒表示。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +32,7 @@ pub struct SchedParams {
 ///
 /// # Safety
 ///
+/// 调用期间，若 `ctl` 解析到非空槽，该槽须持有 `SchedControl` 能力。
 /// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
 /// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
 /// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
@@ -50,8 +51,8 @@ pub unsafe fn sched_control_configure(
     }
     let info = MessageInfo::new(SchedControlOp::Configure.value(), 0, 1, 5);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe {
-        call4_4(
+    let (_, info, mr0, mr1) = unsafe {
+        call4_2(
             ctl.erase(),
             info,
             params.budget.value(),
@@ -60,6 +61,5 @@ pub unsafe fn sched_control_configure(
             params.badge.value(),
         )
     };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    decode_status!(info, mr0, mr1)
 }

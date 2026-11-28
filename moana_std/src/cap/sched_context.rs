@@ -4,8 +4,8 @@
 use moa_uapi::{Cap, IpcBuffer, MessageInfo, SchedContextOp};
 pub use moa_uapi::{SchedBindable, SchedContext, TimeNs};
 
-use super::error::{Result, decode_error, decode_status};
-use crate::ipc::{call0_4, ipc_buffer};
+use super::error::{Result, decode_status};
+use crate::ipc::{call0_0, call0_1, ipc_buffer};
 
 /// 绑定到线程或通知对象。
 ///
@@ -17,6 +17,7 @@ use crate::ipc::{call0_4, ipc_buffer};
 ///
 /// # Safety
 ///
+/// 调用期间，若 `sc` 解析到非空槽，该槽须持有 `SchedContext` 能力。
 /// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
 /// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
 /// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
@@ -30,9 +31,8 @@ pub unsafe fn sched_context_bind(sc: Cap<SchedContext>, obj: Cap<SchedBindable>)
     }
     let info = MessageInfo::new(SchedContextOp::Bind.value(), 0, 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(sc.erase(), info) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0) = unsafe { call0_1(sc.erase(), info) };
+    decode_status!(info, mr0)
 }
 
 /// 解除 SC 的线程、通知对象及回复链关联。
@@ -45,14 +45,14 @@ pub unsafe fn sched_context_bind(sc: Cap<SchedContext>, obj: Cap<SchedBindable>)
 ///
 /// # Safety
 ///
-/// 同 [`sched_context_bind`]。
+/// `sc` 须指向有效的 `SchedContext` 能力。
+/// 调用者须保证解除绑定后相关线程的执行和调度状态有效。
 #[inline]
 pub unsafe fn sched_context_unbind(sc: Cap<SchedContext>) -> Result<()> {
     let info = MessageInfo::new(SchedContextOp::Unbind.value(), 0, 0, 0);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(sc.erase(), info) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info) = unsafe { call0_0(sc.erase(), info) };
+    decode_status!(info)
 }
 
 /// 只解除与指定对象的绑定。
@@ -79,9 +79,8 @@ pub unsafe fn sched_context_unbind_object(
     }
     let info = MessageInfo::new(SchedContextOp::UnbindObject.value(), 0, 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(sc.erase(), info) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0) = unsafe { call0_1(sc.erase(), info) };
+    decode_status!(info, mr0)
 }
 
 /// 调用 [`SchedContextOp::Consumed`]，结果以纳秒计。
@@ -94,18 +93,13 @@ pub unsafe fn sched_context_unbind_object(
 ///
 /// # Safety
 ///
-/// 同 [`sched_context_bind`]。
+/// `sc` 须指向有效的 `SchedContext` 能力。
 #[inline]
 pub unsafe fn sched_context_consumed(sc: Cap<SchedContext>) -> Result<TimeNs> {
     let info = MessageInfo::new(SchedContextOp::Consumed.value(), 0, 0, 0);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(sc.erase(), info) };
-    if info.label() == 0 {
-        Ok(TimeNs::from(mr0))
-    } else {
-        // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-        unsafe { decode_error(info, mr0, mr1, mr2, mr3) }
-    }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info, mr0) = unsafe { call0_1(sc.erase(), info) };
+    decode_status!(info => Ok(TimeNs::from(mr0)))
 }
 
 /// 调用 [`SchedContextOp::YieldTo`]，结果以纳秒计。
@@ -118,16 +112,11 @@ pub unsafe fn sched_context_consumed(sc: Cap<SchedContext>) -> Result<TimeNs> {
 ///
 /// # Safety
 ///
-/// 同 [`sched_context_bind`]。
+/// `sc` 须指向有效的 `SchedContext` 能力，调用者须维护线程执行上下文。
 #[inline]
 pub unsafe fn sched_context_yield_to(sc: Cap<SchedContext>) -> Result<TimeNs> {
     let info = MessageInfo::new(SchedContextOp::YieldTo.value(), 0, 0, 0);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(sc.erase(), info) };
-    if info.label() == 0 {
-        Ok(TimeNs::from(mr0))
-    } else {
-        // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-        unsafe { decode_error(info, mr0, mr1, mr2, mr3) }
-    }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info, mr0) = unsafe { call0_1(sc.erase(), info) };
+    decode_status!(info => Ok(TimeNs::from(mr0)))
 }

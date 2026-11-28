@@ -5,7 +5,7 @@ pub use moa_uapi::DomainSet;
 use moa_uapi::{Cap, DomainSetOp, IpcBuffer, MessageInfo, Tcb, TimeNs};
 
 use super::error::{Result, decode_status};
-use crate::ipc::{call1_4, call3_4, ipc_buffer};
+use crate::ipc::{call1_1, call1_2, call3_2, ipc_buffer};
 
 /// 将线程移入指定调度域。
 ///
@@ -17,6 +17,7 @@ use crate::ipc::{call1_4, call3_4, ipc_buffer};
 ///
 /// # Safety
 ///
+/// 调用期间，若 `ctl` 解析到非空槽，该槽须持有 `DomainSet` 能力。
 /// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
 /// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
 /// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
@@ -30,9 +31,8 @@ pub unsafe fn domain_set(ctl: Cap<DomainSet>, tcb: Cap<Tcb>, domain: u64) -> Res
     }
     let info = MessageInfo::new(DomainSetOp::Set.value(), 0, 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(ctl.erase(), info, domain) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0) = unsafe { call1_1(ctl.erase(), info, domain) };
+    decode_status!(info, mr0)
 }
 
 /// 修改循环调度表的一项。
@@ -45,7 +45,7 @@ pub unsafe fn domain_set(ctl: Cap<DomainSet>, tcb: Cap<Tcb>, domain: u64) -> Res
 ///
 /// # Safety
 ///
-/// 同 [`domain_set`]。
+/// `ctl` 须指向有效的 `DomainSet` 能力。调度变更不得破坏线程执行上下文。
 #[inline]
 pub unsafe fn domain_schedule_configure(
     ctl: Cap<DomainSet>,
@@ -54,11 +54,10 @@ pub unsafe fn domain_schedule_configure(
     duration: TimeNs,
 ) -> Result<()> {
     let info = MessageInfo::new(DomainSetOp::ScheduleConfigure.value(), 0, 0, 3);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { call3_4(ctl.erase(), info, index, domain, duration.value()) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info, mr0, mr1) =
+        unsafe { call3_2(ctl.erase(), info, index, domain, duration.value()) };
+    decode_status!(info, mr0, mr1)
 }
 
 /// 选择起始项并立即结束当前域窗口。
@@ -71,12 +70,11 @@ pub unsafe fn domain_schedule_configure(
 ///
 /// # Safety
 ///
-/// 同 [`domain_set`]。
+/// 同 [`domain_schedule_configure`]。
 #[inline]
 pub unsafe fn domain_schedule_set_start(ctl: Cap<DomainSet>, index: u64) -> Result<()> {
     let info = MessageInfo::new(DomainSetOp::ScheduleSetStart.value(), 0, 0, 1);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(ctl.erase(), info, index) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info, mr0, mr1) = unsafe { call1_2(ctl.erase(), info, index) };
+    decode_status!(info, mr0, mr1)
 }

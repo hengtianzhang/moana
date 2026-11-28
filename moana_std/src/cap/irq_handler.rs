@@ -4,7 +4,7 @@ pub use moa_uapi::IrqHandler;
 use moa_uapi::{Cap, IpcBuffer, IrqHandlerOp, MessageInfo, Notification};
 
 use super::error::{Result, decode_status};
-use crate::ipc::{call0_4, ipc_buffer};
+use crate::ipc::{call0_0, call0_1, ipc_buffer};
 
 /// 设置中断到达时发送信号的 Notification。
 ///
@@ -16,6 +16,7 @@ use crate::ipc::{call0_4, ipc_buffer};
 ///
 /// # Safety
 ///
+/// 调用期间，若 `handler` 解析到非空槽，该槽须持有 `IrqHandler` 能力。
 /// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
 /// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
 /// 调用者还须维护设备协议和中断处理所需的同步。
@@ -33,9 +34,8 @@ pub unsafe fn irq_handler_set_notification(
     }
     let info = MessageInfo::new(IrqHandlerOp::SetNotification.value(), 0, 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(handler.erase(), info) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0) = unsafe { call0_1(handler.erase(), info) };
+    decode_status!(info, mr0)
 }
 
 /// 完成中断处理，使后续中断可以再次交付。
@@ -48,14 +48,14 @@ pub unsafe fn irq_handler_set_notification(
 ///
 /// # Safety
 ///
-/// 同 [`irq_handler_set_notification`]。
+/// `handler` 须指向有效的 `IrqHandler` 能力。
+/// 调用者须维护设备协议、中断处理所需的同步和运行时不变量。
 #[inline]
 pub unsafe fn irq_handler_ack(handler: Cap<IrqHandler>) -> Result<()> {
     let info = MessageInfo::new(IrqHandlerOp::Ack.value(), 0, 0, 0);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(handler.erase(), info) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info) = unsafe { call0_0(handler.erase(), info) };
+    decode_status!(info)
 }
 
 /// 解除通知对象绑定。
@@ -68,12 +68,11 @@ pub unsafe fn irq_handler_ack(handler: Cap<IrqHandler>) -> Result<()> {
 ///
 /// # Safety
 ///
-/// 同 [`irq_handler_set_notification`]。
+/// 同 [`irq_handler_ack`]。
 #[inline]
 pub unsafe fn irq_handler_clear(handler: Cap<IrqHandler>) -> Result<()> {
     let info = MessageInfo::new(IrqHandlerOp::Clear.value(), 0, 0, 0);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(handler.erase(), info) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info) = unsafe { call0_0(handler.erase(), info) };
+    decode_status!(info)
 }

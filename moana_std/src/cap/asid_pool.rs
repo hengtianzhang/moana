@@ -31,5 +31,5 @@ pub unsafe fn asid_pool_assign(pool: Cap<AsidPool>, vspace: Cap<VSpace>) -> Resu
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(pool.erase(), info) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }

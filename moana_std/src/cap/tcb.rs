@@ -15,8 +15,11 @@ use moa_uapi::{
     TcbOp, VSpace,
 };
 
-use super::error::{Error, Result, decode_error, decode_status};
-use crate::ipc::{call0_4, call1_4, call2_4, call3_4, call4_4, ipc_buffer};
+use super::error::{Error, Result, decode_status};
+use crate::ipc::{
+    call0_0, call0_1, call1_1, call1_2, call1_4, call2_0, call2_1, call2_2, call2_4, call3_0,
+    call3_1, call4_0, call4_2, ipc_buffer,
+};
 
 /// 线程的地址空间和 IPC buffer 配置。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +49,7 @@ pub struct TcbConfig {
 ///
 /// # Safety
 ///
+/// 调用期间，若 `tcb` 解析到非空槽，该槽须持有 `Tcb` 能力。
 /// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
 /// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
 /// 配置不得破坏存活的 Rust 内存、引用和线程上下文；返回后上述缓冲区仍须有效。
@@ -62,11 +66,10 @@ pub unsafe fn tcb_configure(tcb: Cap<Tcb>, config: TcbConfig) -> Result<()> {
     }
     let info = MessageInfo::new(TcbOp::Configure.value(), 0, 3, 3);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe {
-        call3_4(tcb.erase(), info, config.cspace_data.value(), config.vspace_data, config.buffer)
+    let (_, info, mr0) = unsafe {
+        call3_1(tcb.erase(), info, config.cspace_data.value(), config.vspace_data, config.buffer)
     };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    decode_status!(info, mr0)
 }
 
 /// 设置普通故障端点以及 CSpace、VSpace 根能力。
@@ -99,10 +102,8 @@ pub unsafe fn tcb_set_space(
     }
     let info = MessageInfo::new(TcbOp::SetSpace.value(), 0, 3, 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { call2_4(tcb.erase(), info, cspace_data.value(), vspace_data) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0) = unsafe { call2_1(tcb.erase(), info, cspace_data.value(), vspace_data) };
+    decode_status!(info, mr0)
 }
 
 /// 设置内核访问 IPC buffer 所需的 Frame 与用户虚拟地址。
@@ -131,9 +132,8 @@ pub unsafe fn tcb_set_ipc_buffer(
     }
     let info = MessageInfo::new(TcbOp::SetIpcBuffer.value(), 0, 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(tcb.erase(), info, buffer) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0) = unsafe { call1_1(tcb.erase(), info, buffer) };
+    decode_status!(info, mr0)
 }
 
 /// 设置线程优先级。
@@ -157,9 +157,8 @@ pub unsafe fn tcb_set_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>, prio: Priorit
     }
     let info = MessageInfo::new(TcbOp::SetPriority.value(), 0, 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(tcb.erase(), info, prio.value()) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0, mr1) = unsafe { call1_2(tcb.erase(), info, prio.value()) };
+    decode_status!(info, mr0, mr1)
 }
 
 /// 设置线程的最大可控优先级 MCP。
@@ -183,9 +182,8 @@ pub unsafe fn tcb_set_mc_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>, mcp: Prior
     }
     let info = MessageInfo::new(TcbOp::SetMcPriority.value(), 0, 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(tcb.erase(), info, mcp.value()) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0, mr1) = unsafe { call1_2(tcb.erase(), info, mcp.value()) };
+    decode_status!(info, mr0, mr1)
 }
 
 /// 设置 MCP、优先级、调度上下文和普通故障端点。
@@ -218,10 +216,8 @@ pub unsafe fn tcb_set_sched_params(
     }
     let info = MessageInfo::new(TcbOp::SetSchedParams.value(), 0, 3, 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { call2_4(tcb.erase(), info, mcp.value(), prio.value()) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0, mr1) = unsafe { call2_2(tcb.erase(), info, mcp.value(), prio.value()) };
+    decode_status!(info, mr0, mr1)
 }
 
 /// 设置超时故障端点。
@@ -245,9 +241,8 @@ pub unsafe fn tcb_set_timeout_endpoint(tcb: Cap<Tcb>, timeout_ep: Cap<Endpoint>)
     }
     let info = MessageInfo::new(TcbOp::SetTimeoutEndpoint.value(), 0, 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(tcb.erase(), info) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0) = unsafe { call0_1(tcb.erase(), info) };
+    decode_status!(info, mr0)
 }
 
 /// 读取寄存器前缀，只更新实际返回的字段，返回读取的字数。
@@ -261,7 +256,9 @@ pub unsafe fn tcb_set_timeout_endpoint(tcb: Cap<Tcb>, timeout_ep: Cap<Endpoint>)
 ///
 /// # Safety
 ///
-/// 同 [`tcb_configure`]；regs 不得与 IPC buffer 的物理内存重叠。
+/// `tcb` 须指向有效的 `Tcb` 能力。接收超过四个字时，
+/// 调用线程的 TLS 和 IPC buffer 须满足 [`tcb_configure`] 的缓冲区要求，
+/// 且 `regs` 不得与该缓冲区的物理内存重叠。
 #[inline]
 pub unsafe fn tcb_read_registers(
     tcb: Cap<Tcb>,
@@ -273,17 +270,14 @@ pub unsafe fn tcb_read_registers(
         return Err(Error::RegisterCount);
     }
     let info = MessageInfo::new(TcbOp::ReadRegisters.value(), 0, 0, 2);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: 调用者保证目标能力及接收缓冲区符合 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(tcb.erase(), info, flags.value(), count) };
-    if info.label() == 0 {
+    decode_status!(info, mr0, mr1 => {
         read_registers_result(info.nr_mrs(), count, [mr0, mr1, mr2, mr3], regs, || {
             // SAFETY: 长回复所用缓冲区仍有效，且与 regs 不重叠。
             unsafe { &*ipc_buffer() }
         })
-    } else {
-        // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-        unsafe { decode_error(info, mr0, mr1, mr2, mr3) }
-    }
+    })
 }
 
 /// 写入寄存器前缀，不构造或复制完整的临时 `UserContext`。
@@ -299,8 +293,11 @@ pub unsafe fn tcb_read_registers(
 ///
 /// # Safety
 ///
-/// 同 [`tcb_configure`]；regs 不得与 IPC buffer 重叠，目标上下文须适合恢复执行。
+/// `tcb` 须指向有效的 `Tcb` 能力，写入后的上下文须适合恢复执行。
 /// 目标线程开始使用原生 TLS 后，不得改变其 TP。
+/// 写入超过两个寄存器时，
+/// 调用线程的 TLS 和 IPC buffer 须满足 [`tcb_configure`] 的缓冲区要求，
+/// 且 `regs` 不得与该缓冲区重叠。
 #[inline]
 pub unsafe fn tcb_write_registers(
     tcb: Cap<Tcb>,
@@ -321,15 +318,14 @@ pub unsafe fn tcb_write_registers(
     }
     let info = MessageInfo::new(TcbOp::WriteRegisters.value(), 0, 0, 2 + count);
     // SAFETY: 每个分支提供消息头所需的寄存器 MR，长请求已写入缓冲区。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe {
+    let (_, info) = unsafe {
         match count {
-            0 => call2_4(tcb.erase(), info, flags.value(), count),
-            1 => call3_4(tcb.erase(), info, flags.value(), count, regs.frame.pc),
-            _ => call4_4(tcb.erase(), info, flags.value(), count, regs.frame.pc, regs.frame.sp),
+            0 => call2_0(tcb.erase(), info, flags.value(), count),
+            1 => call3_0(tcb.erase(), info, flags.value(), count, regs.frame.pc),
+            _ => call4_0(tcb.erase(), info, flags.value(), count, regs.frame.pc, regs.frame.sp),
         }
     };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    decode_status!(info)
 }
 
 /// 在内核内按组选取并复制两个线程的寄存器。
@@ -357,9 +353,8 @@ pub unsafe fn tcb_copy_registers(
     }
     let info = MessageInfo::new(TcbOp::CopyRegisters.value(), 0, 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(tcb.erase(), info, flags.value()) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0) = unsafe { call1_1(tcb.erase(), info, flags.value()) };
+    decode_status!(info, mr0)
 }
 
 /// 挂起线程并取消它当前的 IPC 等待。
@@ -372,14 +367,13 @@ pub unsafe fn tcb_copy_registers(
 ///
 /// # Safety
 ///
-/// 同 [`tcb_configure`]，调用不得破坏存活的内存与线程上下文。
+/// `tcb` 须指向有效的 `Tcb` 能力，挂起操作不得破坏存活的内存与线程上下文。
 #[inline]
 pub unsafe fn tcb_suspend(tcb: Cap<Tcb>) -> Result<()> {
     let info = MessageInfo::new(TcbOp::Suspend.value(), 0, 0, 0);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(tcb.erase(), info) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info) = unsafe { call0_0(tcb.erase(), info) };
+    decode_status!(info)
 }
 
 /// 取消线程的阻塞并使其进入可运行状态。
@@ -392,14 +386,13 @@ pub unsafe fn tcb_suspend(tcb: Cap<Tcb>) -> Result<()> {
 ///
 /// # Safety
 ///
-/// 同 [`tcb_configure`]，调用不得破坏存活的内存与线程上下文。
+/// `tcb` 须指向有效的 `Tcb` 能力，被恢复线程的上下文须适合继续执行。
 #[inline]
 pub unsafe fn tcb_resume(tcb: Cap<Tcb>) -> Result<()> {
     let info = MessageInfo::new(TcbOp::Resume.value(), 0, 0, 0);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(tcb.erase(), info) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info) = unsafe { call0_0(tcb.erase(), info) };
+    decode_status!(info)
 }
 
 /// 把通知对象绑定到线程，以便唤醒它的 Endpoint 接收等待。
@@ -423,9 +416,8 @@ pub unsafe fn tcb_bind_notification(tcb: Cap<Tcb>, ntfn: Cap<Notification>) -> R
     }
     let info = MessageInfo::new(TcbOp::BindNotification.value(), 0, 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(tcb.erase(), info) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0) = unsafe { call0_1(tcb.erase(), info) };
+    decode_status!(info, mr0)
 }
 
 /// 解除线程的通知对象绑定。
@@ -438,14 +430,13 @@ pub unsafe fn tcb_bind_notification(tcb: Cap<Tcb>, ntfn: Cap<Notification>) -> R
 ///
 /// # Safety
 ///
-/// 同 [`tcb_configure`]，调用不得破坏存活的内存与线程上下文。
+/// `tcb` 须指向有效的 `Tcb` 能力，调用者须维护线程与通知对象的同步。
 #[inline]
 pub unsafe fn tcb_unbind_notification(tcb: Cap<Tcb>) -> Result<()> {
     let info = MessageInfo::new(TcbOp::UnbindNotification.value(), 0, 0, 0);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(tcb.erase(), info) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info) = unsafe { call0_0(tcb.erase(), info) };
+    decode_status!(info)
 }
 
 /// 调用 [`TcbOp::SetFlags`]，返回更新后的标志。
@@ -456,19 +447,14 @@ pub unsafe fn tcb_unbind_notification(tcb: Cap<Tcb>) -> Result<()> {
 ///
 /// # Safety
 ///
-/// 同 [`tcb_configure`]；不得在当前 Rust 代码仍使用 FP/SIMD 时禁用它们。
+/// `tcb` 须指向有效的 `Tcb` 能力，调用者须维护存活的内存、引用和线程上下文。
+/// 当前 Rust 代码仍在使用 FP/SIMD 时不得禁用这些寄存器。
 #[inline]
 pub unsafe fn tcb_set_flags(tcb: Cap<Tcb>, clear: TcbFlags, set: TcbFlags) -> Result<TcbFlags> {
     let info = MessageInfo::new(TcbOp::SetFlags.value(), 0, 0, 2);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { call2_4(tcb.erase(), info, clear.value(), set.value()) };
-    if info.label() == 0 {
-        Ok(TcbFlags::from(mr0))
-    } else {
-        // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-        unsafe { decode_error(info, mr0, mr1, mr2, mr3) }
-    }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info, mr0) = unsafe { call2_1(tcb.erase(), info, clear.value(), set.value()) };
+    decode_status!(info => Ok(TcbFlags::from(mr0)))
 }
 
 /// 设置硬件指令断点或数据观察点。
@@ -499,10 +485,8 @@ pub unsafe fn tcb_set_breakpoint(
     }
     let info = MessageInfo::new(TcbOp::SetBreakpoint.value(), 0, 0, 5);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { call4_4(tcb.erase(), info, bp, vaddr, kind.value(), size) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0, mr1) = unsafe { call4_2(tcb.erase(), info, bp, vaddr, kind.value(), size) };
+    decode_status!(info, mr0, mr1)
 }
 
 /// 调用 [`TcbOp::GetBreakpoint`]，验证枚举字段后构造结果。
@@ -519,15 +503,12 @@ pub unsafe fn tcb_get_breakpoint(tcb: Cap<Tcb>, bp: u64) -> Result<Breakpoint> {
     let info = MessageInfo::new(TcbOp::GetBreakpoint.value(), 0, 0, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(tcb.erase(), info, bp) };
-    if info.label() == 0 {
+    decode_status!(info, mr0, mr1 => {
         breakpoint_result(info.nr_mrs(), [mr0, mr1, mr2, mr3], || {
             // SAFETY: 已确认成功回复的 MR4 有效，调用者保证缓冲区可读。
             unsafe { (*ipc_buffer()).mr(4) != 0 }
         })
-    } else {
-        // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-        unsafe { decode_error(info, mr0, mr1, mr2, mr3) }
-    }
+    })
 }
 
 /// 停用并清除一个硬件断点。
@@ -540,14 +521,13 @@ pub unsafe fn tcb_get_breakpoint(tcb: Cap<Tcb>, bp: u64) -> Result<Breakpoint> {
 ///
 /// # Safety
 ///
-/// 同 [`tcb_configure`]，调用不得破坏存活的内存与线程上下文。
+/// `tcb` 须指向有效的 `Tcb` 能力，调用者须维护线程的调试状态。
 #[inline]
 pub unsafe fn tcb_unset_breakpoint(tcb: Cap<Tcb>, bp: u64) -> Result<()> {
     let info = MessageInfo::new(TcbOp::UnsetBreakpoint.value(), 0, 0, 1);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(tcb.erase(), info, bp) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info, mr0, mr1) = unsafe { call1_2(tcb.erase(), info, bp) };
+    decode_status!(info, mr0, mr1)
 }
 
 /// 调用 [`TcbOp::ConfigureSingleStep`]，返回是否消耗断点槽。
@@ -558,18 +538,13 @@ pub unsafe fn tcb_unset_breakpoint(tcb: Cap<Tcb>, bp: u64) -> Result<()> {
 ///
 /// # Safety
 ///
-/// 同 [`tcb_configure`]。
+/// `tcb` 须指向有效的 `Tcb` 能力，调用者须维护线程的调试状态。
 #[inline]
 pub unsafe fn tcb_configure_single_step(tcb: Cap<Tcb>, bp: u64, n_insns: u64) -> Result<bool> {
     let info = MessageInfo::new(TcbOp::ConfigureSingleStep.value(), 0, 0, 2);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(tcb.erase(), info, bp, n_insns) };
-    if info.label() == 0 {
-        Ok(mr0 != 0)
-    } else {
-        // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-        unsafe { decode_error(info, mr0, mr1, mr2, mr3) }
-    }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info, mr0) = unsafe { call2_1(tcb.erase(), info, bp, n_insns) };
+    decode_status!(info => Ok(mr0 != 0))
 }
 
 /// 只更新实际交付的寄存器前缀，未交付的字段保持原值。

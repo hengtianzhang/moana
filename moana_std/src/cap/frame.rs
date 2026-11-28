@@ -8,8 +8,8 @@
 use moa_uapi::{Cap, CapRights, FrameOp, IpcBuffer, MessageInfo, VSpace};
 pub use moa_uapi::{Frame, PhysAddr, VmAttributes};
 
-use super::error::{Result, decode_error, decode_status};
-use crate::ipc::{call0_4, call2_4, call3_4, ipc_buffer};
+use super::error::{Result, decode_status};
+use crate::ipc::{call0_0, call0_1, call2_4, call3_4, ipc_buffer};
 
 /// 建立或更新一个物理页映射，见 [`FrameOp::Map`]。
 ///
@@ -40,7 +40,7 @@ pub unsafe fn page_map(
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call3_4(frame.erase(), info, vaddr, rights.value(), attr.value()) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 解除本能力记录的映射，见 [`FrameOp::Unmap`]。
@@ -51,15 +51,14 @@ pub unsafe fn page_map(
 ///
 /// # Safety
 ///
-/// 同 [`page_map`]。
+/// `frame` 须指向有效的 `Frame` 能力。
 /// 不得移除当前代码、栈、TLS、IPC buffer 或存活引用所依赖的映射。
 #[inline]
 pub unsafe fn page_unmap(frame: Cap<Frame>) -> Result<()> {
     let info = MessageInfo::new(FrameOp::Unmap.value(), 0, 0, 0);
-    // SAFETY: 调用者保证映射操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(frame.erase(), info) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info) = unsafe { call0_0(frame.erase(), info) };
+    decode_status!(info)
 }
 
 /// 读取物理页的起始地址，见 [`FrameOp::GetAddress`]。
@@ -72,18 +71,13 @@ pub unsafe fn page_unmap(frame: Cap<Frame>) -> Result<()> {
 ///
 /// # Safety
 ///
-/// 同 [`page_map`] 的 TLS 和 IPC buffer 要求。
+/// `frame` 须指向有效的 `Frame` 能力。
 #[inline]
 pub unsafe fn page_get_address(frame: Cap<Frame>) -> Result<PhysAddr> {
     let info = MessageInfo::new(FrameOp::GetAddress.value(), 0, 0, 0);
-    // SAFETY: 调用者保证缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(frame.erase(), info) };
-    if info.label() == 0 {
-        Ok(PhysAddr::from(mr0))
-    } else {
-        // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-        unsafe { decode_error(info, mr0, mr1, mr2, mr3) }
-    }
+    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    let (_, info, mr0) = unsafe { call0_1(frame.erase(), info) };
+    decode_status!(info => Ok(PhysAddr::from(mr0)))
 }
 
 /// 将指定页内范围的脏数据写回到一致性点，见 [`FrameOp::CleanData`]。
@@ -104,7 +98,7 @@ pub unsafe fn page_clean_data(frame: Cap<Frame>, start: u64, end: u64) -> Result
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(frame.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 使指定页内范围的数据缓存失效，见 [`FrameOp::InvalidateData`]。
@@ -124,7 +118,7 @@ pub unsafe fn page_invalidate_data(frame: Cap<Frame>, start: u64, end: u64) -> R
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(frame.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 写回并失效指定页内范围的数据缓存，见 [`FrameOp::CleanInvalidateData`]。
@@ -144,7 +138,7 @@ pub unsafe fn page_clean_invalidate_data(frame: Cap<Frame>, start: u64, end: u64
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(frame.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 将数据写到统一点并使对应指令缓存失效，见 [`FrameOp::UnifyInstruction`]。
@@ -164,5 +158,5 @@ pub unsafe fn page_unify_instruction(frame: Cap<Frame>, start: u64, end: u64) ->
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(frame.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }

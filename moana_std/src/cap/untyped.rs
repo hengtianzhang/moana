@@ -45,5 +45,5 @@ pub unsafe fn untyped_retype(
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(untyped.erase(), info, ty.value(), log2_size, dest.index, dest.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }

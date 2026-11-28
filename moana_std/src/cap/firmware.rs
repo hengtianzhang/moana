@@ -4,7 +4,7 @@
 pub use moa_uapi::Firmware;
 use moa_uapi::{Cap, FirmwareOp, IpcBuffer, MessageInfo};
 
-use super::error::{Error, Result, decode_error};
+use super::error::{Error, Result, decode_status};
 use crate::ipc::{call4_4, ipc_buffer};
 
 /// 调用 [`FirmwareOp::Call`]，返回固件的八个寄存器。
@@ -18,6 +18,7 @@ use crate::ipc::{call4_4, ipc_buffer};
 ///
 /// # Safety
 ///
+/// 调用期间，若 `firmware` 解析到非空槽，该槽须持有 `Firmware` 能力。
 /// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
 /// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
 /// 调用者还须满足固件功能自身的内存及设备访问要求。
@@ -34,14 +35,11 @@ pub unsafe fn firmware_call(firmware: Cap<Firmware>, args: [u64; 8]) -> Result<[
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(firmware.erase(), info, args[0], args[1], args[2], args[3]) };
-    if info.label() == 0 {
+    decode_status!(info, mr0 => {
         // SAFETY: 调用返回后缓冲区仍有效且独占，MR4–MR7 保存其余结果。
         let buffer = unsafe { &*ptr };
         call_result(info.nr_mrs(), [mr0, mr1, mr2, mr3], buffer)
-    } else {
-        // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-        unsafe { decode_error(info, mr0, mr1, mr2, mr3) }
-    }
+    })
 }
 
 /// 固件结果需要完整八个字，前四个直接取自返回寄存器。

@@ -127,25 +127,56 @@ impl error::Error for Error {}
 /// 用户态能力调用的结果，成功值由具体方法定义。
 pub type Result<T> = result::Result<T, Error>;
 
-/// 无成功数据的对象调用仅检查 label，失败时解码对应的错误详情。
+/// 检查回复状态，按实参中的 MR 数量选择错误解码。
 ///
-/// # Safety
-///
-/// 调用者须满足 [`decode_error`] 对缓冲区的要求。
-#[inline(always)]
-pub(super) unsafe fn decode_status(
-    info: MessageInfo,
-    mr0: u64,
-    mr1: u64,
-    mr2: u64,
-    mr3: u64,
-) -> Result<()> {
-    if info.label() == 0 {
-        Ok(())
-    } else {
-        // SAFETY: 查找错误可能读取 MR4，调用者保证缓冲区的读取条件。
-        unsafe { decode_error(info, mr0, mr1, mr2, mr3) }
-    }
+/// 可用 `=>` 指定成功结果，省略时返回 `Ok(())`。
+/// 传入四个 MR 时，调用者须满足 [`decode_error4`] 对 IPC buffer 的要求。
+macro_rules! decode_status {
+    ($info:expr $(, $mr:expr)* $(,)?) => {
+        $crate::cap::error::decode_status!($info $(, $mr)* => Ok(()))
+    };
+    ($info:expr $(, $mr:expr)* => $success:expr $(,)?) => {{
+        use $crate::cap::error::ErrorCode;
+
+        let reply_info = $info;
+        if reply_info.label() == ErrorCode::NoError.value() {
+            $success
+        } else {
+            $crate::cap::error::decode_status!(@error reply_info $(, $mr)*)
+        }
+    }};
+    (@error $info:expr) => {
+        $crate::cap::error::decode_error0($info)
+    };
+    (@error $info:expr, $mr0:expr) => {
+        $crate::cap::error::decode_error1($info, $mr0)
+    };
+    (@error $info:expr, $mr0:expr, $mr1:expr) => {
+        $crate::cap::error::decode_error2($info, $mr0, $mr1)
+    };
+    (@error $info:expr, $mr0:expr, $mr1:expr, $mr2:expr, $mr3:expr) => {
+        $crate::cap::error::decode_error4($info, $mr0, $mr1, $mr2, $mr3)
+    };
+}
+
+pub(super) use decode_status;
+
+#[cold]
+#[inline(never)]
+pub(super) fn decode_error0<T>(info: MessageInfo) -> Result<T> {
+    Err(error_from_status(info, error_without_mrs))
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn decode_error1<T>(info: MessageInfo, mr0: u64) -> Result<T> {
+    Err(error_from_status(info, |code| error_with_one_mr(code, info.nr_mrs(), mr0)))
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn decode_error2<T>(info: MessageInfo, mr0: u64, mr1: u64) -> Result<T> {
+    Err(error_from_status(info, |code| error_with_two_mrs(code, info.nr_mrs(), mr0, mr1)))
 }
 
 /// 只在失败分支按错误码提取所需字段，不写回寄存器消息字。
@@ -156,7 +187,7 @@ pub(super) unsafe fn decode_status(
 /// 内核须已完成回复写入，缓冲区的 MR4 须已初始化。
 #[cold]
 #[inline(never)]
-pub(super) unsafe fn decode_error<T>(
+pub(super) unsafe fn decode_error4<T>(
     info: MessageInfo,
     mr0: u64,
     mr1: u64,
@@ -164,40 +195,59 @@ pub(super) unsafe fn decode_error<T>(
     mr3: u64,
 ) -> Result<T> {
     // 直接返回调用方的 Result 布局，使大结果的失败分支也可尾调用。
-    Err(error_from_reply(info, mr0, mr1, mr2, mr3, || {
-        // SAFETY: 仅五字 guard 回复需要 MR4，调用者保证缓冲区有效且已完成写入。
-        unsafe { (*ipc_buffer()).mr(4) }
+    Err(error_from_status(info, |code| {
+        let count = info.nr_mrs();
+        match code {
+            ErrorCode::FailedLookup if count >= 2 => {
+                let reason = decode_lookup(count, mr1, mr2, mr3, || {
+                    // SAFETY: 仅五字 guard 回复读取 MR4，调用者保证缓冲区有效。
+                    unsafe { (*ipc_buffer()).mr(4) }
+                });
+                match reason {
+                    Some(reason) => Error::FailedLookup { is_source: mr0 != 0, reason },
+                    None => Error::InvalidReply,
+                }
+            },
+            _ => error_with_two_mrs(code, count, mr0, mr1),
+        }
     }))
 }
 
 #[inline(always)]
-fn error_from_reply(
-    info: MessageInfo,
-    mr0: u64,
-    mr1: u64,
-    mr2: u64,
-    mr3: u64,
-    mr4: impl FnOnce() -> u64,
-) -> Error {
-    let count = info.nr_mrs();
+fn error_from_status(info: MessageInfo, decode: impl FnOnce(ErrorCode) -> Error) -> Error {
     match ErrorCode::try_from(info.label()) {
-        Some(ErrorCode::InvalidArgument) if count >= 1 => Error::InvalidArgument { index: mr0 },
-        Some(ErrorCode::InvalidCapability) if count >= 1 => Error::InvalidCapability { index: mr0 },
-        Some(ErrorCode::IllegalOperation) => Error::IllegalOperation,
-        Some(ErrorCode::RangeError) if count >= 2 => Error::OutOfRange { min: mr0, max: mr1 },
-        Some(ErrorCode::AlignmentError) => Error::Unaligned,
-        Some(ErrorCode::FailedLookup) if count >= 2 => {
-            match decode_lookup(count, mr1, mr2, mr3, mr4) {
-                Some(reason) => Error::FailedLookup { is_source: mr0 != 0, reason },
-                None => Error::InvalidReply,
-            }
-        },
-        Some(ErrorCode::TruncatedMessage) => Error::TruncatedMessage,
-        Some(ErrorCode::DeleteFirst) => Error::DeleteFirst,
-        Some(ErrorCode::RevokeFirst) => Error::RevokeFirst,
-        Some(ErrorCode::NotEnoughMemory) if count >= 1 => Error::NotEnoughMemory { remaining: mr0 },
+        Some(code) => decode(code),
         None => Error::Unknown { label: info.label() },
+    }
+}
+
+#[inline(always)]
+const fn error_without_mrs(code: ErrorCode) -> Error {
+    match code {
+        ErrorCode::IllegalOperation => Error::IllegalOperation,
+        ErrorCode::AlignmentError => Error::Unaligned,
+        ErrorCode::TruncatedMessage => Error::TruncatedMessage,
+        ErrorCode::DeleteFirst => Error::DeleteFirst,
+        ErrorCode::RevokeFirst => Error::RevokeFirst,
         _ => Error::InvalidReply,
+    }
+}
+
+#[inline(always)]
+const fn error_with_one_mr(code: ErrorCode, count: u64, mr0: u64) -> Error {
+    match code {
+        ErrorCode::InvalidArgument if count >= 1 => Error::InvalidArgument { index: mr0 },
+        ErrorCode::InvalidCapability if count >= 1 => Error::InvalidCapability { index: mr0 },
+        ErrorCode::NotEnoughMemory if count >= 1 => Error::NotEnoughMemory { remaining: mr0 },
+        _ => error_without_mrs(code),
+    }
+}
+
+#[inline(always)]
+const fn error_with_two_mrs(code: ErrorCode, count: u64, mr0: u64, mr1: u64) -> Error {
+    match code {
+        ErrorCode::RangeError if count >= 2 => Error::OutOfRange { min: mr0, max: mr1 },
+        _ => error_with_one_mr(code, count, mr0),
     }
 }
 
@@ -241,11 +291,7 @@ mod tests {
 
     use moa_uapi::{ErrorCode, IpcBuffer, LookupFailure, MessageInfo};
 
-    use super::{Error, LookupError, error_from_reply};
-
-    fn unexpected_mr4() -> u64 {
-        panic!("this reply does not use MR4")
-    }
+    use super::{Error, LookupError, decode_error4, decode_lookup};
 
     #[test]
     fn register_errors_decode_without_accessing_the_buffer() {
@@ -263,9 +309,52 @@ mod tests {
             (ErrorCode::RevokeFirst, 0, 91, 92, Error::RevokeFirst),
         ] {
             let info = MessageInfo::new(code.value(), 0, 0, count);
-            let error = error_from_reply(info, mr0, mr1, 93, 94, unexpected_mr4);
-            assert_eq!(error, expected);
+            // SAFETY: 这些错误只用寄存器消息字。
+            let result = unsafe { decode_error4::<()>(info, mr0, mr1, 93, 94) };
+            assert_eq!(result, Err(expected));
         }
+    }
+
+    #[test]
+    fn status_decodes_only_the_retained_message_words() {
+        let success = MessageInfo::new(ErrorCode::NoError.value(), 0, 0, 0);
+        assert_eq!(decode_status!(success), Ok(()));
+        assert_eq!(decode_status!(success => Ok(7)), Ok(7));
+
+        let illegal_operation = MessageInfo::new(ErrorCode::IllegalOperation.value(), 0, 0, 0);
+        assert_eq!(decode_status!(illegal_operation), Err(Error::IllegalOperation));
+
+        let invalid_capability = MessageInfo::new(ErrorCode::InvalidCapability.value(), 0, 0, 1);
+        assert_eq!(decode_status!(invalid_capability), Err(Error::InvalidReply));
+        assert_eq!(
+            decode_status!(invalid_capability, 7),
+            Err(Error::InvalidCapability { index: 7 })
+        );
+        assert_eq!(
+            decode_status!(invalid_capability, 0 => Ok(7)),
+            Err(Error::InvalidCapability { index: 0 })
+        );
+
+        let range_error = MessageInfo::new(ErrorCode::RangeError.value(), 0, 0, 2);
+        assert_eq!(decode_status!(range_error, 1 => Ok(0u64)), Err(Error::InvalidReply));
+        assert_eq!(
+            decode_status!(range_error, 1, 64 => Ok(0u64)),
+            Err(Error::OutOfRange { min: 1, max: 64 })
+        );
+        let truncated_range = MessageInfo::new(ErrorCode::RangeError.value(), 0, 0, 1);
+        assert_eq!(decode_status!(truncated_range, 1, 64), Err(Error::InvalidReply));
+
+        let failed_lookup = MessageInfo::new(ErrorCode::FailedLookup.value(), 0, 0, 4);
+        let kind = LookupFailure::DepthMismatch.value();
+        assert_eq!(decode_status!(failed_lookup, 0, kind), Err(Error::InvalidReply));
+        // SAFETY: 深度不匹配的回复只使用寄存器中的四个字。
+        assert_eq!(
+            unsafe { decode_status!(failed_lookup, 0, kind, 3, 9) },
+            Err(Error::FailedLookup {
+                is_source: false,
+                reason: LookupError::DepthMismatch { bits_left: 3, bits_found: 9 },
+            })
+        );
     }
 
     #[test]
@@ -282,15 +371,11 @@ mod tests {
         ] {
             for is_source in [false, true] {
                 let info = MessageInfo::new(ErrorCode::FailedLookup.value(), 0, 0, count);
-                let error = error_from_reply(
-                    info,
-                    u64::from(is_source),
-                    kind.value(),
-                    mr2,
-                    mr3,
-                    unexpected_mr4,
-                );
-                assert_eq!(error, Error::FailedLookup { is_source, reason });
+                // SAFETY: 这些查找错误只用寄存器消息字。
+                let result = unsafe {
+                    decode_error4::<()>(info, u64::from(is_source), kind.value(), mr2, mr3)
+                };
+                assert_eq!(result, Err(Error::FailedLookup { is_source, reason }));
             }
         }
     }
@@ -301,27 +386,20 @@ mod tests {
         // SAFETY: 局部存储具有正确容量和对齐，且独占访问。
         let buffer = unsafe { IpcBuffer::init(storage.as_mut_ptr()) };
         buffer.msg.fill(73);
-        buffer.msg[4] = 64;
+        buffer.set_mr(4, 64);
         let before = buffer.msg;
-        let info = MessageInfo::new(ErrorCode::FailedLookup.value(), 0, 0, 5);
-        let error =
-            error_from_reply(info, 0, LookupFailure::GuardMismatch.value(), 64, u64::MAX, || {
-                buffer.mr(4)
-            });
+        let kind = LookupFailure::GuardMismatch.value();
+        let reason = decode_lookup(5, kind, 64, u64::MAX, || buffer.mr(4));
         assert_eq!(buffer.msg, before);
         buffer.msg.fill(0);
-        assert_eq!(error, Error::FailedLookup {
-            is_source: false,
-            reason: LookupError::GuardMismatch { bits_left: 64, bits_found: 64, guard: u64::MAX },
-        });
+        assert_eq!(
+            reason,
+            Some(LookupError::GuardMismatch { bits_left: 64, bits_found: 64, guard: u64::MAX })
+        );
         for bits_found in [65, 256, u64::MAX] {
-            buffer.msg[4] = bits_found;
-            let error =
-                error_from_reply(info, 0, LookupFailure::GuardMismatch.value(), 64, 0, || {
-                    buffer.mr(4)
-                });
-            assert_eq!(error, Error::InvalidReply);
-            assert_eq!(buffer.msg[4], bits_found);
+            buffer.set_mr(4, bits_found);
+            assert_eq!(decode_lookup(5, kind, 64, 0, || buffer.mr(4)), None);
+            assert_eq!(buffer.mr(4), bits_found);
         }
     }
 
@@ -343,12 +421,15 @@ mod tests {
             (ErrorCode::FailedLookup, 2, 0, 777, 0, 0),
         ] {
             let info = MessageInfo::new(code.value(), 0, 0, count);
-            let error = error_from_reply(info, mr0, mr1, mr2, mr3, unexpected_mr4);
-            assert_eq!(error, Error::InvalidReply);
+            // SAFETY: 消息头中的长度均不足五字，解码不会读取 MR4。
+            let result = unsafe { decode_error4::<()>(info, mr0, mr1, mr2, mr3) };
+            assert_eq!(result, Err(Error::InvalidReply));
         }
         let info = MessageInfo::new(777, 0, 0, 0);
-        assert_eq!(error_from_reply(info, 0, 0, 0, 0, unexpected_mr4), Error::Unknown {
-            label: 777
-        });
+        // SAFETY: 未知错误码无需读取缓冲区。
+        assert_eq!(
+            unsafe { decode_error4::<()>(info, 0, 0, 0, 0) },
+            Err(Error::Unknown { label: 777 })
+        );
     }
 }

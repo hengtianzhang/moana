@@ -38,5 +38,5 @@ pub unsafe fn asid_control_make_pool(
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call2_4(ctl.erase(), info, dest.index, dest.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }

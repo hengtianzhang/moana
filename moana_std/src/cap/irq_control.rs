@@ -34,7 +34,7 @@ pub unsafe fn irq_control_get(ctl: Cap<IrqControl>, irq: u64, dest: CapPath) -> 
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call3_4(ctl.erase(), info, irq, dest.index, dest.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 创建固定目标和编号的核间中断发送能力。
@@ -66,5 +66,5 @@ pub unsafe fn irq_control_issue_ipi_signal(
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(ctl.erase(), info, ipi, target, dest.index, dest.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }

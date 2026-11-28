@@ -27,7 +27,7 @@ pub unsafe fn vspace_clean_data(vspace: Cap<VSpace>, start: u64, end: u64) -> Re
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(vspace.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 使数据缓存失效，见 [`VSpaceOp::InvalidateData`]。
@@ -45,7 +45,7 @@ pub unsafe fn vspace_invalidate_data(vspace: Cap<VSpace>, start: u64, end: u64) 
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(vspace.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 写回脏数据并使数据缓存失效，见 [`VSpaceOp::CleanInvalidateData`]。
@@ -67,7 +67,7 @@ pub unsafe fn vspace_clean_invalidate_data(
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(vspace.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
 /// 将数据写到统一点并使对应指令缓存失效，见 [`VSpaceOp::UnifyInstruction`]。
@@ -85,5 +85,5 @@ pub unsafe fn vspace_unify_instruction(vspace: Cap<VSpace>, start: u64, end: u64
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(vspace.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status(info, mr0, mr1, mr2, mr3) }
+    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
