@@ -97,25 +97,6 @@ pub enum Error {
     },
 }
 
-impl Error {
-    /// 对应的内核错误码；本地错误和未知错误码返回 `None`。
-    pub const fn code(self) -> Option<ErrorCode> {
-        match self {
-            Self::InvalidArgument { .. } => Some(ErrorCode::InvalidArgument),
-            Self::InvalidCapability { .. } => Some(ErrorCode::InvalidCapability),
-            Self::IllegalOperation => Some(ErrorCode::IllegalOperation),
-            Self::OutOfRange { .. } => Some(ErrorCode::RangeError),
-            Self::Unaligned => Some(ErrorCode::AlignmentError),
-            Self::FailedLookup { .. } => Some(ErrorCode::FailedLookup),
-            Self::TruncatedMessage => Some(ErrorCode::TruncatedMessage),
-            Self::DeleteFirst => Some(ErrorCode::DeleteFirst),
-            Self::RevokeFirst => Some(ErrorCode::RevokeFirst),
-            Self::NotEnoughMemory { .. } => Some(ErrorCode::NotEnoughMemory),
-            Self::RegisterCount | Self::InvalidReply | Self::Unknown { .. } => None,
-        }
-    }
-}
-
 impl Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -221,14 +202,6 @@ fn error_from_reply(
 }
 
 #[inline(always)]
-fn lookup_bits(value: u64) -> Option<u8> {
-    match u8::try_from(value) {
-        Ok(bits @ 0..=64) => Some(bits),
-        _ => None,
-    }
-}
-
-#[inline(always)]
 fn decode_lookup(
     count: u64,
     kind: u64,
@@ -250,6 +223,14 @@ fn decode_lookup(
             let bits_found = lookup_bits(mr4())?;
             Some(LookupError::GuardMismatch { bits_left, bits_found, guard: detail })
         },
+        _ => None,
+    }
+}
+
+#[inline(always)]
+fn lookup_bits(value: u64) -> Option<u8> {
+    match u8::try_from(value) {
+        Ok(bits @ 0..=64) => Some(bits),
         _ => None,
     }
 }

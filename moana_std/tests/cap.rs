@@ -1,32 +1,11 @@
-//! 能力错误的公开类型、错误码及返回布局。
+//! 能力错误的公开类型及返回布局。
 
 use core::mem::size_of;
 
-use moana_std::cap::{Error, ErrorCode, LookupError, Result};
+use moana_std::cap::{Error, LookupError, Result};
 
 #[test]
-fn typed_errors_preserve_their_code_and_details() {
-    let cases = [
-        (Error::InvalidArgument { index: u64::MAX }, ErrorCode::InvalidArgument),
-        (Error::InvalidCapability { index: 3 }, ErrorCode::InvalidCapability),
-        (Error::IllegalOperation, ErrorCode::IllegalOperation),
-        (Error::OutOfRange { min: 0, max: u64::MAX }, ErrorCode::RangeError),
-        (Error::Unaligned, ErrorCode::AlignmentError),
-        (
-            Error::FailedLookup { is_source: true, reason: LookupError::InvalidRoot },
-            ErrorCode::FailedLookup,
-        ),
-        (Error::TruncatedMessage, ErrorCode::TruncatedMessage),
-        (Error::DeleteFirst, ErrorCode::DeleteFirst),
-        (Error::RevokeFirst, ErrorCode::RevokeFirst),
-        (Error::NotEnoughMemory { remaining: u64::MAX }, ErrorCode::NotEnoughMemory),
-    ];
-    for (error, code) in cases {
-        assert_eq!(error.code(), Some(code));
-    }
-    for error in [Error::RegisterCount, Error::InvalidReply, Error::Unknown { label: 777 }] {
-        assert_eq!(error.code(), None);
-    }
+fn typed_error_result_preserves_details() {
     let result: Result<()> = Err(Error::NotEnoughMemory { remaining: 4096 });
     assert!(matches!(result, Err(Error::NotEnoughMemory { remaining: 4096 })));
 }
