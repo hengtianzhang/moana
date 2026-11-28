@@ -1,6 +1,6 @@
 //! 中断处理能力与核间中断发送能力的领取，直接按 UAPI 编码并调用 `sys`。
 
-use moa_uapi::{Cap, IpcBuffer, IrqControlOp, MessageInfo};
+use moa_uapi::{Cap, IpcBuffer, IrqControlOp, MessageInfo, Untyped};
 pub use moa_uapi::{IpiNumber, IrqControl};
 
 use super::cnode::CapPath;
@@ -37,7 +37,7 @@ pub unsafe fn irq_control_get(ctl: Cap<IrqControl>, irq: u64, dest: CapPath) -> 
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 创建绑定编号和逻辑 CPU 掩码的核间中断发送能力。
+/// 从普通 `Untyped` 创建绑定编号和逻辑 CPU 掩码的核间中断发送能力。
 ///
 /// 请求参数、权限及行为见 [`IrqControlOp::IssueIpiSignal`]。
 ///
@@ -53,6 +53,7 @@ pub unsafe fn irq_control_get(ctl: Cap<IrqControl>, irq: u64, dest: CapPath) -> 
 #[inline]
 pub unsafe fn irq_control_issue_ipi_signal(
     ctl: Cap<IrqControl>,
+    untyped: Cap<Untyped>,
     number: IpiNumber,
     cpumask: &[u64],
     dest: CapPath,
@@ -68,10 +69,11 @@ pub unsafe fn irq_control_issue_ipi_signal(
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
         let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, dest.root);
+        buffer.set_cap(0, untyped);
+        buffer.set_cap(1, dest.root);
         buffer.msg[4..4 + tail.len()].copy_from_slice(tail);
     }
-    let info = MessageInfo::new(IrqControlOp::IssueIpiSignal.value(), 0, 1, nr_mrs);
+    let info = MessageInfo::new(IrqControlOp::IssueIpiSignal.value(), 0, 2, nr_mrs);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(ctl.erase(), info, number.value(), dest.index, dest.depth, first) };

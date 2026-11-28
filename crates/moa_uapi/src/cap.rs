@@ -153,7 +153,8 @@ cap_markers! {
     /// 由 [`IrqControlOp::IssueIpiSignal`](crate::IrqControlOp::IssueIpiSignal) 创建，
     /// 创建时固定中断编号与目标集合。每次发送都向集合中的所有核触发该中断。
     /// `IpiSignal` 没有对象方法 label，也不使用 `CapRights` 的四位权限掩码。
-    /// 复制能力保留同一个目标集合和编号，接收端的 handler 独立领取。
+    /// 能力副本共享同一块保存目标集合的内存，并保留中断编号。接收端的 handler 独立领取。
+    /// 撤销后备 Untyped 将移除这些能力。最后一份能力删除后，后备内存可再次使用。
     ///
     /// 对能力使用 [`Syscall::Send`](crate::Syscall::Send) 或 [`Syscall::TrySend`](crate::Syscall::TrySend)，
     /// 即可发送 IPI。通常以 `MessageInfo::new(0, 0, 0, 0)` 和零 MR 调用。
