@@ -2,6 +2,7 @@
 //! 加载器板型配置及其通用校验。
 
 use moa_boot::{PhysRange, PsciConduit};
+use moa_cpucap::CpuCap;
 
 use super::cpu::CpuMapEntry;
 use super::irqchip::{self, EarlyIrqchip, SpiRoute};
@@ -24,12 +25,9 @@ pub trait LoaderConfig {
     /// 按虚拟地址维护数据缓存的步长，单位为字节，须为非零的 2 的幂。
     const DCACHE_MAINTENANCE_STEP_BYTES: u32;
 
-    /// 参与启动的核心均可执行 `CRC32` 指令。
-    const HAS_CRC32: bool;
-
-    /// 平台提供 `GICv3` 系统寄存器接口。
-    /// 为 `true` 且从 `EL2` 启动时，CPU 的 `ID_AA64PFR0_EL1.GIC` 字段须非零。
-    const HAS_GICV3: bool;
+    /// 该加载器镜像的 CPU 能力配置。
+    /// 启用 `GICv3` 且从 `EL2` 启动时，CPU 的 `ID_AA64PFR0_EL1.GIC` 字段须非零。
+    const CPU_CAP: CpuCap;
 
     /// 系统计数器的非零频率，单位为 `Hz`，须与 `CNTFRQ_EL0` 一致。
     const COUNTER_FREQUENCY_HZ: u64;

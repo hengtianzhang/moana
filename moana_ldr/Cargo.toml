@@ -13,6 +13,7 @@ moa_align.workspace = true
 moa_barrier.workspace = true
 moa_boot.workspace = true
 moa_cpio.workspace = true
+moa_cpucap.workspace = true
 moa_elf.workspace = true
 moa_mmio.workspace = true
 moa_sizes.workspace = true

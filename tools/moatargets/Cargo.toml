@@ -10,6 +10,7 @@ description = "Moana 部署目标目录、配置校验与构建计划"
 
 [dependencies]
 moa_boot.workspace = true
+moa_cpucap.workspace = true
 moa_sizes.workspace = true
 
 [dev-dependencies]

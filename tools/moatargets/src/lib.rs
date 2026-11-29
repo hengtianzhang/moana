@@ -25,14 +25,13 @@
 //!
 //! [`TargetId::build_plan`] 逐个核心组校验依赖、互斥和实现状态，
 //! 工具通过返回的 [`BuildPlan`] 生成运行库配置 trait 的常量和目标编译选项。
-//! [`CorePlan::constants`] 给出该核心组 `impl Config` 应写出的全部常量：
-//! ASID 位宽、DMA 对齐等数值参数，以及每项已实现能力的 `bool` 常量，未选择的取 `false`。
+//! [`CorePlan::constants`] 给出该核心组 `impl KernelConfig` 应写出的全部常量，
+//! 包含 ASID 位宽、DMA 对齐等平台和核心组参数，以及统一的 `CPU_CAP`。
 //! 配置 trait 不提供默认值，生成结果与 trait 声明不一致时在编译期报错。
 //! FP/ASIMD 已由用户 ABI 固定要求，不设置可关闭的常量。
 //! 配置常量选择支持代码，目标指令扩展由 [`CorePlan::rustflags`] 单独启用。
 //! 运行库只声明通用常量，不声明目标标识。
-//! 能力定义中的 [`Implementation::constant`] 必须对应真实实现，
-//! 不能在配置 trait 中增加空常量绕过 [`Status::Unimplemented`]。
+//! 构建计划拒绝依赖 [`Status::Unimplemented`] 能力的内核配置。
 //!
 //! [`TargetSpec::validate`] 允许校验草案结构；构建计划固定采用普通页表描述符、
 //! 4 KiB 基础页和 48 位 VA。合法但尚未实现的页表参数返回 [`ConfigError::UnimplementedParameter`]；
@@ -130,8 +129,9 @@ mod target;
 mod targets;
 mod validation;
 pub use build::{AARCH64, BuildConfig, CargoProfile, RustTarget, Scope};
-pub use capabilities::{Capability, CapabilityDef, Implementation, Status};
+pub use capabilities::{CapabilityDef, Implementation, Status, capability_definition};
 pub use codegen::{Codegen, CodegenDef, ConditionalRequirement};
+pub use moa_cpucap::Capability;
 pub use parameters::{
     CoreParameters, Parameter, ParameterRule, ParameterValue, TargetParameters, TranslationMode,
 };

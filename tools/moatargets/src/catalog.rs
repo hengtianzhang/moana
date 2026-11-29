@@ -1,6 +1,6 @@
 //! 由单份定义生成目录枚举和查找方法。
 
-/// 由一份“变体 => 定义”清单同时生成目录枚举、全部条目和取值方法，避免枚举和数据表漂移。
+/// 由条目清单生成目录枚举，或为已有枚举生成穷举的定义查询。
 macro_rules! catalog {
     (
         $(#[$enum_doc:meta])* pub enum $catalog:ident;
@@ -20,7 +20,17 @@ macro_rules! catalog {
                 match self { $(Self::$name => $definition,)* }
             }
         }
-    }
+    };
+
+    (
+        $(#[$fn_doc:meta])* pub const fn $method:ident($catalog:ident) -> $def:ty;
+        $( $name:ident => $definition:expr, )*
+    ) => {
+        $(#[$fn_doc])*
+        pub const fn $method(item: $catalog) -> $def {
+            match item { $($catalog::$name => $definition,)* }
+        }
+    };
 }
 
 pub(crate) use catalog;

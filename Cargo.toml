@@ -22,6 +22,7 @@ moa_barrier = { path = "crates/moa_barrier", version = "0.9", default-features =
 moa_bitflags = { path = "crates/moa_bitflags", version = "0.9", default-features = false }
 moa_boot = { path = "crates/moa_boot", version = "0.9", default-features = false }
 moa_cpio = { path = "crates/moa_cpio", version = "0.9", default-features = false }
+moa_cpucap = { path = "crates/moa_cpucap", version = "0.9", default-features = false }
 moa_elf = { path = "crates/moa_elf", version = "0.9", default-features = false }
 moa_mmio = { path = "crates/moa_mmio", version = "0.9", default-features = false }
 moa_sizes = { path = "crates/moa_sizes", version = "0.9", default-features = false }

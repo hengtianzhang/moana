@@ -2,37 +2,51 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use moa_boot::PsciConduit;
+use moa_cpucap::CpuCap;
 use moa_sizes::Sizes;
 
 use crate::{
     BuildConfig, Capability, Codegen, ConfigError, CoreGroup, Parameter, ParameterValue, Scope,
-    Status, TargetId, TargetSpec, TranslationMode,
+    Status, TargetId, TargetSpec, TranslationMode, capability_definition,
 };
 
 /// 配置常量的取值，类型与运行库配置 trait 中的声明一致。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConstValue {
     /// `bool`。
     Bool(bool),
     /// `u8`。
     U8(u8),
+    /// `u32`。
+    U32(u32),
+    /// `u64`。
+    U64(u64),
     /// `usize`。
     Usize(usize),
+    /// `PsciConduit`。
+    PsciConduit(PsciConduit),
+    /// `CpuCap`。单独存放完整配置，保持其他常量紧凑。
+    CpuCap(Box<CpuCap>),
 }
 
 impl ConstValue {
     /// 对应的 Rust 类型名。
-    pub const fn ty(self) -> &'static str {
+    pub const fn ty(&self) -> &'static str {
         match self {
             Self::Bool(_) => "bool",
             Self::U8(_) => "u8",
+            Self::U32(_) => "u32",
+            Self::U64(_) => "u64",
             Self::Usize(_) => "usize",
+            Self::PsciConduit(_) => "PsciConduit",
+            Self::CpuCap(_) => "CpuCap",
         }
     }
 }
 
-/// 一个配置常量：生成工程据此写出 `impl Config` 中的 `const NAME: TYPE = VALUE;`。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// 生成工程据此写出配置 trait 的关联常量。
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConstItem {
     /// 关联常量名。
     pub name: &'static str,
@@ -65,8 +79,7 @@ impl CorePlan {
 
     /// 该核心组此侧运行库配置 trait 应给出的全部常量；不包含任何目标标识。
     ///
-    /// 数值参数在前，能力常量按名称排序在后。凡是已实现且声明了常量的能力都会输出，
-    /// 未选择的取 `false`，因此配置 trait 不需要默认值，遗漏会在编译期暴露。
+    /// 内核侧先输出平台和核心组参数，最后输出 `CPU_CAP`。
     pub fn constants(self, scope: Scope) -> Vec<ConstItem> {
         core_constants(&self.target, self.core, scope)
     }
@@ -265,14 +278,15 @@ impl TargetSpec {
             requirements.capabilities.iter().copied().chain(codegen_requires).collect();
         let mut capabilities = Vec::new();
         for &capability in Capability::ALL {
-            let kernel = capability.definition().kernel;
+            let definition = capability_definition(capability);
+            let kernel = definition.kernel;
             if (requirements.workarounds.contains(&capability)
                 || !kernel.target_features.is_empty()
                 || !kernel.linker_fixes.is_empty())
                 && groups.iter().any(|&group| self.has_selected_capability(group, capability))
             {
                 capabilities.push(capability);
-                common.extend_from_slice(capability.definition().requires);
+                common.extend_from_slice(definition.requires);
             }
         }
         let mut checked = Vec::new();
@@ -283,7 +297,7 @@ impl TargetSpec {
             if !groups.iter().all(|&group| self.has_selected_capability(group, capability)) {
                 return Err(ConfigError::MissingCapability(capability));
             }
-            common.extend_from_slice(capability.definition().requires);
+            common.extend_from_slice(capability_definition(capability).requires);
             checked.push(capability);
         }
         for capability in checked {
@@ -292,7 +306,7 @@ impl TargetSpec {
             }
         }
         for &capability in &capabilities {
-            let definition = capability.definition();
+            let definition = capability_definition(capability);
             if let Some(&conflict) =
                 definition.conflicts.iter().find(|other| capabilities.contains(other))
             {
@@ -323,8 +337,12 @@ fn core_constants(target: &TargetSpec, core: CoreGroup, scope: Scope) -> Vec<Con
     let mut items = Vec::new();
     if scope == Scope::Kernel {
         items.push(ConstItem {
-            name: "ASID_BITS",
-            value: ConstValue::U8(core.parameters.asid_bits),
+            name: "COUNTER_FREQUENCY_HZ",
+            value: ConstValue::U64(target.parameters.counter_frequency_hz),
+        });
+        items.push(ConstItem {
+            name: "PSCI_CONDUIT",
+            value: ConstValue::PsciConduit(target.parameters.psci_conduit),
         });
         // 构建计划已校验对齐不超过 4096，转换不会失败；无需额外对齐时取 0。
         let alignment = target
@@ -332,19 +350,38 @@ fn core_constants(target: &TargetSpec, core: CoreGroup, scope: Scope) -> Vec<Con
             .dma_cache_alignment_bytes
             .map_or(0, |bytes| usize::try_from(bytes).unwrap_or(usize::MAX));
         items.push(ConstItem { name: "DMA_CACHE_ALIGNMENT", value: ConstValue::Usize(alignment) });
+        items.push(ConstItem {
+            name: "ASID_BITS",
+            value: ConstValue::U8(core.parameters.asid_bits),
+        });
+        items.push(ConstItem {
+            name: "ICACHE_MAINTENANCE_STEP_BYTES",
+            value: ConstValue::U32(core.parameters.icache_maintenance_step_bytes),
+        });
+        items.push(ConstItem {
+            name: "DCACHE_MAINTENANCE_STEP_BYTES",
+            value: ConstValue::U32(core.parameters.dcache_maintenance_step_bytes),
+        });
+        items.push(ConstItem {
+            name: "CPU_CAP",
+            value: ConstValue::CpuCap(Box::new(CpuCap {
+                has_atomics: target.has(core, Capability::Atomics),
+                has_cache_idc: target.has(core, Capability::CacheIdc),
+                has_crc32: target.has(core, Capability::Crc32),
+                has_gicv3: target.has(core, Capability::Gicv3),
+                ..CpuCap::NONE
+            })),
+        });
+        return items;
     }
     // 多项能力可共用一个常量，任一项被选择即为 true；按名称排序输出。
     let mut flags: BTreeMap<&'static str, bool> = BTreeMap::new();
     for &capability in Capability::ALL {
-        let def = capability.definition();
+        let def = capability_definition(capability);
         if def.status != Status::Implemented {
             continue;
         }
-        let implementation = match scope {
-            Scope::Kernel => def.kernel,
-            Scope::User => def.user,
-        };
-        let Some(name) = implementation.constant else {
+        let Some(name) = def.user.constant else {
             continue;
         };
         *flags.entry(name).or_default() |= target.has(core, capability);
@@ -384,7 +421,8 @@ fn loader_rustflags(
     capabilities: &[Capability],
 ) -> Result<Vec<String>, ConfigError> {
     let strategy_features = codegen.iter().flat_map(|choice| choice.definition().target_features);
-    let implementations = capabilities.iter().map(|capability| capability.definition().kernel);
+    let implementations =
+        capabilities.iter().map(|&capability| capability_definition(capability).kernel);
     let mandatory_features = implementations.clone().flat_map(|item| item.target_features);
     let mut features = BTreeMap::new();
     for &feature in strategy_features.chain(mandatory_features) {
@@ -407,6 +445,8 @@ fn loader_rustflags(
 
 #[cfg(test)]
 mod tests {
+    use moa_sizes::Sizes;
+
     use super::{BuildPlan, ConstValue, core_constants, core_rustflags, loader_rustflags};
     use crate::{
         AARCH64, Capability, Codegen, ConfigError, CoreGroup, CoreParameters, Cpu, CpuModel,
@@ -480,7 +520,7 @@ mod tests {
         assert!(target.unimplemented_capabilities().any(|entry| entry == (1, Capability::Aes)));
         assert_eq!(
             BuildPlan::new(&target).unwrap_err(),
-            ConfigError::Unimplemented(Capability::CacheGeometry)
+            ConfigError::Unimplemented(Capability::Aes)
         );
     }
 
@@ -489,7 +529,12 @@ mod tests {
         const A72: CoreGroup = TargetId::QemuVirtCortexA72.spec().core_groups[0];
         const CORE_GROUPS: &[CoreGroup] = &[A72, CoreGroup {
             model: CpuModel::CortexA76,
-            parameters: CoreParameters { asid_bits: 8, ..A72.parameters },
+            parameters: CoreParameters {
+                asid_bits: 8,
+                icache_maintenance_step_bytes: u32::SZ_32,
+                dcache_maintenance_step_bytes: u32::SZ_128,
+                ..A72.parameters
+            },
             enable: &[Capability::Crc32, Capability::Atomics],
             kernel_codegen: &[Codegen::Crc, Codegen::Lse],
             user_codegen: &[Codegen::Crc],
@@ -500,15 +545,22 @@ mod tests {
         target.validate().unwrap();
         let [first, second] = *CORE_GROUPS else { panic!("expected two core groups") };
         let value = |core, name| constant(&target, core, Scope::Kernel, name).unwrap();
-        // 平台级 Gicv3 两组都有；Atomics 只属于第二组，但第一组也要给出 false。
-        for core in [first, second] {
-            assert_eq!(value(core, "GICV3"), ConstValue::Bool(true));
-        }
-        assert_eq!(value(first, "ATOMICS"), ConstValue::Bool(false));
-        assert_eq!(value(second, "ATOMICS"), ConstValue::Bool(true));
+        let ConstValue::CpuCap(first_cap) = value(first, "CPU_CAP") else {
+            panic!("expected a CpuCap for the first core group")
+        };
+        let ConstValue::CpuCap(second_cap) = value(second, "CPU_CAP") else {
+            panic!("expected a CpuCap for the second core group")
+        };
+        assert!(first_cap.has_gicv3 && second_cap.has_gicv3);
+        assert!(first_cap.has_crc32 && second_cap.has_crc32);
+        assert!(!first_cap.has_atomics && second_cap.has_atomics);
         // ASID 位宽按组生成。
         assert_eq!(value(first, "ASID_BITS"), ConstValue::U8(16));
         assert_eq!(value(second, "ASID_BITS"), ConstValue::U8(8));
+        assert_eq!(value(first, "ICACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(u32::SZ_64));
+        assert_eq!(value(first, "DCACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(u32::SZ_64));
+        assert_eq!(value(second, "ICACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(u32::SZ_32));
+        assert_eq!(value(second, "DCACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(u32::SZ_128));
         // 编译策略按组、按作用侧生成。
         assert!(
             !core_rustflags(&target, first, Scope::Kernel)
@@ -568,7 +620,8 @@ mod tests {
 
     #[test]
     fn generated_constants_match_the_runtime_config_traits() {
-        let kernel = trait_constants(include_str!("../../../moana/src/config.rs"), "Config");
+        let kernel =
+            trait_constants(include_str!("../../../moana/src/config/kernel.rs"), "KernelConfig");
         // 多内核下每个内核实例只管理一个核心，配置 trait 不声明 CPU 容量常量。
         assert!(!kernel.iter().any(|(name, _)| name.starts_with("CPUS")));
         for target in TargetId::ALL.iter().map(|id| id.spec()) {
@@ -579,6 +632,18 @@ mod tests {
                     .map(|item| (item.name.to_owned(), item.value.ty().to_owned()))
                     .collect();
                 assert_eq!(generated, kernel, "{}", target.name);
+                assert_eq!(
+                    constant(&target, core, Scope::Kernel, "COUNTER_FREQUENCY_HZ"),
+                    Some(ConstValue::U64(target.parameters.counter_frequency_hz)),
+                    "{}",
+                    target.name
+                );
+                assert_eq!(
+                    constant(&target, core, Scope::Kernel, "PSCI_CONDUIT"),
+                    Some(ConstValue::PsciConduit(target.parameters.psci_conduit)),
+                    "{}",
+                    target.name
+                );
                 // moana_std 尚未声明配置 trait，用户侧不得生成常量。
                 assert!(core_constants(&target, core, Scope::User).is_empty(), "{}", target.name);
             }
@@ -589,13 +654,18 @@ mod tests {
     fn cache_idc_is_emitted_per_kernel_core_group() {
         for target in TargetId::ALL.iter().map(|id| id.spec()) {
             for (index, &core) in target.core_groups.iter().enumerate() {
+                let Some(ConstValue::CpuCap(cpu_cap)) =
+                    constant(&target, core, Scope::Kernel, "CPU_CAP")
+                else {
+                    panic!("expected a CpuCap for {} core group {index}", target.name)
+                };
                 assert_eq!(
-                    constant(&target, core, Scope::Kernel, "CACHE_IDC"),
-                    Some(ConstValue::Bool(target.has(core, Capability::CacheIdc))),
+                    cpu_cap.has_cache_idc,
+                    target.has(core, Capability::CacheIdc),
                     "{} core group {index}",
                     target.name
                 );
-                assert_eq!(constant(&target, core, Scope::User, "CACHE_IDC"), None);
+                assert_eq!(constant(&target, core, Scope::User, "CPU_CAP"), None);
             }
         }
     }

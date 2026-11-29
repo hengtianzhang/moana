@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use moa_boot::PsciConduit;
 use moatargets::{
     Capability, Codegen, ConfigError, CoreGroup, CoreParameters, Cpu, CpuModel, Parameter, Scope,
-    Status, TargetId, TargetSpec, TranslationMode,
+    Status, TargetId, TargetSpec, TranslationMode, capability_definition,
 };
 use toml::Value;
 
@@ -49,8 +49,7 @@ fn qemu_targets_have_expected_cache_settings() {
         TargetId::QemuVirtCortexA72,
         TargetId::QemuVirtCortexA76,
     ] {
-        let target = id.spec();
-        target.validate().unwrap();
+        let target = id.build_plan().unwrap().target();
         assert_eq!(target.parameters.va_bits, 48);
         assert_eq!(target.parameters.dma_cache_alignment_bytes, None, "{}", target.name);
         for &core in target.core_groups {
@@ -65,10 +64,6 @@ fn qemu_targets_have_expected_cache_settings() {
             );
             assert!(!target.has(core, Capability::CacheDic), "{}", target.name);
         }
-        assert_eq!(
-            id.build_plan().unwrap_err(),
-            ConfigError::Unimplemented(Capability::CacheGeometry)
-        );
     }
 }
 
@@ -243,14 +238,14 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
     fn visit(cap: Capability, path: &mut Vec<Capability>) {
         assert!(!path.contains(&cap), "capability dependency cycle: {path:?} -> {cap:?}");
         path.push(cap);
-        for &dep in cap.definition().requires {
+        for &dep in capability_definition(cap).requires {
             visit(dep, path);
         }
         path.pop();
     }
     let mut ids = BTreeSet::new();
     for &capability in Capability::ALL {
-        let definition = capability.definition();
+        let definition = capability_definition(capability);
         assert!(ids.insert(definition.id));
         assert_eq!(
             definition.status == Status::Implemented,
@@ -262,6 +257,7 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::Atomics
                     | Capability::Gicv3
                     | Capability::CacheIdc
+                    | Capability::CacheGeometry
             )
         );
         visit(capability, &mut Vec::new());

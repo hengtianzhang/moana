@@ -14,4 +14,5 @@ pub(crate) use irqchip::{FIRST_SPI, spi_intids};
 pub use loader::__validate;
 pub use loader::LoaderConfig;
 pub(crate) use memory::LoaderLayout;
+pub use moa_cpucap::CpuCap;
 pub use serial::EarlySerial;

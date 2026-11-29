@@ -86,7 +86,7 @@ pub struct GicV3 {
 impl GicV3 {
     /// 用 GICD 物理基址、GICR 物理窗口和板型的 CPU 表构造驱动。
     /// `rdist_stride` 为零时按 `GICR_TYPER.VLPIS` 计算帧间距。
-    /// 板型须启用 [`LoaderConfig::HAS_GICV3`]，并将寄存器放入 Device 映射。
+    /// 板型须在 [`LoaderConfig::CPU_CAP`] 中启用 `GICv3`，并将寄存器放入 Device 映射。
     ///
     /// # Panics
     /// 显式帧间距小于 128 KiB 或未按 64 KiB 对齐时触发。

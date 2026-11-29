@@ -5,7 +5,10 @@ use std::collections::BTreeSet;
 
 use moa_sizes::Sizes;
 
-use crate::{Capability, Codegen, CoreGroup, Parameter, Scope, TargetSpec, TranslationMode};
+use crate::{
+    Capability, Codegen, CoreGroup, Parameter, Scope, TargetSpec, TranslationMode,
+    capability_definition,
+};
 
 /// 平台级配置无法接受的原因。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -103,7 +106,7 @@ impl TargetSpec {
             if !self.has(core, capability) {
                 continue;
             }
-            let definition = capability.definition();
+            let definition = capability_definition(capability);
             self.require(core, definition.requires)?;
             for &conflict in definition.conflicts {
                 if self.has(core, conflict) {

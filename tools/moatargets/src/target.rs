@@ -3,7 +3,10 @@
 use core::fmt;
 
 use crate::catalog::catalog;
-use crate::{BuildConfig, Capability, Codegen, CoreParameters, Status, TargetParameters, targets};
+use crate::{
+    BuildConfig, Capability, Codegen, CoreParameters, Status, TargetParameters,
+    capability_definition, targets,
+};
 
 /// 核心组的处理器型号。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -103,7 +106,7 @@ impl TargetSpec {
                 .iter()
                 .copied()
                 .filter(move |&capability| {
-                    capability.definition().status == Status::Unimplemented
+                    capability_definition(capability).status == Status::Unimplemented
                         && self.has(core, capability)
                 })
                 .map(move |capability| (index, capability))

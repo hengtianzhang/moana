@@ -1,0 +1,15 @@
+[package]
+name = "moa_cpucap"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Moana 镜像的 CPU 能力配置"
+
+[dependencies]
+moa_types.workspace = true
+
+[lints]
+workspace = true

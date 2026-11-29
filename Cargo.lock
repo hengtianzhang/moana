@@ -256,6 +256,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "moa_cpucap"
+version = "0.9.0"
+dependencies = [
+ "moa_types",
+]
+
+[[package]]
 name = "moa_elf"
 version = "0.9.0"
 dependencies = [
@@ -356,6 +363,10 @@ dependencies = [
 [[package]]
 name = "moana"
 version = "0.9.0"
+dependencies = [
+ "moa_boot",
+ "moa_cpucap",
+]
 
 [[package]]
 name = "moana_ldr"
@@ -365,6 +376,7 @@ dependencies = [
  "moa_barrier",
  "moa_boot",
  "moa_cpio",
+ "moa_cpucap",
  "moa_elf",
  "moa_mmio",
  "moa_rt_ldr_macros",
@@ -399,6 +411,7 @@ name = "moatargets"
 version = "0.9.0"
 dependencies = [
  "moa_boot",
+ "moa_cpucap",
  "moa_sizes",
  "toml",
 ]

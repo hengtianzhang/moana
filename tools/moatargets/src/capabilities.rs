@@ -1,7 +1,7 @@
 //! `CPU` 能力、勘误和缓解目录；说明保留在源码注释中。
 
-use crate::Parameter;
 use crate::catalog::catalog;
+use crate::{Capability, Parameter};
 
 /// 实现状态，不代表硬件是否支持。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,8 +40,6 @@ pub struct CapabilityDef {
     pub id: &'static str,
     /// 实现状态。
     pub status: Status,
-    /// 用户态能力通告标识，不是硬件使能开关。
-    pub hwcap: Option<&'static str>,
     /// 必须已选择的前提，不自动增加。
     pub requires: &'static [Capability],
     /// 不可同时选择的条目。
@@ -57,15 +55,9 @@ pub struct CapabilityDef {
 }
 
 catalog! {
-/// 已登记的能力、勘误和缓解，登记不代表已实现。
-pub enum Capability;
+/// 返回能力的构建约束及实现状态。
+pub const fn capability_definition(Capability) -> CapabilityDef;
 
-/// 条目的约束及实现契约。
-fn definition -> CapabilityDef;
-
-/// `AArch64` 用户态基础标量浮点能力，包括单精度、双精度运算及 `FPCR`/`FPSR`；
-/// 半精度和向量扩展单独定义。
-//
 // hwcap:
 // HWCAP_FP
 //
@@ -97,10 +89,8 @@ fn definition -> CapabilityDef;
 // 无需自行开启硬件，也不负责操作系统任务切换时的浮点状态保存恢复。
 // 基础 FP 是当前 Rust 用户态目标的必选能力。
 Fp => CapabilityDef { id: "features.fp", status: Status::Implemented,
- hwcap: Some("HWCAP_FP"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
-/// `AArch64` 用户态 `Advanced` `SIMD`（`NEON`）能力，
-/// 使用 `V0`–`V31` 进行固定宽度的整数和浮点向量运算；`FP16`、`BF16`、点积及 `SVE` 等扩展单独定义。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
+
 // hwcap:
 // HWCAP_ASIMD
 //
@@ -131,10 +121,8 @@ Fp => CapabilityDef { id: "features.fp", status: Status::Implemented,
 // 程序及其依赖遵守匹配的目标和 ABI，无需自行开启硬件，也不负责操作系统任务切换时的寄存器保存恢复。
 // 基础 ASIMD 是当前 Rust 用户态目标的必选能力。额外指令扩展须分别满足条件。
 Asimd => CapabilityDef { id: "features.asimd", status: Status::Implemented,
- hwcap: Some("HWCAP_ASIMD"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
-/// 通用计时器事件流：周期性产生可使 `WFE` 等待退出的事件；事件本身不投递定时器中断，
-/// 也不等同于调度器唤醒任务。
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
+
 // hwcap:
 // HWCAP_EVTSTRM
 //
@@ -168,10 +156,8 @@ Asimd => CapabilityDef { id: "features.asimd", status: Status::Implemented,
 // WFE 可能提前返回或被其他事件唤醒，每次返回后仍须重新检查等待条件，并使用正确的原子操作和内存序。
 // 事件周期不提供精确超时或硬实时保证；不依赖该事件流的等待方式无需启用本项。
 Evtstrm => CapabilityDef { id: "features.evtstrm", status: Status::Unimplemented,
- hwcap: Some("HWCAP_EVTSTRM"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("EVTSTRM"), user: Implementation::NONE },
-/// `AArch64` 用户态 `AES` 指令能力，提供 `AESE`、`AESD`、`AESMC`、`AESIMC` 等轮运算；
-/// 完整加解密算法由软件组织，`PMULL` 能力单独定义。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("EVTSTRM"), user: Implementation::NONE },
+
 // hwcap:
 // HWCAP_AES
 //
@@ -209,10 +195,8 @@ Evtstrm => CapabilityDef { id: "features.evtstrm", status: Status::Unimplemented
 // 算法实现仍须用已知答案测试核验正确性，并评估具体负载的吞吐和延迟；
 // 硬件指令支持不等于完整算法已正确实现。
 Aes => CapabilityDef { id: "features.aes", status: Status::Unimplemented,
- hwcap: Some("HWCAP_AES"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_AES"), user: Implementation::constant("FPSIMD_AES") },
-/// `AArch64` 用户态 64 位多项式无进位长乘法，提供 `PMULL`/`PMULL2` 的 64×64→128 位运算，
-/// 常用于 `GCM` 的 `GHASH` 等算法；不等同于普通整数乘法或 `AES` 轮运算。
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_AES"), user: Implementation::constant("FPSIMD_AES") },
+
 // hwcap:
 // HWCAP_PMULL
 //
@@ -251,9 +235,8 @@ Aes => CapabilityDef { id: "features.aes", status: Status::Unimplemented,
 // 无需自行配置特权寄存器；本配置采用静态选择，运行前必须满足 AES、PMULL 和内核 FPSIMD 支持条件。
 // 算法实现须用已知答案测试核验正确性，并测量具体负载的吞吐和延迟；指令可用不代表完整算法已验证。
 Pmull => CapabilityDef { id: "features.pmull", status: Status::Unimplemented,
- hwcap: Some("HWCAP_PMULL"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_PMULL"), user: Implementation::constant("FPSIMD_PMULL") },
-/// `SHA`-1 指令
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_PMULL"), user: Implementation::constant("FPSIMD_PMULL") },
+
 // hwcap:
 // HWCAP_SHA1
 //
@@ -278,9 +261,8 @@ Pmull => CapabilityDef { id: "features.pmull", status: Status::Unimplemented,
 // 用 SHA1C/SHA1P/SHA1M、SHA1H 及消息扩展指令实现 SHA-1 压缩轮；填充、
 // 分块和完整摘要流程仍由软件完成。
 Sha1 => CapabilityDef { id: "features.sha1", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SHA1"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SHA1"), user: Implementation::constant("FPSIMD_SHA1") },
-/// `SHA`-256 指令
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SHA1"), user: Implementation::constant("FPSIMD_SHA1") },
+
 // hwcap:
 // HWCAP_SHA2
 //
@@ -305,9 +287,8 @@ Sha1 => CapabilityDef { id: "features.sha1", status: Status::Unimplemented,
 // 用 SHA256H/SHA256H2、SHA256SU0/SHA256SU1 实现 SHA-256 压缩及消息扩展；
 // 输入分块与完整摘要流程仍由软件完成。
 Sha2 => CapabilityDef { id: "features.sha2", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SHA2"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SHA2"), user: Implementation::constant("FPSIMD_SHA2") },
-/// `CRC32`/`CRC32C`
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SHA2"), user: Implementation::constant("FPSIMD_SHA2") },
+
 // hwcap:
 // HWCAP_CRC32
 //
@@ -327,9 +308,8 @@ Sha2 => CapabilityDef { id: "features.sha2", status: Status::Unimplemented,
 // user:
 // 使用 CRC32/CRC32C 的字节、半字、字和双字更新指令；初值、最终异或和分块规则由协议实现决定。
 Crc32 => CapabilityDef { id: "features.crc32", status: Status::Implemented,
- hwcap: Some("HWCAP_CRC32"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CRC32"), user: Implementation::NONE },
-/// `LSE` 原子指令
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CRC32"), user: Implementation::NONE },
+
 // hwcap:
 // HWCAP_ATOMICS
 //
@@ -350,9 +330,8 @@ Crc32 => CapabilityDef { id: "features.crc32", status: Status::Implemented,
 // 通过原子 API 或经验证的 LSE 汇编实现同步，正确选择 acquire/release 等内存序；LSE 不替代锁协议，
 // 也不保证无争用。
 Atomics => CapabilityDef { id: "features.atomics", status: Status::Implemented,
- hwcap: Some("HWCAP_ATOMICS"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ATOMICS"), user: Implementation::NONE },
-/// 标量半精度浮点
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ATOMICS"), user: Implementation::NONE },
+
 // hwcap:
 // HWCAP_FPHP
 //
@@ -376,9 +355,8 @@ Atomics => CapabilityDef { id: "features.atomics", status: Status::Implemented,
 // user:
 // 使用标量半精度浮点运算；核对舍入、非正规数和异常行为，不能把基础 FP 支持当成 FP16 运算支持。
 Fphp => CapabilityDef { id: "features.fphp", status: Status::Unimplemented,
- hwcap: Some("HWCAP_FPHP"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FPHP"), user: Implementation::constant("FPSIMD_FPHP") },
-/// `SIMD` 半精度浮点
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FPHP"), user: Implementation::constant("FPSIMD_FPHP") },
+
 // hwcap:
 // HWCAP_ASIMDHP
 //
@@ -402,9 +380,8 @@ Fphp => CapabilityDef { id: "features.fphp", status: Status::Unimplemented,
 // user:
 // 使用半精度浮点向量运算；每个 lane 的精度、舍入及异常行为遵循 FP16 指令定义。
 Asimdhp => CapabilityDef { id: "features.asimdhp", status: Status::Unimplemented,
- hwcap: Some("HWCAP_ASIMDHP"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_ASIMDHP"), user: Implementation::constant("FPSIMD_ASIMDHP") },
-/// `SIMD` 舍入倍乘累加
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_ASIMDHP"), user: Implementation::constant("FPSIMD_ASIMDHP") },
+
 // hwcap:
 // HWCAP_ASIMDRDM
 //
@@ -428,9 +405,8 @@ Asimdhp => CapabilityDef { id: "features.asimdhp", status: Status::Unimplemented
 // user:
 // 使用 SQRDMLAH/SQRDMLSH 等舍入、饱和倍乘累加指令；检查定点数缩放、饱和边界和 FPSR.QC 状态。
 Asimdrdm => CapabilityDef { id: "features.asimdrdm", status: Status::Unimplemented,
- hwcap: Some("HWCAP_ASIMDRDM"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_ASIMDRDM"), user: Implementation::constant("FPSIMD_ASIMDRDM") },
-/// `JavaScript` 语义浮点到整数转换
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_ASIMDRDM"), user: Implementation::constant("FPSIMD_ASIMDRDM") },
+
 // hwcap:
 // HWCAP_JSCVT
 //
@@ -455,9 +431,8 @@ Asimdrdm => CapabilityDef { id: "features.asimdrdm", status: Status::Unimplement
 // 通过 FJCVTZS 实现规定的浮点到整数转换语义；它用于特定 JavaScript 数值转换规则，
 // 不替代所有普通浮点转换。
 Jscvt => CapabilityDef { id: "features.jscvt", status: Status::Unimplemented,
- hwcap: Some("HWCAP_JSCVT"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_JSCVT"), user: Implementation::constant("FPSIMD_JSCVT") },
-/// 复数浮点运算
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_JSCVT"), user: Implementation::constant("FPSIMD_JSCVT") },
+
 // hwcap:
 // HWCAP_FCMA
 //
@@ -481,9 +456,8 @@ Jscvt => CapabilityDef { id: "features.jscvt", status: Status::Unimplemented,
 // user:
 // 用 FCMLA/FCADD 等指令实现复数乘加和加法；软件明确实部、虚部排列和旋转参数。
 Fcma => CapabilityDef { id: "features.fcma", status: Status::Unimplemented,
- hwcap: Some("HWCAP_FCMA"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FCMA"), user: Implementation::constant("FPSIMD_FCMA") },
-/// `RCpc` `acquire` `load`
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FCMA"), user: Implementation::constant("FPSIMD_FCMA") },
+
 // hwcap:
 // HWCAP_LRCPC
 //
@@ -503,9 +477,8 @@ Fcma => CapabilityDef { id: "features.fcma", status: Status::Unimplemented,
 // user:
 // 使用 RCpc acquire load 时遵守其传播与排序语义；不能把任意 RCsc 序列机械替换为更弱的序列。
 Lrcpc => CapabilityDef { id: "features.lrcpc", status: Status::Unimplemented,
- hwcap: Some("HWCAP_LRCPC"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LRCPC"), user: Implementation::constant("LRCPC") },
-/// 清缓存至持久化点 `PoP`
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LRCPC"), user: Implementation::constant("LRCPC") },
+
 // hwcap:
 // HWCAP_DCPOP
 //
@@ -527,9 +500,8 @@ Lrcpc => CapabilityDef { id: "features.lrcpc", status: Status::Unimplemented,
 // 对允许的地址执行 DC CVAP 并配合规定的完成屏障；清到 PoP 是否断电保持由平台决定，
 // 不可用来替代 DMA 同步。
 Dcpop => CapabilityDef { id: "features.dcpop", status: Status::Unimplemented,
- hwcap: Some("HWCAP_DCPOP"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("DCPOP"), user: Implementation::constant("DCPOP") },
-/// `SHA`-3 指令
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("DCPOP"), user: Implementation::constant("DCPOP") },
+
 // hwcap:
 // HWCAP_SHA3
 //
@@ -553,9 +525,8 @@ Dcpop => CapabilityDef { id: "features.dcpop", status: Status::Unimplemented,
 // user:
 // 用 EOR3、RAX1、XAR、BCAX 等指令构造 SHA-3/Keccak 运算；轮常量、状态排列与填充规则由算法实现负责。
 Sha3 => CapabilityDef { id: "features.sha3", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SHA3"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SHA3"), user: Implementation::constant("FPSIMD_SHA3") },
-/// `SM3` 哈希指令
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SHA3"), user: Implementation::constant("FPSIMD_SHA3") },
+
 // hwcap:
 // HWCAP_SM3
 //
@@ -579,9 +550,8 @@ Sha3 => CapabilityDef { id: "features.sha3", status: Status::Unimplemented,
 // user:
 // 用 SM3 专用轮运算和消息扩展指令组织 SM3 摘要计算；完整分组处理和填充规则仍由软件实现。
 Sm3 => CapabilityDef { id: "features.sm3", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SM3"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SM3"), user: Implementation::constant("FPSIMD_SM3") },
-/// `SM4` 分组密码指令
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SM3"), user: Implementation::constant("FPSIMD_SM3") },
+
 // hwcap:
 // HWCAP_SM4
 //
@@ -605,9 +575,8 @@ Sm3 => CapabilityDef { id: "features.sm3", status: Status::Unimplemented,
 // user:
 // 用 SM4E、SM4EKEY 组织 SM4 轮运算与密钥扩展；工作模式及缓冲区处理仍由密码库负责。
 Sm4 => CapabilityDef { id: "features.sm4", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SM4"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SM4"), user: Implementation::constant("FPSIMD_SM4") },
-/// 整数点积
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SM4"), user: Implementation::constant("FPSIMD_SM4") },
+
 // hwcap:
 // HWCAP_ASIMDDP
 //
@@ -631,9 +600,8 @@ Sm4 => CapabilityDef { id: "features.sm4", status: Status::Unimplemented,
 // user:
 // 用 SDOT/UDOT 对字节元素作点积并累加到较宽整数元素；核对有符号性、累加宽度和溢出语义。
 Asimddp => CapabilityDef { id: "features.asimddp", status: Status::Unimplemented,
- hwcap: Some("HWCAP_ASIMDDP"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_ASIMDDP"), user: Implementation::constant("FPSIMD_ASIMDDP") },
-/// `SHA`-512 指令
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_ASIMDDP"), user: Implementation::constant("FPSIMD_ASIMDDP") },
+
 // hwcap:
 // HWCAP_SHA512
 //
@@ -658,9 +626,8 @@ Asimddp => CapabilityDef { id: "features.asimddp", status: Status::Unimplemented
 // 用 SHA512H/SHA512H2、SHA512SU0/SHA512SU1 实现 SHA-512 压缩及消息扩展；
 // 不能只凭支持 SHA-256 判断本项可用。
 Sha512 => CapabilityDef { id: "features.sha512", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SHA512"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SHA512"), user: Implementation::constant("FPSIMD_SHA512") },
-/// 可伸缩向量基础
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SHA512"), user: Implementation::constant("FPSIMD_SHA512") },
+
 // hwcap:
 // HWCAP_SVE
 //
@@ -690,9 +657,8 @@ Sha512 => CapabilityDef { id: "features.sha512", status: Status::Unimplemented,
 // 按实际 VL 编写谓词化向量循环，处理尾部元素和 first-fault 读取；跨函数调用遵守所选 SVE ABI，
 // 不能假定 VL 恒为 128 位。
 Sve => CapabilityDef { id: "features.sve", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SVE"), requires: &[Capability::Fp], conflicts: &[], parameters: &[Parameter::SveVlBits], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE"), user: Implementation::constant("FPSIMD_SVE") },
-/// 半精度乘、单精度累加
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[Parameter::SveVlBits], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE"), user: Implementation::constant("FPSIMD_SVE") },
+
 // hwcap:
 // HWCAP_ASIMDFHM
 //
@@ -716,9 +682,8 @@ Sve => CapabilityDef { id: "features.sve", status: Status::Unimplemented,
 // user:
 // 使用半精度输入、单精度累加的向量乘加或乘减指令；不要用全半精度中间结果替代混合精度语义。
 Asimdfhm => CapabilityDef { id: "features.asimdfhm", status: Status::Unimplemented,
- hwcap: Some("HWCAP_ASIMDFHM"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_ASIMDFHM"), user: Implementation::constant("FPSIMD_ASIMDFHM") },
-/// 数据无关时序控制
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_ASIMDFHM"), user: Implementation::constant("FPSIMD_ASIMDFHM") },
+
 // hwcap:
 // HWCAP_DIT
 //
@@ -739,9 +704,8 @@ Asimdfhm => CapabilityDef { id: "features.asimdfhm", status: Status::Unimplement
 // 可在内核约定下控制 DIT；保证只覆盖架构指定指令的特定数据相关时序，不涵盖缓存、
 // 内存访问模式或全部算法侧信道。
 Dit => CapabilityDef { id: "features.dit", status: Status::Unimplemented,
- hwcap: Some("HWCAP_DIT"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("DIT"), user: Implementation::constant("DIT") },
-/// 额外 `load`/`store` 原子性保证
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("DIT"), user: Implementation::constant("DIT") },
+
 // hwcap:
 // HWCAP_USCAT
 //
@@ -765,9 +729,8 @@ Dit => CapabilityDef { id: "features.dit", status: Status::Unimplemented,
 // 手写同步代码必须逐条满足访问条件；本项不赋予所有未对齐 load/store 原子性，
 // 也不解除语言层的数据竞争限制。
 Uscat => CapabilityDef { id: "features.uscat", status: Status::Unimplemented,
- hwcap: Some("HWCAP_USCAT"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("USCAT"), user: Implementation::constant("USCAT") },
-/// 带立即数偏移的 `RCpc` `load`
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("USCAT"), user: Implementation::constant("USCAT") },
+
 // hwcap:
 // HWCAP_ILRCPC
 //
@@ -787,9 +750,8 @@ Uscat => CapabilityDef { id: "features.uscat", status: Status::Unimplemented,
 // user:
 // 使用 LDAPUR/STLUR 等带立即数偏移的 acquire/release 形式；有效地址及宽度必须满足指令约束。
 Ilrcpc => CapabilityDef { id: "features.ilrcpc", status: Status::Unimplemented,
- hwcap: Some("HWCAP_ILRCPC"), requires: &[Capability::Lrcpc], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ILRCPC"), user: Implementation::constant("ILRCPC") },
-/// 条件标志操作
-//
+ requires: &[Capability::Lrcpc], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ILRCPC"), user: Implementation::constant("ILRCPC") },
+
 // hwcap:
 // HWCAP_FLAGM
 //
@@ -809,9 +771,8 @@ Ilrcpc => CapabilityDef { id: "features.ilrcpc", status: Status::Unimplemented,
 // user:
 // 使用 CFINV、RMIF、SETF8/SETF16 等操作条件标志；内联汇编正确声明条件码被修改。
 Flagm => CapabilityDef { id: "features.flagm", status: Status::Unimplemented,
- hwcap: Some("HWCAP_FLAGM"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FLAGM"), user: Implementation::constant("FLAGM") },
-/// 推测 `Store` `Bypass` 控制
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FLAGM"), user: Implementation::constant("FLAGM") },
+
 // hwcap:
 // HWCAP_SSBS
 //
@@ -832,9 +793,8 @@ Flagm => CapabilityDef { id: "features.flagm", status: Status::Unimplemented,
 // user:
 // 按照内核策略控制或依赖推测存储旁路限制；控制位含义、开销和适用漏洞范围要与具体缓解方案一致。
 Ssbs => CapabilityDef { id: "features.ssbs", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SSBS"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("SSBS"), user: Implementation::constant("SSBS") },
-/// 推测屏障指令
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("SSBS"), user: Implementation::constant("SSBS") },
+
 // hwcap:
 // HWCAP_SB
 //
@@ -854,9 +814,8 @@ Ssbs => CapabilityDef { id: "features.ssbs", status: Status::Unimplemented,
 // user:
 // 在需要限制推测执行的序列中使用 SB；不能替代普通内存排序屏障或自动消除全部侧信道。
 Sb => CapabilityDef { id: "features.sb", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SB"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("SB"), user: Implementation::constant("SB") },
-/// 地址指针认证
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("SB"), user: Implementation::constant("SB") },
+
 // hwcap:
 // HWCAP_PACA
 //
@@ -888,9 +847,8 @@ Sb => CapabilityDef { id: "features.sb", status: Status::Unimplemented,
 // 返回地址保护还需要编译器插桩及汇编入口配套。
 // 所有传递带签名指针的组件遵守统一算法约定，不能在不兼容算法间直接复用签名指针。
 Paca => CapabilityDef { id: "features.paca", status: Status::Unimplemented,
- hwcap: Some("HWCAP_PACA"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: true, kernel: Implementation::constant("PACA"), user: Implementation::constant("PACA") },
-/// 通用指针认证
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: true, kernel: Implementation::constant("PACA"), user: Implementation::constant("PACA") },
+
 // hwcap:
 // HWCAP_PACG
 //
@@ -916,9 +874,8 @@ Paca => CapabilityDef { id: "features.paca", status: Status::Unimplemented,
 // 用 PACGA 构造认证码并由协议完成比较、存储和重放防护；算法兼容、密钥归属与认证数据布局必须明确。
 // 使用 PACGA 的组件遵守相同的密钥和算法生命周期约定，没有独立于本能力的算法选择指令开关。
 Pacg => CapabilityDef { id: "features.pacg", status: Status::Unimplemented,
- hwcap: Some("HWCAP_PACG"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: true, kernel: Implementation::constant("PACG"), user: Implementation::constant("PACG") },
-/// 受保护控制栈
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: true, kernel: Implementation::constant("PACG"), user: Implementation::constant("PACG") },
+
 // hwcap:
 // HWCAP_GCS
 //
@@ -944,9 +901,8 @@ Pacg => CapabilityDef { id: "features.pacg", status: Status::Unimplemented,
 // 程序、库和加载器遵守 GCS 调用与返回协议；处理线程启动、非局部跳转、异常展开和协程换栈，
 // 不能任意改写控制栈。
 Gcs => CapabilityDef { id: "features.gcs", status: Status::Unimplemented,
- hwcap: Some("HWCAP_GCS"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GCS"), user: Implementation::constant("GCS") },
-/// 比较并分支
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GCS"), user: Implementation::constant("GCS") },
+
 // hwcap:
 // HWCAP_CMPBR
 //
@@ -968,9 +924,8 @@ Gcs => CapabilityDef { id: "features.gcs", status: Status::Unimplemented,
 // user:
 // 使用比较并分支形式缩短指令序列，遵守立即数、寄存器宽度和分支距离限制。
 Cmpbr => CapabilityDef { id: "features.cmpbr", status: Status::Unimplemented,
- hwcap: Some("HWCAP_CMPBR"), requires: &[Capability::Cssc], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CMPBR"), user: Implementation::constant("CMPBR") },
-/// 浮点转换扩展
-//
+ requires: &[Capability::Cssc], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CMPBR"), user: Implementation::constant("CMPBR") },
+
 // hwcap:
 // HWCAP_FPRCVT
 //
@@ -996,9 +951,8 @@ Cmpbr => CapabilityDef { id: "features.cmpbr", status: Status::Unimplemented,
 // user:
 // 使用新增浮点转换指令时核对源/目标格式、舍入、越界及异常语义；不能从基础浮点能力推定本扩展存在。
 Fprcvt => CapabilityDef { id: "features.fprcvt", status: Status::Unimplemented,
- hwcap: Some("HWCAP_FPRCVT"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FPRCVT"), user: Implementation::constant("FPSIMD_FPRCVT") },
-/// `FP8` 矩阵乘，单精度累加
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FPRCVT"), user: Implementation::constant("FPSIMD_FPRCVT") },
+
 // hwcap:
 // HWCAP_F8MM8
 //
@@ -1024,9 +978,8 @@ Fprcvt => CapabilityDef { id: "features.fprcvt", status: Status::Unimplemented,
 // 使用 FP8 输入、FP32 累加的矩阵乘指令，核对矩阵块布局、FP8 格式和 FPMR 模式。
 // 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
 F8mm8 => CapabilityDef { id: "features.f8mm8", status: Status::Unimplemented,
- hwcap: Some("HWCAP_F8MM8"), requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8MM8"), user: Implementation::constant("FPSIMD_F8MM8") },
-/// `FP8` 矩阵乘，半精度累加
-//
+ requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8MM8"), user: Implementation::constant("FPSIMD_F8MM8") },
+
 // hwcap:
 // HWCAP_F8MM4
 //
@@ -1052,9 +1005,8 @@ F8mm8 => CapabilityDef { id: "features.f8mm8", status: Status::Unimplemented,
 // 使用 FP8 输入、FP16 累加的矩阵乘指令，核对矩阵块布局、FP8 格式和 FPMR 模式。
 // 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
 F8mm4 => CapabilityDef { id: "features.f8mm4", status: Status::Unimplemented,
- hwcap: Some("HWCAP_F8MM4"), requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8MM4"), user: Implementation::constant("FPSIMD_F8MM4") },
-/// `SVE` 半精度矩阵乘
-//
+ requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8MM4"), user: Implementation::constant("FPSIMD_F8MM4") },
+
 // hwcap:
 // HWCAP_SVE_F16MM
 //
@@ -1081,9 +1033,8 @@ F8mm4 => CapabilityDef { id: "features.f8mm4", status: Status::Unimplemented,
 // user:
 // 使用 SVE 半精度矩阵输入、单精度累加的矩阵乘指令，核对输入排列、VL 和结果精度。
 SveF16mm => CapabilityDef { id: "features.sve_f16mm", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SVE_F16MM"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_F16MM"), user: Implementation::constant("FPSIMD_SVE_F16MM") },
-/// `SVE` 元素排列扩展
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_F16MM"), user: Implementation::constant("FPSIMD_SVE_F16MM") },
+
 // hwcap:
 // HWCAP_SVE_ELTPERM
 //
@@ -1110,9 +1061,8 @@ SveF16mm => CapabilityDef { id: "features.sve_f16mm", status: Status::Unimplemen
 // user:
 // 使用 SVE 元素排列扩展，按具体指令核对元素宽度、索引范围及跨向量重排规则。
 SveEltperm => CapabilityDef { id: "features.sve_eltperm", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SVE_ELTPERM"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_ELTPERM"), user: Implementation::constant("FPSIMD_SVE_ELTPERM") },
-/// `SVE` 多向量 `AES`/`PMULL`
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_ELTPERM"), user: Implementation::constant("FPSIMD_SVE_ELTPERM") },
+
 // hwcap:
 // HWCAP_SVE_AES2
 //
@@ -1138,9 +1088,8 @@ SveEltperm => CapabilityDef { id: "features.sve_eltperm", status: Status::Unimpl
 // user:
 // 使用多向量 AES/PMULL 指令并满足寄存器分组约束；基本 SVE AES 支持不足以证明此等级。
 SveAes2 => CapabilityDef { id: "features.sve_aes2", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SVE_AES2"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_AES2"), user: Implementation::constant("FPSIMD_SVE_AES2") },
-/// `SVE` `BF16` 缩放
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_AES2"), user: Implementation::constant("FPSIMD_SVE_AES2") },
+
 // hwcap:
 // HWCAP_SVE_BFSCALE
 //
@@ -1167,9 +1116,8 @@ SveAes2 => CapabilityDef { id: "features.sve_aes2", status: Status::Unimplemente
 // user:
 // 使用 BF16 的缩放操作，核对指数缩放、特殊值与舍入语义；须有非拓宽 BF16 的基础支持。
 SveBfscale => CapabilityDef { id: "features.sve_bfscale", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SVE_BFSCALE"), requires: &[Capability::SveB16b16], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_BFSCALE"), user: Implementation::constant("FPSIMD_SVE_BFSCALE") },
-/// `SVE` 2.2
-//
+ requires: &[Capability::SveB16b16], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_BFSCALE"), user: Implementation::constant("FPSIMD_SVE_BFSCALE") },
+
 // hwcap:
 // HWCAP_SVE2P2
 //
@@ -1196,9 +1144,8 @@ SveBfscale => CapabilityDef { id: "features.sve_bfscale", status: Status::Unimpl
 // user:
 // 使用 SVE 2.2 新增指令时确认具体编码及操作数限制；不能从版本号推定所有可选密码、矩阵子扩展存在。
 Sve2p2 => CapabilityDef { id: "features.sve2p2", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SVE2P2"), requires: &[Capability::Sve2p1], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE2P2"), user: Implementation::constant("FPSIMD_SVE2P2") },
-/// `SME` 2.2
-//
+ requires: &[Capability::Sve2p1], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE2P2"), user: Implementation::constant("FPSIMD_SVE2P2") },
+
 // hwcap:
 // HWCAP_SME2P2
 //
@@ -1224,9 +1171,8 @@ Sve2p2 => CapabilityDef { id: "features.sve2p2", status: Status::Unimplemented,
 // user:
 // 使用 SME 2.2 新增指令，核对模式和操作数约束；版本支持不等于所有 FP8、密码或稀疏矩阵子扩展可用。
 Sme2p2 => CapabilityDef { id: "features.sme2p2", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SME2P2"), requires: &[Capability::Sme2p1], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME2P2"), user: Implementation::constant("FPSIMD_SME2P2") },
-/// `SME` 流式位排列
-//
+ requires: &[Capability::Sme2p1], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME2P2"), user: Implementation::constant("FPSIMD_SME2P2") },
+
 // hwcap:
 // HWCAP_SME_SBITPERM
 //
@@ -1252,9 +1198,8 @@ Sme2p2 => CapabilityDef { id: "features.sme2p2", status: Status::Unimplemented,
 // user:
 // 在流式模式使用位排列指令；非流式 SVE 位排列能力与此项分开验证。
 SmeSbitperm => CapabilityDef { id: "features.sme_sbitperm", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SME_SBITPERM"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SBITPERM"), user: Implementation::constant("FPSIMD_SME_SBITPERM") },
-/// `SME` 流式 `AES`
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SBITPERM"), user: Implementation::constant("FPSIMD_SME_SBITPERM") },
+
 // hwcap:
 // HWCAP_SME_AES
 //
@@ -1280,9 +1225,8 @@ SmeSbitperm => CapabilityDef { id: "features.sme_sbitperm", status: Status::Unim
 // user:
 // 在流式模式使用 AES 相关指令，核对寄存器分组与模式；普通 ASIMD/SVE AES 通告不代替此项。
 SmeAes => CapabilityDef { id: "features.sme_aes", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SME_AES"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_AES"), user: Implementation::constant("FPSIMD_SME_AES") },
-/// `SME` 流式指数近似
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_AES"), user: Implementation::constant("FPSIMD_SME_AES") },
+
 // hwcap:
 // HWCAP_SME_SFEXPA
 //
@@ -1308,9 +1252,8 @@ SmeAes => CapabilityDef { id: "features.sme_aes", status: Status::Unimplemented,
 // user:
 // 在流式模式使用指数近似指令，按其近似误差及输入范围设计后续计算。
 SmeSfexpa => CapabilityDef { id: "features.sme_sfexpa", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SME_SFEXPA"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SFEXPA"), user: Implementation::constant("FPSIMD_SME_SFEXPA") },
-/// `SME` 结构稀疏外积
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SFEXPA"), user: Implementation::constant("FPSIMD_SME_SFEXPA") },
+
 // hwcap:
 // HWCAP_SME_STMOP
 //
@@ -1336,9 +1279,8 @@ SmeSfexpa => CapabilityDef { id: "features.sme_sfexpa", status: Status::Unimplem
 // user:
 // 使用结构稀疏外积指令，按规定编码稀疏元数据、输入排列及 ZA 更新区域。
 SmeStmop => CapabilityDef { id: "features.sme_stmop", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SME_STMOP"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_STMOP"), user: Implementation::constant("FPSIMD_SME_STMOP") },
-/// `SME` 四分之一 `tile` 外积
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_STMOP"), user: Implementation::constant("FPSIMD_SME_STMOP") },
+
 // hwcap:
 // HWCAP_SME_SMOP4
 //
@@ -1364,9 +1306,8 @@ SmeStmop => CapabilityDef { id: "features.sme_stmop", status: Status::Unimplemen
 // user:
 // 使用四分之一 tile 的外积操作，按指令选择正确的 ZA 区域与数据排列，避免覆盖其他累加结果。
 SmeSmop4 => CapabilityDef { id: "features.sme_smop4", status: Status::Unimplemented,
- hwcap: Some("HWCAP_SME_SMOP4"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SMOP4"), user: Implementation::constant("FPSIMD_SME_SMOP4") },
-/// 清缓存至深持久化点 `PoDP`
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SMOP4"), user: Implementation::constant("FPSIMD_SME_SMOP4") },
+
 // hwcap:
 // HWCAP2_DCPODP
 //
@@ -1387,9 +1328,8 @@ SmeSmop4 => CapabilityDef { id: "features.sme_smop4", status: Status::Unimplemen
 // 用 DC CVADP 清到深持久化点，并执行协议要求的屏障。
 // 持久化范围须由平台的存储和电源域共同保证。
 Dcpodp => CapabilityDef { id: "features.dcpodp", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_DCPODP"), requires: &[Capability::Dcpop], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("DCPODP"), user: Implementation::constant("DCPODP") },
-/// `SVE` 2
-//
+ requires: &[Capability::Dcpop], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("DCPODP"), user: Implementation::constant("DCPODP") },
+
 // hwcap:
 // HWCAP2_SVE2
 //
@@ -1414,9 +1354,8 @@ Dcpodp => CapabilityDef { id: "features.dcpodp", status: Status::Unimplemented,
 // user:
 // 使用 SVE2 增加的整数、定点及排列指令；SVE AES、PMULL、SHA3、SM4 等可选子扩展仍分别选择。
 Sve2 => CapabilityDef { id: "features.sve2", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SVE2"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE2"), user: Implementation::constant("FPSIMD_SVE2") },
-/// `SVE` `AES`
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE2"), user: Implementation::constant("FPSIMD_SVE2") },
+
 // hwcap:
 // HWCAP2_SVEAES
 //
@@ -1444,9 +1383,8 @@ Sve2 => CapabilityDef { id: "features.sve2", status: Status::Unimplemented,
 // user:
 // 使用 SVE 形式的 AES 轮运算；完整密钥扩展、轮调度和工作模式由密码库实现，PMULL128 另行检查。
 Sveaes => CapabilityDef { id: "features.sveaes", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SVEAES"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEAES"), user: Implementation::constant("FPSIMD_SVEAES") },
-/// `SVE` `PMULL128`
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEAES"), user: Implementation::constant("FPSIMD_SVEAES") },
+
 // hwcap:
 // HWCAP2_SVEPMULL
 //
@@ -1474,9 +1412,8 @@ Sveaes => CapabilityDef { id: "features.sveaes", status: Status::Unimplemented,
 // user:
 // 使用 SVE 的 64×64→128 位多项式乘法构造 GHASH 等算法；与普通整数乘法及较窄多项式形式分开。
 Svepmull => CapabilityDef { id: "features.svepmull", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SVEPMULL"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEPMULL"), user: Implementation::constant("FPSIMD_SVEPMULL") },
-/// `SVE` 位排列
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEPMULL"), user: Implementation::constant("FPSIMD_SVEPMULL") },
+
 // hwcap:
 // HWCAP2_SVEBITPERM
 //
@@ -1503,9 +1440,8 @@ Svepmull => CapabilityDef { id: "features.svepmull", status: Status::Unimplement
 // user:
 // 使用 BDEP/BEXT/BGRP 等位排列指令，明确位选择掩码和每个元素内的排列语义。
 Svebitperm => CapabilityDef { id: "features.svebitperm", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SVEBITPERM"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEBITPERM"), user: Implementation::constant("FPSIMD_SVEBITPERM") },
-/// `SVE` `SHA`-3 辅助运算
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEBITPERM"), user: Implementation::constant("FPSIMD_SVEBITPERM") },
+
 // hwcap:
 // HWCAP2_SVESHA3
 //
@@ -1535,9 +1471,8 @@ Svebitperm => CapabilityDef { id: "features.svebitperm", status: Status::Unimple
 // 使用 RAX1 等 SVE SHA-3 辅助操作组织 Keccak 运算；状态布局、填充和完整摘要仍由软件实现。
 // HWCAP2_SVESHA3 不承诺 SHA-512 专用指令；使用那些指令须另满足 features.sha512 的能力约束。
 Svesha3 => CapabilityDef { id: "features.svesha3", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SVESHA3"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVESHA3"), user: Implementation::constant("FPSIMD_SVESHA3") },
-/// `SVE` `SM4`
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVESHA3"), user: Implementation::constant("FPSIMD_SVESHA3") },
+
 // hwcap:
 // HWCAP2_SVESM4
 //
@@ -1563,9 +1498,8 @@ Svesha3 => CapabilityDef { id: "features.svesha3", status: Status::Unimplemented
 // user:
 // 使用 SVE 的 SM4 轮运算和密钥扩展指令；按实际 VL 组织并行分组，工作模式仍由密码库负责。
 Svesm4 => CapabilityDef { id: "features.svesm4", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SVESM4"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVESM4"), user: Implementation::constant("FPSIMD_SVESM4") },
-/// 更多条件标志操作
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVESM4"), user: Implementation::constant("FPSIMD_SVESM4") },
+
 // hwcap:
 // HWCAP2_FLAGM2
 //
@@ -1589,9 +1523,8 @@ Svesm4 => CapabilityDef { id: "features.svesm4", status: Status::Unimplemented,
 // 使用 AXFLAG/XAFLAG 转换浮点比较的条件标志表示；明确输入标志与输出谓词，
 // 不能作为普通比较的任意替换。
 Flagm2 => CapabilityDef { id: "features.flagm2", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_FLAGM2"), requires: &[Capability::Flagm], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FLAGM2"), user: Implementation::constant("FLAGM2") },
-/// 按整数范围舍入浮点数
-//
+ requires: &[Capability::Flagm], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FLAGM2"), user: Implementation::constant("FLAGM2") },
+
 // hwcap:
 // HWCAP2_FRINT
 //
@@ -1615,9 +1548,8 @@ Flagm2 => CapabilityDef { id: "features.flagm2", status: Status::Unimplemented,
 // user:
 // 使用按 32/64 位整数范围约束的浮点舍入指令；选择是否产生浮点异常的形式并核对越界结果。
 Frint => CapabilityDef { id: "features.frint", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_FRINT"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FRINT"), user: Implementation::constant("FPSIMD_FRINT") },
-/// `SVE` 整数矩阵乘
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FRINT"), user: Implementation::constant("FPSIMD_FRINT") },
+
 // hwcap:
 // HWCAP2_SVEI8MM
 //
@@ -1642,9 +1574,8 @@ Frint => CapabilityDef { id: "features.frint", status: Status::Unimplemented,
 // 使用 SVE 整数矩阵乘指令，核对输入有符号性、每段矩阵排列和累加宽度；
 // 普通 ASIMD 的 I8MM 需独立核验。
 Svei8mm => CapabilityDef { id: "features.svei8mm", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SVEI8MM"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEI8MM"), user: Implementation::constant("FPSIMD_SVEI8MM") },
-/// `SVE` 单精度矩阵乘
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEI8MM"), user: Implementation::constant("FPSIMD_SVEI8MM") },
+
 // hwcap:
 // HWCAP2_SVEF32MM
 //
@@ -1670,9 +1601,8 @@ Svei8mm => CapabilityDef { id: "features.svei8mm", status: Status::Unimplemented
 // 使用 SVE 的单精度矩阵乘累加，按指令规定排列矩阵块并评估累加误差；
 // 基础 SVE 的普通浮点乘加不能证明本项存在。
 Svef32mm => CapabilityDef { id: "features.svef32mm", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SVEF32MM"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEF32MM"), user: Implementation::constant("FPSIMD_SVEF32MM") },
-/// `SVE` 双精度矩阵乘
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEF32MM"), user: Implementation::constant("FPSIMD_SVEF32MM") },
+
 // hwcap:
 // HWCAP2_SVEF64MM
 //
@@ -1697,9 +1627,8 @@ Svef32mm => CapabilityDef { id: "features.svef32mm", status: Status::Unimplement
 // user:
 // 使用 SVE 的双精度矩阵乘累加，按规定的分块排列和 VL 组织数据；测量寄存器压力及累加误差。
 Svef64mm => CapabilityDef { id: "features.svef64mm", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SVEF64MM"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEF64MM"), user: Implementation::constant("FPSIMD_SVEF64MM") },
-/// `SVE` `BF16`
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEF64MM"), user: Implementation::constant("FPSIMD_SVEF64MM") },
+
 // hwcap:
 // HWCAP2_SVEBF16
 //
@@ -1724,9 +1653,8 @@ Svef64mm => CapabilityDef { id: "features.svef64mm", status: Status::Unimplement
 // user:
 // 使用 SVE 的 BF16 转换、点积及矩阵运算，匹配 BF16 数据布局和累加精度；不能以普通 FP16 代替。
 Svebf16 => CapabilityDef { id: "features.svebf16", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SVEBF16"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEBF16"), user: Implementation::constant("FPSIMD_SVEBF16") },
-/// `SIMD` 整数矩阵乘
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEBF16"), user: Implementation::constant("FPSIMD_SVEBF16") },
+
 // hwcap:
 // HWCAP2_I8MM
 //
@@ -1751,9 +1679,8 @@ Svebf16 => CapabilityDef { id: "features.svebf16", status: Status::Unimplemented
 // 使用整数矩阵乘及相关点积指令，明确输入有符号性、矩阵排列和累加宽度；
 // 普通矩阵代码不保证自动采用这些指令。
 I8mm => CapabilityDef { id: "features.i8mm", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_I8MM"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_I8MM"), user: Implementation::constant("FPSIMD_I8MM") },
-/// 标量/`SIMD` `BF16`
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_I8MM"), user: Implementation::constant("FPSIMD_I8MM") },
+
 // hwcap:
 // HWCAP2_BF16
 //
@@ -1778,9 +1705,8 @@ I8mm => CapabilityDef { id: "features.i8mm", status: Status::Unimplemented,
 // 使用 BF16 转换、点积或矩阵乘指令；BF16 的指数和尾数范围不同于 IEEE 半精度，
 // 数据布局与误差预算须匹配。
 Bf16 => CapabilityDef { id: "features.bf16", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_BF16"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_BF16"), user: Implementation::constant("FPSIMD_BF16") },
-/// 数据聚集提示屏障
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_BF16"), user: Implementation::constant("FPSIMD_BF16") },
+
 // hwcap:
 // HWCAP2_DGH
 //
@@ -1802,9 +1728,8 @@ Bf16 => CapabilityDef { id: "features.bf16", status: Status::Unimplemented,
 // user:
 // 在允许聚集的内存访问边界使用 DGH，限制数据聚集范围；它不是通用完成或排序屏障。
 Dgh => CapabilityDef { id: "features.dgh", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_DGH"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("DGH"), user: Implementation::constant("DGH") },
-/// `RNDR`/`RNDRRS` 硬件随机数
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("DGH"), user: Implementation::constant("DGH") },
+
 // hwcap:
 // HWCAP2_RNG
 //
@@ -1826,9 +1751,8 @@ Dgh => CapabilityDef { id: "features.dgh", status: Status::Unimplemented,
 // 读取 RNDR/RNDRRS 后检查成功标志，不能将失败结果作为随机数；
 // 安全随机接口仍需完整熵管理和 CSPRNG 策略。
 Rng => CapabilityDef { id: "features.rng", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_RNG"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("RNG"), user: Implementation::constant("RNG") },
-/// 间接分支目标约束
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("RNG"), user: Implementation::constant("RNG") },
+
 // hwcap:
 // HWCAP2_BTI
 //
@@ -1853,9 +1777,8 @@ Rng => CapabilityDef { id: "features.rng", status: Status::Unimplemented,
 // 按 ABI 为间接调用/跳转入口生成对应 BTI，库、PLT、veneer 和汇编都须匹配；
 // 仅打开 ISA 参数不会自动保护全部代码。
 Bti => CapabilityDef { id: "features.bti", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_BTI"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("BTI"), user: Implementation::constant("BTI") },
-/// 内存标记及 `tag` `check`
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("BTI"), user: Implementation::constant("BTI") },
+
 // hwcap:
 // HWCAP2_MTE
 //
@@ -1879,9 +1802,8 @@ Bti => CapabilityDef { id: "features.bti", status: Status::Unimplemented,
 // 通过运行库分配带 tag 指针和内存，保证 logical tag 与 allocation tag 关系正确；
 // 选择检查模式并处理错误，普通编译的指针访问不会自动获得正确标签。
 Mte => CapabilityDef { id: "features.mte", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_MTE"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MTE"), user: Implementation::constant("MTE") },
-/// 计时器增强与自同步读取
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MTE"), user: Implementation::constant("MTE") },
+
 // hwcap:
 // HWCAP2_ECV
 //
@@ -1905,9 +1827,8 @@ Mte => CapabilityDef { id: "features.mte", status: Status::Unimplemented,
 // user:
 // 获准后用自同步读取减少相邻 ISB 需求；本项不允许任意访问物理计数器，也不自动保证跨 CPU 读数连续。
 Ecv => CapabilityDef { id: "features.ecv", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_ECV"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ECV"), user: Implementation::constant("ECV") },
-/// 替代浮点行为控制
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ECV"), user: Implementation::constant("ECV") },
+
 // hwcap:
 // HWCAP2_AFP
 //
@@ -1932,9 +1853,8 @@ Ecv => CapabilityDef { id: "features.ecv", status: Status::Unimplemented,
 // user:
 // 仅在声明的 FPCR 模式下使用替代浮点语义；数学库、编译器假设与非正规数/NaN 行为须一致。
 Afp => CapabilityDef { id: "features.afp", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_AFP"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_AFP"), user: Implementation::constant("FPSIMD_AFP") },
-/// 倒数估计精度增强
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_AFP"), user: Implementation::constant("FPSIMD_AFP") },
+
 // hwcap:
 // HWCAP2_RPRES
 //
@@ -1961,9 +1881,8 @@ Afp => CapabilityDef { id: "features.afp", status: Status::Unimplemented,
 // 使用具有增强精度保证的倒数和倒数平方根估计结果；按该精度设计后续迭代，
 // 不能将估计指令当成精确除法。
 Rpres => CapabilityDef { id: "features.rpres", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_RPRES"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_RPRES"), user: Implementation::constant("FPSIMD_RPRES") },
-/// 增强 `MTE`、非对称检查模式
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_RPRES"), user: Implementation::constant("FPSIMD_RPRES") },
+
 // hwcap:
 // HWCAP2_MTE3
 //
@@ -1986,9 +1905,8 @@ Rpres => CapabilityDef { id: "features.rpres", status: Status::Unimplemented,
 // 通过运行库/内核接口选择检查模式；已有 +mte 不能证明 MTE3 可用，也不自动选择非对称检查。
 // 不能将尚未收到异步报告当成访问已成功且无错误。
 Mte3 => CapabilityDef { id: "features.mte3", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_MTE3"), requires: &[Capability::Mte], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MTE3"), user: Implementation::constant("MTE3") },
-/// 流式向量与 `ZA` 矩阵状态
-//
+ requires: &[Capability::Mte], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MTE3"), user: Implementation::constant("MTE3") },
+
 // hwcap:
 // HWCAP2_SME
 //
@@ -2020,9 +1938,8 @@ Mte3 => CapabilityDef { id: "features.mte3", status: Status::Unimplemented,
 // 在流式模式下进行向量/ZA 矩阵运算，显式管理模式转换和 ZA 生命周期；
 // 调用非流式函数前遵守模式及共享/私有 ZA 的 ABI。
 Sme => CapabilityDef { id: "features.sme", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME"), requires: &[Capability::Fp], conflicts: &[], parameters: &[Parameter::SmeSvlBits], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME"), user: Implementation::constant("FPSIMD_SME") },
-/// `SME` `INT16` 到 `INT64` 外积
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[Parameter::SmeSvlBits], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME"), user: Implementation::constant("FPSIMD_SME") },
+
 // hwcap:
 // HWCAP2_SME_I16I64
 //
@@ -2049,9 +1966,8 @@ Sme => CapabilityDef { id: "features.sme", status: Status::Unimplemented,
 // user:
 // 使用 INT16 输入、INT64 累加的外积指令更新 ZA，正确选择有符号/无符号形式和 tile 切片。
 SmeI16i64 => CapabilityDef { id: "features.sme_i16i64", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_I16I64"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_I16I64"), user: Implementation::constant("FPSIMD_SME_I16I64") },
-/// `SME` `FP64` 外积
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_I16I64"), user: Implementation::constant("FPSIMD_SME_I16I64") },
+
 // hwcap:
 // HWCAP2_SME_F64F64
 //
@@ -2078,9 +1994,8 @@ SmeI16i64 => CapabilityDef { id: "features.sme_i16i64", status: Status::Unimplem
 // user:
 // 使用 FP64 输入及 FP64 累加的外积指令，评估舍入误差并遵守 ZA 的双精度布局。
 SmeF64f64 => CapabilityDef { id: "features.sme_f64f64", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_F64F64"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F64F64"), user: Implementation::constant("FPSIMD_SME_F64F64") },
-/// `SME` `INT8` 到 `INT32` 外积
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F64F64"), user: Implementation::constant("FPSIMD_SME_F64F64") },
+
 // hwcap:
 // HWCAP2_SME_I8I32
 //
@@ -2109,9 +2024,8 @@ SmeF64f64 => CapabilityDef { id: "features.sme_f64f64", status: Status::Unimplem
 // user:
 // 使用 INT8 输入、INT32 累加的外积指令；明确符号扩展、饱和/溢出规则和 ZA tile 布局。
 SmeI8i32 => CapabilityDef { id: "features.sme_i8i32", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_I8I32"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_I8I32"), user: Implementation::constant("FPSIMD_SME_I8I32") },
-/// `SME` `FP16` 到 `FP32` 外积
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_I8I32"), user: Implementation::constant("FPSIMD_SME_I8I32") },
+
 // hwcap:
 // HWCAP2_SME_F16F32
 //
@@ -2140,9 +2054,8 @@ SmeI8i32 => CapabilityDef { id: "features.sme_i8i32", status: Status::Unimplemen
 // user:
 // 使用 FP16 输入、FP32 累加的外积运算；混合精度结果不能用全 FP16 运算代替。
 SmeF16f32 => CapabilityDef { id: "features.sme_f16f32", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_F16F32"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F16F32"), user: Implementation::constant("FPSIMD_SME_F16F32") },
-/// `SME` `BF16` 到 `FP32` 外积
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F16F32"), user: Implementation::constant("FPSIMD_SME_F16F32") },
+
 // hwcap:
 // HWCAP2_SME_B16F32
 //
@@ -2171,9 +2084,8 @@ SmeF16f32 => CapabilityDef { id: "features.sme_f16f32", status: Status::Unimplem
 // user:
 // 使用 BF16 输入、FP32 累加的外积运算；数据格式、舍入与 FP16 不同。
 SmeB16f32 => CapabilityDef { id: "features.sme_b16f32", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_B16F32"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_B16F32"), user: Implementation::constant("FPSIMD_SME_B16F32") },
-/// `SME` `FP32` 外积
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_B16F32"), user: Implementation::constant("FPSIMD_SME_B16F32") },
+
 // hwcap:
 // HWCAP2_SME_F32F32
 //
@@ -2202,9 +2114,8 @@ SmeB16f32 => CapabilityDef { id: "features.sme_b16f32", status: Status::Unimplem
 // user:
 // 使用 FP32 输入和累加的外积指令更新 ZA；按流式 VL 分块并处理尾部谓词。
 SmeF32f32 => CapabilityDef { id: "features.sme_f32f32", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_F32F32"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F32F32"), user: Implementation::constant("FPSIMD_SME_F32F32") },
-/// 流式模式中支持完整 `A64` 指令集
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F32F32"), user: Implementation::constant("FPSIMD_SME_F32F32") },
+
 // hwcap:
 // HWCAP2_SME_FA64
 //
@@ -2232,9 +2143,8 @@ SmeF32f32 => CapabilityDef { id: "features.sme_f32f32", status: Status::Unimplem
 // 仅在 FA64 可用时于流式模式执行其额外允许的 A64 指令；
 // 流式 SVE 的 FFR 使用和跨模式调用仍需遵守状态约定。
 SmeFa64 => CapabilityDef { id: "features.sme_fa64", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_FA64"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_FA64"), user: Implementation::constant("FPSIMD_SME_FA64") },
-/// 带超时的 `WFE`/`WFI`
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_FA64"), user: Implementation::constant("FPSIMD_SME_FA64") },
+
 // hwcap:
 // HWCAP2_WFXT
 //
@@ -2259,9 +2169,8 @@ SmeFa64 => CapabilityDef { id: "features.sme_fa64", status: Status::Unimplemente
 // 按计数器时间基准设置绝对超时，等待后重查条件；用户 WFIT 的执行权限独立于 WFET，
 // 本项不依赖或生成 EVTSTRM。
 Wfxt => CapabilityDef { id: "features.wfxt", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_WFXT"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("WFXT"), user: Implementation::constant("WFXT") },
-/// 增强 `BF16` 运算语义
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("WFXT"), user: Implementation::constant("WFXT") },
+
 // hwcap:
 // HWCAP2_EBF16
 //
@@ -2288,9 +2197,8 @@ Wfxt => CapabilityDef { id: "features.wfxt", status: Status::Unimplemented,
 // 按增强 BF16 语义使用已有 BF16 运算；精度和舍入保证来自硬件子能力，
 // 不能仅凭编译器允许 BF16 指令判断。
 Ebf16 => CapabilityDef { id: "features.ebf16", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_EBF16"), requires: &[Capability::Bf16], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_EBF16"), user: Implementation::constant("FPSIMD_EBF16") },
-/// `SVE` 增强 `BF16` 运算语义
-//
+ requires: &[Capability::Bf16], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_EBF16"), user: Implementation::constant("FPSIMD_EBF16") },
+
 // hwcap:
 // HWCAP2_SVE_EBF16
 //
@@ -2316,9 +2224,8 @@ Ebf16 => CapabilityDef { id: "features.ebf16", status: Status::Unimplemented,
 // user:
 // 依赖增强 BF16 的精度及舍入语义组织 SVE 运算；只打开基础 BF16 指令选项不能承诺增强行为。
 SveEbf16 => CapabilityDef { id: "features.sve_ebf16", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SVE_EBF16"), requires: &[Capability::Svebf16], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_EBF16"), user: Implementation::constant("FPSIMD_SVE_EBF16") },
-/// 常用短指令序列扩展
-//
+ requires: &[Capability::Svebf16], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_EBF16"), user: Implementation::constant("FPSIMD_SVE_EBF16") },
+
 // hwcap:
 // HWCAP2_CSSC
 //
@@ -2342,9 +2249,8 @@ SveEbf16 => CapabilityDef { id: "features.sve_ebf16", status: Status::Unimplemen
 // user:
 // 使用新增整数最小值、最大值、位计数等短序列指令；不由此推定后续 CMPBR 等级可用。
 Cssc => CapabilityDef { id: "features.cssc", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_CSSC"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CSSC"), user: Implementation::constant("CSSC") },
-/// 范围预取
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CSSC"), user: Implementation::constant("CSSC") },
+
 // hwcap:
 // HWCAP2_RPRFM
 //
@@ -2367,9 +2273,8 @@ Cssc => CapabilityDef { id: "features.cssc", status: Status::Unimplemented,
 // 按数据跨度与访问模式发出范围预取提示；不能依赖预取完成性或用它验证地址可访问，
 // 收益需在实际工作负载测量。
 Rprfm => CapabilityDef { id: "features.rprfm", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_RPRFM"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("RPRFM"), user: Implementation::constant("RPRFM") },
-/// `SVE` 2.1
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("RPRFM"), user: Implementation::constant("RPRFM") },
+
 // hwcap:
 // HWCAP2_SVE2P1
 //
@@ -2397,9 +2302,8 @@ Rprfm => CapabilityDef { id: "features.rprfm", status: Status::Unimplemented,
 // user:
 // 使用 SVE 2.1 的新增谓词与多向量等操作；函数签名、谓词状态和 VL 约束遵守对应 ABI。
 Sve2p1 => CapabilityDef { id: "features.sve2p1", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SVE2P1"), requires: &[Capability::Sve2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE2P1"), user: Implementation::constant("FPSIMD_SVE2P1") },
-/// `SME` 2，含 `ZT0` 状态
-//
+ requires: &[Capability::Sve2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE2P1"), user: Implementation::constant("FPSIMD_SVE2P1") },
+
 // hwcap:
 // HWCAP2_SME2
 //
@@ -2427,9 +2331,8 @@ Sve2p1 => CapabilityDef { id: "features.sve2p1", status: Status::Unimplemented,
 // 使用 SME2 的多向量与矩阵操作，按 ABI 管理 ZT0 查表状态和 ZA 生命周期；
 // SME 基础支持不能替代 SME2 检查。
 Sme2 => CapabilityDef { id: "features.sme2", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME2"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME2"), user: Implementation::constant("FPSIMD_SME2") },
-/// `SME` 2.1
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME2"), user: Implementation::constant("FPSIMD_SME2") },
+
 // hwcap:
 // HWCAP2_SME2P1
 //
@@ -2457,9 +2360,8 @@ Sme2 => CapabilityDef { id: "features.sme2", status: Status::Unimplemented,
 // user:
 // 使用 SME 2.1 的新增操作，遵守流式模式、向量分组及 ZA/ZT0 的调用约定；可选数据类型仍独立选择。
 Sme2p1 => CapabilityDef { id: "features.sme2p1", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME2P1"), requires: &[Capability::Sme2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME2P1"), user: Implementation::constant("FPSIMD_SME2P1") },
-/// `SME` `INT16` 到 `INT32` 运算
-//
+ requires: &[Capability::Sme2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME2P1"), user: Implementation::constant("FPSIMD_SME2P1") },
+
 // hwcap:
 // HWCAP2_SME_I16I32
 //
@@ -2489,9 +2391,8 @@ Sme2p1 => CapabilityDef { id: "features.sme2p1", status: Status::Unimplemented,
 // user:
 // 使用 INT16 输入、INT32 累加的运算，按对应指令核对分组、符号性与累加宽度。
 SmeI16i32 => CapabilityDef { id: "features.sme_i16i32", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_I16I32"), requires: &[Capability::Sme2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_I16I32"), user: Implementation::constant("FPSIMD_SME_I16I32") },
-/// `SME` 二进制整数矩阵运算
-//
+ requires: &[Capability::Sme2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_I16I32"), user: Implementation::constant("FPSIMD_SME_I16I32") },
+
 // hwcap:
 // HWCAP2_SME_BI32I32
 //
@@ -2521,9 +2422,8 @@ SmeI16i32 => CapabilityDef { id: "features.sme_i16i32", status: Status::Unimplem
 // user:
 // 使用二进制整数矩阵运算，按指令规则编码位矩阵、组织分组及解释 INT32 累加结果。
 SmeBi32i32 => CapabilityDef { id: "features.sme_bi32i32", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_BI32I32"), requires: &[Capability::Sme2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_BI32I32"), user: Implementation::constant("FPSIMD_SME_BI32I32") },
-/// `SME` 非拓宽 `BF16` 运算
-//
+ requires: &[Capability::Sme2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_BI32I32"), user: Implementation::constant("FPSIMD_SME_BI32I32") },
+
 // hwcap:
 // HWCAP2_SME_B16B16
 //
@@ -2550,9 +2450,8 @@ SmeBi32i32 => CapabilityDef { id: "features.sme_bi32i32", status: Status::Unimpl
 // user:
 // 使用 BF16 输入和 BF16 结果的非拓宽运算；明确中间结果精度，不能沿用 BF16 到 FP32 的误差假设。
 SmeB16b16 => CapabilityDef { id: "features.sme_b16b16", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_B16B16"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_B16B16"), user: Implementation::constant("FPSIMD_SME_B16B16") },
-/// `SME` 非拓宽 `FP16` 运算
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_B16B16"), user: Implementation::constant("FPSIMD_SME_B16B16") },
+
 // hwcap:
 // HWCAP2_SME_F16F16
 //
@@ -2579,9 +2478,8 @@ SmeB16b16 => CapabilityDef { id: "features.sme_b16b16", status: Status::Unimplem
 // user:
 // 使用 FP16 输入和 FP16 结果的非拓宽运算，核对溢出、舍入和 ZA/向量的元素布局。
 SmeF16f16 => CapabilityDef { id: "features.sme_f16f16", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_F16F16"), requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F16F16"), user: Implementation::constant("FPSIMD_SME_F16F16") },
-/// 硬件 `memcpy`/`memset` 序列
-//
+ requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F16F16"), user: Implementation::constant("FPSIMD_SME_F16F16") },
+
 // hwcap:
 // HWCAP2_MOPS
 //
@@ -2606,9 +2504,8 @@ SmeF16f16 => CapabilityDef { id: "features.sme_f16f16", status: Status::Unimplem
 // 使用匹配的 prologue/main/epilogue 复制或填充序列，遵守操作数约束；
 // 库的 memcpy/memset 替换必须支持异常后重启语义。
 Mops => CapabilityDef { id: "features.mops", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_MOPS"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MOPS"), user: Implementation::constant("MOPS") },
-/// 提示一致分支
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MOPS"), user: Implementation::constant("MOPS") },
+
 // hwcap:
 // HWCAP2_HBC
 //
@@ -2631,9 +2528,8 @@ Mops => CapabilityDef { id: "features.mops", status: Status::Unimplemented,
 // user:
 // 在符合分支行为的地方使用一致分支提示；提示不改变条件分支的逻辑结果，收益需实测。
 Hbc => CapabilityDef { id: "features.hbc", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_HBC"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("HBC"), user: Implementation::constant("HBC") },
-/// `SVE` 非拓宽 `BF16` 运算
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("HBC"), user: Implementation::constant("HBC") },
+
 // hwcap:
 // HWCAP2_SVE_B16B16
 //
@@ -2661,9 +2557,8 @@ Hbc => CapabilityDef { id: "features.hbc", status: Status::Unimplemented,
 // user:
 // 使用不拓宽到 FP32 的 BF16 运算，按 BF16 中间结果评估舍入、溢出和误差。
 SveB16b16 => CapabilityDef { id: "features.sve_b16b16", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SVE_B16B16"), requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_B16B16"), user: Implementation::constant("FPSIMD_SVE_B16B16") },
-/// 更多 `RCpc` `load`/`store`
-//
+ requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_B16B16"), user: Implementation::constant("FPSIMD_SVE_B16B16") },
+
 // hwcap:
 // HWCAP2_LRCPC3
 //
@@ -2687,9 +2582,8 @@ SveB16b16 => CapabilityDef { id: "features.sve_b16b16", status: Status::Unimplem
 // user:
 // 按指令定义使用新增 RCpc load/store；需要向量寄存器的形式还须选用 ASIMD 及其上下文支持。
 Lrcpc3 => CapabilityDef { id: "features.lrcpc3", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_LRCPC3"), requires: &[Capability::Ilrcpc], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LRCPC3"), user: Implementation::constant("LRCPC3") },
-/// 128 位原子操作扩展
-//
+ requires: &[Capability::Ilrcpc], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LRCPC3"), user: Implementation::constant("LRCPC3") },
+
 // hwcap:
 // HWCAP2_LSE128
 //
@@ -2714,9 +2608,8 @@ Lrcpc3 => CapabilityDef { id: "features.lrcpc3", status: Status::Unimplemented,
 // 通过明确的 128 位原子接口或汇编使用新增操作，核对原子性与内存序；
 // 编译器支持本项不等于 Rust 自动提供所有 128 位原子 API。
 Lse128 => CapabilityDef { id: "features.lse128", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_LSE128"), requires: &[Capability::Atomics], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LSE128"), user: Implementation::constant("LSE128") },
-/// 浮点模式寄存器
-//
+ requires: &[Capability::Atomics], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LSE128"), user: Implementation::constant("LSE128") },
+
 // hwcap:
 // HWCAP2_FPMR
 //
@@ -2742,9 +2635,8 @@ Lse128 => CapabilityDef { id: "features.lse128", status: Status::Unimplemented,
 // 使用受 FPMR 控制的指令时设置约定模式，在调用边界遵守寄存器保存约定；
 // 仅支持 FPMR 不代表任一 FP8 运算或格式均存在。
 Fpmr => CapabilityDef { id: "features.fpmr", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_FPMR"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FPMR"), user: Implementation::constant("FPSIMD_FPMR") },
-/// `SIMD` 查找表运算
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FPMR"), user: Implementation::constant("FPSIMD_FPMR") },
+
 // hwcap:
 // HWCAP2_LUT
 //
@@ -2771,9 +2663,8 @@ Fpmr => CapabilityDef { id: "features.fpmr", status: Status::Unimplemented,
 // user:
 // 使用 LUTI 等向量查表指令，按指令规定组织表和索引；它不是任意大小内存查找表的直接替代。
 Lut => CapabilityDef { id: "features.lut", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_LUT"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_LUT"), user: Implementation::constant("FPSIMD_LUT") },
-/// 浮点绝对值 `min`/`max`
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_LUT"), user: Implementation::constant("FPSIMD_LUT") },
+
 // hwcap:
 // HWCAP2_FAMINMAX
 //
@@ -2800,9 +2691,8 @@ Lut => CapabilityDef { id: "features.lut", status: Status::Unimplemented,
 // user:
 // 使用按绝对值比较的浮点最小值/最大值运算，核对 NaN、正负零及相等绝对值时的选择语义。
 Faminmax => CapabilityDef { id: "features.faminmax", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_FAMINMAX"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FAMINMAX"), user: Implementation::constant("FPSIMD_FAMINMAX") },
-/// `FP8` 转换
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FAMINMAX"), user: Implementation::constant("FPSIMD_FAMINMAX") },
+
 // hwcap:
 // HWCAP2_F8CVT
 //
@@ -2830,9 +2720,8 @@ Faminmax => CapabilityDef { id: "features.faminmax", status: Status::Unimplement
 // 在 FP8 与较宽浮点格式之间转换，检查已选 FP8 格式、缩放、舍入、饱和及 NaN 编码。
 // 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
 F8cvt => CapabilityDef { id: "features.f8cvt", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_F8CVT"), requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8CVT"), user: Implementation::constant("FPSIMD_F8CVT") },
-/// `FP8` 乘加
-//
+ requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8CVT"), user: Implementation::constant("FPSIMD_F8CVT") },
+
 // hwcap:
 // HWCAP2_F8FMA
 //
@@ -2859,9 +2748,8 @@ F8cvt => CapabilityDef { id: "features.f8cvt", status: Status::Unimplemented,
 // 使用 FP8 输入的乘加指令，核对实际累加格式、FPMR 缩放和舍入模式。
 // 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
 F8fma => CapabilityDef { id: "features.f8fma", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_F8FMA"), requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8FMA"), user: Implementation::constant("FPSIMD_F8FMA") },
-/// `FP8` 四路点积
-//
+ requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8FMA"), user: Implementation::constant("FPSIMD_F8FMA") },
+
 // hwcap:
 // HWCAP2_F8DP4
 //
@@ -2888,9 +2776,8 @@ F8fma => CapabilityDef { id: "features.f8fma", status: Status::Unimplemented,
 // 使用 FP8 四路点积，按指令布局排列四路输入并核对累加格式。
 // 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
 F8dp4 => CapabilityDef { id: "features.f8dp4", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_F8DP4"), requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8DP4"), user: Implementation::constant("FPSIMD_F8DP4") },
-/// `FP8` 两路点积
-//
+ requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8DP4"), user: Implementation::constant("FPSIMD_F8DP4") },
+
 // hwcap:
 // HWCAP2_F8DP2
 //
@@ -2917,9 +2804,8 @@ F8dp4 => CapabilityDef { id: "features.f8dp4", status: Status::Unimplemented,
 // 使用 FP8 两路点积，按指令布局排列两路输入并核对累加格式。
 // 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
 F8dp2 => CapabilityDef { id: "features.f8dp2", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_F8DP2"), requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8DP2"), user: Implementation::constant("FPSIMD_F8DP2") },
-/// `FP8` `E4M3` 格式能力
-//
+ requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8DP2"), user: Implementation::constant("FPSIMD_F8DP2") },
+
 // hwcap:
 // HWCAP2_F8E4M3
 //
@@ -2947,9 +2833,8 @@ F8dp2 => CapabilityDef { id: "features.f8dp2", status: Status::Unimplemented,
 // 以 E4M3 格式编码和解释 FP8 数据；本项只承诺格式，所用转换、点积或矩阵指令需另选。
 // 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
 F8e4m3 => CapabilityDef { id: "features.f8e4m3", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_F8E4M3"), requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8E4M3"), user: Implementation::constant("FPSIMD_F8E4M3") },
-/// `FP8` `E5M2` 格式能力
-//
+ requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8E4M3"), user: Implementation::constant("FPSIMD_F8E4M3") },
+
 // hwcap:
 // HWCAP2_F8E5M2
 //
@@ -2977,9 +2862,8 @@ F8e4m3 => CapabilityDef { id: "features.f8e4m3", status: Status::Unimplemented,
 // 以 E5M2 格式编码和解释 FP8 数据；它与 E4M3 的动态范围和特殊值不同，运算指令需另选。
 // 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
 F8e5m2 => CapabilityDef { id: "features.f8e5m2", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_F8E5M2"), requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8E5M2"), user: Implementation::constant("FPSIMD_F8E5M2") },
-/// `SME` 查表扩展
-//
+ requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8E5M2"), user: Implementation::constant("FPSIMD_F8E5M2") },
+
 // hwcap:
 // HWCAP2_SME_LUTV2
 //
@@ -3007,9 +2891,8 @@ F8e5m2 => CapabilityDef { id: "features.f8e5m2", status: Status::Unimplemented,
 // user:
 // 使用 SME 查表扩展并按指令初始化 ZT0/相关表状态，遵守索引和元素布局约束。
 SmeLutv2 => CapabilityDef { id: "features.sme_lutv2", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_LUTV2"), requires: &[Capability::Sme2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_LUTV2"), user: Implementation::constant("FPSIMD_SME_LUTV2") },
-/// `SME` `FP8` 到 `FP16` 外积
-//
+ requires: &[Capability::Sme2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_LUTV2"), user: Implementation::constant("FPSIMD_SME_LUTV2") },
+
 // hwcap:
 // HWCAP2_SME_F8F16
 //
@@ -3037,9 +2920,8 @@ SmeLutv2 => CapabilityDef { id: "features.sme_lutv2", status: Status::Unimplemen
 // user:
 // 将已支持格式的 FP8 输入用于 FP16 累加的外积，预设 FPMR 并核对 ZA 布局和累加误差。
 SmeF8f16 => CapabilityDef { id: "features.sme_f8f16", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_F8F16"), requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F8F16"), user: Implementation::constant("FPSIMD_SME_F8F16") },
-/// `SME` `FP8` 到 `FP32` 外积
-//
+ requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F8F16"), user: Implementation::constant("FPSIMD_SME_F8F16") },
+
 // hwcap:
 // HWCAP2_SME_F8F32
 //
@@ -3067,9 +2949,8 @@ SmeF8f16 => CapabilityDef { id: "features.sme_f8f16", status: Status::Unimplemen
 // user:
 // 将已支持格式的 FP8 输入用于 FP32 累加的外积，预设 FPMR 并核对 ZA 布局和累加误差。
 SmeF8f32 => CapabilityDef { id: "features.sme_f8f32", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_F8F32"), requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F8F32"), user: Implementation::constant("FPSIMD_SME_F8F32") },
-/// 流式 `SVE` `FP8` 乘加
-//
+ requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F8F32"), user: Implementation::constant("FPSIMD_SME_F8F32") },
+
 // hwcap:
 // HWCAP2_SME_SF8FMA
 //
@@ -3097,9 +2978,8 @@ SmeF8f32 => CapabilityDef { id: "features.sme_f8f32", status: Status::Unimplemen
 // user:
 // 在流式向量模式使用 FP8 乘加，确认输入格式及 FPMR 模式；不能用普通非流式 FP8 支持推定本项存在。
 SmeSf8fma => CapabilityDef { id: "features.sme_sf8fma", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_SF8FMA"), requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SF8FMA"), user: Implementation::constant("FPSIMD_SME_SF8FMA") },
-/// 流式 `SVE` `FP8` 四路点积
-//
+ requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SF8FMA"), user: Implementation::constant("FPSIMD_SME_SF8FMA") },
+
 // hwcap:
 // HWCAP2_SME_SF8DP4
 //
@@ -3127,9 +3007,8 @@ SmeSf8fma => CapabilityDef { id: "features.sme_sf8fma", status: Status::Unimplem
 // user:
 // 在流式向量模式使用 FP8 四路点积，正确组织四路输入和累加结果，并预设 FPMR。
 SmeSf8dp4 => CapabilityDef { id: "features.sme_sf8dp4", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_SF8DP4"), requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SF8DP4"), user: Implementation::constant("FPSIMD_SME_SF8DP4") },
-/// 流式 `SVE` `FP8` 两路点积
-//
+ requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SF8DP4"), user: Implementation::constant("FPSIMD_SME_SF8DP4") },
+
 // hwcap:
 // HWCAP2_SME_SF8DP2
 //
@@ -3157,9 +3036,8 @@ SmeSf8dp4 => CapabilityDef { id: "features.sme_sf8dp4", status: Status::Unimplem
 // user:
 // 在流式向量模式使用 FP8 两路点积，正确组织两路输入和累加结果，并预设 FPMR。
 SmeSf8dp2 => CapabilityDef { id: "features.sme_sf8dp2", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_SME_SF8DP2"), requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SF8DP2"), user: Implementation::constant("FPSIMD_SME_SF8DP2") },
-/// `Stage`-1 权限覆盖
-//
+ requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SF8DP2"), user: Implementation::constant("FPSIMD_SME_SF8DP2") },
+
 // hwcap:
 // HWCAP2_POE
 //
@@ -3183,9 +3061,8 @@ SmeSf8dp2 => CapabilityDef { id: "features.sme_sf8dp2", status: Status::Unimplem
 // 通过权限覆盖运行库调整获准的访问范围，遵守 POR_EL0 更新与调用边界约定；
 // 不能通过覆盖取得基础映射未授予的权限。
 Poe => CapabilityDef { id: "features.poe", status: Status::Unimplemented,
- hwcap: Some("HWCAP2_POE"), requires: &[Capability::Tcr2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("POE"), user: Implementation::constant("POE") },
-/// `MTE` 异常的有效 `FAR` 信息
-//
+ requires: &[Capability::Tcr2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("POE"), user: Implementation::constant("POE") },
+
 // hwcap:
 // HWCAP3_MTE_FAR
 //
@@ -3207,9 +3084,8 @@ Poe => CapabilityDef { id: "features.poe", status: Status::Unimplemented,
 // user:
 // 故障处理接口可利用有效地址定位错误，但不可推定所有异步 tag 错误都提供精确地址。
 MteFar => CapabilityDef { id: "features.mte_far", status: Status::Unimplemented,
- hwcap: Some("HWCAP3_MTE_FAR"), requires: &[Capability::Mte], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MTE_FAR"), user: Implementation::constant("MTE_FAR") },
-/// 仅 `store` 的 `MTE` 检查模式
-//
+ requires: &[Capability::Mte], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MTE_FAR"), user: Implementation::constant("MTE_FAR") },
+
 // hwcap:
 // HWCAP3_MTE_STORE_ONLY
 //
@@ -3231,9 +3107,8 @@ MteFar => CapabilityDef { id: "features.mte_far", status: Status::Unimplemented,
 // user:
 // 通过运行库/内核接口选择只检查写访问的模式；读越界仍可能不报 tag 错误，应按该保证设计诊断。
 MteStoreOnly => CapabilityDef { id: "features.mte_store_only", status: Status::Unimplemented,
- hwcap: Some("HWCAP3_MTE_STORE_ONLY"), requires: &[Capability::Mte], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MTE_STORE_ONLY"), user: Implementation::constant("MTE_STORE_ONLY") },
-/// 浮点原子操作
-//
+ requires: &[Capability::Mte], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MTE_STORE_ONLY"), user: Implementation::constant("MTE_STORE_ONLY") },
+
 // hwcap:
 // HWCAP3_LSFE
 //
@@ -3260,9 +3135,8 @@ MteStoreOnly => CapabilityDef { id: "features.mte_store_only", status: Status::U
 // 通过浮点原子操作接口实现共享浮点数据更新，明确访问宽度、对齐、内存序和浮点舍入语义；
 // 普通 f32/f64 读写不是原子操作。
 Lsfe => CapabilityDef { id: "features.lsfe", status: Status::Unimplemented,
- hwcap: Some("HWCAP3_LSFE"), requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_LSFE"), user: Implementation::constant("FPSIMD_LSFE") },
-/// 64 字节原子 `load`/`store`
-//
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_LSFE"), user: Implementation::constant("FPSIMD_LSFE") },
+
 // hwcap:
 // HWCAP3_LS64
 //
@@ -3287,9 +3161,8 @@ Lsfe => CapabilityDef { id: "features.lsfe", status: Status::Unimplemented,
 // 仅在明确支持且满足对齐的设备地址执行 LD64B/ST64B；HWCAP3_LS64 只表示 CPU 能力，
 // 不能用来证明任意内存可作 64 字节原子访问。
 Ls64 => CapabilityDef { id: "features.ls64", status: Status::Unimplemented,
- hwcap: Some("HWCAP3_LS64"), requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LS64"), user: Implementation::constant("LS64") },
-/// 活动监控计数器
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LS64"), user: Implementation::constant("LS64") },
+
 // hardware:
 // 检查 ID_AA64PFR0_EL1.AMU 的实现等级、可用计数器和固件访问权限；
 // 核对低功耗期间的计数语义及 Cortex-A510 2457168 等勘误。
@@ -3309,9 +3182,8 @@ Ls64 => CapabilityDef { id: "features.ls64", status: Status::Unimplemented,
 // 通过内核提供的监控接口取得数据；若允许直接读计数器，仍须有明确授权与迁移语义，
 // 不能把计数值当成全局统一时间。
 Amu => CapabilityDef { id: "features.amu", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("AMU"), user: Implementation::NONE },
-/// `TLBI` 的翻译级别提示
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("AMU"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64MMFR2_EL1.TTL，并核对当前页粒度与页表层级；仅有 TLBI 指令支持不代表 TTL 提示可用。
 //
@@ -3329,9 +3201,8 @@ Amu => CapabilityDef { id: "features.amu", status: Status::Unimplemented,
 // user:
 // 应用无需指令开关或初始化；页表失效和跨核同步由内核负责。
 Ttl => CapabilityDef { id: "features.ttl", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("TTL"), user: Implementation::NONE },
-/// `I`/`D` 一致性无需显式 `I`-`cache` `invalidate`
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("TTL"), user: Implementation::NONE },
+
 // hardware:
 // 检查各 CPU 的 CTR_EL0.DIC 及型号勘误；DIC=1 表示特定指令一致性流程可省略显式 I-cache invalidate，
 // 并非所有缓存维护均可省略。
@@ -3350,9 +3221,8 @@ Ttl => CapabilityDef { id: "features.ttl", status: Status::Unimplemented,
 // user:
 // 生成或修改可执行代码时遵守内核的代码同步接口约定；不能根据本项省略任意设备缓存维护。
 CacheDic => CapabilityDef { id: "features.cache_dic", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CACHE_DIC"), user: Implementation::NONE },
-/// `I`/`D` 一致性无需显式 `D`-`cache` `clean` 到 `PoU`
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CACHE_DIC"), user: Implementation::NONE },
+
 // hardware:
 // 检查 CTR_EL0.IDC；若依据 CLIDR_EL1 推导有效 IDC，须满足架构规定的 LoC/LoUU/LoUIS 条件，
 // 并核对所有相关 CPU。
@@ -3371,9 +3241,8 @@ CacheDic => CapabilityDef { id: "features.cache_dic", status: Status::Unimplemen
 // user:
 // 代码生成器遵守内核提供的缓存同步接口；这项优化不授权应用跳过 DMA clean。
 CacheIdc => CapabilityDef { id: "features.cache_idc", status: Status::Implemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CACHE_IDC"), user: Implementation::NONE },
-/// 共享翻译条目
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CACHE_IDC"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64MMFR2_EL1.CnP；同一共享域中的页表内容、ASID 和地址空间身份必须一致，
 // 并排除不满足约束的实现。
@@ -3391,9 +3260,8 @@ CacheIdc => CapabilityDef { id: "features.cache_idc", status: Status::Implemente
 // user:
 // 应用不配置 TTBR，也无需额外编译参数；收益来自内核翻译缓存共享策略。
 Cnp => CapabilityDef { id: "features.cnp", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CNP"), user: Implementation::NONE },
-/// 禁止 `EL0` 对部分地址空间翻译
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CNP"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64MMFR2_EL1.E0PD，核对用户和内核地址空间在 TTBR0/TTBR1 中的布局。
 //
@@ -3411,9 +3279,8 @@ Cnp => CapabilityDef { id: "features.cnp", status: Status::Unimplemented,
 // user:
 // 用户只可访问内核允许的映射，不需要设置额外指令参数。
 E0pd => CapabilityDef { id: "features.e0pd", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("E0PD"), user: Implementation::NONE },
-/// 增强 `PAN`
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("E0PD"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64MMFR1_EL1.PAN 是否达到 PAN3/EPAN 等级；基础 PAN 存在并不证明增强的执行权限约束存在。
 //
@@ -3431,9 +3298,8 @@ E0pd => CapabilityDef { id: "features.e0pd", status: Status::Unimplemented,
 // user:
 // 应用无需直接设置 PAN；内核访问用户映射时必须遵守增强权限检查。
 Epan => CapabilityDef { id: "features.epan", status: Status::Unimplemented,
- hwcap: None, requires: &[Capability::Pan], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("EPAN"), user: Implementation::NONE },
-/// 特权态访问用户映射保护
-//
+ requires: &[Capability::Pan], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("EPAN"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64MMFR1_EL1.PAN 的基础支持；若选用软件模拟 PAN，应作为另一项实现策略处理，
 // 不能冒充本硬件能力。
@@ -3452,9 +3318,8 @@ Epan => CapabilityDef { id: "features.epan", status: Status::Unimplemented,
 // user:
 // 普通用户程序不操作 PAN，也无需本项编译器参数；合法系统调用访问由内核负责。
 Pan => CapabilityDef { id: "features.pan", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("PAN"), user: Implementation::NONE },
-/// `GICv3` `CPU` `interface`
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("PAN"), user: Implementation::NONE },
+
 // hardware:
 // 核验 ID_AA64PFR0_EL1.GIC、实际 GICD/GICR 实现及固件对系统寄存器 CPU interface 的授权。
 //
@@ -3472,9 +3337,8 @@ Pan => CapabilityDef { id: "features.pan", status: Status::Unimplemented,
 // user:
 // 通过内核的中断或驱动接口使用设备；普通用户态不直接访问 ICC_* 特权寄存器。
 Gicv3 => CapabilityDef { id: "features.gicv3", status: Status::Implemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GICV3"), user: Implementation::NONE },
-/// `GICv5` `CPU` `interface`
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GICV3"), user: Implementation::NONE },
+
 // hardware:
 // 核对 ID_AA64PFR2_EL1.GCIE、平台连接及固件授权，并探测实际 GICv5 控制器。
 //
@@ -3491,9 +3355,8 @@ Gicv3 => CapabilityDef { id: "features.gicv3", status: Status::Implemented,
 // user:
 // 应用通过内核中断接口工作，无本项用户指令开关。
 Gicv5 => CapabilityDef { id: "features.gicv5", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GICV5"), user: Implementation::NONE },
-/// 用 `GIC` 优先级屏蔽中断
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GICV5"), user: Implementation::NONE },
+
 // hardware:
 // 检查 GIC 优先级屏蔽寄存器的有效位、安全状态映射和 CPU interface 权限；这是一种内核中断策略，
 // 不是独立 ISA。
@@ -3512,9 +3375,8 @@ Gicv5 => CapabilityDef { id: "features.gicv5", status: Status::Unimplemented,
 // user:
 // 用户无需配置；该策略影响中断延迟及内核可抢占区间。
 GicPrioMasking => CapabilityDef { id: "features.gic_prio_masking", status: Status::Unimplemented,
- hwcap: None, requires: &[Capability::Gicv3], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GIC_PRIO_MASKING"), user: Implementation::NONE },
-/// `GIC` 优先级变化后的同步优化
-//
+ requires: &[Capability::Gicv3], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GIC_PRIO_MASKING"), user: Implementation::NONE },
+
 // hardware:
 // 在启用 GIC 优先级屏蔽后检查 ICC_CTLR_EL1.PMHE=0 及具体同步保证；
 // 未授权接口时不能为探测本项贸然访问寄存器。
@@ -3532,9 +3394,8 @@ GicPrioMasking => CapabilityDef { id: "features.gic_prio_masking", status: Statu
 // user:
 // 用户无需配置；由内核在保持中断语义的前提下减少屏障开销。
 GicRelaxedSync => CapabilityDef { id: "features.gic_relaxed_sync", status: Status::Unimplemented,
- hwcap: None, requires: &[Capability::GicPrioMasking], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GIC_RELAXED_SYNC"), user: Implementation::NONE },
-/// 52 位地址及新页表编码
-//
+ requires: &[Capability::GicPrioMasking], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GIC_RELAXED_SYNC"), user: Implementation::NONE },
+
 // hardware:
 // 按所选 4 KiB/16 KiB 页粒度检查 ID_AA64MMFR0_EL1.TGran4/TGran16 的 LPA2 编码，
 // 同时核验物理地址宽度。
@@ -3553,9 +3414,8 @@ GicRelaxedSync => CapabilityDef { id: "features.gic_relaxed_sync", status: Statu
 // user:
 // 用户通过内核映射接口使用地址空间，无本项指令开关；指针及系统调用中的地址必须符合选定布局。
 Lpa2 => CapabilityDef { id: "features.lpa2", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LPA2"), user: Implementation::NONE },
-/// 52 位虚拟地址
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LPA2"), user: Implementation::NONE },
+
 // hardware:
 // 64 KiB 粒度检查 ID_AA64MMFR2_EL1.VARange 的 52 位能力；
 // 4 KiB/16 KiB 粒度须结合 LPA2 和对应 TGran 字段，不能统一依赖一种路径。
@@ -3574,9 +3434,8 @@ Lpa2 => CapabilityDef { id: "features.lpa2", status: Status::Unimplemented,
 // user:
 // 运行库、分配器和序列化地址的代码须支持实际 VA 范围；不能假定所有高 16 位始终可作标签。
 Va52 => CapabilityDef { id: "features.va52", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[Parameter::VaBits, Parameter::PageSize, Parameter::TranslationMode], parameters_pending: false, kernel: Implementation::constant("VA52"), user: Implementation::NONE },
-/// 带状态返回的 64 字节 `store`
-//
+ requires: &[], conflicts: &[], parameters: &[Parameter::VaBits, Parameter::PageSize, Parameter::TranslationMode], parameters_pending: false, kernel: Implementation::constant("VA52"), user: Implementation::NONE },
+
 // hardware:
 // 逐核检查 ID_AA64ISAR1_EL1.LS64 达到 LS64_V 等级（0b0010，或包含它的 LS64_ACCDATA=0b0011、
 // LS64WB=0b0100），再核验互连、目标设备和访问权限。
@@ -3597,9 +3456,8 @@ Va52 => CapabilityDef { id: "features.va52", status: Status::Unimplemented,
 // 在平台声明支持的设备地址用 ST64BV 读取事务状态，按协议处理失败且限制重试次数；
 // 无 HWCAP 通告可替代每个设备地址的能力契约。
 Ls64V => CapabilityDef { id: "features.ls64_v", status: Status::Unimplemented,
- hwcap: None, requires: &[Capability::Ls64], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LS64_V"), user: Implementation::constant("LS64_V") },
-/// 可放宽 `BBM` 且不产生 `TLB` `conflict` `abort`
-//
+ requires: &[Capability::Ls64], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LS64_V"), user: Implementation::constant("LS64_V") },
+
 // hardware:
 // 检查 ID_AA64MMFR2_EL1.BBM 并结合 CPU 实现保证；
 // 能放宽 break-before-make 与不会产生 TLB conflict abort 是两个条件。
@@ -3617,9 +3475,8 @@ Ls64V => CapabilityDef { id: "features.ls64_v", status: Status::Unimplemented,
 // user:
 // 应用不修改页表，无需本项指令或 cfg；不能据此假定任意映射变化都无同步开销。
 Bbml2Noabort => CapabilityDef { id: "features.bbml2_noabort", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("BBML2_NOABORT"), user: Implementation::NONE },
-/// `CPU` 性能计数器
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("BBML2_NOABORT"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64DFR0_EL1.PMUVer、实际计数器数目和宽度、固件访问限制及溢出中断连接。
 //
@@ -3637,9 +3494,8 @@ Bbml2Noabort => CapabilityDef { id: "features.bbml2_noabort", status: Status::Un
 // user:
 // 通过内核性能监控接口使用计数器；只有明确授权才可直接读取，单次计数器读值不是完整性能剖析结果。
 Pmuv3 => CapabilityDef { id: "features.pmuv3", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("PMUV3"), user: Implementation::NONE },
-/// `Stage`-1 权限间接表
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("PMUV3"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64MMFR3_EL1.S1PIE 与 TCR2 支持，核对页表格式和权限索引组合。
 //
@@ -3657,9 +3513,8 @@ Pmuv3 => CapabilityDef { id: "features.pmuv3", status: Status::Unimplemented,
 // user:
 // 应用使用常规内存权限接口，由内核将权限请求映射到选定页表格式。
 S1pie => CapabilityDef { id: "features.s1pie", status: Status::Unimplemented,
- hwcap: None, requires: &[Capability::Tcr2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("S1PIE"), user: Implementation::NONE },
-/// 第二组系统控制寄存器
-//
+ requires: &[Capability::Tcr2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("S1PIE"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64MMFR3_EL1.SCTLRX；寄存器存在不代表其中每个功能位均实现。
 //
@@ -3676,9 +3531,8 @@ S1pie => CapabilityDef { id: "features.s1pie", status: Status::Unimplemented,
 // user:
 // 用户不能直接配置 SCTLR2_EL1，无本项用户编译参数。
 Sctlr2 => CapabilityDef { id: "features.sctlr2", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("SCTLR2"), user: Implementation::NONE },
-/// 可靠性、可用性与维护扩展
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("SCTLR2"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64PFR0_EL1.RAS、实际错误记录资源和固件所有权；
 // CPU 错误架构与具体内存/设备错误源需分别核验。
@@ -3697,9 +3551,8 @@ Sctlr2 => CapabilityDef { id: "features.sctlr2", status: Status::Unimplemented,
 // user:
 // 应用不直接管理特权错误记录；可恢复错误如何上报由内核接口定义。
 Ras => CapabilityDef { id: "features.ras", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("RAS"), user: Implementation::NONE },
-/// `RAS` 1.1 细分语义
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("RAS"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64PFR0_EL1.RAS 的 V1P1 等级，或 RAS 基础等级加 ID_AA64PFR1_EL1.RAS_frac 的 1.1 扩展；
 // 不能只看基础 RAS 位。
@@ -3718,9 +3571,8 @@ Ras => CapabilityDef { id: "features.ras", status: Status::Unimplemented,
 // user:
 // 应用无需独立编译开关，错误处理依赖内核的 RAS 策略。
 Rasv1p1 => CapabilityDef { id: "features.rasv1p1", status: Status::Unimplemented,
- hwcap: None, requires: &[Capability::Ras], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("RASV1P1"), user: Implementation::NONE },
-/// 第二组翻译控制寄存器
-//
+ requires: &[Capability::Ras], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("RASV1P1"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64MMFR3_EL1.TCRX；使用寄存器内的每个子功能前仍须核验其独立能力位。
 //
@@ -3738,9 +3590,8 @@ Rasv1p1 => CapabilityDef { id: "features.rasv1p1", status: Status::Unimplemented
 // user:
 // 用户不直接配置翻译控制寄存器，无本项指令开关。
 Tcr2 => CapabilityDef { id: "features.tcr2", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("TCR2"), user: Implementation::NONE },
-/// 控制 `EL0` 实现定义访问的陷入
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("TCR2"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64MMFR1_EL1.TIDCP1 及固件陷入路由；只能按架构规定控制相关的实现定义访问。
 //
@@ -3758,9 +3609,8 @@ Tcr2 => CapabilityDef { id: "features.tcr2", status: Status::Unimplemented,
 // user:
 // 用户不可假设实现定义访问总能执行；被拒绝的访问按内核异常策略处理。
 Tidcp1 => CapabilityDef { id: "features.tidcp1", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("TIDCP1"), user: Implementation::NONE },
-/// 范围 `TLB` 无效化
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("TIDCP1"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64ISAR0_EL1.TLB 的 RANGE 等级，并核对页粒度和所用 TLBI 形式。
 //
@@ -3778,9 +3628,8 @@ Tidcp1 => CapabilityDef { id: "features.tidcp1", status: Status::Unimplemented,
 // user:
 // 应用通过内核映射接口触发失效，无权直接执行 TLBI。
 TlbRange => CapabilityDef { id: "features.tlb_range", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("TLB_RANGE"), user: Implementation::NONE },
-/// 硬件更新 `table` `descriptor` 访问位
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("TLB_RANGE"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64MMFR1_EL1.HAFDBS 的 HAFT 等级，以及 TCR2 和基础硬件访问位支持。
 //
@@ -3798,9 +3647,8 @@ TlbRange => CapabilityDef { id: "features.tlb_range", status: Status::Unimplemen
 // user:
 // 用户不操作页表访问位；内核可据此调整访问统计及回收策略。
 Haft => CapabilityDef { id: "features.haft", status: Status::Unimplemented,
- hwcap: None, requires: &[Capability::HwAf, Capability::Tcr2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("HAFT"), user: Implementation::NONE },
-/// 硬件脏位更新（`HD`/`DBM`），与硬件访问位 `HA` 分开选择
-//
+ requires: &[Capability::HwAf, Capability::Tcr2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("HAFT"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64MMFR1_EL1.HAFDBS 的 DBM 等级和 CPU 修订，特别核验 1024718、
 // 2051678 及未声明 HAFDBS 类勘误。
@@ -3819,9 +3667,8 @@ Haft => CapabilityDef { id: "features.haft", status: Status::Unimplemented,
 // user:
 // 用户写内存时不需要额外指令；写保护和 COW 语义由内核保持。
 HwDbm => CapabilityDef { id: "features.hw_dbm", status: Status::Unimplemented,
- hwcap: None, requires: &[Capability::HwAf], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("HW_DBM"), user: Implementation::NONE },
-/// 缓存行大小、索引类型与异构差异
-//
+ requires: &[Capability::HwAf], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("HW_DBM"), user: Implementation::NONE },
+
 // hardware:
 // 逐核读取 CTR_EL0、CLIDR_EL1 及所需 CCSIDR_EL1 信息，核验缓存行、索引和别名条件；
 // IminLine/DminLine 的字节数为 4 << 字段值。
@@ -3843,10 +3690,9 @@ HwDbm => CapabilityDef { id: "features.hw_dbm", status: Status::Unimplemented,
 //
 // user:
 // 运行库和用户态驱动须获得一致的缓存维护与对齐约定，不能根据编译器默认 cache line 大小推断硬件。
-CacheGeometry => CapabilityDef { id: "features.cache_geometry", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[Parameter::IcacheMaintenanceStepBytes, Parameter::DcacheMaintenanceStepBytes], parameters_pending: false, kernel: Implementation::constant("CACHE_GEOMETRY"), user: Implementation::NONE },
-/// 内存分区与监控
-//
+CacheGeometry => CapabilityDef { id: "features.cache_geometry", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[Parameter::IcacheMaintenanceStepBytes, Parameter::DcacheMaintenanceStepBytes], parameters_pending: false, kernel: Implementation::constant("CACHE_GEOMETRY"), user: Implementation::NONE },
+
 // hardware:
 // 核验 ID_AA64PFR0_EL1.MPAM/相关版本字段、内存系统 MSC、资源监控能力及固件所有权；
 // CPU 支持不代表 MSC 可用。
@@ -3865,9 +3711,8 @@ CacheGeometry => CapabilityDef { id: "features.cache_geometry", status: Status::
 // user:
 // 通过内核提供的资源分配接口申请策略，普通用户程序不直接写 MPAM 特权寄存器。
 Mpam => CapabilityDef { id: "features.mpam", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MPAM"), user: Implementation::NONE },
-/// `EL0` 运行时隔离内核映射
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MPAM"), user: Implementation::NONE },
+
 // hardware:
 // 这是页表隔离策略，不存在直接表示“支持 KPTI”的 CPU 特性位；核验地址空间布局、
 // ASID 预算及需缓解的 CPU 行为。
@@ -3887,9 +3732,8 @@ Mpam => CapabilityDef { id: "features.mpam", status: Status::Unimplemented,
 // user:
 // 应用不需要编译器开关，不能依赖用户态运行时仍能映射或访问内核地址。
 Kpti => CapabilityDef { id: "features.kpti", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("KPTI"), user: Implementation::NONE },
-/// 硬件访问位更新（`TCR.HA`）
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("KPTI"), user: Implementation::NONE },
+
 // hardware:
 // 检查 ID_AA64MMFR1_EL1.HAFDBS 的硬件 AF 支持，核验描述符格式、CPU 勘误与固件状态；
 // DBM 是另一个选择。
@@ -3908,10 +3752,8 @@ Kpti => CapabilityDef { id: "features.kpti", status: Status::Unimplemented,
 // user:
 // 用户访问页时无需额外指令，访问统计和页故障策略由内核处理。
 HwAf => CapabilityDef { id: "features.hw_af", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("HW_AF"), user: Implementation::NONE },
-/// `HAFDBS` 报未实现，但 `TCR` 的 `HA`/`HD` 不遵守 `RES0`；
-/// 隐藏实现还可能在 `PTE` 失效后更新 `A`/`D`，需要 `EL1` 明确清零并核验固件契约。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("HW_AF"), user: Implementation::NONE },
+
 // affected:
 // AmpereOne / AmpereOne A；AC03_CPU_38、AC04_CPU_10；Linux 匹配全部修订。
 //
@@ -3919,9 +3761,8 @@ HwAf => CapabilityDef { id: "features.hw_af", status: Status::Unimplemented,
 // 每个 CPU 初始化时显式清除 TCR_EL1.HA/HD，禁止继承固件遗留的硬件 A/D 更新状态。
 // 页表访问标志和脏位使用软件维护；额外缺页及写保护处理的代价计入内存管理路径。
 ErratumAmpereErratumAc03Cpu38 => CapabilityDef { id: "errata.ampere_erratum_ac03_cpu_38", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[Capability::HwAf, Capability::HwDbm], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_AMPERE_AC03_CPU_38"), user: Implementation::NONE },
-/// 写事务等待接收读数据，而 `CPU` 又因无法接收写而停止读通道，形成循环等待并死锁。
-//
+ requires: &[], conflicts: &[Capability::HwAf, Capability::HwDbm], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_AMPERE_AC03_CPU_38"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A53 r0p0–r0p2，带 L2、AMBA 4 ACE/AXI 主接口。
 //
@@ -3936,9 +3777,8 @@ ErratumAmpereErratumAc03Cpu38 => CapabilityDef { id: "errata.ampere_erratum_ac03
 // 用户缓存维护通过内核提供的规避接口；直接执行 DC clean 时依赖内核的陷入处理。
 // 不需要全局 target-feature；用户库不能自行省略原有排序要求。
 Erratum826319 => CapabilityDef { id: "errata.826319", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_826319"), user: Implementation::NONE },
-/// `clean` 行驱逐与同地址事务重叠，互连重排后可能破坏数据。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_826319"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A53 r0p0–r0p2，带 L2、AMBA 5 CHI 主接口。
 //
@@ -3953,10 +3793,8 @@ Erratum826319 => CapabilityDef { id: "errata.826319", status: Status::Unimplemen
 // 用户缓存维护通过内核提供的规避接口；直接执行 DC clean 时依赖内核的陷入处理。
 // 不需要全局 target-feature；用户库不能自行省略原有排序要求。
 Erratum827319 => CapabilityDef { id: "errata.827319", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_827319"), user: Implementation::NONE },
-/// `store`/写预取与其他 `cluster` 同地址缓存维护并发，
-/// `CleanShared` 后的干净行可能仍被错误标为 `dirty`。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_827319"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A53 r0p0–r0p2，连接一致性互连。
 //
@@ -3971,9 +3809,8 @@ Erratum827319 => CapabilityDef { id: "errata.827319", status: Status::Unimplemen
 // 用户缓存维护通过内核提供的规避接口；直接执行 DC clean 时依赖内核的陷入处理。
 // 不需要全局 target-feature；用户库不能自行省略原有排序要求。
 Erratum824069 => CapabilityDef { id: "errata.824069", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_824069"), user: Implementation::NONE },
-/// `load`/`store`-`exclusive` 序列与其他 `cluster` 同地址缓存维护并发，可能破坏数据。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_824069"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A53 r0p0–r0p1，带 L2、连接一致性互连。
 //
@@ -3988,9 +3825,8 @@ Erratum824069 => CapabilityDef { id: "errata.824069", status: Status::Unimplemen
 // 用户缓存维护通过内核提供的规避接口；直接执行 DC clean 时依赖内核的陷入处理。
 // 不需要全局 target-feature；用户库不能自行省略原有排序要求。
 Erratum819472 => CapabilityDef { id: "errata.819472", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_819472"), user: Implementation::NONE },
-/// 对 `Write`-`Back` 内存的 `exclusive` 访问与 `Device` `load` 混合时可能死锁。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_819472"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A57 r0p0–r1p2。
 //
@@ -4007,9 +3843,8 @@ Erratum819472 => CapabilityDef { id: "errata.819472", status: Status::Unimplemen
 // 用户态驱动直接读取 Device MMIO 时采用同样的 acquire-load 规避序列。
 // 普通 volatile load 不足以替代；不访问 MMIO 的普通应用无需额外操作。
 Erratum832075 => CapabilityDef { id: "errata.832075", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_832075"), user: Implementation::constant("ERRATUM_832075") },
-/// 特定 `ADRP` 指令序列可能计算出错误地址；必须在最终布局确定后由链接器扫描并修复。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_832075"), user: Implementation::constant("ERRATUM_832075") },
+
 // affected:
 // Cortex-A53 r0p0–r0p4；r0p4 且 REVIDR bit8 已标明修复者例外。Brahma-B53 r0p0。
 //
@@ -4029,9 +3864,8 @@ Erratum832075 => CapabilityDef { id: "errata.832075", status: Status::Unimplemen
 // 每个用户最终 ELF 同样应用链接修复；仅修复内核不能保护用户程序。
 // 预先链接好的 ELF 必须独立核验，不能由外层镜像链接自动补救。
 Erratum843419 => CapabilityDef { id: "errata.843419", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { constant: None, target_features: &[], linker_fixes: &["cortex-a53-843419"] }, user: Implementation { constant: None, target_features: &[], linker_fixes: &["cortex-a53-843419"] } },
-/// 不经过 `break`-`before`-`make` 更新 `DBM`/`AP` 时，硬件 `dirty` 更新可能使用错误状态。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { constant: None, target_features: &[], linker_fixes: &["cortex-a53-843419"] }, user: Implementation { constant: None, target_features: &[], linker_fixes: &["cortex-a53-843419"] } },
+
 // affected:
 // Cortex-A55 全部修订；Linux 还匹配 Kryo4xx Silver rdpe（对应 A55 r1p0）。
 //
@@ -4040,9 +3874,8 @@ Erratum843419 => CapabilityDef { id: "errata.843419", status: Status::Unimplemen
 // 页表脏位、写保护和 COW 使用软件处理；可能增加写入缺页与处理延迟。
 // 硬件 AF 与硬件 dirty 更新分别判断，本项不自动禁用 AF。
 Erratum1024718 => CapabilityDef { id: "errata.1024718", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[Capability::HwDbm], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_1024718"), user: Implementation::NONE },
-/// Cortex-A55 的地址翻译勘误。
-//
+ requires: &[], conflicts: &[Capability::HwDbm], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_1024718"), user: Implementation::NONE },
+
 // affected:
 // Linux 7.0 匹配 Cortex-A55 r0p0 至 r2p0；RK3588 的 TF-A 也显式启用该勘误的规避。
 //
@@ -4050,9 +3883,8 @@ Erratum1024718 => CapabilityDef { id: "errata.1024718", status: Status::Unimplem
 // 分别核验固件和内核管辖的翻译路径。只有启动固件和实际异常级的规避契约均得到验证，
 // 才能允许构建。
 Erratum1530923 => CapabilityDef { id: "errata.1530923", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
-/// 一个核执行 `BBM`、另一核仍访问同一页时，`TLBI` 完成不保证旧访问完成，可能写入已经解除映射的页。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
+
 // affected:
 // Cortex-A55，Linux 匹配全部修订。
 //
@@ -4061,10 +3893,8 @@ Erratum1530923 => CapabilityDef { id: "errata.1530923", status: Status::Unimplem
 // 逐一核对本地、广播、范围失效、解除映射和权限改变的适用序列；不能只修改单个 unmap 调用。
 // 重复失效及完成屏障增加页表更新和跨核 TLB 同步延迟。
 Erratum2441007 => CapabilityDef { id: "errata.2441007", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2441007"), user: Implementation::NONE },
-/// 改映射时 `TLBI`+`DSB` 可能早于旧翻译的读被其他观察者看到而完成，
-/// 造成 `read`-`after`-`read` 顺序违反。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2441007"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A76 r0p0–r3p0；Kryo4xx Gold rcpe–rfpe 对应这些修订。
 //
@@ -4073,9 +3903,8 @@ Erratum2441007 => CapabilityDef { id: "errata.2441007", status: Status::Unimplem
 // 逐一核对本地、广播、范围失效、解除映射和权限改变的适用序列；不能只修改单个 unmap 调用。
 // 重复失效及完成屏障增加页表更新和跨核 TLB 同步延迟。
 Erratum1286807 => CapabilityDef { id: "errata.1286807", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_1286807"), user: Implementation::NONE },
-/// 单步 `SVC` 后在处理器中关闭单步，可能阻止后续中断识别；`EL1` 调试的具体触发条件仍需核验。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_1286807"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A76 r0p0–r3p1；Kryo4xx Gold rcpe–rfpf。
 // Linux 仅在 is_kernel_in_hyp_mode() 为真时启用此规避；纯 EL1 下的适用性仍需厂商勘误资料确认。
@@ -4086,10 +3915,8 @@ Erratum1286807 => CapabilityDef { id: "errata.1286807", status: Status::Unimplem
 // 参考实现通过 SVC 路径的辅助单步异常恢复中断识别，并保存/恢复调试状态；不能直接搬入 EL1。
 // 适用性与完整序列未确认前，本条不能作为已支持该 CPU 调试路径的依据。
 Erratum1463225 => CapabilityDef { id: "errata.1463225", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
-/// 跨核修改代码后可能执行旧指令。必须避免用户依据 `DIC` 省略所需缓存维护，
-/// 单纯修改内核 `flush` 路径不足。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
+
 // affected:
 // Neoverse-N1；Linux 匹配全部修订且 CTR_EL0.DIC=1，并依赖固件配套。
 //
@@ -4103,10 +3930,8 @@ Erratum1463225 => CapabilityDef { id: "errata.1463225", status: Status::Unimplem
 // 用户代码加载器、运行时及手写缓存维护代码不得依赖 DIC 跳过规避。
 // 通过系统代码同步接口完成必要维护；仅修改内核 flush 实现不能覆盖用户自带的维护序列。
 Erratum1542419 => CapabilityDef { id: "errata.1542419", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[Capability::CacheDic], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_1542419"), user: Implementation::constant("ERRATUM_1542419") },
-/// `Non`-`cacheable`/`Device` `load`、`exclusive` 与 `PAR_EL1` 访问相互作用可能死锁；
-/// 软件部分要求 `PAR` 读前后 `DMB` `SY`。
-//
+ requires: &[], conflicts: &[Capability::CacheDic], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_1542419"), user: Implementation::constant("ERRATUM_1542419") },
+
 // affected:
 // Cortex-A77 r0p0–r1p0，必须同时具备固件修复。
 //
@@ -4114,9 +3939,8 @@ Erratum1542419 => CapabilityDef { id: "errata.1542419", status: Status::Unimplem
 // 每次读取 PAR_EL1 前后执行 DMB SY，集中封装并审计所有直接寄存器读取。
 // 必须同时确认固件修复；仅增加 EL1 屏障不能宣称完整修复。额外全系统屏障增加地址转换查询延迟。
 Erratum1508412 => CapabilityDef { id: "errata.1508412", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_1508412"), user: Implementation::NONE },
-/// 硬件更新页表脏位时可能不遵守架构排序规则，必须禁用受影响的 `HD`/`DBM`。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_1508412"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A510 r0p0–r0p2。
 //
@@ -4125,10 +3949,8 @@ Erratum1508412 => CapabilityDef { id: "errata.1508412", status: Status::Unimplem
 // 页表脏位、写保护和 COW 使用软件处理；可能增加写入缺页与处理延迟。
 // 硬件 AF 与硬件 dirty 更新分别判断，本项不自动禁用 AF。
 Erratum2051678 => CapabilityDef { id: "errata.2051678", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[Capability::HwDbm], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2051678"), user: Implementation::NONE },
-/// 共享 `NEON` 资源时 `BF16` 计算可能出错。禁止受影响的代码生成及手写指令，
-/// 仅隐藏用户能力位不能阻止执行。
-//
+ requires: &[], conflicts: &[Capability::HwDbm], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2051678"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A510 r0p0–r1p1；r1p1 且 REVIDR bit25 标明修复者例外。
 // 问题涉及共享 NEON 资源时的 BFMMLA；共享方式不能靠通用 ID 寄存器可靠判定，因此保守禁用 BF16。
@@ -4151,9 +3973,8 @@ Erratum2051678 => CapabilityDef { id: "errata.2051678", status: Status::Unimplem
 // 所有用户目标代码禁止受影响的 BF16 指令，包括 intrinsic、函数级扩展和手写汇编。
 // 全局 -bf16 只限制编译器生成，不能修复已有机器码或阻止任意汇编；预编译输入须单独核验。
 Erratum2658417 => CapabilityDef { id: "errata.2658417", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[Capability::Bf16, Capability::Svebf16], parameters: &[], parameters_pending: false, kernel: Implementation { constant: Some("ERRATUM_2658417"), target_features: &["-bf16"], linker_fixes: &[] }, user: Implementation { constant: Some("ERRATUM_2658417"), target_features: &["-bf16"], linker_fixes: &[] } },
-/// 并发页表更新与内存访问期间，`TLBI` 完成与旧访问完成的顺序存在缺陷。
-//
+ requires: &[], conflicts: &[Capability::Bf16, Capability::Svebf16], parameters: &[], parameters_pending: false, kernel: Implementation { constant: Some("ERRATUM_2658417"), target_features: &["-bf16"], linker_fixes: &[] }, user: Implementation { constant: Some("ERRATUM_2658417"), target_features: &["-bf16"], linker_fixes: &[] } },
+
 // affected:
 // Cortex-A510 r0p0–r1p1，r1p2 起修复。
 //
@@ -4162,9 +3983,8 @@ Erratum2658417 => CapabilityDef { id: "errata.2658417", status: Status::Unimplem
 // 逐一核对本地、广播、范围失效、解除映射和权限改变的适用序列；不能只修改单个 unmap 调用。
 // 重复失效及完成屏障增加页表更新和跨核 TLB 同步延迟。
 Erratum2441009 => CapabilityDef { id: "errata.2441009", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2441009"), user: Implementation::NONE },
-/// `AMU` 常速计数器可能错误递增，用它估算频率或调度容量会得到错误结果。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2441009"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A510 r0p0–r1p1。
 //
@@ -4176,9 +3996,8 @@ Erratum2441009 => CapabilityDef { id: "errata.2441009", status: Status::Unimplem
 // user:
 // 用户监测工具不得依赖该常速计数器计算频率；采用内核提供的有效计时/统计接口。
 Erratum2457168 => CapabilityDef { id: "errata.2457168", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2457168"), user: Implementation::NONE },
-/// 执行权限更新与取指并发时，异常报告的 `ESR`/`FAR` 可能损坏，须采用更严格的 `BBM`/`TLBI` 流程。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2457168"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A715，Linux 匹配全部修订。
 //
@@ -4187,9 +4006,8 @@ Erratum2457168 => CapabilityDef { id: "errata.2457168", status: Status::Unimplem
 // 覆盖映射创建、权限切换、页/块转换等相关路径，不能仅修改普通 mprotect 入口。
 // 额外失效与同步增加映射更新成本，短暂无效的页表状态也须纳入并发访问设计。
 Erratum2645198 => CapabilityDef { id: "errata.2645198", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2645198"), user: Implementation::NONE },
-/// 推测的非特权 `load` 可能使用特权翻译，泄漏特权数据；需覆盖每条返回 `EL0` 的路径。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2645198"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A520 r0p0–r0p1。
 //
@@ -4197,9 +4015,8 @@ Erratum2645198 => CapabilityDef { id: "errata.2645198", status: Status::Unimplem
 // 在规定的 EL0 返回序列中执行 TLBI 及同步屏障，覆盖系统调用、中断和异常返回。
 // 规避集中在共同的返回入口，避免遗漏或重复维护；每次返回均会增加延迟及后续 TLB 回填开销。
 Erratum2966298 => CapabilityDef { id: "errata.2966298", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2966298"), user: Implementation::NONE },
-/// 推测非特权 `load` 的权限/翻译行为可能泄漏内核数据；采用受影响 `CPU` 要求的 `EL0` 返回规避。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2966298"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A510，Linux 匹配全部修订。
 //
@@ -4207,10 +4024,8 @@ Erratum2966298 => CapabilityDef { id: "errata.2966298", status: Status::Unimplem
 // 在规定的 EL0 返回序列中执行 TLBI 及同步屏障，覆盖系统调用、中断和异常返回。
 // 规避集中在共同的返回入口，避免遗漏或重复维护；每次返回均会增加延迟及后续 TLB 回填开销。
 Erratum3117295 => CapabilityDef { id: "errata.3117295", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_3117295"), user: Implementation::NONE },
-/// `MSR` `SSBS` 不完全自同步，紧随其后的指令可能仍受旧推测状态影响；
-/// 必须在要求位置加 `SB` 或 `ISB`。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_3117295"), user: Implementation::NONE },
+
 // affected:
 // 以下 CPU 在参考匹配中均覆盖全部修订；型号后的编号是同类问题在对应产品上的勘误号：
 // Cortex-A76 3324349、A77 3324348、A78 3324344、A78C 3324346/3324347；
@@ -4230,9 +4045,8 @@ Erratum3117295 => CapabilityDef { id: "errata.3117295", status: Status::Unimplem
 // 用户直接修改 SSBS 的受控实现须在 MSR 后执行 ISB；函数库和内联汇编均须审计。
 // 通过内核接口设置策略时由内核完成对应同步；不能仅靠全局 target-feature 自动补齐屏障。
 Erratum3194386 => CapabilityDef { id: "errata.3194386", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_3194386"), user: Implementation::constant("ERRATUM_3194386") },
-/// `CMO` 可能在非一致代理可见之前报告完成，设备交接可能看到旧数据或丢失更新。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_3194386"), user: Implementation::constant("ERRATUM_3194386") },
+
 // affected:
 // Arm SI L1 系统互连及非一致 DMA 代理；不是仅凭 CPU MIDR 判定。
 //
@@ -4240,10 +4054,8 @@ Erratum3194386 => CapabilityDef { id: "errata.3194386", status: Status::Unimplem
 // 在向非一致 DMA 代理交接前，对相应区域执行要求的第二轮 CMO 与完成屏障。
 // 统一 DMA 所有权交接接口；维护工作随区域大小增长，须纳入设备传输准备与完成的延迟预算。
 Erratum4311569 => CapabilityDef { id: "errata.4311569", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_4311569"), user: Implementation::NONE },
-/// 22375 限制 `ITS` 表只能采用 8 `MiB` 尺寸；24313 要忽略硬件报告的 `memory` `access` `type`。
-/// 相信通用 `TYPER`/`BASER` 字段会配置出不受支持的表。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_4311569"), user: Implementation::NONE },
+
 // affected:
 // ThunderX ITS；按 ITS IIDR 及平台确认，涉及 22375/24313 两个编号。
 //
@@ -4251,9 +4063,8 @@ Erratum4311569 => CapabilityDef { id: "errata.4311569", status: Status::Unimplem
 // 分别落实 #22375 的 DeviceID/设备表 20 位/8 MiB 约束和 #24313 的 BASER nCnB 属性。
 // 不能只缩小表尺寸而继续采用硬件报告的缓存属性；表内存预先规划，避免中断路径临时分配。
 ErratumCaviumErratum22375 => CapabilityDef { id: "errata.cavium_erratum_22375", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_22375"), user: Implementation::NONE },
-/// 跨节点 `IO` 与 `collection`/`CPU` 映射可能让 `ITS` `SYNC` 挂起，不能仅按通用路由方式发同步命令。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_22375"), user: Implementation::NONE },
+
 // affected:
 // ThunderX 多节点 ITS；IO 来源、collection/CPU 位于不同节点时。
 //
@@ -4261,10 +4072,8 @@ ErratumCaviumErratum22375 => CapabilityDef { id: "errata.cavium_erratum_22375", 
 // 按平台的多节点拓扑约束 ITS/LPI 路由、collection/CPU 绑定及表分配，避免错误的跨节点 SYNC。
 // 规避须在配置路由时落实，不能以无限等待或重发 SYNC 替代；可能限制中断亲和性选择。
 ErratumCaviumErratum23144 => CapabilityDef { id: "errata.cavium_erratum_23144", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_23144"), user: Implementation::NONE },
-/// `ICC_IAR1_EL1` 读取前后缺少所需同步；另有已去激活中断重新被呈现给 `CPU` `interface` 的问题，
-/// 须同时处理确认序列和伪中断。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_23144"), user: Implementation::NONE },
+
 // affected:
 // ThunderX #23154 与 #38545 相关的 GICv3 CPU-interface 问题。
 // 参考 CPU 匹配覆盖全部修订：THUNDERX、THUNDERX_81XX、THUNDERX_83XX，
@@ -4276,9 +4085,8 @@ ErratumCaviumErratum23144 => CapabilityDef { id: "errata.cavium_erratum_23144", 
 // 在 ICC_IAR1_EL1 确认序列中加入要求的同步，并处理已经去激活却再次呈现的伪中断。
 // 按型号核定两项规避的适用性；额外同步和过滤进入中断处理成本。
 ErratumCaviumErratum23154 => CapabilityDef { id: "errata.cavium_erratum_23154", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_23154"), user: Implementation::NONE },
-/// 广播 `TLBI` 可能破坏 `I`-`cache` 状态，使后续取指错误；需按规定序列维护指令缓存。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_23154"), user: Implementation::NONE },
+
 // affected:
 // ThunderX T88 pass1.x–2.1（MIDR r0p0–r1p1）；T81 pass1.0（r0p0）。
 //
@@ -4286,10 +4094,8 @@ ErratumCaviumErratum23154 => CapabilityDef { id: "errata.cavium_erratum_23154", 
 // 在切换内存地址空间的上下文路径执行要求的 I-cache 失效及屏障，覆盖非当前 ASID 的缓存状态。
 // 不能仅在普通 TLBI 调用后随意补一次维护；地址空间切换额外承担指令缓存失效与回填成本。
 ErratumCaviumErratum27456 => CapabilityDef { id: "errata.cavium_erratum_27456", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_27456"), user: Implementation::NONE },
-/// `TTBR` 更新与对应 `context` `synchronization` 之间，
-/// `load`/`store`/`PRFM` 可能向同核心任意硬件线程递送伪 `Data` `Abort`。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_27456"), user: Implementation::NONE },
+
 // affected:
 // ThunderX2 / Broadcom Vulcan 家族，Linux 匹配全部修订；SMT 下可能影响同核另一硬件线程。
 //
@@ -4297,10 +4103,8 @@ ErratumCaviumErratum27456 => CapabilityDef { id: "errata.cavium_erratum_27456", 
 // TTBR 写入至对应 ISB 之间禁止 load/store/PRFM，放在一个受控汇编块内。
 // 覆盖全部 TTBR 切换与初始化入口，避免编译器在两个独立汇编块间插入栈访问或预取。
 ErratumCaviumTx2Erratum219 => CapabilityDef { id: "errata.cavium_tx2_erratum_219", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_TX2_219"), user: Implementation::NONE },
-/// `NFD0`/`NFD1` 为 1 时的特定访存翻译可能产生 `DFSC`=0`b111111` 的未定义 `Data` `Abort`，
-/// 须清除相关控制位。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_TX2_219"), user: Implementation::NONE },
+
 // affected:
 // Fujitsu A64FX 的部分 ver1.0/1.1 实现；使用 TCR.NFD0/NFD1 的对应 TTBR 翻译时。
 //
@@ -4308,11 +4112,8 @@ ErratumCaviumTx2Erratum219 => CapabilityDef { id: "errata.cavium_tx2_erratum_219
 // 初始化与后续更新 TCR 时保持 NFD0/NFD1 清零，不继承固件遗留值。
 // 其他页表与地址翻译控制位仍按各自约束配置。
 ErratumFujitsuErratum010001 => CapabilityDef { id: "errata.fujitsu_erratum_010001", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_FUJITSU_010001"), user: Implementation::NONE },
-/// `TLB`/`walk` `cache` 可能缓存错误 `ASID`。
-/// `Linux` 在 `KPTI` `entry` `trampoline` 中清除相关 `walk`-`cache` 翻译；
-/// `Moana` 必须按自己的 `TTBR`/`ASID` 布局核验触发窗口。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_FUJITSU_010001"), user: Implementation::NONE },
+
 // affected:
 // Falkor v1 r0p0 及 Kryo family 匹配；TTBRx_EL1 的 ASID 与 BADDR 一起变化时。
 //
@@ -4322,9 +4123,8 @@ ErratumFujitsuErratum010001 => CapabilityDef { id: "errata.fujitsu_erratum_01000
 // 再执行 DSB NSH。
 // 该地址与范围不能直接移植；落实自身序列后测量额外 TLB 维护的切换成本。
 ErratumQcomFalkorErratum1003 => CapabilityDef { id: "errata.qcom_falkor_erratum_1003", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_QCOM_FALKOR_1003"), user: Implementation::NONE },
-/// `TLBI` `xxIS` 后的 `DSB` 可能过早完成，必须按规避序列再次执行 `TLBI` 与完成屏障。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_QCOM_FALKOR_1003"), user: Implementation::NONE },
+
 // affected:
 // Falkor v1 r0p0 及 Kryo family 匹配；执行 TLBI xxIS 后接 DSB 时。
 //
@@ -4333,10 +4133,8 @@ ErratumQcomFalkorErratum1003 => CapabilityDef { id: "errata.qcom_falkor_erratum_
 // 逐一核对本地、广播、范围失效、解除映射和权限改变的适用序列；不能只修改单个 unmap 调用。
 // 重复失效及完成屏障增加页表更新和跨核 TLB 同步延迟。
 ErratumQcomFalkorErratum1009 => CapabilityDef { id: "errata.qcom_falkor_erratum_1009", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_QCOM_FALKOR_1009"), user: Implementation::NONE },
-/// `GITS_TYPER.ITT_Entry_size` 错报 8 字节（0`x7`），实际需要 16 字节（0`xf`）；
-/// 按报告值分配会使 `ITT` 布局错误。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_QCOM_FALKOR_1009"), user: Implementation::NONE },
+
 // affected:
 // Qualcomm QDF2400 ITS，按 SoC/ITS 身份确认。
 //
@@ -4344,9 +4142,8 @@ ErratumQcomFalkorErratum1009 => CapabilityDef { id: "errata.qcom_falkor_erratum_
 // 将实际 ITT entry size 固定为 16 字节，所有表分配、索引和对齐据此计算。
 // 不依赖原始 TYPER 的 8 字节报告；表内存预算按真实尺寸预留。
 ErratumQcomQdf2400Erratum0065 => CapabilityDef { id: "errata.qcom_qdf2400_erratum_0065", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_QCOM_QDF2400_0065"), user: Implementation::NONE },
-/// `MMU` 关闭过渡期间可能从错误位置推测取指，必须在规定位置插入 `ISB`。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_QCOM_QDF2400_0065"), user: Implementation::NONE },
+
 // affected:
 // Falkor v1/v2；SCTLR_ELn.M 从 1 清为 0 的 MMU-off 过渡。
 //
@@ -4354,9 +4151,8 @@ ErratumQcomQdf2400Erratum0065 => CapabilityDef { id: "errata.qcom_qdf2400_erratu
 // 在 SCTLR.M 从 1 清为 0 的规定过渡序列前插入 ISB。
 // 覆盖重启、低功耗和其他 MMU-off 入口；不能以写 SCTLR 之后原有的 ISB 代替。
 ErratumQcomFalkorErratumE1041 => CapabilityDef { id: "errata.qcom_falkor_erratum_e1041", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_QCOM_FALKOR_E1041"), user: Implementation::NONE },
-/// 该实现的 `CnP` 语义与通用内核假设不兼容，即使 `ID` 宣告支持也不能启用通用 `CnP`。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_QCOM_FALKOR_E1041"), user: Implementation::NONE },
+
 // affected:
 // NVIDIA Carmel，Linux 匹配全部修订。
 //
@@ -4364,10 +4160,8 @@ ErratumQcomFalkorErratumE1041 => CapabilityDef { id: "errata.qcom_falkor_erratum
 // 所有 TTBR 初始化及更新路径保持 CnP=0，不因 ID 声明支持而启用通用 CnP。
 // 不能继承固件设置；可能失去共享翻译结构带来的收益。
 ErratumNvidiaCarmelCnpErratum => CapabilityDef { id: "errata.nvidia_carmel_cnp_erratum", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[Capability::Cnp], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_NVIDIA_CARMEL_CNP"), user: Implementation::NONE },
-/// `GIC` 的 `AXI` 只能访问 32 位物理地址，放在 4 `GiB` 以上的 `ITS`/`LPI` 表不可达；
-/// 不是整个 `CPU` 不能使用高内存。
-//
+ requires: &[], conflicts: &[Capability::Cnp], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_NVIDIA_CARMEL_CNP"), user: Implementation::NONE },
+
 // affected:
 // Rockchip RK3566/RK3568 的 GIC600 集成；不应仅根据 Cortex CPU 型号判定。
 //
@@ -4375,10 +4169,8 @@ ErratumNvidiaCarmelCnpErratum => CapabilityDef { id: "errata.nvidia_carmel_cnp_e
 // GIC/ITS 访问的表和数据必须分配在 4 GiB 以下，建立 32 位 DMA 地址及低地址分配约束。
 // 启动时预留所需区域并检查可达性；此约束不限制 CPU 使用高地址内存。
 ErratumRockchipErratum3568002 => CapabilityDef { id: "errata.rockchip_erratum_3568002", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ROCKCHIP_3568002"), user: Implementation::NONE },
-/// `SoC` 没有为 `GIC` 提供 `ACE`/`ACE`-`lite`，`IP` 自身支持的 `shareability` 不能在该集成上使用；
-/// 须非共享表配置及显式缓存维护。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ROCKCHIP_3568002"), user: Implementation::NONE },
+
 // affected:
 // Rockchip RK3588 的 GIC600 集成。
 //
@@ -4386,9 +4178,8 @@ ErratumRockchipErratum3568002 => CapabilityDef { id: "errata.rockchip_erratum_35
 // 对相关 ITS/redistributor 表使用 non-shareable 属性，更新后执行设备可见所需的显式缓存维护。
 // 按设备路径判断 DMA 一致性。维护成本由表更新与中断路由配置路径承担。
 ErratumRockchipErratum3588001 => CapabilityDef { id: "errata.rockchip_erratum_3588001", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ROCKCHIP_3588001"), user: Implementation::NONE },
-/// `CVE-2025-10263` 的跨核地址翻译勘误。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ROCKCHIP_3588001"), user: Implementation::NONE },
+
 // affected:
 // Arm 公告 112137 的受影响核心包括 Cortex-A76。即便只有一类核心受影响，
 // 整个平台仍须满足规避要求。TF-A 为 RK3588 启用了 EL3 的规避。
@@ -4396,10 +4187,8 @@ ErratumRockchipErratum3588001 => CapabilityDef { id: "errata.rockchip_erratum_35
 // kernel:
 // 目标选择该项后，仍须核验实际启动固件及内核的规避契约。
 ErratumCve202510263 => CapabilityDef { id: "errata.cve_2025_10263", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
-/// 通用计数器可能返回错误值，破坏单调时间和 `deadline`；连续双读相等才接受结果，
-/// 重试耗尽不能当作有效读数。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
+
 // affected:
 // NXP LS2080A/LS1043A；Linux 使用 timer 节点 fsl,erratum-a008585 属性识别。
 // 具体修订须由平台资料确认。
@@ -4413,9 +4202,8 @@ ErratumCve202510263 => CapabilityDef { id: "errata.cve_2025_10263", status: Stat
 // moana_std 等直接读 CNTVCT 的时间接口采用相同筛选和有界失败规则。
 // 也可统一通过内核时间服务读取，但必须关闭未修复的直接读取路径；第三方运行库同样受约束。
 ErratumFslErratumA008585 => CapabilityDef { id: "errata.fsl_erratum_a008585", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_FSL_A008585"), user: Implementation::constant("ERRATUM_FSL_A008585") },
-/// 计数器可能返回异常值；连续读值之差小于 32 时才接受，内核与用户直读路径必须采用一致规则。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_FSL_A008585"), user: Implementation::constant("ERRATUM_FSL_A008585") },
+
 // affected:
 // HiP05/06/07；Linux 按 timer 的 hisilicon,erratum-161010101 或对应 ACPI OEM 信息识别。
 //
@@ -4428,9 +4216,8 @@ ErratumFslErratumA008585 => CapabilityDef { id: "errata.fsl_erratum_a008585", st
 // 直接读取 CNTVCT 的用户时间接口采用相同筛选、重试上界和失败规则。
 // 使用内核时间服务时不再自行直读；不能只修复内核而保留未修复的用户快速路径。
 ErratumHisiliconErratum161010101 => CapabilityDef { id: "errata.hisilicon_erratum_161010101", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISILICON_161010101"), user: Implementation::constant("ERRATUM_HISILICON_161010101") },
-/// 计数器 `bit32` 翻转附近读取 `CNTVCT`/`CNTPCT` 可能得到错误组合值，使时间跳变并影响超时。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISILICON_161010101"), user: Implementation::constant("ERRATUM_HISILICON_161010101") },
+
 // affected:
 // Cortex-A73，参考匹配覆盖全部修订；影响 CNTVCT/CNTPCT 在 bit32 翻转附近的读取。
 //
@@ -4443,9 +4230,8 @@ ErratumHisiliconErratum161010101 => CapabilityDef { id: "errata.hisilicon_erratu
 // moana_std 及其他直接读取 CNTVCT 的用户库使用同样的双读选择序列及排序约束。
 // 通过内核时间服务时由内核完成；全局 target-feature 不会自动修复原始 MRS。
 Erratum858921 => CapabilityDef { id: "errata.858921", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_858921"), user: Implementation::constant("ERRATUM_858921") },
-/// 计数器 `bit10` 或更高位翻转时低位不确定，读值可能向前或向后跳变；须过滤低位异常模式并有界重读。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_858921"), user: Implementation::constant("ERRATUM_858921") },
+
 // affected:
 // Allwinner A64/R18；Linux 使用 allwinner,erratum-unknown1 timer 属性；
 // 不是全部 Cortex-A53 都有此问题。
@@ -4460,10 +4246,8 @@ Erratum858921 => CapabilityDef { id: "errata.858921", status: Status::Unimplemen
 // 直接读计数器的用户时间库采用相同过滤及有界失败规则；也可经内核时间服务读取。
 // 重试造成的最大延迟须进入时间接口预算，不能使用无限循环追求看似稳定的读数。
 ErratumSun50iErratumUnknown1 => CapabilityDef { id: "errata.sun50i_erratum_unknown1", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_SUN50I_UNKNOWN1"), user: Implementation::constant("ERRATUM_SUN50I_UNKNOWN1") },
-/// `next`-`page` `prefetcher` 存在多个已知缺陷；
-/// 禁用每个 `context` `bank` 的 `CPRE` 后必须读回验证，不能忽略安全固件阻止寄存器修改的情况。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_SUN50I_UNKNOWN1"), user: Implementation::constant("ERRATUM_SUN50I_UNKNOWN1") },
+
 // affected:
 // Arm MMU-500 的 #841119、#826419、#562869、#1047329；各编号的具体受影响版本须按器件核验。
 // r2p0 起清 CPRE 前还需解除 ACR.CACHE_LOCK，并要求 Secure SACR 已解锁。
@@ -4475,10 +4259,8 @@ ErratumSun50iErratumUnknown1 => CapabilityDef { id: "errata.sun50i_erratum_unkno
 // 失败时不能继续使用该配置。
 // 禁用预取可能降低设备地址翻译性能，不改变 CPU target-feature。
 ErratumArmSmmuMmu500CpreErrata => CapabilityDef { id: "errata.arm_smmu_mmu_500_cpre_errata", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ARM_SMMU_MMU_500_CPRE"), user: Implementation::NONE },
-/// 报告为 `Unrecoverable` 的 `SError` 实际应按 `Uncontainable` 处理，
-/// 不能继续执行或把它当成普通可隔离错误。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ARM_SMMU_MMU_500_CPRE"), user: Implementation::NONE },
+
 // affected:
 // Neoverse-N1 的 EL1 SError 路径；该项采用统一 fatal 处理，不需要单独的 MIDR 选择。
 //
@@ -4489,9 +4271,8 @@ ErratumArmSmmuMmu500CpreErrata => CapabilityDef { id: "errata.arm_smmu_mmu_500_c
 // 若统一错误策略已经对 UEU 与 Uncontainable 都停止执行，则直接复用，
 // 不必另设勘误 cfg 或按 CPU 分派。
 ErratumN11349291 => CapabilityDef { id: "errata.n1_1349291", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
-/// 依赖 `SMMU` `SEV` 完成通知可能无法可靠唤醒/观察完成，必须禁用该能力并使用有界完成协议。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
+
 // affected:
 // Arm MMU-600，IIDR variant=0 且 revision<=2。
 //
@@ -4499,10 +4280,8 @@ ErratumN11349291 => CapabilityDef { id: "errata.n1_1349291", status: Status::Uni
 // 关闭对 SMMU SEV 完成通知的依赖，采用可靠的命令完成协议。
 // 轮询或其他等待必须有上界和失败出口；测量额外等待成本，不以无限 WFE/轮询替代规避。
 ErratumMmu6001076982 => CapabilityDef { id: "errata.mmu600_1076982", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_MMU600_1076982"), user: Implementation::NONE },
-/// 广播维护和命令队列同步存在缺陷，`Linux` 禁用 `BTM` 并强制 `CMDQ` 同步；
-/// 省略这些约束可能使设备继续使用过期翻译。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_MMU600_1076982"), user: Implementation::NONE },
+
 // affected:
 // Arm MMU-700，参考驱动对该 product ID 不再细分修订。
 //
@@ -4510,10 +4289,8 @@ ErratumMmu6001076982 => CapabilityDef { id: "errata.mmu600_1076982", status: Sta
 // 禁用 BTM，并对需要的命令队列操作强制 CMDQ 同步，确保设备不再使用旧翻译。
 // 同步等待须有上界和失败处理；显式维护及同步增加 IOMMU 映射更新延迟。
 ErratumMmu7002812531 => CapabilityDef { id: "errata.mmu700_2812531", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_MMU700_2812531"), user: Implementation::NONE },
-/// 跨核路由的 `SPI`/`ESPI` 按通用 `CPU`-`interface` 方式去激活可能错误，
-/// 需在匹配场景使用 `distributor` `ICACTIVER` 和规定屏障。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_MMU700_2812531"), user: Implementation::NONE },
+
 // affected:
 // GIC-700 variant 0/1/2，涉及跨 CPU 路由的 SPI/ESPI。
 // 参考 IIDR 匹配：(IIDR & 0xff0e0fff) == 0x0400043b，或 (IIDR & 0xff0f0fff) == 0x0402043b。
@@ -4525,10 +4302,8 @@ ErratumMmu7002812531 => CapabilityDef { id: "errata.mmu700_2812531", status: Sta
 // 结合所用 EOI 模式安排顺序；EOIR 同时去激活的路径须先等待其完成（DSB SY），再写 ICACTIVER。
 // 中断类型与有效目标 CPU 仍须运行时判断；额外 MMIO/屏障进入中断完成延迟。
 ErratumGic7002941627 => CapabilityDef { id: "errata.gic700_2941627", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_GIC700_2941627"), user: Implementation::NONE },
-/// 读取保留 `GIC` 寄存器会产生同步 `External` `Abort`，不能把未知寄存器当作读零；
-/// 应避免 `GICD_TYPER2` 读取。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_GIC700_2941627"), user: Implementation::NONE },
+
 // affected:
 // ThunderX CN88xx、OcteonTX CN83xx/CN81xx、OcteonTX2 CN93xx/CN96xx/CN98xx/CNF95xx。
 // 参考 GIC IIDR 匹配：(IIDR & 0xe8f00fff) == 0xa000034c。
@@ -4538,10 +4313,8 @@ ErratumGic7002941627 => CapabilityDef { id: "errata.gic700_2941627", status: Sta
 // 初始化时避免读取 GICD_TYPER2，按平台已知能力约束后续流程。
 // 不能先尝试读取再假定保留位返回零；探测本身就可能产生同步 External Abort。
 ErratumCavium38539 => CapabilityDef { id: "errata.cavium_38539", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_38539"), user: Implementation::NONE },
-/// 不同 `SMMU` 之间 `ASID`/`VMID` 不能重用同一编号，需全系统唯一分配，
-/// 否则设备地址空间隔离可能被破坏。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_38539"), user: Implementation::NONE },
+
 // affected:
 // Cavium CN88xx，多 SMMU 系统；每个 SMMU 的 context-bank 数量决定分配区间。
 //
@@ -4549,10 +4322,8 @@ ErratumCavium38539 => CapabilityDef { id: "errata.cavium_38539", status: Status:
 // 为系统内各 SMMU 固定互不重叠的 ASID/VMID 区间，依据 context-bank 数量在初始化时检查总容量。
 // 所有上下文分配遵守该划分；不能只保证单个 SMMU 内唯一。
 ErratumCavium27704 => CapabilityDef { id: "errata.cavium_27704", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_27704"), user: Implementation::NONE },
-/// 平台可能采用共享 `IRQ` 承载多个 `SMMU` 中断来源。应按实际连接处理所有来源；
-/// 不能仅凭登记编号就开启推测的实现。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_27704"), user: Implementation::NONE },
+
 // affected:
 // ThunderX2 SMMUv3；登记表有 #74，但就近实现未可靠标明编号与共享中断 quirk 的一对一关系，
 // 需厂商资料复核。
@@ -4561,10 +4332,8 @@ ErratumCavium27704 => CapabilityDef { id: "errata.cavium_27704", status: Status:
 // 先用厂商资料确认 #74 的触发条件及完整规避，再定义具体 cfg。
 // 已知 ThunderX2 存在共享 IRQ 的实现差异，驱动须处理所有中断来源，但尚不能把该处理等同于 #74 修复。
 ErratumTx274 => CapabilityDef { id: "errata.tx2_74", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
-/// 存在第二页寄存器空间不可用的实现，须按平台约束避开 `page1`；
-/// 不能把尚未证实的编号映射作为可执行配置。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
+
 // affected:
 // ThunderX2 SMMUv3；登记表有 #126，PAGE0_REGS_ONLY 与编号的对应仍需厂商资料复核。
 //
@@ -4573,10 +4342,8 @@ ErratumTx274 => CapabilityDef { id: "errata.tx2_74", status: Status::Unimplement
 // 已知 cn9900 有 PAGE0_REGS_ONLY 处理，使用 page0 偏移访问相关队列寄存器；
 // 不能据此宣称 #126 已有完整规避。
 ErratumTx2126 => CapabilityDef { id: "errata.tx2_126", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
-/// 互连不支持要求的 64 位寄存器访问，必须拆分访问并使用兼容页表格式；
-/// 直接通用 `readq`/`writeq` 可能不正确。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
+
 // affected:
 // Marvell Armada-AP806 的 MMU-500 集成。
 //
@@ -4584,9 +4351,8 @@ ErratumTx2126 => CapabilityDef { id: "errata.tx2_126", status: Status::Unimpleme
 // 将相关 64 位寄存器访问拆为规定顺序的两次 32 位访问，并选用该平台兼容的页表格式。
 // 统一 MMIO 封装覆盖初始化与后续维护；双次访问的顺序及中间状态必须符合硬件约定。
 ErratumMmu500582743 => CapabilityDef { id: "errata.mmu500_582743", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_MMU500_582743"), user: Implementation::NONE },
-/// 部分 `distributor` 访问需要按中断所属芯片路由到 `GICD` `alias`，使用统一 `base` 会访问错误实例。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_MMU500_582743"), user: Implementation::NONE },
+
 // affected:
 // NVIDIA T241 多芯片平台；参考识别同时要求 GIC IIDR=0x0402043b 与 SMCCC SoC ID=0x036b0241。
 //
@@ -4594,9 +4360,8 @@ ErratumMmu500582743 => CapabilityDef { id: "errata.mmu500_582743", status: Statu
 // 按 SPI/ESPI 所属芯片计算 GICD alias，集中处理受影响的 distributor 寄存器访问。
 // 别名布局由平台拓扑决定，初始化时须核验各芯片的 GICD 基址。
 ErratumT241Fabric4 => CapabilityDef { id: "errata.t241_fabric_4", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_T241_FABRIC_4"), user: Implementation::NONE },
-/// `SMMU` 配置预取命令有缺陷，应跳过预取而保留实际配置、失效与完成同步；预取不能作为正确性前提。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_T241_FABRIC_4"), user: Implementation::NONE },
+
 // affected:
 // HiP06/07 SMMUv3；Linux 用 hisilicon,broken-prefetch-cmd 或平台模型选择。
 //
@@ -4604,9 +4369,8 @@ ErratumT241Fabric4 => CapabilityDef { id: "errata.t241_fabric_4", status: Status
 // 跳过有问题的 CMD_PREFETCH_CONFIG 预取，保留真正的配置、翻译失效与完成同步。
 // 可能失去预取的性能收益，但不能用缺陷预取命令代替必要的同步。
 ErratumHisi161010701 => CapabilityDef { id: "errata.hisi_161010701", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISI_161010701"), user: Implementation::NONE },
-/// `GICD_TYPER` 错报 `ESPI`/相邻保留位，驱动可能尝试管理不存在的中断，需修正能力解码。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISI_161010701"), user: Implementation::NONE },
+
 // affected:
 // HiP06/07 GIC；Linux 分别匹配 IIDR 0x0204043b 和 0x00000000。
 //
@@ -4614,9 +4378,8 @@ ErratumHisi161010701 => CapabilityDef { id: "errata.hisi_161010701", status: Sta
 // 修正 GICD_TYPER 的 ESPI 与相邻 RES0 字段解码，不为不存在的中断建立资源或访问寄存器。
 // 修正规则仅用于匹配设备，不改变其他 GIC 的能力解析。
 ErratumHisi161010803 => CapabilityDef { id: "errata.hisi_161010803", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISI_161010803"), user: Implementation::NONE },
-/// 事件计数器写入不可靠，不能用写初值方案统计；需只读差值/回卷处理，并配合 `HARDEN_DISABLE`。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISI_161010803"), user: Implementation::NONE },
+
 // affected:
 // HiP08 SMMU PMCG；Linux 由平台/ACPI IORT 模型选择。
 //
@@ -4624,9 +4387,8 @@ ErratumHisi161010803 => CapabilityDef { id: "errata.hisi_161010803", status: Sta
 // 不写入计数器初值，通过只读采样的差值及回卷计算事件数量。
 // 采样周期须防止无法辨认的多次回卷；停用时还须采用 hisi_162001900 的完整规避。
 ErratumHisi162001800 => CapabilityDef { id: "errata.hisi_162001800", status: Status::Unimplemented,
- hwcap: None, requires: &[Capability::ErratumHisi162001900], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISI_162001800"), user: Implementation::NONE },
-/// `PMU` `disable` 有时不能真正停止计数器，导致错误统计或残留中断；需强制禁用计数器的完整序列。
-//
+ requires: &[Capability::ErratumHisi162001900], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISI_162001800"), user: Implementation::NONE },
+
 // affected:
 // HiP08/09/09A/10/10C/11 PMCG；具体模型由平台数据/固件确认。
 //
@@ -4634,10 +4396,8 @@ ErratumHisi162001800 => CapabilityDef { id: "errata.hisi_162001800", status: Sta
 // 采用 HARDEN_DISABLE 对应的完整停用顺序与寄存器编程，确保计数器实际停止。
 // 重新启用时恢复所需设置；不能只写通用 PMU disable 后假定统计和中断来源均已停止。
 ErratumHisi162001900 => CapabilityDef { id: "errata.hisi_162001900", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISI_162001900"), user: Implementation::NONE },
-/// `GIC` 使用的 `affinity` 层级编码与通用 `MPIDR` 映射不同，
-/// 直接通用编码可能把 `SGI`/`SPI` 发往错误 `CPU`。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISI_162001900"), user: Implementation::NONE },
+
 // affected:
 // ASR8601 GICv3 集成；Linux compatible 为 asr,asr8601-gic-v3。
 //
@@ -4645,10 +4405,8 @@ ErratumHisi162001900 => CapabilityDef { id: "errata.hisi_162001900", status: Sta
 // 按 ASR8601 集成要求下移 MPIDR affinity 层级，再编码 GIC SGI/SPI 路由。
 // 统一路由转换接口，在初始化时核验 CPU 到 GIC affinity 的映射，避免中断发给错误 CPU。
 ErratumAsr8601001 => CapabilityDef { id: "errata.asr_8601001", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ASR_8601001"), user: Implementation::NONE },
-/// `GIC` 安全状态集成不符合通用安全性假设，`Group0`/优先级屏蔽不能照常处理；
-/// 需结合实际固件权限选择正确路径。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ASR_8601001"), user: Implementation::NONE },
+
 // affected:
 // Rockchip RK3399；Linux 同时检查对应 GIC IIDR/mask 和 rockchip,rk3399 compatible。
 //
@@ -4656,10 +4414,8 @@ ErratumAsr8601001 => CapabilityDef { id: "errata.asr_8601001", status: Status::U
 // 核验固件暴露的 Group0/安全状态和写权限，再选择允许的 DS 配置与中断处理路径。
 // 不能可靠提供优先级屏蔽时禁用相应策略，不对外承诺该路径的 NMI 能力；不得盲写安全寄存器。
 ErratumRk3399Gic => CapabilityDef { id: "errata.rk3399_gic", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_RK3399_GIC"), user: Implementation::NONE },
-/// 特定访存与 64 位整数 `multiply`-`accumulate` 序列可能产生错误结果，
-/// `LLVM` 通过调整机器指令序列规避。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_RK3399_GIC"), user: Implementation::NONE },
+
 // affected:
 // Cortex-A53；精确受影响修订仍需厂商勘误文档确认。
 //
@@ -4678,9 +4434,8 @@ ErratumRk3399Gic => CapabilityDef { id: "errata.rk3399_gic", status: Status::Uni
 // 用户程序、运行库和预编译输入均须满足同一指令序列约束；仅修复内核无效。
 // 编译器规避不自动修复手写汇编；重排或插入指令可能增加代码体积与执行成本。
 ErratumA53835769 => CapabilityDef { id: "errata.a53_835769", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
-/// `Spectre`-`v1`：攻击者利用错误的条件分支预测绕过边界检查，通过推测访问及缓存等侧信道泄漏数据。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
+
 // affected:
 // 具有相关推测执行行为的 CPU，以及使用不可信索引、长度或指针访问敏感数据的代码。
 // 适用性同时取决于硬件和具体访问路径；CSV2、SSBS 或普通边界检查不能证明本项已被缓解。
@@ -4705,9 +4460,8 @@ ErratumA53835769 => CapabilityDef { id: "errata.a53_835769", status: Status::Uni
 // 内核防护不能自动保护用户地址空间内的秘密；cfg 仅选择已编写的防护实现，
 // 不会自动审计或改写第三方代码。
 MitigationV1 => CapabilityDef { id: "mitigations.v1", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MITIGATION_V1"), user: Implementation::constant("MITIGATION_V1") },
-/// `Spectre`-`v2`：攻击者训练间接分支预测，使受害者推测跳转到泄漏数据的指令序列。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MITIGATION_V1"), user: Implementation::constant("MITIGATION_V1") },
+
 // affected:
 // 逐核结合型号/修订、ID_AA64PFR0_EL1.CSV2 的定义及固件信息判断；
 // CSV2 的硬件保证与 BHB 风险须分别核验。
@@ -4733,9 +4487,8 @@ MitigationV1 => CapabilityDef { id: "mitigations.v1", status: Status::Unimplemen
 // 进程之间及用户/内核之间的相应边界由内核落实；普通用户程序无需输出额外 target-feature。
 // 同一进程内执行不可信代码时仍须独立设计预测器隔离，不能把内核边界防护视为进程内沙箱保证。
 MitigationV2 => CapabilityDef { id: "mitigations.v2", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MITIGATION_V2"), user: Implementation::NONE },
-/// `Spectre`-`v3a`：推测读取本无权访问的系统寄存器，通过侧信道泄漏其中的信息，例如特权向量地址。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MITIGATION_V2"), user: Implementation::NONE },
+
 // affected:
 // 参考 CPU 匹配包括 Cortex-A57、Cortex-A72 的全部修订。
 // Linux 对应处理通过 EL2 间接向量跳板，避免 guest 利用 VBAR_EL2 泄漏 hypervisor 地址布局。
@@ -4747,9 +4500,8 @@ MitigationV2 => CapabilityDef { id: "mitigations.v2", status: Status::Unimplemen
 // 目前没有已确认的 Moana EL1 完整方案，因此不分配规避 cfg，也不把 Linux 的 EL2 跳板当作现成实现。
 // 固件或更高异常级别的保护须由其自身落实；本条保持未实现，不能用选择开关宣称已缓解。
 MitigationV3a => CapabilityDef { id: "mitigations.v3a", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
-/// `Spectre`-`v4`：加载在较早存储的地址尚未解析时推测越过该存储，使用旧值并可能泄漏敏感数据。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
+
 // affected:
 // 逐核核验型号/修订和 ID_AA64PFR1_EL1.SSBS；支持 SSBS 说明存在控制机制，不表示已经启用缓解。
 // 不支持硬件控制时，核验 SMCCC ARCH_FEATURES 对 ARCH_WORKAROUND_2 的返回值及固件实际行为。
@@ -4778,9 +4530,8 @@ MitigationV3a => CapabilityDef { id: "mitigations.v3a", status: Status::Unimplem
 // 需进程内隔离的运行时须维持自己的限制状态，
 // 不能依赖 HWCAP_SSBS 的存在或内核恢复状态来覆盖整个用户执行过程。
 MitigationV4 => CapabilityDef { id: "mitigations.v4", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MITIGATION_V4"), user: Implementation::NONE },
-/// `Spectre`-`BHB`：攻击者操纵分支历史，使受害者在跨信任边界后发生可用于泄漏数据的错误分支预测。
-//
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MITIGATION_V4"), user: Implementation::NONE },
+
 // affected:
 // 逐核检查型号/修订、CSV2.3 的硬件保证、ID_AA64MMFR1_EL1.ECBHB 及 CLRBHB 指令能力。
 // 较早的 CSV2 保证不能单独排除 BHB；支持 ECBHB 表示异常进入时有硬件清理，也须核对实际受保护边界。
@@ -4809,10 +4560,8 @@ MitigationV4 => CapabilityDef { id: "mitigations.v4", status: Status::Unimplemen
 // 普通用户程序依赖内核落实相应边界，无需全局开启 clrbhb 编译参数。
 // 进程内沙箱的信任切换仍需独立方案；不能认为发生过一次系统调用便使后续所有分支历史都可信。
 MitigationBhb => CapabilityDef { id: "mitigations.bhb", status: Status::Unimplemented,
- hwcap: None, requires: &[Capability::MitigationV2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MITIGATION_BHB"), user: Implementation::NONE },
-/// `SLS`（`Straight`-`line` `speculation`）：`CPU` 在部分无条件控制转移后，
-/// 沿其后的顺序地址推测执行本不应执行的指令。
-//
+ requires: &[Capability::MitigationV2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MITIGATION_BHB"), user: Implementation::NONE },
+
 // affected:
 // 按芯片资料判断相关返回及间接分支的推测行为；需要覆盖内核和用户代码，不能仅凭 CSV2、
 // SSBS 或 BTI 判定已缓解。
@@ -4840,5 +4589,5 @@ MitigationBhb => CapabilityDef { id: "mitigations.bhb", status: Status::Unimplem
 // 只处理内核不能修复用户代码。
 // 最终链接须正确保留和解析编译器生成的跳板，静态库及 LTO 产物也须检查最终机器码。
 MitigationSls => CapabilityDef { id: "mitigations.sls", status: Status::Unimplemented,
- hwcap: None, requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 }
