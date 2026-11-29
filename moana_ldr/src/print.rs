@@ -1,8 +1,10 @@
 //! 通过板级早期串口输出格式化文本。
 
 use core::fmt::{self, Write};
+use core::marker::PhantomData;
 
-use crate::config::{EarlySerial, LoaderConfig};
+use crate::config::LoaderConfig;
+use crate::drivers::serial;
 use crate::sync::Spinlock;
 
 unsafe extern "Rust" {
@@ -14,14 +16,12 @@ unsafe extern "Rust" {
     pub fn __print(args: fmt::Arguments<'_>);
 }
 
-struct SerialWriter<'a, S> {
-    serial: &'a S,
-}
+struct SerialWriter<C>(PhantomData<C>);
 
-impl<S: EarlySerial> Write for SerialWriter<'_, S> {
+impl<C: LoaderConfig> Write for SerialWriter<C> {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         // SAFETY: SerialWriter 只在串口已初始化且持有控制台锁时使用。
-        unsafe { self.serial.write_bytes(text.as_bytes()) };
+        unsafe { serial::write_bytes::<C>(text.as_bytes()) };
         Ok(())
     }
 }
@@ -46,7 +46,7 @@ pub unsafe fn __print_for<C: LoaderConfig>(args: fmt::Arguments<'_>) {
 /// `C` 须为此镜像的板型，串口须已初始化并保持 Device 映射有效。
 /// 调用期间须持有 [`PRINT_LOCK`]。
 pub(crate) unsafe fn print_unlocked<C: LoaderConfig>(args: fmt::Arguments<'_>) {
-    let _ = SerialWriter { serial: C::SERIAL }.write_fmt(args);
+    let _ = SerialWriter::<C>(PhantomData).write_fmt(args);
 }
 
 /// 向板级早期串口输出格式化文本。

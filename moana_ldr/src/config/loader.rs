@@ -5,8 +5,8 @@ use moa_boot::{PhysRange, PsciConduit};
 use moa_cpucap::CpuCap;
 
 use super::cpu::CpuMapEntry;
-use super::irqchip::{self, EarlyIrqchip, SpiRoute};
-use super::serial::EarlySerial;
+use super::irqchip::{self, GicConfig, SpiRoute};
+use super::serial::EarlySerialConfig;
 
 /// 由加载器二进制程序实现的静态配置。
 pub trait LoaderConfig {
@@ -26,7 +26,6 @@ pub trait LoaderConfig {
     const DCACHE_MAINTENANCE_STEP_BYTES: u32;
 
     /// 该加载器镜像的 CPU 能力配置。
-    /// 启用 `GICv3` 且从 `EL2` 启动时，CPU 的 `ID_AA64PFR0_EL1.GIC` 字段须非零。
     const CPU_CAP: CpuCap;
 
     /// 系统计数器的非零频率，单位为 `Hz`，须与 `CNTFRQ_EL0` 一致。
@@ -65,18 +64,13 @@ pub trait LoaderConfig {
     /// 1 GiB 块可能覆盖区间边缘的空洞，设备须经 Device 虚拟地址访问。
     const LOADER_MMIO: &'static [PhysRange];
 
-    /// 早期串口的具体驱动类型。
-    type Serial: EarlySerial + 'static;
-
-    /// 板级代码构造的早期串口实例，其寄存器须在 [`Self::LOADER_MMIO`] 内。
+    /// 早期串口的硬件配置，其寄存器须在 [`Self::LOADER_MMIO`] 内。
     /// 主核在 [`Self::early_init`] 返回后初始化串口，届时电源、时钟和引脚须已就绪。
-    const SERIAL: &'static Self::Serial;
+    const SERIAL: EarlySerialConfig;
 
-    /// 中断控制器的初始化实现。
-    type Irqchip: EarlyIrqchip + 'static;
-
-    /// 板级代码构造的中断控制器实例，其 MMIO 寄存器须在 [`Self::LOADER_MMIO`] 内。
-    const IRQCHIP: &'static Self::Irqchip;
+    /// 中断控制器的硬件配置，其 MMIO 寄存器须在 [`Self::LOADER_MMIO`] 内。
+    /// 选择 `GICv3` 且从 `EL2` 启动时，`ID_AA64PFR0_EL1.GIC` 须非零。
+    const IRQCHIP: GicConfig;
 
     /// 主核在常规 MMIO 映射建立后、串口和中断控制器初始化前执行一次。
     /// 调用时本地 IRQ 已屏蔽，钩子执行期间须保持屏蔽。

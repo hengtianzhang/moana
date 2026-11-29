@@ -1,11 +1,10 @@
 //! PL011 和固定波特率 SBSA 串口。
 
 use moa_mmio::{readl, writel};
-use moa_sync::InitOnce;
 use moa_uapi::PhysAddr;
 
 use super::config::{self, SerialBaudrate};
-use crate::config::EarlySerial;
+use super::dispatch::BASE;
 use crate::mmap::phys_to_device_virt;
 
 const UART_DR: usize = 0x00;
@@ -28,21 +27,20 @@ const CR_RTS: u32 = 1 << 11;
 
 const FRACTION_SCALE: u64 = 1 << 6;
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 struct BaudDivisors {
     integer: u16,
     fraction: u8,
 }
 
-/// 通过 32 位 MMIO 访问的 PL011 或 SBSA 串口。
-#[derive(Debug)]
-pub struct Pl011 {
+/// 通过 32 位 MMIO 访问的 PL011 或 SBSA 串口配置。
+#[derive(Clone, Copy, Debug)]
+pub struct Pl011Config {
     phys: PhysAddr,
-    regs: InitOnce<usize>,
     divisors: Option<BaudDivisors>,
 }
 
-impl Pl011 {
+impl Pl011Config {
     /// 以物理 MMIO 基址、输入时钟（Hz）和波特率创建 8N1 PL011。
     ///
     /// # Panics
@@ -57,27 +55,25 @@ impl Pl011 {
         let [low, high, ..] = integer.to_le_bytes();
         let fraction = (scaled % FRACTION_SCALE).to_le_bytes()[0];
         let divisors = BaudDivisors { integer: u16::from_le_bytes([low, high]), fraction };
-        Self { phys, regs: InitOnce::uninit(), divisors: Some(divisors) }
+        Self { phys, divisors: Some(divisors) }
     }
 
     /// 创建已由平台配置线路和波特率的固定配置 SBSA 串口。
     pub const fn new_sbsa(phys: PhysAddr) -> Self {
-        Self { phys, regs: InitOnce::uninit(), divisors: None }
+        Self { phys, divisors: None }
     }
-}
 
-impl EarlySerial for Pl011 {
     /// 屏蔽串口中断，配置 PL011 分频、8N1 和 FIFO。SBSA 模式沿用平台配置。
     ///
     /// # Safety
     /// 须在加载器主核进入 Rust 后调用，基址须按 4 字节对齐。
     /// 加载器的 Device 映射须覆盖该串口用到的寄存器。
     /// 调用方须保证设备已上电、解除复位，时钟及引脚已配置，并独占寄存器访问。
-    unsafe fn init(&self) {
+    pub(super) unsafe fn init(&self) {
         // SAFETY: 调用方保证加载器已完成 Device 映射，所访问寄存器均支持 32 位访问。
         unsafe {
             let base = phys_to_device_virt(self.phys);
-            self.regs.set(base);
+            BASE.set(base);
             writel(base + UART_IMSC, 0);
             let Some(divisors) = &self.divisors else {
                 return;
@@ -96,10 +92,10 @@ impl EarlySerial for Pl011 {
     ///
     /// # Safety
     /// 须先成功初始化设备。调用期间映射须持续有效，且调用方独占寄存器访问。
-    unsafe fn write_bytes(&self, bytes: &[u8]) {
+    pub(super) unsafe fn write_bytes(bytes: &[u8]) {
         // SAFETY: 调用方保证初始化已完成且 Device 映射有效，FR 和 DR 支持 32 位访问。
         unsafe {
-            let base = self.regs.get();
+            let base = BASE.get();
             for &byte in bytes {
                 if config::wait_tx_ready(|| readl(base + UART_FR) & FR_TXFF == 0) {
                     writel(base + UART_DR, u32::from(byte));

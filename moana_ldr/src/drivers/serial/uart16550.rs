@@ -1,11 +1,10 @@
 //! 16550 兼容的 MMIO 串口。
 
 use moa_mmio::{readb, readl, readw, writeb, writel, writew};
-use moa_sync::InitOnce;
 use moa_uapi::PhysAddr;
 
 use super::config::{self, SerialConfig, SerialDataBits, SerialParity, SerialStopBits};
-use crate::config::EarlySerial;
+use super::dispatch::BASE;
 use crate::mmap::phys_to_device_virt;
 
 const UART_THR: usize = 0;
@@ -49,29 +48,22 @@ pub struct Uart16550Registers {
     pub width: Uart16550IoWidth,
 }
 
-/// 可编程的 16550 兼容串口。
-#[derive(Debug)]
-pub struct Uart16550 {
+/// 可编程的 16550 兼容串口配置。
+#[derive(Clone, Copy, Debug)]
+pub struct Uart16550Config {
     phys: PhysAddr,
-    regs: InitOnce<usize>,
     registers: Uart16550Registers,
     divisor: u16,
     lcr: u8,
 }
 
-impl Uart16550 {
+impl Uart16550Config {
     /// 以物理 MMIO 基址、寄存器布局、输入时钟、波特率和线路格式创建串口。
     ///
     /// # Panics
     /// 波特率为零、分频超出范围或线路格式不受支持时触发。
     pub const fn new(phys: PhysAddr, registers: Uart16550Registers, config: SerialConfig) -> Self {
-        Self {
-            phys,
-            regs: InitOnce::uninit(),
-            registers,
-            divisor: divisor(config),
-            lcr: line_control(config),
-        }
+        Self { phys, registers, divisor: divisor(config), lcr: line_control(config) }
     }
 
     #[inline(always)]
@@ -99,20 +91,18 @@ impl Uart16550 {
             }
         }
     }
-}
 
-impl EarlySerial for Uart16550 {
     /// 屏蔽串口中断，配置分频、线路和 FIFO。
     ///
     /// # Safety
     /// 须在加载器主核进入 Rust 后调用。Device 映射须覆盖所用寄存器，
     /// 寄存器布局和访问宽度须符合硬件。调用方须独占设备，并保证时钟及引脚已就绪，
     /// 设备已上电、解除复位，且可写入线路控制寄存器。
-    unsafe fn init(&self) {
+    pub(super) unsafe fn init(&self) {
         // SAFETY: 调用方保证设备映射、寄存器布局和访问宽度均有效。
         unsafe {
             let base = phys_to_device_virt(self.phys) + self.registers.offset;
-            self.regs.set(base);
+            BASE.set(base);
 
             // 先清 DLAB，确保写入的是 IER。
             let lcr = self.read_reg(base, UART_LCR);
@@ -138,10 +128,10 @@ impl EarlySerial for Uart16550 {
     ///
     /// # Safety
     /// 须先成功初始化设备。调用期间映射须持续有效，且调用方独占寄存器访问。
-    unsafe fn write_bytes(&self, bytes: &[u8]) {
+    pub(super) unsafe fn write_bytes(&self, bytes: &[u8]) {
         // SAFETY: 调用方持有有效设备映射，成功初始化后基址有效且 DLAB 已清零。
         unsafe {
-            let base = self.regs.get();
+            let base = BASE.get();
             for &byte in bytes {
                 if config::wait_tx_ready(|| self.read_reg(base, UART_LSR) & LSR_THRE != 0) {
                     self.write_reg(base, UART_THR, byte);

@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 中断控制器接口与板级 SPI 路由。
+//! 中断控制器配置与板级 SPI 路由。
+
+use moa_boot::PhysRange;
+use moa_uapi::PhysAddr;
 
 use super::cpu::CpuMap;
 use super::loader::LoaderConfig;
+use crate::drivers::irqchip::validate_redistributor_stride;
 
 pub(crate) const FIRST_SPI: usize = 32;
 
@@ -26,28 +30,25 @@ pub struct SpiRoute {
     pub trigger: IrqTrigger,
 }
 
-/// 由加载器二进制程序提供的中断控制器初始化接口。
-pub trait EarlyIrqchip: Sync {
-    /// 启动核执行一次，初始化 Distributor，保持各条 SPI 禁用。
-    ///
-    /// # Safety
-    /// 设备寄存器须已有有效的 Device 映射，调用期间须独占控制器并屏蔽本地 IRQ。
-    unsafe fn init_global(&self);
-
-    /// 每个核在本核初始化中断接口。GICv2 在此读取并记录本核的硬件目标掩码。
-    ///
-    /// # Safety
-    /// 全局初始化须已完成并对本核可见，调用时本地 IRQ 须屏蔽。
-    /// `mpidr_affinity` 须是当前核的 affinity。
-    unsafe fn init_cpu(&self, mpidr_affinity: u64);
-
-    /// 启动核配置 SPI 的目标与触发方式，各条 SPI 保持禁用。
-    /// 对需要登记硬件目标的控制器，目标核须先完成本地初始化。
-    ///
-    /// # Safety
-    /// 全局初始化须已完成，已登记的本地初始化结果须对启动核可见。
-    /// 调用期间须独占 Distributor，设备映射须保持有效。
-    unsafe fn init_spi_routes(&self, routes: &[SpiRoute]);
+/// 板型的 `GIC` 版本和寄存器布局。
+#[derive(Clone, Copy, Debug)]
+pub enum GicConfig {
+    /// `GICv2` 使用 MMIO 访问分发器和 `CPU` 接口。
+    V2 {
+        /// `GICD` 的物理基址。
+        distributor: PhysAddr,
+        /// `GICC` 的物理基址。
+        cpu_interface: PhysAddr,
+    },
+    /// `GICv3` 通过系统寄存器访问 `CPU` 接口。
+    V3 {
+        /// `GICD` 的物理基址。
+        distributor: PhysAddr,
+        /// `GICR` 的物理区间，可包含多个不连续区间。
+        redistributors: &'static [PhysRange],
+        /// 重分发器间距，单位为字节。零表示根据 `GICR_TYPER` 推导。
+        redistributor_stride: usize,
+    },
 }
 
 /// 按配置顺序返回分配给指定 affinity 的 SPI INTID。
@@ -58,8 +59,11 @@ pub(crate) fn spi_intids<C: LoaderConfig>(affinity: u64) -> impl Iterator<Item =
         .map(|route| route.intid)
 }
 
-/// 检查 SPI INTID 的下限、唯一性和目标核归属。
+/// 检查重分发器间距及 SPI 的 INTID 和目标核。
 pub(super) const fn validate<C: LoaderConfig>() {
+    if let GicConfig::V3 { redistributor_stride, .. } = C::IRQCHIP {
+        validate_redistributor_stride(redistributor_stride);
+    }
     let cpus = CpuMap::new::<C>();
     let mut routes = C::SPI_ROUTES;
     while let Some((route, remaining)) = routes.split_first() {

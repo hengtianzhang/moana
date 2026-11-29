@@ -7,10 +7,11 @@ use moa_barrier::{cpu_relax, smp_store_complete};
 use moa_boot::{BootInfo, LOADER_ACK_MAGIC, PhysRange};
 use moa_uapi::PhysAddr;
 
-use crate::config::{EarlyIrqchip, EarlySerial, LoaderConfig};
+use crate::config::LoaderConfig;
 use crate::cpus::{
     bringup, cpus_init_cpu, publish_secondary_online, this_affinity, validate_psci_version,
 };
+use crate::drivers::{irqchip, serial};
 use crate::head::{enable_exceptions, enter_kernel, loader_range};
 use crate::mmap::{PAGE_SIZE, phys_ranges};
 use crate::packages::{BootPackages, KernelLaunch};
@@ -41,7 +42,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     C::early_init();
 
     // SAFETY: 调用方保证启动环境和串口硬件已就绪，初始化期间由主核独占设备。
-    unsafe { C::SERIAL.init() };
+    unsafe { serial::init::<C>() };
     println!("Entering Moana loader ({})", C::BOARDNAME);
     validate_frequency(C::COUNTER_FREQUENCY_HZ);
     // SAFETY: 板型配置提供了固件在当前异常级支持的 PSCI 调用通道。
@@ -49,13 +50,13 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
 
     // SAFETY: 启动主核独占控制器，Device 映射有效，本核 IRQ 仍处于屏蔽状态。
     unsafe {
-        C::IRQCHIP.init_global();
+        irqchip::init_global::<C>();
     }
     bringup::<C>(cpuid);
     // SAFETY: 主核独占分发器，所有从核的本地初始化结果均已发布。
     unsafe {
-        C::IRQCHIP.init_cpu(this_affinity());
-        C::IRQCHIP.init_spi_routes(C::SPI_ROUTES);
+        irqchip::init_cpu::<C>(this_affinity());
+        irqchip::init_spi_routes::<C>();
     }
     enable_exceptions();
 
@@ -122,7 +123,7 @@ pub(crate) unsafe extern "Rust" fn secondary<C: LoaderConfig>(cpuid: usize) -> !
     assert_eq!(cpus_init_cpu::<C>(), cpuid, "secondary CPU ID does not match its affinity");
     // SAFETY: 主核在 CPU_ON 前已发布全局配置，从核在 IRQ 屏蔽时初始化本地接口。
     unsafe {
-        C::IRQCHIP.init_cpu(this_affinity());
+        irqchip::init_cpu::<C>(this_affinity());
     }
     enable_exceptions();
     publish_secondary_online(cpuid);

@@ -11,7 +11,7 @@ use moa_mmio::{readl_relaxed, writel, writel_relaxed};
 use moa_sync::InitOnce;
 use moa_uapi::PhysAddr;
 
-use crate::config::{EarlyIrqchip, FIRST_SPI, IrqTrigger, SpiRoute};
+use crate::config::{FIRST_SPI, IrqTrigger, SpiRoute};
 use crate::mmap::phys_to_device_virt;
 
 const NR_GIC_CPU_IF: usize = 8;
@@ -56,29 +56,14 @@ struct Registers {
     irqs: usize,
 }
 
-/// 由板型指定分发器和 CPU 接口基址的 `GICv2`。
-#[derive(Debug)]
-pub struct GicV2 {
-    dist_phys: PhysAddr,
-    cpu_phys: PhysAddr,
+/// 加载器的 `GICv2` 运行状态。
+pub(super) struct GicV2 {
     regs: InitOnce<Registers>,
     // 下标为 GICD_ITARGETSR 中硬件目标位的位置，值为该核的 MPIDR affinity。
     affinities: [AtomicU64; NR_GIC_CPU_IF],
 }
 
 impl GicV2 {
-    /// 根据 GICD 和 GICC 的物理 MMIO 基址创建驱动。
-    pub const fn new(dist_phys: PhysAddr, cpu_phys: PhysAddr) -> Self {
-        Self {
-            dist_phys,
-            cpu_phys,
-            regs: InitOnce::uninit(),
-            affinities: [const { AtomicU64::new(UNREGISTERED_AFFINITY) }; NR_GIC_CPU_IF],
-        }
-    }
-}
-
-impl EarlyIrqchip for GicV2 {
     /// 配置分发器，清空可配置的 SPI 目标，并保持 SPI 禁用。
     ///
     /// # Safety
@@ -86,11 +71,11 @@ impl EarlyIrqchip for GicV2 {
     /// 要配置的中断须对加载器当前安全状态可见。
     /// 须从启动核调用一次，调用期间须独占控制器并屏蔽本地 IRQ。
     /// 板级串口须已初始化。
-    unsafe fn init_global(&self) {
+    pub(super) unsafe fn init_global(&self, distributor: PhysAddr, cpu_interface: PhysAddr) {
         // SAFETY: 调用方保证寄存器映射有效，并独占控制器。
         let (version, irqs) = unsafe {
-            let dist = phys_to_device_virt(self.dist_phys);
-            let cpu = phys_to_device_virt(self.cpu_phys);
+            let dist = phys_to_device_virt(distributor);
+            let cpu = phys_to_device_virt(cpu_interface);
 
             // GICD_CTLR 写零，暂停分发器转发，再统一写入共享中断的配置。
             writel_relaxed(dist + GIC_DIST_CTRL, 0);
@@ -116,8 +101,8 @@ impl EarlyIrqchip for GicV2 {
         };
         println!(
             "GICv{version}: GICD={:#018x}, GICC={:#018x}, SPIs={}",
-            self.dist_phys.value(),
-            self.cpu_phys.value(),
+            distributor.value(),
+            cpu_interface.value(),
             irqs - FIRST_SPI
         );
     }
@@ -127,7 +112,7 @@ impl EarlyIrqchip for GicV2 {
     /// # Safety
     /// 全局初始化须已完成并对本核可见。须在本核 IRQ 屏蔽时调用，
     /// `mpidr_affinity` 须是当前核的 affinity。
-    unsafe fn init_cpu(&self, mpidr_affinity: u64) {
+    pub(super) unsafe fn init_cpu(&self, mpidr_affinity: u64) {
         // SAFETY: 全局初始化已发布基址，本核访问银行化的分发器和 CPU 接口寄存器。
         unsafe {
             let Registers { dist, cpu, .. } = self.regs.get();
@@ -164,7 +149,7 @@ impl EarlyIrqchip for GicV2 {
     /// # Safety
     /// 全局初始化须已完成，已登记的本核初始化结果须对调用核可见。
     /// 调用期间须独占 Distributor，板级串口须保持可用。
-    unsafe fn init_spi_routes(&self, routes: &[SpiRoute]) {
+    pub(super) unsafe fn init_spi_routes(&self, routes: &[SpiRoute]) {
         if routes.is_empty() {
             return;
         }
@@ -213,6 +198,11 @@ impl EarlyIrqchip for GicV2 {
         println!();
     }
 }
+
+pub(super) static GIC: GicV2 = GicV2 {
+    regs: InitOnce::uninit(),
+    affinities: [const { AtomicU64::new(UNREGISTERED_AFFINITY) }; NR_GIC_CPU_IF],
+};
 
 /// 从银行化的 ITARGETSR 读取当前核的硬件目标位。
 ///

@@ -1,7 +1,8 @@
 //! 加载器的中断控制器驱动。
 
+mod dispatch;
 mod gicv2;
 mod gicv3;
 
-pub use gicv2::GicV2;
-pub use gicv3::GicV3;
+pub(crate) use dispatch::{init_cpu, init_global, init_spi_routes};
+pub(crate) use gicv3::validate_redistributor_stride;

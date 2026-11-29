@@ -2,8 +2,10 @@
 
 mod amba_pl011;
 mod config;
+mod dispatch;
 mod uart16550;
 
-pub use amba_pl011::Pl011;
+pub use amba_pl011::Pl011Config;
 pub use config::{SerialBaudrate, SerialConfig, SerialDataBits, SerialParity, SerialStopBits};
-pub use uart16550::{Uart16550, Uart16550IoWidth, Uart16550Registers};
+pub(crate) use dispatch::{init, write_bytes};
+pub use uart16550::{Uart16550Config, Uart16550IoWidth, Uart16550Registers};
