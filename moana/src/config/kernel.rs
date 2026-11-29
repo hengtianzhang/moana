@@ -1,11 +1,32 @@
 //! `KernelConfig` 的关联常量和配置约定。
 
-use moa_boot::PsciConduit;
+use moa_boot::{PhysRange, PsciConduit};
 use moa_cpucap::CpuCap;
+use moa_uapi::PhysAddr;
+
+/// 板型的 `GIC` 版本和寄存器布局。
+/// 各寄存器块所占的物理区间须由 [`KernelConfig::KERNEL_MMIO`] 覆盖。
+#[derive(Clone, Copy, Debug)]
+pub enum GicConfig {
+    /// `GICv2` 使用 MMIO 访问分发器和 `CPU` 接口。
+    V2 {
+        /// `GICD` 的物理基址。
+        distributor: PhysAddr,
+        /// `GICC` 的物理基址。
+        cpu_interface: PhysAddr,
+    },
+    /// `GICv3` 通过系统寄存器访问 `CPU` 接口。
+    V3 {
+        /// `GICD` 的物理基址。
+        distributor: PhysAddr,
+        /// `GICR` 的物理区间，可包含多个不连续区间。
+        redistributors: &'static [PhysRange],
+    },
+}
 
 /// 一份内核镜像的编译期配置。
 ///
-/// 生成工程按核心组实现此 trait，各常量的值来自 `moatargets` 的构建计划。
+/// 内核二进制程序按核心组实现此 trait，通用配置来自 `moatargets` 的构建计划。
 /// 每个实现须显式提供全部常量。
 pub trait KernelConfig {
     /// 系统计数器频率，单位为 `Hz`，供内核在 tick 和时间之间换算。
@@ -32,4 +53,15 @@ pub trait KernelConfig {
     /// 该内核镜像启用的 `CPU` 能力。
     /// 启用 `has_cache_idc` 时，启动时须核验 `CTR`/`CLIDR`。
     const CPU_CAP: CpuCap;
+
+    /// `EL1` 虚拟定时器（`CNTV`）的 `GIC` PPI INTID，范围为 16 至 31。
+    /// 由内核二进制程序按板型填写。
+    const TIMER_INTID: u16;
+
+    /// 由内核二进制程序按板型填写，可包含多个不连续的设备寄存器物理区间。
+    /// 内核以 `Device` 属性映射这些自用区间。
+    const KERNEL_MMIO: &'static [PhysRange];
+
+    /// 由内核二进制程序按板型填写的 `GIC` 版本和寄存器布局。
+    const GIC: GicConfig;
 }

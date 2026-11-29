@@ -11,6 +11,7 @@ description = "moana 内核"
 [dependencies]
 moa_boot.workspace = true
 moa_cpucap.workspace = true
+moa_uapi.workspace = true
 
 [lints]
 workspace = true

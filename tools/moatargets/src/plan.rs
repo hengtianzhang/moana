@@ -77,7 +77,7 @@ impl CorePlan {
         self.target.has(self.core, capability)
     }
 
-    /// 该核心组此侧运行库配置 trait 应给出的全部常量；不包含任何目标标识。
+    /// 构建计划为该核心组和作用侧提供的运行库配置常量。
     ///
     /// 内核侧先输出平台和核心组参数，最后输出 `CPU_CAP`。
     pub fn constants(self, scope: Scope) -> Vec<ConstItem> {
@@ -620,13 +620,15 @@ mod tests {
 
     #[test]
     fn generated_constants_match_the_runtime_config_traits() {
-        let kernel =
+        let mut kernel =
             trait_constants(include_str!("../../../moana/src/config/kernel.rs"), "KernelConfig");
         // 多内核下每个内核实例只管理一个核心，配置 trait 不声明 CPU 容量常量。
         assert!(!kernel.iter().any(|(name, _)| name.starts_with("CPUS")));
+        // GIC 配置、定时器中断号和内核自用 MMIO 区间由板级代码填写。
+        kernel.retain(|(name, _)| !matches!(name.as_str(), "GIC" | "TIMER_INTID" | "KERNEL_MMIO"));
         for target in TargetId::ALL.iter().map(|id| id.spec()) {
             for &core in target.core_groups {
-                // 生成清单与 trait 声明逐项一致：名称、类型和顺序都相同，不多也不少。
+                // 核对构建计划所提供常量的名称、类型与声明顺序。
                 let generated: Vec<(String, String)> = core_constants(&target, core, Scope::Kernel)
                     .into_iter()
                     .map(|item| (item.name.to_owned(), item.value.ty().to_owned()))

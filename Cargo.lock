@@ -366,6 +366,7 @@ version = "0.9.0"
 dependencies = [
  "moa_boot",
  "moa_cpucap",
+ "moa_uapi",
 ]
 
 [[package]]
