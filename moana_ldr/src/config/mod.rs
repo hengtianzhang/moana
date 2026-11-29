@@ -12,6 +12,6 @@ pub use irqchip::{EarlyIrqchip, IrqTrigger, SpiRoute};
 pub(crate) use irqchip::{FIRST_SPI, spi_intids};
 #[doc(hidden)]
 pub use loader::__validate;
-pub use loader::LdrConfig;
+pub use loader::LoaderConfig;
 pub(crate) use memory::LoaderLayout;
 pub use serial::EarlySerial;

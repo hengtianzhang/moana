@@ -14,7 +14,7 @@ use moa_elf::{Elf64, SegmentFlags};
 use moa_uapi::PhysAddr;
 
 use super::{archive, image, memory};
-use crate::config::{self, LdrConfig};
+use crate::config::{self, LoaderConfig};
 use crate::head::clean_kernel_code;
 use crate::mmap::{PAGE_SIZE, PMD_BLOCK_SIZE, PUD_BLOCK_SIZE, phys_ranges, write_kernel_tables};
 
@@ -81,7 +81,7 @@ pub(crate) struct PreparedPackages<'a> {
 }
 
 impl<'a> PreparedPackages<'a> {
-    pub(super) fn new<C: LdrConfig>(
+    pub(super) fn new<C: LoaderConfig>(
         kernel: &'a [u8],
         app_range: PhysRange,
         loader: PhysRange,
@@ -98,7 +98,10 @@ impl<'a> PreparedPackages<'a> {
     /// # Safety
     /// 同一逻辑 CPU 只可装载一次，期间目标核须还在加载器等待放行。
     /// 静态配置须如实描述本次启动可写的物理内存及其恒等映射。
-    pub(crate) unsafe fn load_cpu<C: LdrConfig>(&self, cpuid: usize) -> (KernelLaunch, PhysAddr) {
+    pub(crate) unsafe fn load_cpu<C: LoaderConfig>(
+        &self,
+        cpuid: usize,
+    ) -> (KernelLaunch, PhysAddr) {
         let images = self.plan_cpu::<C>(cpuid);
         let kernel = images.kernel;
         let layout = images.layout;
@@ -169,7 +172,7 @@ impl<'a> PreparedPackages<'a> {
         (launch, layout.bootinfo.start)
     }
 
-    fn plan_cpu<C: LdrConfig>(&self, cpuid: usize) -> CpuImages<'a> {
+    fn plan_cpu<C: LoaderConfig>(&self, cpuid: usize) -> CpuImages<'a> {
         let cpu = &C::CPU_MAP[cpuid];
         let (kernel, root) = archive::images(self.kernel, cpuid);
         let kernel =

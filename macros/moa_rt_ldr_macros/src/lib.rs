@@ -1,4 +1,4 @@
-//! 加载器入口汇编注入与 `LdrConfig` 泛型入口绑定。
+//! 加载器入口汇编注入与 `LoaderConfig` 泛型入口绑定。
 
 #![feature(proc_macro_def_site)]
 
@@ -9,10 +9,10 @@ use quote::quote;
 use syn::parse::Nothing;
 use syn::{Error, Fields, ItemStruct, parse2};
 
-/// 标记实现 `LdrConfig` 的单元结构体，生成加载器启动入口并绑定泛型配置。
+/// 标记实现 `LoaderConfig` 的单元结构体，生成加载器启动入口并绑定泛型配置。
 ///
 /// 展开后保留原结构体，要求其为无泛型、无 `where` 子句的单元结构体。
-/// 在所有目标上检查该类型已实现 `LdrConfig` 并校验板型配置。
+/// 在所有目标上检查该类型已实现 `LoaderConfig` 并校验板型配置。
 /// 仅在 `AArch64` 裸机 `softfloat` 目标注入启动代码，
 /// 在 `.head.text.entry` 定义 `_head` 并直接跳转到 `moana_ldr::__entry::<Self>`。
 /// 此目标还会为 `CPU_MAP` 中的每个启动核分配栈槽，
@@ -24,7 +24,7 @@ pub fn runtime_ldr(attr: TokenStream, input: TokenStream) -> TokenStream {
     expand(attr.into(), input.into()).unwrap_or_else(Error::into_compile_error).into()
 }
 
-/// 生成入口汇编与 `LdrConfig` 约束检查。
+/// 生成入口汇编与 `LoaderConfig` 约束检查。
 fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> {
     let s = parse_unit_struct(attr, input)?;
 
@@ -40,7 +40,7 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
     let def_site: Span = ProcSpan::def_site().into();
     let boot_stack = Ident::new("BootStack", def_site);
     let config = Ident::new("config", def_site);
-    let nr_cpus = quote!(<#ident as #config::LdrConfig>::CPU_MAP.len());
+    let nr_cpus = quote!(<#ident as #config::LoaderConfig>::CPU_MAP.len());
 
     Ok(quote! {
         #s

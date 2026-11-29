@@ -3,7 +3,7 @@
 use moa_align::align_up;
 use moa_boot::PhysRange;
 
-use crate::config::LdrConfig;
+use crate::config::LoaderConfig;
 use crate::mmap::contiguous_end;
 
 pub(super) fn available<'a>(
@@ -36,7 +36,7 @@ pub(super) fn mapped_ranges<'a>(
     })
 }
 
-pub(super) fn app_range<C: LdrConfig>(len: u64, loader: PhysRange, page: u64) -> PhysRange {
+pub(super) fn app_range<C: LoaderConfig>(len: u64, loader: PhysRange, page: u64) -> PhysRange {
     if len == 0 {
         return PhysRange::new(0, 0);
     }

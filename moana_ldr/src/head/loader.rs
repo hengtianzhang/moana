@@ -7,7 +7,7 @@ use moa_boot::PhysRange;
 
 use super::handoff::loader_range;
 use super::trap::__boot_panic;
-use crate::config::{LdrConfig, LoaderLayout};
+use crate::config::{LoaderConfig, LoaderLayout};
 use crate::mmap::{
     BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, DESC_TABLE, ENTRIES, PAGE_SIZE, PGD_WINDOW_SIZE,
     PUD_BLOCK_SIZE, contiguous_end,
@@ -28,7 +28,7 @@ pub(super) struct LoaderTables {
 /// `pgd` 须指向链接器预留的可写页，配置的分配区须为主核独占的可写 RAM。
 /// `primary` 为当前核在 `C::CPU_MAP` 中的下标，未找到时为 `usize::MAX`。
 #[moa_sec_macros::head]
-pub(super) unsafe extern "C" fn create_loader_tables<C: LdrConfig>(
+pub(super) unsafe extern "C" fn create_loader_tables<C: LoaderConfig>(
     pgd: u64,
     primary: usize,
 ) -> LoaderTables {

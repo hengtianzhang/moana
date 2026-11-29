@@ -11,7 +11,7 @@ use moa_sizes::Sizes;
 use moa_sync::InitOnce;
 use moa_uapi::PhysAddr;
 
-use crate::config::{CpuMap, EarlyIrqchip, FIRST_SPI, IrqTrigger, LdrConfig, SpiRoute};
+use crate::config::{CpuMap, EarlyIrqchip, FIRST_SPI, IrqTrigger, LoaderConfig, SpiRoute};
 use crate::mmap::{phys_ranges, phys_to_device_virt};
 
 const GICD_CTLR: usize = 0x0000;
@@ -86,11 +86,11 @@ pub struct GicV3 {
 impl GicV3 {
     /// 用 GICD 物理基址、GICR 物理窗口和板型的 CPU 表构造驱动。
     /// `rdist_stride` 为零时按 `GICR_TYPER.VLPIS` 计算帧间距。
-    /// 板型须启用 [`LdrConfig::HAS_GICV3`]，并将寄存器放入 Device 映射。
+    /// 板型须启用 [`LoaderConfig::HAS_GICV3`]，并将寄存器放入 Device 映射。
     ///
     /// # Panics
     /// 显式帧间距小于 128 KiB 或未按 64 KiB 对齐时触发。
-    pub const fn new<C: LdrConfig>(
+    pub const fn new<C: LoaderConfig>(
         dist_phys: PhysAddr,
         rdist_regions: &'static [PhysRange],
         rdist_stride: usize,

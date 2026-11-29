@@ -1,6 +1,6 @@
 use super::loader::create_loader_tables;
 use crate::boot::{primary, secondary};
-use crate::config::LdrConfig;
+use crate::config::LoaderConfig;
 
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 unsafe extern "C" {
@@ -24,7 +24,7 @@ unsafe extern "C" {
 #[doc(hidden)]
 #[moa_sec_macros::naked]
 #[moa_sec_macros::head]
-pub unsafe extern "C" fn __entry<C: LdrConfig>() -> ! {
+pub unsafe extern "C" fn __entry<C: LoaderConfig>() -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::mem::size_of;
@@ -83,7 +83,7 @@ pub unsafe extern "C" fn __entry<C: LdrConfig>() -> ! {
 #[doc(hidden)]
 #[moa_sec_macros::naked]
 #[moa_sec_macros::head]
-pub(crate) unsafe extern "C" fn __secondary_entry<C: LdrConfig>() -> ! {
+pub(crate) unsafe extern "C" fn __secondary_entry<C: LoaderConfig>() -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             core::arch::naked_asm!(
@@ -124,7 +124,7 @@ pub(crate) unsafe extern "C" fn __secondary_entry<C: LdrConfig>() -> ! {
 /// 从 `EL1` 调用时，必须已屏蔽异常。
 #[moa_sec_macros::naked]
 #[moa_sec_macros::head]
-unsafe extern "C" fn entry_setup<C: LdrConfig>() {
+unsafe extern "C" fn entry_setup<C: LoaderConfig>() {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use super::regs;
@@ -213,7 +213,7 @@ unsafe extern "C" fn entry_setup<C: LdrConfig>() {
 /// 须由启动汇编在 `EL1` 调用，且 MMU 和数据缓存仍关闭，异常已屏蔽。
 #[moa_sec_macros::naked]
 #[moa_sec_macros::head]
-unsafe extern "C" fn cpu_setup<C: LdrConfig>() {
+unsafe extern "C" fn cpu_setup<C: LoaderConfig>() {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use super::regs;
@@ -327,7 +327,7 @@ unsafe extern "C" fn enable_mmu() {
 /// `x22` 携带建表前确认的主核逻辑 CPU 编号。
 #[moa_sec_macros::naked]
 #[moa_sec_macros::head]
-unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
+unsafe extern "C" fn primary_switched<C: LoaderConfig>() -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::mem::size_of;
@@ -402,7 +402,7 @@ unsafe extern "C" fn primary_switched<C: LdrConfig>() -> ! {
 /// 须由 `__secondary_entry` 在开启 MMU 的 `EL1h` 下跳入，`x0` 为本核的逻辑 CPU 编号。
 #[moa_sec_macros::naked]
 #[moa_sec_macros::head]
-unsafe extern "C" fn secondary_switched<C: LdrConfig>() -> ! {
+unsafe extern "C" fn secondary_switched<C: LoaderConfig>() -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::mem::size_of;
@@ -449,7 +449,7 @@ unsafe extern "C" fn secondary_switched<C: LdrConfig>() -> ! {
 }
 
 /// 根据主核的 MPIDR affinity 查找逻辑 CPU 编号，找不到时返回 `usize::MAX`。
-extern "C" fn boot_cpuid<C: LdrConfig>() -> usize {
+extern "C" fn boot_cpuid<C: LoaderConfig>() -> usize {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use crate::config::CpuMap;

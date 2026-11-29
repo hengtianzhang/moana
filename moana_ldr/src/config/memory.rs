@@ -4,7 +4,7 @@
 use moa_align::{align_down, align_up, is_aligned};
 use moa_boot::PhysRange;
 
-use super::loader::LdrConfig;
+use super::loader::LoaderConfig;
 use crate::mmap::{ENTRIES, PAGE_SIZE, PGD_WINDOW_SIZE, PUD_BLOCK_SIZE, contiguous_end};
 
 #[derive(Debug)]
@@ -15,7 +15,7 @@ pub(crate) struct LoaderLayout {
 }
 
 impl LoaderLayout {
-    pub(crate) const fn new<C: LdrConfig>() -> Self {
+    pub(crate) const fn new<C: LoaderConfig>() -> Self {
         assert!(C::VA_BITS == 48, "loader boot page tables require 48-bit VA");
         let pa_bits = if C::PA_BITS < C::VA_BITS { C::PA_BITS } else { C::VA_BITS };
         let pa_limit = 1u64 << pa_bits;
@@ -95,7 +95,7 @@ const fn count_slots(mut ranges: &[PhysRange], offset: u64, used: &mut [bool; EN
 }
 
 /// 校验 RAM 和设备区间的归属，返回页表分配区归属核的逻辑编号。
-const fn validate_assignments<C: LdrConfig>() -> usize {
+const fn validate_assignments<C: LoaderConfig>() -> usize {
     let board_ram = C::LOADER_RAM;
     let mut mmio = C::LOADER_MMIO;
     while let Some((device, rest)) = mmio.split_first() {

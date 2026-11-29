@@ -7,7 +7,7 @@ use moa_barrier::{cpu_relax, smp_store_complete};
 use moa_boot::{BootInfo, LOADER_ACK_MAGIC, PhysRange};
 use moa_uapi::PhysAddr;
 
-use crate::config::{EarlyIrqchip, EarlySerial, LdrConfig};
+use crate::config::{EarlyIrqchip, EarlySerial, LoaderConfig};
 use crate::cpus::{
     bringup, cpus_init_cpu, publish_secondary_online, this_affinity, validate_psci_version,
 };
@@ -37,7 +37,7 @@ static LAUNCH: LaunchSlot =
 /// 进入时本核 IRQ 须已屏蔽。
 /// `cpuid` 须为主核在 `C::CPU_MAP` 中的下标。
 /// `allocated_end` 为早期建表消耗的物理页的末端。
-pub(crate) unsafe extern "Rust" fn primary<C: LdrConfig>(cpuid: usize, allocated_end: u64) -> ! {
+pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, allocated_end: u64) -> ! {
     C::early_init();
 
     // SAFETY: 调用方保证启动环境和串口硬件已就绪，初始化期间由主核独占设备。
@@ -118,7 +118,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LdrConfig>(cpuid: usize, allocated
 /// 裸机目标上，启动汇编须已安装本核的独占栈和异常向量，并保持 IRQ 屏蔽。
 /// 主核的静态数据、Device 映射、串口和中断控制器全局配置须已对本核可见。
 /// `cpuid` 须为本核在 `C::CPU_MAP` 中的下标。
-pub(crate) unsafe extern "Rust" fn secondary<C: LdrConfig>(cpuid: usize) -> ! {
+pub(crate) unsafe extern "Rust" fn secondary<C: LoaderConfig>(cpuid: usize) -> ! {
     assert_eq!(cpus_init_cpu::<C>(), cpuid, "secondary CPU ID does not match its affinity");
     // SAFETY: 主核在 CPU_ON 前已发布全局配置，从核在 IRQ 屏蔽时初始化本地接口。
     unsafe {

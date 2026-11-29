@@ -2,7 +2,7 @@
 
 use moa_boot::PhysRange;
 
-use crate::config::LdrConfig;
+use crate::config::LoaderConfig;
 use crate::packages::KernelLaunch;
 
 /// 返回加载器从入口到 BSS 末尾的完整物理区间。
@@ -20,7 +20,7 @@ pub(crate) fn loader_range() -> PhysRange {
 }
 
 /// 将新写入的可执行内存清理到一致点，供其他核取指。
-pub(crate) fn clean_kernel_code<C: LdrConfig>(range: PhysRange) {
+pub(crate) fn clean_kernel_code<C: LoaderConfig>(range: PhysRange) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::arch::asm;

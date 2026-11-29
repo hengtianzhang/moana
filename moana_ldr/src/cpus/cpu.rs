@@ -1,13 +1,13 @@
 //! 读取当前核的硬件 affinity 和逻辑 CPU 编号。
 
-use crate::config::{CpuMap, LdrConfig};
+use crate::config::{CpuMap, LoaderConfig};
 use crate::cpus::CpuType;
 
 /// 每个 CPU 在串口初始化后调用一次，打印本核信息并返回逻辑编号。
 ///
 /// # Panics
-/// 本核 affinity 不在 [`LdrConfig::CPU_MAP`] 中，或在非目标平台调用时触发。
-pub(crate) fn cpus_init_cpu<C: LdrConfig>() -> usize {
+/// 本核 affinity 不在 [`LoaderConfig::CPU_MAP`] 中，或在非目标平台调用时触发。
+pub(crate) fn cpus_init_cpu<C: LoaderConfig>() -> usize {
     let cpus = CpuMap::new::<C>();
     let aff = this_affinity();
     let cpuid = cpus

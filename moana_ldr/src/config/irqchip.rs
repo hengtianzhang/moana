@@ -2,7 +2,7 @@
 //! 中断控制器接口与板级 SPI 路由。
 
 use super::cpu::CpuMap;
-use super::loader::LdrConfig;
+use super::loader::LoaderConfig;
 
 pub(crate) const FIRST_SPI: usize = 32;
 
@@ -51,7 +51,7 @@ pub trait EarlyIrqchip: Sync {
 }
 
 /// 按配置顺序返回分配给指定 affinity 的 SPI INTID。
-pub(crate) fn spi_intids<C: LdrConfig>(affinity: u64) -> impl Iterator<Item = u16> {
+pub(crate) fn spi_intids<C: LoaderConfig>(affinity: u64) -> impl Iterator<Item = u16> {
     C::SPI_ROUTES
         .iter()
         .filter(move |route| route.target_mpidr_affinity == affinity)
@@ -59,7 +59,7 @@ pub(crate) fn spi_intids<C: LdrConfig>(affinity: u64) -> impl Iterator<Item = u1
 }
 
 /// 检查 SPI INTID 的下限、唯一性和目标核归属。
-pub(super) const fn validate<C: LdrConfig>() {
+pub(super) const fn validate<C: LoaderConfig>() {
     let cpus = CpuMap::new::<C>();
     let mut routes = C::SPI_ROUTES;
     while let Some((route, remaining)) = routes.split_first() {

@@ -5,7 +5,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use moa_barrier::cpu_relax;
 
 use super::{cpus_init_cpu, psci};
-use crate::config::LdrConfig;
+use crate::config::LoaderConfig;
 use crate::head::__secondary_entry;
 use crate::tick::tick;
 
@@ -16,7 +16,7 @@ static ONLINE: AtomicUsize = AtomicUsize::new(0);
 ///
 /// 主核在页表、串口和全局中断控制器就绪后调用一次。
 /// `primary` 是主核在 `C::CPU_MAP` 中的下标。
-pub(crate) fn bringup<C: LdrConfig>(primary: usize) {
+pub(crate) fn bringup<C: LoaderConfig>(primary: usize) {
     let entry = __secondary_entry::<C> as *const () as usize;
 
     println!("Bringing up secondary CPUs ...");

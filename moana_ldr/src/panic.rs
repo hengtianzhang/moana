@@ -2,7 +2,7 @@
 
 use core::panic::PanicInfo;
 
-use crate::config::LdrConfig;
+use crate::config::LoaderConfig;
 use crate::head::{__boot_panic, disable_exceptions};
 use crate::print::{PRINT_LOCK, print_unlocked};
 
@@ -13,7 +13,7 @@ use crate::print::{PRINT_LOCK, print_unlocked};
 /// `C` 须为此加载器镜像的板型，串口须已初始化并保持 Device 映射有效。
 #[doc(hidden)]
 #[cold]
-pub unsafe fn __panic<C: LdrConfig>(info: &PanicInfo<'_>) -> ! {
+pub unsafe fn __panic<C: LoaderConfig>(info: &PanicInfo<'_>) -> ! {
     disable_exceptions();
     let _guard = PRINT_LOCK.lock();
     // SAFETY: 调用方保证板型和串口有效，当前核持有控制台锁。

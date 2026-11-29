@@ -2,7 +2,7 @@
 
 use core::fmt::{self, Write};
 
-use crate::config::{EarlySerial, LdrConfig};
+use crate::config::{EarlySerial, LoaderConfig};
 use crate::sync::Spinlock;
 
 unsafe extern "Rust" {
@@ -34,7 +34,7 @@ pub(crate) static PRINT_LOCK: Spinlock<()> = Spinlock::new(());
 /// `C` 须为此镜像的板型。串口须已初始化并保持 Device 映射有效，
 /// 后续访问须经同一控制台锁串行化。
 #[doc(hidden)]
-pub unsafe fn __print_for<C: LdrConfig>(args: fmt::Arguments<'_>) {
+pub unsafe fn __print_for<C: LoaderConfig>(args: fmt::Arguments<'_>) {
     let _guard = PRINT_LOCK.lock();
     // SAFETY: 调用方保证串口就绪，当前核持有控制台锁。
     unsafe { print_unlocked::<C>(args) };
@@ -45,7 +45,7 @@ pub unsafe fn __print_for<C: LdrConfig>(args: fmt::Arguments<'_>) {
 /// # Safety
 /// `C` 须为此镜像的板型，串口须已初始化并保持 Device 映射有效。
 /// 调用期间须持有 [`PRINT_LOCK`]。
-pub(crate) unsafe fn print_unlocked<C: LdrConfig>(args: fmt::Arguments<'_>) {
+pub(crate) unsafe fn print_unlocked<C: LoaderConfig>(args: fmt::Arguments<'_>) {
     let _ = SerialWriter { serial: C::SERIAL }.write_fmt(args);
 }
 

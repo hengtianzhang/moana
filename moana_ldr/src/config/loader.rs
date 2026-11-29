@@ -8,7 +8,7 @@ use super::irqchip::{self, EarlyIrqchip, SpiRoute};
 use super::serial::EarlySerial;
 
 /// 由加载器二进制程序实现的静态配置。
-pub trait LdrConfig {
+pub trait LoaderConfig {
     /// 启动日志使用的板型名称，由加载器二进制程序指定。
     const BOARDNAME: &'static str;
 
@@ -95,7 +95,7 @@ pub trait LdrConfig {
 
 /// 由 `runtime_ldr` 在绑定板型时校验静态配置。
 #[doc(hidden)]
-pub const fn __validate<C: LdrConfig>() {
+pub const fn __validate<C: LoaderConfig>() {
     assert!(!C::CPU_MAP.is_empty(), "loader CPU map must contain the boot CPU");
     assert!(C::COUNTER_FREQUENCY_HZ != 0, "COUNTER_FREQUENCY_HZ must be nonzero");
     assert!(

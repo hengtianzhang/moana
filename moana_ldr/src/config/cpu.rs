@@ -3,7 +3,7 @@
 
 use moa_boot::PhysRange;
 
-use super::loader::LdrConfig;
+use super::loader::LoaderConfig;
 
 /// 一个启动核心及其资源配置。
 #[derive(Clone, Copy, Debug)]
@@ -13,12 +13,12 @@ pub struct CpuMapEntry {
     /// 对应的内核配置组。
     pub core_group: usize,
     /// 分配给本核的私有 RAM，可包含多个不连续区间。
-    /// 每个区间须由 [`LdrConfig::LOADER_RAM`] 完整覆盖。
+    /// 每个区间须由 [`LoaderConfig::LOADER_RAM`] 完整覆盖。
     pub ram: &'static [PhysRange],
     /// 提供给本核内核的设备 MMIO 物理区间，可包含多个不连续区间。
     /// 设备是否共享以及如何协调访问，由用户定义和管理。
-    /// 设备区间须与 [`LdrConfig::LOADER_RAM`] 互不重叠。
-    /// 加载器访问的设备由 [`LdrConfig::LOADER_MMIO`] 描述。
+    /// 设备区间须与 [`LoaderConfig::LOADER_RAM`] 互不重叠。
+    /// 加载器访问的设备由 [`LoaderConfig::LOADER_MMIO`] 描述。
     pub devices: &'static [PhysRange],
 }
 
@@ -30,7 +30,7 @@ pub(crate) struct CpuMap {
 
 impl CpuMap {
     /// 从板型配置的 CPU 表项构造只读映射。
-    pub(crate) const fn new<C: LdrConfig>() -> Self {
+    pub(crate) const fn new<C: LoaderConfig>() -> Self {
         Self { entries: C::CPU_MAP }
     }
 

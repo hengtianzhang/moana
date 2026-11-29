@@ -6,7 +6,7 @@ use moa_boot::PhysRange;
 
 use super::load::PreparedPackages;
 use super::memory;
-use crate::config::LdrConfig;
+use crate::config::LoaderConfig;
 use crate::mmap::{PAGE_SIZE, phys_ranges};
 
 /// 借用加载器镜像内的两个启动包。
@@ -61,7 +61,7 @@ impl BootPackages {
     /// # Safety
     /// 静态配置须如实描述本次启动可写的物理内存及其恒等映射。
     /// 源包须位于 `loader` 区间内，调用期间须独占应用包的目标区间。
-    pub(crate) unsafe fn prepare<C: LdrConfig>(
+    pub(crate) unsafe fn prepare<C: LoaderConfig>(
         &self,
         loader: PhysRange,
         tables: PhysRange,
