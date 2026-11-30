@@ -624,10 +624,8 @@ mod tests {
             trait_constants(include_str!("../../../moana/src/config/kernel.rs"), "KernelConfig");
         // 多内核下每个内核实例只管理一个核心，配置 trait 不声明 CPU 容量常量。
         assert!(!kernel.iter().any(|(name, _)| name.starts_with("CPUS")));
-        // 中断控制器配置、定时器中断号和内核自用 MMIO 区间由板级代码填写。
-        kernel.retain(|(name, _)| {
-            !matches!(name.as_str(), "IRQCHIP" | "TIMER_INTID" | "KERNEL_MMIO")
-        });
+        // 中断控制器配置和定时器中断号由板级代码填写。
+        kernel.retain(|(name, _)| !matches!(name.as_str(), "IRQCHIP" | "TIMER_INTID"));
         for target in TargetId::ALL.iter().map(|id| id.spec()) {
             for &core in target.core_groups {
                 // 核对构建计划所提供常量的名称、类型与声明顺序。

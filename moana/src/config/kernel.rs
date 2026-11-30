@@ -5,7 +5,7 @@ use moa_cpucap::CpuCap;
 use moa_uapi::PhysAddr;
 
 /// 板型的中断控制器类型和寄存器布局。
-/// 各寄存器块所占的物理区间须由 [`KernelConfig::KERNEL_MMIO`] 覆盖。
+/// 内核根据控制器版本和寄存器布局确定需要以 `Device` 属性映射的物理区间。
 #[derive(Clone, Copy, Debug)]
 pub enum IrqchipConfig {
     /// `GICv2` 使用 MMIO 访问分发器和 `CPU` 接口。
@@ -57,10 +57,6 @@ pub trait KernelConfig {
     /// `EL1` 虚拟定时器（`CNTV`）的 `GIC` PPI INTID，范围为 16 至 31。
     /// 由内核二进制程序按板型填写。
     const TIMER_INTID: u16;
-
-    /// 由内核二进制程序按板型填写，可包含多个不连续的设备寄存器物理区间。
-    /// 内核以 `Device` 属性映射这些自用区间。
-    const KERNEL_MMIO: &'static [PhysRange];
 
     /// 由内核二进制程序按板型填写的中断控制器类型和寄存器布局。
     const IRQCHIP: IrqchipConfig;

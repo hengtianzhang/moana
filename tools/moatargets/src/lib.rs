@@ -27,7 +27,7 @@
 //! 工具通过返回的 [`BuildPlan`] 生成运行库配置 trait 的常量和目标编译选项。
 //! [`CorePlan::constants`] 给出该核心组 `impl KernelConfig` 可由构建计划提供的常量，
 //! 包含 ASID 位宽、DMA 对齐等平台和核心组参数，以及统一的 `CPU_CAP`。
-//! `IRQCHIP` 配置、定时器 INTID 和内核自用 MMIO 区间由内核二进制程序的板级代码填写。
+//! `IRQCHIP` 和 `TIMER_INTID` 由内核二进制程序的板级代码填写。
 //! FP/ASIMD 已由用户 ABI 固定要求，不设置可关闭的常量。
 //! 配置常量选择支持代码，目标指令扩展由 [`CorePlan::rustflags`] 单独启用。
 //! 运行库只声明通用常量，不声明目标标识。
