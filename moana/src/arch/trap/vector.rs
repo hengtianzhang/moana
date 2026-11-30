@@ -72,7 +72,7 @@ cfg_select! {
             // 每组依次为同步异常、IRQ、FIQ 和 SError。
             // -----------------------------------------------------------------
             r#"
-            .pushsection ".trap.text", "ax"
+            .pushsection ".trap.head", "ax"
             .align 11
         .global vector; .type vector, @function
         vector:
@@ -98,12 +98,14 @@ cfg_select! {
             kernel_ventry .Linvalid_trap            // EL0 32-bit SError
             .align 7
         .size vector, . - vector
+            .popsection
             "#,
 
             // -----------------------------------------------------------------
             // Handlers
             // -----------------------------------------------------------------
-            r"
+            r#"
+            .pushsection ".trap.text", "ax"
         .Linvalid_trap:
             kernel_stack
             b   {halt}
@@ -175,7 +177,7 @@ cfg_select! {
             b   {handle_user_serror}
 
             .popsection
-            ",
+            "#,
 
             halt = sym halt::halt,
             ESR_EC_SHIFT = const regs::ESR_EC_SHIFT,

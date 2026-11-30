@@ -59,9 +59,10 @@ SECTIONS
     . = ALIGN(@PAGE_SIZE@);
     __init_end = .;
 
-    /* 常驻节按输入节的要求对齐，可以共用一个 4 KiB 页。 */
+    /* 异常向量表位于常驻代码首个 4 KiB 页的起点。 */
     .text : {
         __text_start = .;
+        KEEP(*(.trap.head))
         *(.trap.text .trap.text.*)
         *(.text .text.*)
         __text_end = .;
