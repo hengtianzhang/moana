@@ -245,6 +245,7 @@ name = "moa_boot"
 version = "0.9.0"
 dependencies = [
  "moa_sizes",
+ "moa_types",
  "moa_uapi",
 ]
 

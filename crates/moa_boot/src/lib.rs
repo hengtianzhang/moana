@@ -98,13 +98,13 @@
 //!
 //! 1. 主核在放行目标从核前准备好该核的内核映像、首个用户任务、`BootInfo`，
 //!    以及交接后仍需使用的页表。共享应用包须在第一个从核放行前准备完毕。
-//! 2. 从核进入内核后，切到自己的栈、异常向量和页表，并完成地址翻译同步。
-//!    脱离加载器资源后，从核以 `Release` 向本核 [`BootInfo::loader_ack`] 写入，
-//!    写入值为 [`BootInfo::LOADER_ACK_MAGIC`]。切换后的页表须保留 `x0` 所指的映射，
-//!    并允许写入该字段。
-//! 3. 加载器和从核以一致的 Normal 内存及共享属性访问同一个标记。
-//!    加载器主核以 `Acquire` 读到确认值后，才继续装载或放行下一个从核。
-//!    所有从核都确认后，主核才进入自己的内核。
+//! 2. 加载器将本核 [`BootInfo::kernel_status`] 初始化为 [`KernelBootStatus::PENDING`]。
+//!    从核切到自己的栈、异常向量和页表，完成地址翻译同步并脱离加载器资源后，
+//!    通过 [`BootInfo::report_kernel_status`] 发布 [`KernelBootStatus::ACK`]。
+//!    启动失败时，从核发布错误码并停机。每个从核只发布一次最终状态。
+//! 3. 从核须保留状态字段的可写映射，双方以一致的 Normal 内存及共享属性访问该字段。
+//!    加载器主核以 `Acquire` 读到成功状态后才放行下一个从核。
+//!    收到错误码或等待超时都会终止交接。所有从核成功后，主核才进入内核。
 //! 4. 各核根据 [`BootInfo::private_ram`] 初始化物理页分配器前，
 //!    须预留内核映像、`BootInfo`、仍在使用的临时页表和首个用户任务占用的页。
 //!    内核映像范围由 [`BootInfo::kernel_phys_base`] 和内核链接符号确定。
@@ -120,7 +120,7 @@ mod bootinfo;
 mod layout;
 mod psci;
 
-pub use bootinfo::{BootInfo, BootTable, ImageRegion, PhysRange, RootTaskImage};
+pub use bootinfo::{BootInfo, BootTable, ImageRegion, KernelBootStatus, PhysRange, RootTaskImage};
 pub use layout::{
     KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_STACK_SIZE, KERNEL_WINDOW_BASE, LOADER_STACK_SIZE,
     ROOT_TASK_STACK_SIZE, USER_LINK_BASE,

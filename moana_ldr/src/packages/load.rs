@@ -6,7 +6,8 @@ use core::sync::atomic::AtomicU32;
 
 use moa_align::{align_down, align_up};
 use moa_boot::{
-    BootInfo, BootTable, KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_WINDOW_BASE, PhysRange,
+    BootInfo, BootTable, KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_WINDOW_BASE, KernelBootStatus,
+    PhysRange,
 };
 use moa_cpio::CpioArchive;
 use moa_elf::{Elf64, SegmentFlags};
@@ -143,7 +144,7 @@ impl<'a> PreparedPackages<'a> {
                 byte_len,
                 cpuid: u32::try_from(cpuid).expect("BootInfo CPU ID"),
                 kernel_phys_base: layout.kernel.start,
-                loader_ack: AtomicU32::new(0),
+                kernel_status: AtomicU32::new(KernelBootStatus::PENDING.value()),
                 root_task,
                 app_package: self.app_range,
                 cpu_affinities,

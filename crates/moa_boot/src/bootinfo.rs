@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 加载器传给内核的启动信息。
 
-use core::sync::atomic::AtomicU32;
+use core::fmt;
+use core::sync::atomic::{AtomicU32, Ordering};
 
+use moa_types::newtype;
 use moa_uapi::PhysAddr;
 
 /// 左闭右开的物理地址区间。
@@ -75,6 +77,28 @@ pub struct RootTaskImage {
     pub bss: ImageRegion,
 }
 
+newtype! {
+    /// 内核启动状态字。零表示确认，`u32::MAX` 表示等待回复，其余值为内核报告的错误码。
+    pub struct KernelBootStatus(u32);
+}
+
+impl KernelBootStatus {
+    /// 内核已确认交接。
+    pub const ACK: Self = Self::from(0);
+    /// 等待内核回复。
+    pub const PENDING: Self = Self::from(u32::MAX);
+}
+
+impl fmt::Display for KernelBootStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::ACK => f.write_str("ACK"),
+            Self::PENDING => f.write_str("Pending"),
+            code => write!(f, "error {}", code.value()),
+        }
+    }
+}
+
 /// 加载器通过 `x0` 传给内核的本核启动信息。
 ///
 /// `x0` 携带结构体在内核 `TTBR1` 入口映射中的虚拟地址。
@@ -94,9 +118,8 @@ pub struct BootInfo {
     /// 对应内核链接基址 `__kernel_start` 的实际物理地址。
     /// 内核各 `PT_LOAD` 段使用相同的虚实地址偏移。
     pub kernel_phys_base: PhysAddr,
-    /// 由加载器初始化为零的交接标记。
-    /// 从核脱离加载器后以 `Release` 写入 [`Self::LOADER_ACK_MAGIC`]。
-    pub loader_ack: AtomicU32,
+    /// 加载器初始化为 [`KernelBootStatus::PENDING`]，随后以 `Acquire` 读取内核回复。
+    pub kernel_status: AtomicU32,
 
     /// 已经装载到本核私有 RAM 的首个用户任务。
     pub root_task: RootTaskImage,
@@ -119,8 +142,11 @@ pub struct BootInfo {
 }
 
 impl BootInfo {
-    /// 从核脱离加载器后写入的交接确认值。
-    pub const LOADER_ACK_MAGIC: u32 = u32::from_le_bytes(*b"LEFT");
     /// 启动信息的固定标识，按小端表示为 `MOABOOT\0`。
     pub const MAGIC: u64 = u64::from_le_bytes(*b"MOABOOT\0");
+
+    /// 从核在交接完成或启动失败时调用一次，以 `Release` 发布最终状态。
+    pub fn report_kernel_status(&self, status: KernelBootStatus) {
+        self.kernel_status.store(status.value(), Ordering::Release);
+    }
 }

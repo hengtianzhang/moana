@@ -4,7 +4,7 @@ use core::mem::offset_of;
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use moa_barrier::{cpu_relax, smp_store_complete};
-use moa_boot::{BootInfo, PhysRange};
+use moa_boot::{BootInfo, KernelBootStatus, PhysRange};
 use moa_uapi::PhysAddr;
 
 use crate::config::LoaderConfig;
@@ -15,7 +15,7 @@ use crate::mmap::{PAGE_SIZE, phys_ranges};
 use crate::packages::{BootPackages, KernelLaunch};
 use crate::tick::{tick, tick_init};
 
-const KERNEL_ACK_TIMEOUT_SECS: u64 = 5;
+const KERNEL_BOOT_TIMEOUT_SECS: u64 = 5;
 
 // 主核逐核发布。收到上一核 ACK 之后，才重用同一个交接槽。
 static TARGET: AtomicUsize = AtomicUsize::new(0);
@@ -71,7 +71,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     // SAFETY: 主核独占共享应用包的目标物理范围，尚未向任何内核交接。
     let packages = unsafe { packages.prepare::<C>(loader_range(), tables) };
 
-    let ack_timeout = const { C::COUNTER_FREQUENCY_HZ * KERNEL_ACK_TIMEOUT_SECS };
+    let boot_timeout = const { C::COUNTER_FREQUENCY_HZ * KERNEL_BOOT_TIMEOUT_SECS };
     for secondary in (0..C::CPU_MAP.len()).filter(|&secondary| secondary != cpuid) {
         // SAFETY: 目标从核仍在加载器等待，装载布局已在任何放行前校验。
         let (launch, bootinfo_pa) = unsafe { packages.load_cpu::<C>(secondary) };
@@ -83,19 +83,24 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
         let start = tick();
         TARGET.store(secondary + 1, Ordering::Release);
 
-        let ack =
-            (bootinfo_pa.value() + offset_of!(BootInfo, loader_ack) as u64) as *const AtomicU32;
-        // SAFETY: 目标 BootInfo 已初始化。内核在确认前后都保留这页，交接标记只由原子操作访问。
-        let ack = unsafe { &*ack };
-        while ack.load(Ordering::Acquire) != BootInfo::LOADER_ACK_MAGIC {
-            assert!(
-                tick().wrapping_sub(start) < ack_timeout
-                    || ack.load(Ordering::Acquire) == BootInfo::LOADER_ACK_MAGIC,
-                "timed out waiting for CPU{secondary} to acknowledge kernel entry"
-            );
+        let status =
+            (bootinfo_pa.value() + offset_of!(BootInfo, kernel_status) as u64) as *const AtomicU32;
+        // SAFETY: 目标 BootInfo 已初始化，内核保持该页有效，双方只原子访问状态字段。
+        let status = unsafe { &*status };
+        loop {
+            let expired = tick().wrapping_sub(start) >= boot_timeout;
+            match KernelBootStatus::from(status.load(Ordering::Acquire)) {
+                KernelBootStatus::PENDING => {
+                    assert!(!expired, "timed out waiting for CPU{secondary} kernel boot status");
+                },
+                KernelBootStatus::ACK => {
+                    println!(" {} received", KernelBootStatus::ACK);
+                    break;
+                },
+                failure => panic!("CPU{secondary} kernel boot failed: {failure}"),
+            }
             cpu_relax();
         }
-        println!(" ACK received");
     }
 
     // SAFETY: 全部从核均已脱离加载器，主核的装载布局已经校验。
