@@ -5,20 +5,18 @@ use core::ptr;
 use core::sync::atomic::AtomicU32;
 
 use moa_align::{align_down, align_up};
-use moa_boot::{
-    BootInfo, BootTable, KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_WINDOW_BASE, KernelBootStatus,
-    PhysRange,
-};
+use moa_boot::{BootInfo, BootTable, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus, PhysRange};
 use moa_cpio::CpioArchive;
 use moa_elf::{Elf64, SegmentFlags};
 use moa_uapi::PhysAddr;
 
 use super::{archive, image, memory};
-use crate::config::{self, LoaderConfig};
+use crate::config::{self, CpuMapEntry, LoaderConfig};
 use crate::head::clean_kernel_code;
-use crate::mmap::{PAGE_SIZE, PMD_BLOCK_SIZE, PUD_BLOCK_SIZE, phys_ranges, write_kernel_tables};
+use crate::mmap::{
+    PAGE_SIZE, PMD_BLOCK_SIZE, Ttbr1Tables, phys_ranges, write_kernel_ttbr0, write_kernel_ttbr1,
+};
 
-const KERNEL_WINDOW_END: u64 = KERNEL_WINDOW_BASE + PUD_BLOCK_SIZE;
 const INFO_HEADER_SIZE: usize = align_up(size_of::<BootInfo>(), align_of::<PhysRange>());
 
 /// 放行一个 CPU 时交给该核的入口状态。
@@ -35,30 +33,35 @@ struct Layout {
     root: PhysRange,
     kernel: PhysRange,
     bootinfo: PhysRange,
-    tables: PhysRange,
+    ttbr0: PhysRange,
+    ttbr1: PhysRange,
     mapped: PhysRange,
 }
 
 impl Layout {
-    fn place(root: PhysRange, kernel_len: u64, info_len: u64) -> Option<Self> {
+    fn place(root: PhysRange, kernel_len: u64, info_len: u64, ttbr0_pages: u64) -> Option<Self> {
         let kernel_len = align_up(kernel_len, PAGE_SIZE);
         let kernel_start = align_down(root.start.value().checked_sub(kernel_len)?, PMD_BLOCK_SIZE);
         let kernel_end = kernel_start + kernel_len;
         let mapped_start = kernel_start.checked_sub(KERNEL_OFFSET)?;
         let mapped_end = align_up(kernel_end, PMD_BLOCK_SIZE);
-        let tables_start = kernel_start - 3 * PAGE_SIZE;
+        let mapped = PhysRange::new(mapped_start, mapped_end);
+        let ttbr1_pages = Ttbr1Tables::new(mapped).pages() as u64;
+        let ttbr1_start = kernel_start.checked_sub(ttbr1_pages * PAGE_SIZE)?;
+        let ttbr0_start = ttbr1_start.checked_sub(ttbr0_pages * PAGE_SIZE)?;
         let info_start =
-            align_down(tables_start.checked_sub(info_len)?, align_of::<BootInfo>() as u64);
-        if info_start < mapped_start || mapped_end - mapped_start > PUD_BLOCK_SIZE {
+            align_down(ttbr0_start.checked_sub(info_len)?, align_of::<BootInfo>() as u64);
+        if info_start < mapped_start {
             return None;
         }
 
         Some(Self {
             root,
             kernel: PhysRange::new(kernel_start, kernel_end),
-            bootinfo: PhysRange::new(info_start, tables_start),
-            tables: PhysRange::new(tables_start, kernel_start),
-            mapped: PhysRange::new(mapped_start, mapped_end),
+            bootinfo: PhysRange::new(info_start, ttbr0_start),
+            ttbr0: PhysRange::new(ttbr0_start, ttbr1_start),
+            ttbr1: PhysRange::new(ttbr1_start, kernel_start),
+            mapped,
         })
     }
 }
@@ -121,8 +124,11 @@ impl<'a> PreparedPackages<'a> {
                 clean_kernel_code::<C>(PhysRange::new(paddr, paddr + segment.memsz()));
             }
         }
-        // SAFETY: 布局已保留三张连续、独占且可写的页，并校验了映射范围和对齐。
-        unsafe { write_kernel_tables(layout.tables.start, layout.mapped) };
+        // SAFETY: 布局按本核 RAM 预留了两套独占页表，已校验容量、对齐及可写范围。
+        unsafe {
+            write_kernel_ttbr0(layout.ttbr0.start, cpu.rams());
+            write_kernel_ttbr1(layout.ttbr1.start, layout.mapped);
+        }
 
         let info = layout.bootinfo.start.value();
         let byte_len =
@@ -130,19 +136,20 @@ impl<'a> PreparedPackages<'a> {
         let mut table_offset = INFO_HEADER_SIZE;
         // SAFETY: 布局为头部和尾随表预留了足够且对齐的空间，目标核尚未获准读取。
         unsafe {
-            let affinities = C::CPU_MAP.iter().map(|cpu| cpu.mpidr_affinity);
+            let affinities = C::CPU_MAP.iter().map(CpuMapEntry::mpidr_affinity);
             let cpu_affinities = write_table(info, &mut table_offset, affinities);
-            let private_ram = write_table(info, &mut table_offset, cpu.rams.iter().copied());
+            let private_ram = write_table(info, &mut table_offset, cpu.rams().iter().copied());
             let shared_ram = write_table(info, &mut table_offset, C::SHARED_RAM.iter().copied());
-            let devices = write_table(info, &mut table_offset, cpu.devices.iter().copied());
+            let devices = write_table(info, &mut table_offset, cpu.devices().iter().copied());
             let spi_intids =
-                write_table(info, &mut table_offset, config::spi_intids::<C>(cpu.mpidr_affinity));
+                write_table(info, &mut table_offset, config::spi_intids::<C>(cpu.mpidr_affinity()));
             let padding = align_up(table_offset, size_of::<u64>()) - table_offset;
             ptr::write_bytes((info + table_offset as u64) as *mut u8, 0, padding);
             (info as *mut BootInfo).write(BootInfo {
                 magic: BootInfo::MAGIC,
                 byte_len,
                 cpuid: u32::try_from(cpuid).expect("BootInfo CPU ID"),
+                idmap_pgd: layout.ttbr0.start,
                 kernel_phys_base: layout.kernel.start,
                 kernel_status: AtomicU32::new(KernelBootStatus::PENDING.value()),
                 root_task,
@@ -156,48 +163,48 @@ impl<'a> PreparedPackages<'a> {
         }
 
         println!("CPU{cpuid}: Boot layout");
-        phys_ranges("Private RAM", cpu.rams.iter().copied());
-        phys_ranges("Device MMIO", cpu.devices.iter().copied());
+        phys_ranges("Private RAM", cpu.rams().iter().copied());
+        phys_ranges("Device MMIO", cpu.devices().iter().copied());
         for (label, range) in [
-            ("Mapped RAM", layout.mapped),
             ("BootInfo", layout.bootinfo),
-            ("Boot page tables", layout.tables),
+            ("TTBR0 tables", layout.ttbr0),
+            ("TTBR1 tables", layout.ttbr1),
             ("Kernel image", layout.kernel),
             ("Root task", layout.root),
         ] {
             phys_ranges(label, [range]);
         }
         let bootinfo = KERNEL_LINK_BASE - u64::from(byte_len);
-        let launch = KernelLaunch { entry: kernel.entry(), bootinfo, pgd: layout.tables.start };
+        let launch = KernelLaunch { entry: kernel.entry(), bootinfo, pgd: layout.ttbr1.start };
         (launch, layout.bootinfo.start)
     }
 
     fn plan_cpu<C: LoaderConfig>(&self, cpuid: usize) -> CpuImages<'a> {
         let cpu = &C::CPU_MAP[cpuid];
+        let rams = cpu.rams();
         let (kernel, root) = archive::images(self.kernel, cpuid);
         let kernel =
             Elf64::parse(kernel).unwrap_or_else(|error| panic!("CPU{cpuid} kernel ELF: {error:?}"));
         let root = Elf64::parse(root)
             .unwrap_or_else(|error| panic!("CPU{cpuid} root task ELF: {error:?}"));
-        let kernel_len =
-            image::kernel_end(kernel, KERNEL_LINK_BASE..KERNEL_WINDOW_END) - KERNEL_LINK_BASE;
+        let kernel_len = image::kernel_end(kernel) - KERNEL_LINK_BASE;
         let root_span = image::root_span(root, 1 << C::VA_BITS);
 
-        let range_count = cpu.rams.len() + C::SHARED_RAM.len() + cpu.devices.len();
-        let spi_count = config::spi_intids::<C>(cpu.mpidr_affinity).count();
+        let range_count = rams.len() + C::SHARED_RAM.len() + cpu.devices().len();
+        let spi_count = config::spi_intids::<C>(cpu.mpidr_affinity()).count();
         let info_len = INFO_HEADER_SIZE
             + C::CPU_MAP.len() * size_of::<u64>()
             + range_count * size_of::<PhysRange>()
             + align_up(spi_count * size_of::<u16>(), size_of::<u64>());
         let info_len = u64::from(u32::try_from(info_len).expect("BootInfo exceeds maximum length"));
-        let root_end = cpu.rams.iter().map(|range| range.end.value()).max().unwrap_or(0);
+        let root_end = rams.iter().map(|range| range.end.value()).max().unwrap_or(0);
         let root_end = align_down(root_end, PAGE_SIZE);
         let root_start = root_end
             .checked_sub(root_span.end - root_span.start)
             .unwrap_or_else(|| panic!("CPU{cpuid} has no private RAM for its root task"));
         let root_range = PhysRange::new(root_start, root_end);
         assert!(
-            memory::available(cpu.rams, C::LOADER_RAM, self.loader)
+            memory::available(rams, C::LOADER_RAM, self.loader)
                 .any(|area| area.start <= root_range.start && root_range.end <= area.end),
             "CPU{cpuid} root task does not fit at the top of its private RAM"
         );
@@ -206,11 +213,12 @@ impl<'a> PreparedPackages<'a> {
                 || self.loader_tables.end <= root_range.start,
             "CPU{cpuid} root task overlaps loader page tables"
         );
-        let layout = Layout::place(root_range, kernel_len, info_len).unwrap_or_else(|| {
-            panic!("CPU{cpuid} cannot place the kernel and boot metadata below its root task")
-        });
+        let layout = Layout::place(root_range, kernel_len, info_len, cpu.ttbr0_pages())
+            .unwrap_or_else(|| {
+                panic!("CPU{cpuid} cannot place the kernel and boot metadata below its root task")
+            });
         assert!(
-            memory::mapped_ranges(cpu.rams, C::LOADER_RAM)
+            memory::mapped_ranges(rams, C::LOADER_RAM)
                 .any(|area| area.start <= layout.mapped.start && layout.mapped.end <= area.end),
             "CPU{cpuid} kernel entry window must fit in contiguous, mapped private RAM"
         );
@@ -248,8 +256,10 @@ unsafe fn write_table<T: Copy>(
 #[cfg(test)]
 mod tests {
     use moa_boot::{KERNEL_OFFSET, PhysRange};
+    use moa_sizes::Sizes;
 
     use super::{INFO_HEADER_SIZE, Layout};
+    use crate::config::CpuMapEntry;
     use crate::mmap::{PAGE_SIZE, PMD_BLOCK_SIZE};
 
     #[test]
@@ -258,14 +268,17 @@ mod tests {
         let kernel_start = mapped_start + KERNEL_OFFSET;
         let root = PhysRange::new(kernel_start + PAGE_SIZE, kernel_start + PMD_BLOCK_SIZE);
         let info_len = INFO_HEADER_SIZE as u64 + size_of::<PhysRange>() as u64;
-        let layout = Layout::place(root, 1, info_len).unwrap();
+        let layout = Layout::place(root, 1, info_len, 2).unwrap();
 
         assert_eq!(layout.kernel.start.value(), kernel_start);
         assert_eq!(layout.kernel.end, root.start);
         assert_eq!(root.start.value() - (kernel_start + 1), PAGE_SIZE - 1);
-        assert_eq!(layout.tables.end, layout.kernel.start);
-        assert_eq!(layout.bootinfo.end, layout.tables.start);
-        assert_eq!(layout.bootinfo.start.value(), layout.tables.start.value() - info_len);
+        assert_eq!(layout.ttbr1.end, layout.kernel.start);
+        assert_eq!(layout.ttbr1.start.value(), kernel_start - 3 * PAGE_SIZE);
+        assert_eq!(layout.ttbr0.end, layout.ttbr1.start);
+        assert_eq!(layout.ttbr0.start.value(), kernel_start - 5 * PAGE_SIZE);
+        assert_eq!(layout.bootinfo.end, layout.ttbr0.start);
+        assert_eq!(layout.bootinfo.start.value(), layout.ttbr0.start.value() - info_len);
         assert_eq!(layout.mapped.start.value(), mapped_start);
         assert_eq!(layout.mapped.end, root.end);
     }
@@ -274,10 +287,51 @@ mod tests {
     fn bounds_kernel_alignment_gap() {
         let kernel_start = 0x0_fe20_0000 + KERNEL_OFFSET;
         let root = PhysRange::new(kernel_start + PMD_BLOCK_SIZE, kernel_start + 2 * PMD_BLOCK_SIZE);
-        let layout = Layout::place(root, 1, INFO_HEADER_SIZE as u64).unwrap();
+        let layout = Layout::place(root, 1, INFO_HEADER_SIZE as u64, 2).unwrap();
 
         assert_eq!(layout.kernel.start.value(), kernel_start);
         assert_eq!(root.start.value() - (kernel_start + 1), PMD_BLOCK_SIZE - 1);
         assert_eq!(root.start.value() - layout.kernel.end.value(), PMD_BLOCK_SIZE - PAGE_SIZE);
+    }
+
+    #[test]
+    fn ttbr1_reserves_table_pages_at_window_boundaries() {
+        let kernel_start = u64::SZ_1T;
+        for (span, pages) in [
+            (u64::SZ_1G, 3),
+            (u64::SZ_1G + PMD_BLOCK_SIZE, 4),
+            (u64::SZ_512G, 1 + 1 + 512),
+            (u64::SZ_512G + PMD_BLOCK_SIZE, 1 + 2 + 513),
+        ] {
+            let kernel_len = span - KERNEL_OFFSET;
+            let root_start = kernel_start + kernel_len;
+            let root = PhysRange::new(root_start, root_start + PAGE_SIZE);
+            let layout = Layout::place(root, kernel_len, INFO_HEADER_SIZE as u64, 3).unwrap();
+            assert_eq!(layout.ttbr1.start.value(), kernel_start - pages * PAGE_SIZE);
+            assert_eq!(layout.ttbr1.end.value(), kernel_start);
+            assert_eq!(layout.ttbr0.end, layout.ttbr1.start);
+        }
+    }
+
+    #[test]
+    fn both_table_sets_must_fit_the_prefix() {
+        const BASE: u64 = u64::SZ_1T;
+        const ROOT: PhysRange =
+            PhysRange::new(BASE + KERNEL_OFFSET + PAGE_SIZE, BASE + 2 * KERNEL_OFFSET);
+        const CPU: CpuMapEntry = CpuMapEntry::new(
+            0,
+            0,
+            &[
+                PhysRange::new(0, PAGE_SIZE),
+                PhysRange::new(2 * PAGE_SIZE, 3 * PAGE_SIZE),
+                PhysRange::new(BASE, ROOT.end.value()),
+            ],
+            &[],
+        );
+        let remaining = KERNEL_OFFSET - 6 * PAGE_SIZE;
+        let layout = Layout::place(ROOT, 1, remaining, CPU.ttbr0_pages()).unwrap();
+        assert_eq!(layout.ttbr0.end.value() - layout.ttbr0.start.value(), 3 * PAGE_SIZE);
+        assert_eq!(layout.bootinfo.start, layout.mapped.start);
+        assert!(Layout::place(ROOT, 1, remaining + 1, CPU.ttbr0_pages()).is_none());
     }
 }

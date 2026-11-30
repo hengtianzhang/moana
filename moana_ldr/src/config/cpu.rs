@@ -5,22 +5,60 @@ use moa_boot::PhysRange;
 
 use super::loader::LoaderConfig;
 use crate::cpus::MPIDR_AFFINITY_MASK;
+use crate::mmap::{ENTRIES, count_pud_tables};
 
 /// 一个启动核心及其资源配置。
 #[derive(Clone, Copy, Debug)]
 pub struct CpuMapEntry {
+    mpidr_affinity: u64,
+    core_group: usize,
+    ttbr0_pages: u64,
+    rams: &'static [PhysRange],
+    devices: &'static [PhysRange],
+}
+
+impl CpuMapEntry {
+    /// 配置一个启动核，并根据私有 RAM 计算其 TTBR0 所需的 PGD 和 PUD 总页数。
+    ///
+    /// # Panics
+    /// 传入的任一私有 RAM 区间为空或超出 48 位低地址空间时触发。
+    pub const fn new(
+        mpidr_affinity: u64,
+        core_group: usize,
+        rams: &'static [PhysRange],
+        devices: &'static [PhysRange],
+    ) -> Self {
+        let ttbr0_pages = 1 + count_pud_tables(rams, 0, &mut [false; ENTRIES]);
+        Self { mpidr_affinity, core_group, ttbr0_pages, rams, devices }
+    }
+
     /// `MPIDR_EL1` 中 `Aff3` 至 `Aff0` 的位，保留其寄存器位置，每个核的值须唯一。
-    pub mpidr_affinity: u64,
+    pub const fn mpidr_affinity(&self) -> u64 {
+        self.mpidr_affinity
+    }
+
     /// 对应的内核配置组。
-    pub core_group: usize,
+    pub const fn core_group(&self) -> usize {
+        self.core_group
+    }
+
+    pub(crate) const fn ttbr0_pages(&self) -> u64 {
+        self.ttbr0_pages
+    }
+
     /// 分配给本核的私有 RAM，至少有一个区间，可包含多个不连续区间。
     /// 每个区间须由 [`LoaderConfig::LOADER_RAM`] 完整覆盖。
-    pub rams: &'static [PhysRange],
+    pub const fn rams(&self) -> &'static [PhysRange] {
+        self.rams
+    }
+
     /// 提供给本核内核的设备 MMIO 物理区间，可包含多个不连续区间。
     /// 设备是否共享以及如何协调访问，由用户定义和管理。
     /// 设备区间须与 [`LoaderConfig::LOADER_RAM`] 互不重叠。
     /// 加载器自身使用的设备由 [`LoaderConfig::SERIAL`] 和 [`LoaderConfig::IRQCHIP`] 指定。
-    pub devices: &'static [PhysRange],
+    pub const fn devices(&self) -> &'static [PhysRange] {
+        self.devices
+    }
 }
 
 /// 板型 CPU 映射表的只读视图，表项下标是逻辑 CPU 编号。
@@ -39,7 +77,7 @@ impl CpuMap {
     pub(crate) const fn cpuid(&self, affinity: u64) -> Option<usize> {
         let mut cpuid = 0;
         while cpuid < self.entries.len() {
-            if self.entries[cpuid].mpidr_affinity == affinity {
+            if self.entries[cpuid].mpidr_affinity() == affinity {
                 return Some(cpuid);
             }
             cpuid += 1;
@@ -53,7 +91,7 @@ pub(super) const fn validate<C: LoaderConfig>() {
     assert!(!cpus.entries.is_empty(), "CPU_MAP must contain at least one CPU");
     let mut index = 0;
     while index < cpus.entries.len() {
-        let affinity = cpus.entries[index].mpidr_affinity;
+        let affinity = cpus.entries[index].mpidr_affinity();
         assert!(affinity & !MPIDR_AFFINITY_MASK == 0, "CPU_MAP contains non-affinity MPIDR bits");
         assert!(
             matches!(cpus.cpuid(affinity), Some(first) if first == index),

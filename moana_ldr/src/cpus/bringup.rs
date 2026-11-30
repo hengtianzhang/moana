@@ -24,7 +24,7 @@ pub(crate) fn bringup<C: LoaderConfig>(primary: usize) {
 
     let secondaries = C::CPU_MAP.iter().enumerate().filter(|(cpuid, _)| *cpuid != primary);
     for (cpuid, cpu) in secondaries {
-        let affinity = cpu.mpidr_affinity;
+        let affinity = cpu.mpidr_affinity();
         // SAFETY: 主核已完成共享初始化，入口使用恒等映射，目标核关闭且有独占栈槽。
         let status = unsafe { psci::cpu_on(C::PSCI_CONDUIT, affinity, entry, cpuid) };
         assert_eq!(status, 0, "PSCI CPU_ON failed for affinity {affinity:#010x}");

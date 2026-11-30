@@ -2,15 +2,11 @@
 
 use core::ptr;
 
-use moa_align::align_down;
-use moa_boot::PhysRange;
-
 use super::handoff::loader_range;
 use super::trap::__boot_panic;
 use crate::config::{LoaderConfig, LoaderLayout};
 use crate::mmap::{
-    BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, DESC_TABLE, ENTRIES, PAGE_SIZE, PGD_WINDOW_SIZE,
-    PUD_BLOCK_SIZE, contiguous_end,
+    BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, ENTRIES, PAGE_SIZE, contiguous_end, map_pud_blocks,
 };
 
 /// 按 `AArch64` C ABI 在 `x0` 和 `x1` 中返回给主核入口的建表结果。
@@ -35,7 +31,7 @@ pub(super) unsafe extern "C" fn create_loader_tables<C: LoaderConfig>(
     let layout = LoaderLayout::new::<C>();
     let image = loader_range();
     let area = C::LOADER_ALLOC_RAM;
-    let owner_ram = C::CPU_MAP[layout.allocation_owner].rams;
+    let owner_ram = C::CPU_MAP[layout.allocation_owner].rams();
     if primary != layout.allocation_owner
         || image.is_empty()
         || contiguous_end(owner_ram, image.start) < image.end
@@ -50,46 +46,21 @@ pub(super) unsafe extern "C" fn create_loader_tables<C: LoaderConfig>(
     // SAFETY: PGD 位于映像内，所有新 PUD 均来自已校验的独占分配区。
     unsafe {
         clear_table(pgd);
-        map_blocks(pgd, C::LOADER_RAM, 0, BOOT_MM_NORMALFLAGS, &mut allocated_end);
-        map_blocks(pgd, layout.mmio, layout.device_offset, BOOT_MM_DEVICEFLAGS, &mut allocated_end);
+        let clear_pud = |pud| clear_table(pud);
+        map_pud_blocks(pgd, C::LOADER_RAM, 0, BOOT_MM_NORMALFLAGS, &mut allocated_end, clear_pud);
+        map_pud_blocks(
+            pgd,
+            layout.mmio,
+            layout.device_offset,
+            BOOT_MM_DEVICEFLAGS,
+            &mut allocated_end,
+            clear_pud,
+        );
         // 页表写入完成后，丢弃此期间可能进入缓存的旧行。
         invalidate_cache(pgd, PAGE_SIZE);
         invalidate_cache(start, allocated_end - start);
     }
     LoaderTables { device_offset: layout.device_offset, allocated_end }
-}
-
-unsafe fn map_blocks(
-    pgd: u64,
-    ranges: &[PhysRange],
-    offset: u64,
-    flags: u64,
-    allocated_end: &mut u64,
-) {
-    for range in ranges {
-        let mut phys = align_down(range.start.value(), PUD_BLOCK_SIZE);
-        while phys < range.end.value() {
-            let virt = phys.wrapping_add(offset);
-            let root_slot = (virt / PGD_WINDOW_SIZE) as usize;
-            let block_index = ((virt / PUD_BLOCK_SIZE) % ENTRIES as u64) as usize;
-            // SAFETY: 虚拟地址已限于 TTBR0 范围，PGD 已清零且当前尚未启用。
-            unsafe {
-                let pgd_entry = (pgd as *mut u64).add(root_slot);
-                let entry = pgd_entry.read();
-                let pud = if entry == 0 {
-                    let pud = *allocated_end;
-                    *allocated_end += PAGE_SIZE;
-                    clear_table(pud);
-                    pgd_entry.write(pud | DESC_TABLE);
-                    pud
-                } else {
-                    entry & !(PAGE_SIZE - 1)
-                };
-                (pud as *mut u64).add(block_index).write(phys | flags);
-            }
-            phys += PUD_BLOCK_SIZE;
-        }
-    }
 }
 
 unsafe fn clear_table(phys: u64) {

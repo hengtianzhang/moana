@@ -6,7 +6,7 @@ use moa_boot::PhysRange;
 
 use super::loader::LoaderConfig;
 use crate::drivers;
-use crate::mmap::{ENTRIES, PAGE_SIZE, PGD_WINDOW_SIZE, PUD_BLOCK_SIZE, contiguous_end};
+use crate::mmap::{ENTRIES, PAGE_SIZE, PUD_BLOCK_SIZE, contiguous_end, count_pud_tables};
 
 #[derive(Debug)]
 pub(crate) struct LoaderLayout {
@@ -47,8 +47,8 @@ impl LoaderLayout {
             let allocation_start =
                 if area.start.value() == 0 { PAGE_SIZE } else { area.start.value() };
             let mut used = [false; ENTRIES];
-            let count =
-                count_slots(ram, 0, &mut used) + count_slots(mmio, device_offset, &mut used);
+            let count = count_pud_tables(ram, 0, &mut used)
+                + count_pud_tables(mmio, device_offset, &mut used);
             assert!(
                 allocation_start + count * PAGE_SIZE <= area.end.value(),
                 "LOADER_ALLOC_RAM has too few pages for loader PUDs"
@@ -83,26 +83,6 @@ const fn checked_bounds(
     (first, end)
 }
 
-// 偏移按 1 GiB 对齐。范围端点和向外对齐后的块命中相同的 PGD 槽。
-const fn count_slots(mut ranges: &[PhysRange], offset: u64, used: &mut [bool; ENTRIES]) -> u64 {
-    let mut count = 0;
-    while let Some((range, rest)) = ranges.split_first() {
-        let first = range.start.value().wrapping_add(offset);
-        let last = (range.end.value() - 1).wrapping_add(offset);
-        let mut slot = (first / PGD_WINDOW_SIZE) as usize;
-        let last_slot = (last / PGD_WINDOW_SIZE) as usize;
-        while slot <= last_slot {
-            if !used[slot] {
-                used[slot] = true;
-                count += 1;
-            }
-            slot += 1;
-        }
-        ranges = rest;
-    }
-    count
-}
-
 /// 校验 RAM 和设备区间的归属，返回页表分配区归属核的逻辑编号。
 const fn validate_assignments<C: LoaderConfig>() -> usize {
     let board_ram = C::LOADER_RAM;
@@ -113,23 +93,24 @@ const fn validate_assignments<C: LoaderConfig>() -> usize {
     let mut cpuid = 0;
     while cpuid < C::CPU_MAP.len() {
         let cpu = &C::CPU_MAP[cpuid];
-        assert!(!cpu.rams.is_empty(), "each CPU in CPU_MAP requires private RAM");
-        validate_ram(cpu.rams, board_ram);
-        let mut ranges = cpu.rams;
+        let rams = cpu.rams();
+        assert!(!rams.is_empty(), "each CPU in CPU_MAP requires private RAM");
+        validate_ram(rams, board_ram);
+        let mut ranges = rams;
         while let Some((range, rest)) = ranges.split_first() {
             assert!(!overlaps_any(*range, shared_ram), "private and shared RAM ranges overlap");
             let mut previous = 0;
             while previous < cpuid {
                 assert!(
-                    !overlaps_any(*range, C::CPU_MAP[previous].rams),
+                    !overlaps_any(*range, C::CPU_MAP[previous].rams()),
                     "private RAM ranges of different CPUs overlap"
                 );
                 previous += 1;
             }
             ranges = rest;
         }
-        checked_bounds(cpu.devices, 1u64 << C::PA_BITS, board_ram);
-        if contiguous_end(cpu.rams, area.start).value() >= area.end.value() {
+        checked_bounds(cpu.devices(), 1u64 << C::PA_BITS, board_ram);
+        if contiguous_end(rams, area.start).value() >= area.end.value() {
             owner = Some(cpuid);
         }
         cpuid += 1;

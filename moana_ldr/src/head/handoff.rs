@@ -45,6 +45,7 @@ pub(crate) fn clean_kernel_code<C: LoaderConfig>(range: PhysRange) {
 }
 
 /// 安装本核临时高地址页表，以 `x0` 传入 `BootInfo` 的内核虚拟地址并跳转。
+/// 跳转沿用加载器的 `TTBR0`，内核接管高地址栈和异常向量后再切换低地址页表。
 /// # Safety
 /// 须在裸机 `EL1` 调用。目标页表、映像和 `BootInfo` 须已准备和发布。
 /// 内核入口接管栈、异常向量及页表，并最终停止使用加载器资源。

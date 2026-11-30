@@ -13,5 +13,7 @@ moa_boot.workspace = true
 moa_cpucap.workspace = true
 moa_uapi.workspace = true
 
+moa_sec_macros.workspace = true
+
 [lints]
 workspace = true

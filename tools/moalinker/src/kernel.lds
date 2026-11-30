@@ -89,5 +89,5 @@ SECTIONS
     } :data
 
     __kernel_end = ALIGN(@PAGE_SIZE@);
-    ASSERT(__kernel_end <= @KERNEL_WINDOW_END@, "kernel image exceeds the 1 GiB entry window")
+    ASSERT(__kernel_end >= __kernel_start, "kernel image wraps the virtual address space")
 }

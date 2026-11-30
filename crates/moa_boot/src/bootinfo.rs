@@ -39,7 +39,7 @@ impl PhysRange {
 
 /// [`BootInfo`] 块内连续存放的表。
 ///
-/// 表的起点须按元素类型对齐，整张表须位于固定头部末尾与 PGD 起点之间。
+/// 表的起点须按元素类型对齐，整张表须位于固定头部末尾与本核 `TTBR0` 根表之间。
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct BootTable {
@@ -115,6 +115,9 @@ pub struct BootInfo {
     /// 在板型 CPU 映射表中的逻辑编号。
     pub cpuid: u32,
 
+    /// 本核私有 RAM 恒等映射的 PGD 物理地址，其后紧接 PUD 页。
+    /// 内核接管高地址栈和异常向量后，将此地址写入 `TTBR0_EL1`。
+    pub idmap_pgd: PhysAddr,
     /// 对应内核链接基址 `__kernel_start` 的实际物理地址。
     /// 内核各 `PT_LOAD` 段使用相同的虚实地址偏移。
     pub kernel_phys_base: PhysAddr,

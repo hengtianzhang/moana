@@ -13,15 +13,13 @@
 use std::path::PathBuf;
 use std::{env, fs, io};
 
-use moa_boot::{KERNEL_LINK_BASE, KERNEL_STACK_SIZE, KERNEL_WINDOW_BASE};
+use moa_boot::{KERNEL_LINK_BASE, KERNEL_STACK_SIZE};
 use moa_sizes::Sizes;
-
-const KERNEL_WINDOW_END: u64 = KERNEL_WINDOW_BASE + u64::SZ_1G;
 
 /// 生成内核链接脚本并向 Cargo 传入脚本路径。
 ///
 /// 目标须为 `aarch64-unknown-none-softfloat`。初始化区位于映像起点，
-/// 与常驻区按 4 KiB 分隔，以便按页回收。映像末端须位于 1 GiB 入口窗口内。
+/// 与常驻区按 4 KiB 分隔，以便按页回收。加载器按映像跨度建立入口映射。
 ///
 /// # Errors
 /// 目标不受支持、缺少 `OUT_DIR` 或写入脚本失败时返回错误。
@@ -41,7 +39,6 @@ pub fn genlinker() -> io::Result<()> {
     let page_size = u64::SZ_4K;
     let script = include_str!("kernel.lds")
         .replace("@KERNEL_LINK_BASE@", &format!("{KERNEL_LINK_BASE:#x}"))
-        .replace("@KERNEL_WINDOW_END@", &format!("{KERNEL_WINDOW_END:#x}"))
         .replace("@KERNEL_STACK_SIZE@", &format!("{KERNEL_STACK_SIZE:#x}"))
         .replace("@PAGE_SIZE@", &format!("{page_size:#x}"));
     fs::write(&path, script)?;

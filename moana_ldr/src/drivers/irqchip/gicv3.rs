@@ -260,7 +260,7 @@ const fn needs_rss<C: LoaderConfig>() -> bool {
     // SGI 的目标列表有 16 位。Aff0 高半字节非零时，需要用 RSS 选择目标范围。
     let mut cpus = C::CPU_MAP;
     while let Some((cpu, remaining)) = cpus.split_first() {
-        if cpu.mpidr_affinity & MPIDR_AFF0_RS_MASK != 0 {
+        if cpu.mpidr_affinity() & MPIDR_AFF0_RS_MASK != 0 {
             return true;
         }
         cpus = remaining;

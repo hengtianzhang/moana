@@ -6,4 +6,6 @@
 
 #![no_std]
 
+#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+pub mod boot;
 pub mod config;

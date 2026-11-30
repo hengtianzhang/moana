@@ -4,7 +4,7 @@ use core::ops::Range;
 use core::ptr;
 
 use moa_align::{align_down, align_up};
-use moa_boot::{ImageRegion, RootTaskImage};
+use moa_boot::{ImageRegion, KERNEL_LINK_BASE, RootTaskImage};
 use moa_elf::{Elf64, ProgramHeader, SegmentFlags};
 use moa_uapi::PhysAddr;
 
@@ -14,12 +14,11 @@ const READ: u32 = SegmentFlags::READ.value();
 const READ_EXECUTE: u32 = SegmentFlags::READ.union(SegmentFlags::EXECUTE).value();
 const READ_WRITE: u32 = SegmentFlags::READ.union(SegmentFlags::WRITE).value();
 
-pub(super) fn kernel_end(elf: Elf64<'_>, window: Range<u64>) -> u64 {
-    let mut end = window.start;
+pub(super) fn kernel_end(elf: Elf64<'_>) -> u64 {
+    let mut end = KERNEL_LINK_BASE;
     for segment in elf.load_segments() {
         assert!(segment.vaddr() >= end, "kernel PT_LOAD ranges overlap or precede the link base");
         end = segment.vaddr() + segment.memsz();
-        assert!(end <= window.end, "kernel PT_LOAD exceeds its 1 GiB window");
     }
     end
 }
