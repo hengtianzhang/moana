@@ -11,6 +11,7 @@ unsafe extern "Rust" {
 
 /// 将 panic 信息交给用户处理函数，未定义时使用下方默认弱符号。
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "", not(test)))]
+#[cold]
 #[panic_handler]
 fn panic_handler(info: &PanicInfo<'_>) -> ! {
     // SAFETY: 属性宏生成的强符号和默认弱符号均遵循此 Rust ABI，并接受有效借用。
@@ -19,6 +20,7 @@ fn panic_handler(info: &PanicInfo<'_>) -> ! {
 
 /// 默认跳转到未映射的零页，由内核处理取指故障。
 /// 此路径不依赖 TLS、IPC 或分配器。
+#[cold]
 #[linkage = "weak"]
 #[unsafe(export_name = "__moana_user_panic")]
 fn default_panic(_: &PanicInfo<'_>) -> ! {

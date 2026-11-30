@@ -74,6 +74,7 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
         const _: () = {
             use ::core::panic::PanicInfo;
 
+            #[cold]
             #[panic_handler]
             fn panic_handler(info: &PanicInfo<'_>) -> ! {
                 // SAFETY: 启动入口先初始化同一板型的串口，随后 Rust panic 才向串口输出。

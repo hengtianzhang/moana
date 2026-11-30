@@ -5,7 +5,6 @@ use crate::arch;
 
 /// 屏蔽本核异常并永久自旋。
 #[cold]
-#[inline(never)]
 pub fn halt() -> ! {
     arch::disable_exceptions();
     loop {

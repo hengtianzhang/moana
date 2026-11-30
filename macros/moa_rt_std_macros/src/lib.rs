@@ -176,6 +176,7 @@ pub fn panic(attr: TokenStream, input: TokenStream) -> TokenStream {
             const _: fn(&#info_type<'_>) -> ! = #name;
 
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = ""))]
+            #[cold]
             #[unsafe(export_name = "__moana_user_panic")]
             fn #wrapper(#info: &#info_type<'_>) -> ! {
                 (#name as fn(&#info_type<'_>) -> !)(#info)

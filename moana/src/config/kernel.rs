@@ -61,3 +61,9 @@ pub trait KernelConfig {
     /// 由内核二进制程序按板型填写的中断控制器类型和寄存器布局。
     const IRQCHIP: IrqchipConfig;
 }
+
+/// 由 `#[moana::runtime]` 在绑定板型时校验内核静态配置。
+#[doc(hidden)]
+pub const fn __validate<C: KernelConfig>() {
+    assert!(matches!(C::TIMER_INTID, 16..=31), "TIMER_INTID must be a GIC PPI (16..=31)");
+}
