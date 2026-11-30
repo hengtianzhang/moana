@@ -291,6 +291,11 @@ dependencies = [
 [[package]]
 name = "moa_rt_macros"
 version = "0.9.0"
+dependencies = [
+ "proc-macro-crate",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "moa_rt_std_macros"
@@ -365,8 +370,10 @@ dependencies = [
 name = "moana"
 version = "0.9.0"
 dependencies = [
+ "moa_barrier",
  "moa_boot",
  "moa_cpucap",
+ "moa_rt_macros",
  "moa_sec_macros",
  "moa_uapi",
 ]

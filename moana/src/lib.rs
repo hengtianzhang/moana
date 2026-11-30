@@ -6,6 +6,13 @@
 
 #![no_std]
 
+mod arch;
+mod halt;
+
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 pub mod boot;
 pub mod config;
+
+#[doc(hidden)]
+pub use halt::halt as __halt;
+pub use moa_rt_macros::runtime;
