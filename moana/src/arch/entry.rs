@@ -4,11 +4,13 @@
 use crate::config::KernelConfig;
 use crate::init::start_kernel;
 
-/// 由 `#[moana::runtime]` 生成的 `_head` 跳入，接管本核栈、异常向量和 `TTBR0_EL1` 后进入 Rust。
+/// 由 `#[moana::runtime]` 生成的 `_head` 跳入，接管本核栈和异常向量，
+/// 然后校验启动信息并切换 `TTBR0_EL1`。
 ///
 /// # Safety
 /// 加载器须在屏蔽异常的 `EL1h` 跳入，`x0` 须携带本核 `BootInfo` 的高地址。
 /// 高地址映射须覆盖启动信息、内核代码、异常向量和可写内核栈。
+/// 即使启动信息的标识错误，固定头部仍须已初始化、有效对齐并可访问，状态字须可写。
 /// 加载器须已填写并发布 `BootInfo::idmap_pgd` 指向的本核页表。
 #[doc(hidden)]
 #[moa_sec_macros::naked]
@@ -18,15 +20,28 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::mem::offset_of;
 
-            use moa_boot::BootInfo;
+            use moa_boot::{BootInfo, KernelBootStatus};
 
             use super::regs;
+            use crate::halt;
 
             unsafe extern "C" {
                 static vector: u8;
             }
 
+            #[moa_sec_macros::init]
+            extern "C" fn validate_bootinfo(bootinfo: &BootInfo) -> &BootInfo {
+                if bootinfo.magic != BootInfo::MAGIC {
+                    bootinfo.report_kernel_status(KernelBootStatus::INVALID_BOOTINFO_MAGIC);
+                    halt::halt();
+                }
+                bootinfo
+            }
+
             core::arch::naked_asm!(
+                "mov x29, #0",
+                "mov x30, #0",
+
                 "adrp x9, __stack_top",
                 "add sp, x9, :lo12:__stack_top",
 
@@ -34,6 +49,9 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
                 "add x8, x8, :lo12:{vector}",
                 "msr vbar_el1, x8",
                 "isb",
+
+                // 校验函数返回同一个 BootInfo 地址到 x0。
+                "bl {validate_bootinfo}",
 
                 // 从高地址 BootInfo 取得本核私有 RAM 的恒等映射根表。
                 "ldr x9, [x0, #{IDMAP_PGD}]",
@@ -53,12 +71,12 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
                 "msr tcr_el1, x10",
                 "isb",
 
-                "mov x29, #0",
-                "mov x30, #0",
                 "b {start_kernel}",
+
                 IDMAP_PGD = const offset_of!(BootInfo, idmap_pgd),
                 TCR_EPD0 = const regs::TCR_EPD0,
                 vector = sym vector,
+                validate_bootinfo = sym validate_bootinfo,
                 start_kernel = sym start_kernel::<C>,
             )
         }

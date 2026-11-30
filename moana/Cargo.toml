@@ -12,6 +12,7 @@ description = "moana 内核"
 moa_barrier.workspace = true
 moa_boot.workspace = true
 moa_cpucap.workspace = true
+moa_sync.workspace = true
 moa_uapi.workspace = true
 
 moa_rt_macros.workspace = true

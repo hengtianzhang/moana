@@ -375,6 +375,7 @@ dependencies = [
  "moa_cpucap",
  "moa_rt_macros",
  "moa_sec_macros",
+ "moa_sync",
  "moa_uapi",
 ]
 

@@ -7,6 +7,7 @@
 #![no_std]
 
 mod arch;
+mod global;
 mod halt;
 mod init;
 

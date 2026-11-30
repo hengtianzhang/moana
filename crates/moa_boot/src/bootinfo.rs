@@ -85,6 +85,8 @@ newtype! {
 impl KernelBootStatus {
     /// 内核已确认交接。
     pub const ACK: Self = Self::from(0);
+    /// 启动信息的标识与 [`BootInfo::MAGIC`] 不符。
+    pub const INVALID_BOOTINFO_MAGIC: Self = Self::from(1);
     /// 等待内核回复。
     pub const PENDING: Self = Self::from(u32::MAX);
 }
@@ -93,6 +95,7 @@ impl fmt::Display for KernelBootStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Self::ACK => f.write_str("ACK"),
+            Self::INVALID_BOOTINFO_MAGIC => f.write_str("invalid BootInfo magic"),
             Self::PENDING => f.write_str("Pending"),
             code => write!(f, "error {}", code.value()),
         }
@@ -122,6 +125,7 @@ pub struct BootInfo {
     /// 内核各 `PT_LOAD` 段使用相同的虚实地址偏移。
     pub kernel_phys_base: PhysAddr,
     /// 加载器初始化为 [`KernelBootStatus::PENDING`]，随后以 `Acquire` 读取内核回复。
+    /// 固定头部和本字段的可写映射须独立于 `magic` 的值保持有效。
     pub kernel_status: AtomicU32,
 
     /// 已经装载到本核私有 RAM 的首个用户任务。
