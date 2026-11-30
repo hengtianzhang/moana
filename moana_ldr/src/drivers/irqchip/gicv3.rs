@@ -66,30 +66,46 @@ const MPIDR_AFFINITY_MASK: u64 = 0x0000_00ff_00ff_ffff;
 const MPIDR_AFF0_RS_MASK: u64 = 0xf0;
 const REGISTER_WAIT_SPINS: usize = 1_000_000;
 
+/// `GICv3` 分发器和重分发器的物理寄存器布局。
 #[derive(Clone, Copy, Debug)]
-struct Distributor {
-    base: usize,
-    irqs: usize,
+pub struct GicV3Config {
+    distributor: PhysAddr,
+    redistributors: &'static [PhysRange],
+    redistributor_stride: usize,
 }
 
-/// 加载器的 `GICv3` 运行状态。
-pub(super) struct GicV3 {
-    dist: InitOnce<Distributor>,
-}
+impl GicV3Config {
+    /// 以 64 KiB 的 `GICD` 窗口基址和可不连续的 `GICR` 区间构造配置。
+    /// 重分发器间距以字节为单位，零表示由驱动根据 `GICR_TYPER` 推导。
+    ///
+    /// # Panics
+    /// 非零间距小于 128 KiB 或未按 64 KiB 对齐时触发。
+    pub const fn new(
+        distributor: PhysAddr,
+        redistributors: &'static [PhysRange],
+        redistributor_stride: usize,
+    ) -> Self {
+        assert!(
+            redistributor_stride == 0
+                || (redistributor_stride >= GICR_FRAME_SIZE
+                    && is_aligned(redistributor_stride, usize::SZ_64K)),
+            "invalid GICv3 redistributor stride"
+        );
+        Self { distributor, redistributors, redistributor_stride }
+    }
 
-impl GicV3 {
+    pub(super) const fn mmio_ranges(&self) -> (PhysRange, &'static [PhysRange]) {
+        (PhysRange::from(self.distributor, u64::SZ_64K), self.redistributors)
+    }
+
     /// 读取各重分发器的 `GICR_TYPER`，找到所属 affinity 的标准帧。
     ///
     /// # Safety
     /// 所有板型提供的 GICR 窗口须为有效的 Device 映射，帧间距须与硬件一致。
-    unsafe fn rdist_base(
-        mpidr_affinity: u64,
-        rdist_regions: &[PhysRange],
-        rdist_stride: usize,
-    ) -> usize {
+    unsafe fn rdist_base(&self, mpidr_affinity: u64) -> usize {
         // GICR_TYPER.Affinity_Value 将 MPIDR 的 Aff3 放在连续编码的最高字节。
         let affinity = (((mpidr_affinity >> 32) & 0xff) << 24) | (mpidr_affinity & 0x00ff_ffff);
-        for region in rdist_regions {
+        for region in self.redistributors {
             // SAFETY: 调用方保证整个 GICR 窗口已映射，并按硬件帧布局遍历。
             let base = unsafe { phys_to_device_virt(region.start) };
             let size = usize::try_from(region.end.value() - region.start.value())
@@ -107,8 +123,8 @@ impl GicV3 {
                 }
 
                 // RD 和 SGI 帧各占 64 KiB。VLPIS 置位时，再跨过 128 KiB 虚拟帧。
-                let stride = if rdist_stride != 0 {
-                    rdist_stride
+                let stride = if self.redistributor_stride != 0 {
+                    self.redistributor_stride
                 } else if typer & GICR_TYPER_VLPIS != 0 {
                     GICR_FRAME_SIZE + GICR_VLPI_FRAME_SIZE
                 } else {
@@ -120,20 +136,45 @@ impl GicV3 {
         panic!("GICv3: redistributor not found for affinity {mpidr_affinity:#010x}");
     }
 
+    /// 唤醒本核重分发器，配置本地中断和系统寄存器接口。
+    ///
+    /// # Safety
+    /// 全局初始化须已完成并对本核可见。GICR 窗口须已有有效的 Device 映射，
+    /// EL1 须可访问 GIC 系统寄存器。调用时本核 IRQ 须屏蔽，affinity 须属于本核。
+    /// 若 `GICR_WAKER` 由固件管理，固件须已唤醒本核的重分发器。
+    pub(super) unsafe fn init_cpu<C: LoaderConfig>(&self, mpidr_affinity: u64) {
+        // SAFETY: 调用方保证 GICR 已映射，本核独占对应的重分发器和 CPU 接口。
+        unsafe {
+            let rdist = self.rdist_base(mpidr_affinity);
+            wake_rdist(rdist);
+            rdist_init(rdist);
+            cpu_interface_init(const { needs_rss::<C>() });
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Distributor {
+    base: usize,
+    irqs: usize,
+}
+
+/// 加载器的 `GICv3` 运行状态。
+pub(super) struct GicV3 {
+    dist: InitOnce<Distributor>,
+}
+
+impl GicV3 {
     /// 初始化分发器的 Group 1 与 affinity routing，禁用所有 SPI。
     ///
     /// # Safety
     /// GICD 须已有有效的 Device 映射，调用者须处于非安全状态或单安全状态平台。
     /// 须由启动核在屏蔽本地 IRQ 时独占调用一次。
     /// 板级串口须已初始化。
-    pub(super) unsafe fn init_global<C: LoaderConfig>(
-        &self,
-        distributor: PhysAddr,
-        redistributors: &[PhysRange],
-    ) {
+    pub(super) unsafe fn init_global<C: LoaderConfig>(&self, config: &GicV3Config) {
         // SAFETY: 调用方保证寄存器映射有效，对分发器有独占访问权。
         let (arch, irqs) = unsafe {
-            let dist = phys_to_device_virt(distributor);
+            let dist = phys_to_device_virt(config.distributor);
             let arch = readl_relaxed(dist + GICD_PIDR2) & GIC_PIDR2_ARCH_MASK;
             assert!(
                 arch == GIC_PIDR2_ARCH_GICV3 || arch == GIC_PIDR2_ARCH_GICV4,
@@ -163,28 +204,12 @@ impl GicV3 {
             (arch, irqs)
         };
         let version = arch >> GIC_PIDR2_ARCH_SHIFT;
-        println!("GICv{version}: GICD={:#018x}, SPIs={}", distributor.value(), irqs - FIRST_SPI);
-        phys_ranges("GICR", redistributors.iter().copied());
-    }
-
-    /// 唤醒本核重分发器，配置本地中断和系统寄存器接口。
-    ///
-    /// # Safety
-    /// 全局初始化须已完成并对本核可见。GICR 窗口须已有有效的 Device 映射，
-    /// EL1 须可访问 GIC 系统寄存器。调用时本核 IRQ 须屏蔽，affinity 须属于本核。
-    /// 若 `GICR_WAKER` 由固件管理，固件须已唤醒本核的重分发器。
-    pub(super) unsafe fn init_cpu<C: LoaderConfig>(
-        mpidr_affinity: u64,
-        redistributors: &[PhysRange],
-        redistributor_stride: usize,
-    ) {
-        // SAFETY: 调用方保证 GICR 已映射，本核独占对应的重分发器和 CPU 接口。
-        unsafe {
-            let rdist = Self::rdist_base(mpidr_affinity, redistributors, redistributor_stride);
-            wake_rdist(rdist);
-            rdist_init(rdist);
-            cpu_interface_init(const { needs_rss::<C>() });
-        }
+        println!(
+            "GICv{version}: GICD={:#018x}, SPIs={}",
+            config.distributor.value(),
+            irqs - FIRST_SPI
+        );
+        phys_ranges("GICR", config.redistributors.iter().copied());
     }
 
     /// 将板型指定的 affinity 和触发方式写入分发器，各条 SPI 保持禁用。
@@ -234,13 +259,6 @@ impl GicV3 {
 }
 
 pub(super) static GIC: GicV3 = GicV3 { dist: InitOnce::uninit() };
-
-pub(crate) const fn validate_redistributor_stride(stride: usize) {
-    assert!(
-        stride == 0 || (stride >= GICR_FRAME_SIZE && is_aligned(stride, usize::SZ_64K)),
-        "invalid GICv3 redistributor stride"
-    );
-}
 
 const fn needs_rss<C: LoaderConfig>() -> bool {
     // SGI 的目标列表有 16 位。Aff0 高半字节非零时，需要用 RSS 选择目标范围。

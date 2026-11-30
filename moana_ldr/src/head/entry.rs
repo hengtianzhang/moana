@@ -193,7 +193,7 @@ unsafe extern "C" fn entry_setup<C: LoaderConfig>() {
                 SCTLR_EL1_RES1_OR_ENDIAN = const regs::SCTLR_EL1_INITIAL,
                 SCTLR_EL2_RES1_OR_ENDIAN = const regs::SCTLR_EL2_INITIAL,
                 SPSR_VAL = const regs::PSR_EL1H_MASKED,
-                HAS_GICV3 = const matches!(C::IRQCHIP, IrqchipConfig::GicV3 { .. }) as u8,
+                HAS_GICV3 = const matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)) as u8,
                 boot_panic = sym __boot_panic,
             )
         }

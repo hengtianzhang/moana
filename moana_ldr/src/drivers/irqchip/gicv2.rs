@@ -7,7 +7,9 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use moa_boot::PhysRange;
 use moa_mmio::{readl_relaxed, writel, writel_relaxed};
+use moa_sizes::Sizes;
 use moa_sync::InitOnce;
 use moa_uapi::PhysAddr;
 
@@ -49,6 +51,27 @@ const GICC_IIDR_ARCH_MASK: u32 = 0xf << GICC_IIDR_ARCH_SHIFT;
 const GICC_IIDR_MASK: u32 = 0x00ff_0fff;
 const GICC_IIDR_GICV2: u32 = 0x0002_043b;
 
+/// `GICv2` 分发器和 CPU 接口的物理寄存器布局。
+#[derive(Clone, Copy, Debug)]
+pub struct GicV2Config {
+    distributor: PhysAddr,
+    cpu_interface: PhysAddr,
+}
+
+impl GicV2Config {
+    /// 以 4 KiB 的 `GICD` 和 8 KiB 的 `GICC` 窗口基址构造配置。
+    pub const fn new(distributor: PhysAddr, cpu_interface: PhysAddr) -> Self {
+        Self { distributor, cpu_interface }
+    }
+
+    pub(super) const fn mmio_ranges(self) -> [PhysRange; 2] {
+        [
+            PhysRange::from(self.distributor, u64::SZ_4K),
+            PhysRange::from(self.cpu_interface, u64::SZ_8K),
+        ]
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Registers {
     dist: usize,
@@ -71,7 +94,8 @@ impl GicV2 {
     /// 要配置的中断须对加载器当前安全状态可见。
     /// 须从启动核调用一次，调用期间须独占控制器并屏蔽本地 IRQ。
     /// 板级串口须已初始化。
-    pub(super) unsafe fn init_global(&self, distributor: PhysAddr, cpu_interface: PhysAddr) {
+    pub(super) unsafe fn init_global(&self, config: GicV2Config) {
+        let GicV2Config { distributor, cpu_interface } = config;
         // SAFETY: 调用方保证寄存器映射有效，并独占控制器。
         let (version, irqs) = unsafe {
             let dist = phys_to_device_virt(distributor);

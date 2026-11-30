@@ -1,9 +1,7 @@
 //! 按板型配置初始化中断控制器。
 
 use moa_boot::PhysRange;
-use moa_sizes::Sizes;
 
-use super::gicv3::GicV3;
 use super::{gicv2, gicv3};
 use crate::config::{IrqchipConfig, LoaderConfig};
 
@@ -11,13 +9,11 @@ use crate::config::{IrqchipConfig, LoaderConfig};
 pub(crate) const fn mmio_ranges<C: LoaderConfig>() -> (PhysRange, &'static [PhysRange]) {
     const {
         match C::IRQCHIP {
-            IrqchipConfig::GicV2 { distributor, cpu_interface } => (
-                PhysRange::from(distributor, u64::SZ_4K),
-                &[PhysRange::from(cpu_interface, u64::SZ_8K)],
-            ),
-            IrqchipConfig::GicV3 { distributor, redistributors, .. } => {
-                (PhysRange::from(distributor, u64::SZ_64K), redistributors)
+            IrqchipConfig::GicV2(config) => {
+                let [distributor, cpu_interface] = config.mmio_ranges();
+                (distributor, &[cpu_interface])
             },
+            IrqchipConfig::GicV3(config) => config.mmio_ranges(),
         }
     }
 }
@@ -30,12 +26,8 @@ pub(crate) unsafe fn init_global<C: LoaderConfig>() {
     // SAFETY: 调用方保证设备映射及独占访问。
     unsafe {
         match C::IRQCHIP {
-            IrqchipConfig::GicV2 { distributor, cpu_interface } => {
-                gicv2::GIC.init_global(distributor, cpu_interface);
-            },
-            IrqchipConfig::GicV3 { distributor, redistributors, .. } => {
-                gicv3::GIC.init_global::<C>(distributor, redistributors);
-            },
+            IrqchipConfig::GicV2(config) => gicv2::GIC.init_global(config),
+            IrqchipConfig::GicV3(config) => gicv3::GIC.init_global::<C>(&config),
         }
     }
 }
@@ -48,10 +40,8 @@ pub(crate) unsafe fn init_cpu<C: LoaderConfig>(mpidr_affinity: u64) {
     // SAFETY: 调用方保证全局配置可见且当前核独占本核中断接口。
     unsafe {
         match C::IRQCHIP {
-            IrqchipConfig::GicV2 { .. } => gicv2::GIC.init_cpu(mpidr_affinity),
-            IrqchipConfig::GicV3 { redistributors, redistributor_stride, .. } => {
-                GicV3::init_cpu::<C>(mpidr_affinity, redistributors, redistributor_stride);
-            },
+            IrqchipConfig::GicV2(_) => gicv2::GIC.init_cpu(mpidr_affinity),
+            IrqchipConfig::GicV3(config) => config.init_cpu::<C>(mpidr_affinity),
         }
     }
 }
@@ -64,8 +54,8 @@ pub(crate) unsafe fn init_spi_routes<C: LoaderConfig>() {
     // SAFETY: 调用方保证设备映射有效及本地初始化已发布。
     unsafe {
         match C::IRQCHIP {
-            IrqchipConfig::GicV2 { .. } => gicv2::GIC.init_spi_routes(C::SPI_ROUTES),
-            IrqchipConfig::GicV3 { .. } => gicv3::GIC.init_spi_routes::<C>(),
+            IrqchipConfig::GicV2(_) => gicv2::GIC.init_spi_routes(C::SPI_ROUTES),
+            IrqchipConfig::GicV3(_) => gicv3::GIC.init_spi_routes::<C>(),
         }
     }
 }

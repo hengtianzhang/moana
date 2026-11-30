@@ -93,5 +93,7 @@ pub const fn __validate<C: LoaderConfig>() {
         "DCACHE_MAINTENANCE_STEP_BYTES must be a nonzero power of two"
     );
 
+    // 宿主上也求值中断控制器配置，执行驱动构造函数的编译期校验。
+    let _ = C::IRQCHIP;
     irqchip::validate::<C>();
 }
