@@ -4,22 +4,22 @@ use moa_boot::{PhysRange, PsciConduit};
 use moa_cpucap::CpuCap;
 use moa_uapi::PhysAddr;
 
-/// 板型的 `GIC` 版本和寄存器布局。
+/// 板型的中断控制器类型和寄存器布局。
 /// 各寄存器块所占的物理区间须由 [`KernelConfig::KERNEL_MMIO`] 覆盖。
 #[derive(Clone, Copy, Debug)]
-pub enum GicConfig {
+pub enum IrqchipConfig {
     /// `GICv2` 使用 MMIO 访问分发器和 `CPU` 接口。
-    V2 {
+    GicV2 {
         /// `GICD` 的物理基址。
         distributor: PhysAddr,
         /// `GICC` 的物理基址。
         cpu_interface: PhysAddr,
     },
     /// `GICv3` 通过系统寄存器访问 `CPU` 接口。
-    V3 {
+    GicV3 {
         /// `GICD` 的物理基址。
         distributor: PhysAddr,
-        /// `GICR` 的物理区间，可包含多个不连续区间。
+        /// `GICR` 的物理区间，可包含多个不连续区间。查找本核重分发器时按区间遍历。
         redistributors: &'static [PhysRange],
     },
 }
@@ -62,6 +62,6 @@ pub trait KernelConfig {
     /// 内核以 `Device` 属性映射这些自用区间。
     const KERNEL_MMIO: &'static [PhysRange];
 
-    /// 由内核二进制程序按板型填写的 `GIC` 版本和寄存器布局。
-    const GIC: GicConfig;
+    /// 由内核二进制程序按板型填写的中断控制器类型和寄存器布局。
+    const IRQCHIP: IrqchipConfig;
 }

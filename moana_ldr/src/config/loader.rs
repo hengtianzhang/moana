@@ -5,10 +5,15 @@ use moa_boot::{PhysRange, PsciConduit};
 use moa_cpucap::CpuCap;
 
 use super::cpu::CpuMapEntry;
-use super::irqchip::{self, GicConfig, SpiRoute};
+use super::irqchip::{self, IrqchipConfig, SpiRoute};
 use super::serial::EarlySerialConfig;
 
 /// 由加载器二进制程序实现的静态配置。
+///
+/// 加载器从 [`Self::SERIAL`] 和 [`Self::IRQCHIP`] 推导设备寄存器区间，
+/// 这些区间须与 [`Self::LOADER_RAM`] 互不重叠。各设备使用同一虚实地址差，
+/// 以 Device 属性映射到 RAM 恒等映射之后。1 GiB 块可能覆盖区间边缘的空洞，
+/// 设备须经 Device 虚拟地址访问。
 pub trait LoaderConfig {
     /// 启动日志使用的板型名称，由加载器二进制程序指定。
     const BOARDNAME: &'static str;
@@ -57,22 +62,15 @@ pub trait LoaderConfig {
     /// 区间须位于启动主核的私有 RAM 内，按页对齐，并与加载器映像分开。
     const LOADER_ALLOC_RAM: PhysRange;
 
-    /// 加载器访问的设备寄存器物理区间，可包含多个不连续区间。
-    /// 包括早期串口和中断控制器，按 Device 内存属性映射。
-    /// 各段使用相同的虚实地址差，映射到 RAM 恒等映射之后。
-    /// MMIO 与 [`Self::LOADER_RAM`] 的实际物理区间须互不重叠。
-    /// 1 GiB 块可能覆盖区间边缘的空洞，设备须经 Device 虚拟地址访问。
-    const LOADER_MMIO: &'static [PhysRange];
-
-    /// 早期串口的硬件配置，其寄存器须在 [`Self::LOADER_MMIO`] 内。
+    /// 早期串口的硬件配置。
     /// 主核在 [`Self::early_init`] 返回后初始化串口，届时电源、时钟和引脚须已就绪。
     const SERIAL: EarlySerialConfig;
 
-    /// 中断控制器的硬件配置，其 MMIO 寄存器须在 [`Self::LOADER_MMIO`] 内。
+    /// 中断控制器的硬件配置。
     /// 选择 `GICv3` 且从 `EL2` 启动时，`ID_AA64PFR0_EL1.GIC` 须非零。
-    const IRQCHIP: GicConfig;
+    const IRQCHIP: IrqchipConfig;
 
-    /// 主核在常规 MMIO 映射建立后、串口和中断控制器初始化前执行一次。
+    /// 主核在串口和中断控制器的 MMIO 映射建立后、设备初始化前执行一次。
     /// 调用时本地 IRQ 已屏蔽，钩子执行期间须保持屏蔽。
     fn early_init() {}
 

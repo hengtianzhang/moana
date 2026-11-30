@@ -9,7 +9,7 @@ mod serial;
 pub(crate) use cpu::CpuMap;
 pub use cpu::CpuMapEntry;
 pub(crate) use irqchip::{FIRST_SPI, spi_intids};
-pub use irqchip::{GicConfig, IrqTrigger, SpiRoute};
+pub use irqchip::{IrqTrigger, IrqchipConfig, SpiRoute};
 #[doc(hidden)]
 pub use loader::__validate;
 pub use loader::LoaderConfig;

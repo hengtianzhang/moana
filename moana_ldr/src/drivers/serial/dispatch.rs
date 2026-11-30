@@ -1,11 +1,20 @@
 //! 按板型配置选择早期串口。
 
+use moa_boot::PhysRange;
 use moa_sync::InitOnce;
 
 use super::amba_pl011::Pl011Config;
 use crate::config::{EarlySerialConfig, LoaderConfig};
 
 pub(super) static BASE: InitOnce<usize> = InitOnce::uninit();
+
+/// 返回板型所选串口的物理寄存器区间。
+pub(crate) const fn mmio_range(config: EarlySerialConfig) -> PhysRange {
+    match config {
+        EarlySerialConfig::Pl011(config) => config.mmio_range(),
+        EarlySerialConfig::Uart16550(config) => config.mmio_range(),
+    }
+}
 
 /// 在启动主核初始化串口。
 ///

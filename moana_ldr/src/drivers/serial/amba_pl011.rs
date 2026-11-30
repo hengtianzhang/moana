@@ -1,6 +1,8 @@
 //! PL011 和固定波特率 SBSA 串口。
 
+use moa_boot::PhysRange;
 use moa_mmio::{readl, writel};
+use moa_sizes::Sizes;
 use moa_uapi::PhysAddr;
 
 use super::config::{self, SerialBaudrate};
@@ -61,6 +63,10 @@ impl Pl011Config {
     /// 创建已由平台配置线路和波特率的固定配置 SBSA 串口。
     pub const fn new_sbsa(phys: PhysAddr) -> Self {
         Self { phys, divisors: None }
+    }
+
+    pub(super) const fn mmio_range(&self) -> PhysRange {
+        PhysRange::from(self.phys, u64::SZ_4K)
     }
 
     /// 屏蔽串口中断，配置 PL011 分频、8N1 和 FIFO。SBSA 模式沿用平台配置。

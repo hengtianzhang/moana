@@ -2,5 +2,5 @@
 
 mod kernel;
 
-pub use kernel::{GicConfig, KernelConfig};
+pub use kernel::{IrqchipConfig, KernelConfig};
 pub use moa_cpucap::CpuCap;

@@ -129,7 +129,7 @@ unsafe extern "C" fn entry_setup<C: LoaderConfig>() {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use super::regs;
             use super::trap::__boot_panic;
-            use crate::config::GicConfig;
+            use crate::config::IrqchipConfig;
 
             core::arch::naked_asm!(
                 // SPSel.SP=1 选择当前异常级的栈指针。
@@ -193,7 +193,7 @@ unsafe extern "C" fn entry_setup<C: LoaderConfig>() {
                 SCTLR_EL1_RES1_OR_ENDIAN = const regs::SCTLR_EL1_INITIAL,
                 SCTLR_EL2_RES1_OR_ENDIAN = const regs::SCTLR_EL2_INITIAL,
                 SPSR_VAL = const regs::PSR_EL1H_MASKED,
-                HAS_GICV3 = const matches!(C::IRQCHIP, GicConfig::V3 { .. }) as u8,
+                HAS_GICV3 = const matches!(C::IRQCHIP, IrqchipConfig::GicV3 { .. }) as u8,
                 boot_panic = sym __boot_panic,
             )
         }

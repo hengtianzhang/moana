@@ -27,6 +27,14 @@ impl PhysRange {
         Self { start: PhysAddr::from(start), end: PhysAddr::from(end) }
     }
 
+    /// 从起始物理地址和字节数构造左闭右开区间。
+    ///
+    /// # Panics
+    /// 排他终点超出 `u64` 时触发。
+    pub const fn from(start: PhysAddr, size: u64) -> Self {
+        Self::new(start.value(), start.value().strict_add(size))
+    }
+
     /// 终点小于或等于起点时，区间为空。
     pub const fn is_empty(&self) -> bool {
         self.end.value() <= self.start.value()

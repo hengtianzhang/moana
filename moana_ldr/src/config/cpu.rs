@@ -18,7 +18,7 @@ pub struct CpuMapEntry {
     /// 提供给本核内核的设备 MMIO 物理区间，可包含多个不连续区间。
     /// 设备是否共享以及如何协调访问，由用户定义和管理。
     /// 设备区间须与 [`LoaderConfig::LOADER_RAM`] 互不重叠。
-    /// 加载器访问的设备由 [`LoaderConfig::LOADER_MMIO`] 描述。
+    /// 加载器自身使用的设备由 [`LoaderConfig::SERIAL`] 和 [`LoaderConfig::IRQCHIP`] 指定。
     pub devices: &'static [PhysRange],
 }
 

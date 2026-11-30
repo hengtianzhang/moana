@@ -30,21 +30,22 @@ pub struct SpiRoute {
     pub trigger: IrqTrigger,
 }
 
-/// 板型的 `GIC` 版本和寄存器布局。
+/// 板型的中断控制器类型和寄存器布局。
+/// 加载器按控制器版本映射分发器及本地中断接口的 MMIO 区间。
 #[derive(Clone, Copy, Debug)]
-pub enum GicConfig {
+pub enum IrqchipConfig {
     /// `GICv2` 使用 MMIO 访问分发器和 `CPU` 接口。
-    V2 {
-        /// `GICD` 的物理基址。
+    GicV2 {
+        /// `GICD` 的物理基址，窗口大小为 4 KiB。
         distributor: PhysAddr,
-        /// `GICC` 的物理基址。
+        /// `GICC` 的物理基址，窗口大小为 8 KiB。
         cpu_interface: PhysAddr,
     },
     /// `GICv3` 通过系统寄存器访问 `CPU` 接口。
-    V3 {
-        /// `GICD` 的物理基址。
+    GicV3 {
+        /// `GICD` 的物理基址，窗口大小为 64 KiB。
         distributor: PhysAddr,
-        /// `GICR` 的物理区间，可包含多个不连续区间。
+        /// `GICR` 的物理区间，可包含多个不连续区间。查找本核重分发器时按区间遍历。
         redistributors: &'static [PhysRange],
         /// 重分发器间距，单位为字节。零表示根据 `GICR_TYPER` 推导。
         redistributor_stride: usize,
@@ -61,7 +62,7 @@ pub(crate) fn spi_intids<C: LoaderConfig>(affinity: u64) -> impl Iterator<Item =
 
 /// 检查重分发器间距及 SPI 的 INTID 和目标核。
 pub(super) const fn validate<C: LoaderConfig>() {
-    if let GicConfig::V3 { redistributor_stride, .. } = C::IRQCHIP {
+    if let IrqchipConfig::GicV3 { redistributor_stride, .. } = C::IRQCHIP {
         validate_redistributor_stride(redistributor_stride);
     }
     let cpus = CpuMap::new::<C>();

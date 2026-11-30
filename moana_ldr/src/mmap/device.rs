@@ -6,7 +6,7 @@ pub(crate) static mut BOOT_MMIO_OFFSET: u64 = 0;
 
 /// 将设备物理地址转换到加载器的 Device 映射。
 ///
-/// `phys` 须位于板型配置的 `LOADER_MMIO` 物理范围内。
+/// `phys` 须位于串口或中断控制器驱动声明的物理区间内。
 ///
 /// # Safety
 /// 须在启动主核写入偏移后调用。其他核须先与该写入同步。
