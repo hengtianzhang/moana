@@ -10,9 +10,9 @@
 #[macro_use]
 mod print;
 
+mod arch;
 mod boot;
 mod cpus;
-mod head;
 mod mmap;
 mod packages;
 mod panic;
@@ -24,7 +24,7 @@ pub mod drivers;
 pub mod sync;
 
 #[doc(hidden)]
-pub use head::__entry;
+pub use arch::__entry;
 pub use moa_rt_ldr_macros::runtime_ldr;
 #[doc(hidden)]
 pub use panic::__panic;

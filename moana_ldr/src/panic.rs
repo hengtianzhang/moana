@@ -2,8 +2,8 @@
 
 use core::panic::PanicInfo;
 
+use crate::arch::{__boot_panic, disable_exceptions};
 use crate::config::LoaderConfig;
-use crate::head::{__boot_panic, disable_exceptions};
 use crate::print::{PRINT_LOCK, print_unlocked};
 
 /// 输出当前板型的 panic 信息，随后停机。

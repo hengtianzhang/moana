@@ -11,8 +11,8 @@ use moa_elf::{Elf64, SegmentFlags};
 use moa_uapi::PhysAddr;
 
 use super::{archive, image, memory};
+use crate::arch::clean_kernel_code;
 use crate::config::{self, CpuMapEntry, LoaderConfig};
-use crate::head::clean_kernel_code;
 use crate::mmap::{
     PAGE_SIZE, PMD_BLOCK_SIZE, Ttbr1Tables, phys_ranges, write_kernel_ttbr0, write_kernel_ttbr1,
 };

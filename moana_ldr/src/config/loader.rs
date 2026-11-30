@@ -9,7 +9,7 @@ use super::cpu::{self, CpuMapEntry};
 use super::irqchip::{self, IrqchipConfig, SpiRoute};
 use super::memory::LoaderLayout;
 use super::serial::SerialConfig;
-use crate::head::pa_range;
+use crate::arch::pa_range;
 
 /// 由加载器二进制程序实现的静态配置。
 ///
