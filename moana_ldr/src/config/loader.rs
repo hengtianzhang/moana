@@ -3,10 +3,13 @@
 
 use moa_boot::{PhysRange, PsciConduit};
 use moa_cpucap::CpuCap;
+use moa_sizes::Sizes;
 
-use super::cpu::CpuMapEntry;
+use super::cpu::{self, CpuMapEntry};
 use super::irqchip::{self, IrqchipConfig, SpiRoute};
-use super::serial::EarlySerialConfig;
+use super::memory::LoaderLayout;
+use super::serial::SerialConfig;
+use crate::head::pa_range;
 
 /// 由加载器二进制程序实现的静态配置。
 ///
@@ -24,16 +27,16 @@ pub trait LoaderConfig {
     /// 虚拟地址位宽。
     const VA_BITS: u8;
 
-    /// 按虚拟地址维护指令缓存的步长，单位为字节。
+    /// 按虚拟地址维护指令缓存的步长，须为 4 字节至 128 KiB 之间的 2 的幂。
     const ICACHE_MAINTENANCE_STEP_BYTES: u32;
 
-    /// 按虚拟地址维护数据缓存的步长，单位为字节，须为非零的 2 的幂。
+    /// 按虚拟地址维护数据缓存的步长，须为 4 字节至 128 KiB 之间的 2 的幂。
     const DCACHE_MAINTENANCE_STEP_BYTES: u32;
 
     /// 该加载器镜像的 CPU 能力配置。
     const CPU_CAP: CpuCap;
 
-    /// 系统计数器的非零频率，单位为 `Hz`，须与 `CNTFRQ_EL0` 一致。
+    /// 系统计数器的非零频率，单位为 `Hz`，须与 `CNTFRQ_EL0` 的 32 位频率值一致。
     const COUNTER_FREQUENCY_HZ: u64;
 
     /// 平台提供的 `PSCI` 调用通道，固件版本须高于 0.2。
@@ -64,10 +67,11 @@ pub trait LoaderConfig {
 
     /// 早期串口的硬件配置。
     /// 主核在 [`Self::early_init`] 返回后初始化串口，届时电源、时钟和引脚须已就绪。
-    const SERIAL: EarlySerialConfig;
+    const SERIAL: SerialConfig;
 
     /// 中断控制器的硬件配置。
-    /// 选择 `GICv3` 且从 `EL2` 启动时，`ID_AA64PFR0_EL1.GIC` 须非零。
+    /// 选择 `GICv3` 时须启用 `CPU_CAP.has_gicv3`。
+    /// 从 `EL2` 启动该配置时，`ID_AA64PFR0_EL1.GIC` 须非零。
     const IRQCHIP: IrqchipConfig;
 
     /// 主核在串口和中断控制器的 MMIO 映射建立后、设备初始化前执行一次。
@@ -86,14 +90,25 @@ pub trait LoaderConfig {
 /// 由 `runtime_ldr` 在绑定板型时校验静态配置。
 #[doc(hidden)]
 pub const fn __validate<C: LoaderConfig>() {
-    assert!(!C::CPU_MAP.is_empty(), "loader CPU map must contain the boot CPU");
-    assert!(C::COUNTER_FREQUENCY_HZ != 0, "COUNTER_FREQUENCY_HZ must be nonzero");
+    let _ = pa_range(C::PA_BITS);
     assert!(
-        C::DCACHE_MAINTENANCE_STEP_BYTES.is_power_of_two(),
-        "DCACHE_MAINTENANCE_STEP_BYTES must be a nonzero power of two"
+        valid_cache_step(C::ICACHE_MAINTENANCE_STEP_BYTES),
+        "ICACHE_MAINTENANCE_STEP_BYTES must be a power of two from 4 bytes to 128 KiB"
+    );
+    assert!(
+        valid_cache_step(C::DCACHE_MAINTENANCE_STEP_BYTES),
+        "DCACHE_MAINTENANCE_STEP_BYTES must be a power of two from 4 bytes to 128 KiB"
+    );
+    assert!(
+        C::COUNTER_FREQUENCY_HZ != 0 && C::COUNTER_FREQUENCY_HZ <= u32::MAX as u64,
+        "COUNTER_FREQUENCY_HZ must fit the nonzero 32-bit CNTFRQ_EL0 frequency"
     );
 
-    // 宿主上也求值中断控制器配置，执行驱动构造函数的编译期校验。
-    let _ = C::IRQCHIP;
+    cpu::validate::<C>();
     irqchip::validate::<C>();
+    let _ = LoaderLayout::new::<C>();
+}
+
+const fn valid_cache_step(bytes: u32) -> bool {
+    bytes.is_power_of_two() && bytes >= u32::SZ_4 && bytes <= u32::SZ_128K
 }

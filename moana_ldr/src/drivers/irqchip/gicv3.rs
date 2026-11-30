@@ -11,7 +11,10 @@ use moa_sizes::Sizes;
 use moa_sync::InitOnce;
 use moa_uapi::PhysAddr;
 
-use crate::config::{CpuMap, FIRST_SPI, IrqTrigger, LoaderConfig};
+use super::dispatch::Irqchip;
+use super::gic_common::{FIRST_SPI, MAX_GIC_IRQS};
+use crate::config::{IrqTrigger, LoaderConfig};
+use crate::drivers::dispatch::{MmioRanges, const_mmio_table};
 use crate::mmap::{phys_ranges, phys_to_device_virt};
 
 const GICD_CTLR: usize = 0x0000;
@@ -57,12 +60,10 @@ const GICR_TYPER_LAST: u64 = 1 << 4;
 const GICR_FRAME_SIZE: usize = usize::SZ_128K;
 const GICR_VLPI_FRAME_SIZE: usize = usize::SZ_128K;
 
-const MAX_GIC_IRQS: usize = 1020;
 const GIC_INT_DEF_PRI_X4: u32 = 0xa0a0_a0a0;
 const GIC_INT_EN_SET_SGI: u32 = 0x0000_ffff;
 const GIC_INT_EN_CLR_PPI: u32 = 0xffff_0000;
 
-const MPIDR_AFFINITY_MASK: u64 = 0x0000_00ff_00ff_ffff;
 const MPIDR_AFF0_RS_MASK: u64 = 0xf0;
 const REGISTER_WAIT_SPINS: usize = 1_000_000;
 
@@ -79,12 +80,13 @@ impl GicV3Config {
     /// 重分发器间距以字节为单位，零表示由驱动根据 `GICR_TYPER` 推导。
     ///
     /// # Panics
-    /// 非零间距小于 128 KiB 或未按 64 KiB 对齐时触发。
+    /// 重分发器区间表为空，或非零间距小于 128 KiB 或未按 64 KiB 对齐时触发。
     pub const fn new(
         distributor: PhysAddr,
         redistributors: &'static [PhysRange],
         redistributor_stride: usize,
     ) -> Self {
+        assert!(!redistributors.is_empty(), "GICv3 requires at least one redistributor range");
         assert!(
             redistributor_stride == 0
                 || (redistributor_stride >= GICR_FRAME_SIZE
@@ -92,10 +94,6 @@ impl GicV3Config {
             "invalid GICv3 redistributor stride"
         );
         Self { distributor, redistributors, redistributor_stride }
-    }
-
-    pub(super) const fn mmio_ranges(&self) -> (PhysRange, &'static [PhysRange]) {
-        (PhysRange::from(self.distributor, u64::SZ_64K), self.redistributors)
     }
 
     /// 读取各重分发器的 `GICR_TYPER`，找到所属 affinity 的标准帧。
@@ -135,22 +133,6 @@ impl GicV3Config {
         }
         panic!("GICv3: redistributor not found for affinity {mpidr_affinity:#010x}");
     }
-
-    /// 唤醒本核重分发器，配置本地中断和系统寄存器接口。
-    ///
-    /// # Safety
-    /// 全局初始化须已完成并对本核可见。GICR 窗口须已有有效的 Device 映射，
-    /// EL1 须可访问 GIC 系统寄存器。调用时本核 IRQ 须屏蔽，affinity 须属于本核。
-    /// 若 `GICR_WAKER` 由固件管理，固件须已唤醒本核的重分发器。
-    pub(super) unsafe fn init_cpu<C: LoaderConfig>(&self, mpidr_affinity: u64) {
-        // SAFETY: 调用方保证 GICR 已映射，本核独占对应的重分发器和 CPU 接口。
-        unsafe {
-            let rdist = self.rdist_base(mpidr_affinity);
-            wake_rdist(rdist);
-            rdist_init(rdist);
-            cpu_interface_init(const { needs_rss::<C>() });
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -164,17 +146,27 @@ pub(super) struct GicV3 {
     dist: InitOnce<Distributor>,
 }
 
-impl GicV3 {
+impl const MmioRanges<GicV3Config> for GicV3 {
+    fn mmio_ranges(config: &GicV3Config) -> &[PhysRange] {
+        let distributor = PhysRange::from(config.distributor, u64::SZ_64K);
+        const_mmio_table(&[&[distributor], config.redistributors])
+    }
+}
+
+impl Irqchip for GicV3 {
+    type Config = GicV3Config;
+
     /// 初始化分发器的 Group 1 与 affinity routing，禁用所有 SPI。
     ///
     /// # Safety
     /// GICD 须已有有效的 Device 映射，调用者须处于非安全状态或单安全状态平台。
     /// 须由启动核在屏蔽本地 IRQ 时独占调用一次。
     /// 板级串口须已初始化。
-    pub(super) unsafe fn init_global<C: LoaderConfig>(&self, config: &GicV3Config) {
+    unsafe fn init_global<C: LoaderConfig>(&self, config: &Self::Config) {
+        let distributor = config.distributor;
         // SAFETY: 调用方保证寄存器映射有效，对分发器有独占访问权。
         let (arch, irqs) = unsafe {
-            let dist = phys_to_device_virt(config.distributor);
+            let dist = phys_to_device_virt(distributor);
             let arch = readl_relaxed(dist + GICD_PIDR2) & GIC_PIDR2_ARCH_MASK;
             assert!(
                 arch == GIC_PIDR2_ARCH_GICV3 || arch == GIC_PIDR2_ARCH_GICV4,
@@ -204,12 +196,24 @@ impl GicV3 {
             (arch, irqs)
         };
         let version = arch >> GIC_PIDR2_ARCH_SHIFT;
-        println!(
-            "GICv{version}: GICD={:#018x}, SPIs={}",
-            config.distributor.value(),
-            irqs - FIRST_SPI
-        );
+        println!("GICv{version}: GICD={:#018x}, SPIs={}", distributor.value(), irqs - FIRST_SPI);
         phys_ranges("GICR", config.redistributors.iter().copied());
+    }
+
+    /// 唤醒本核重分发器，配置本地中断和系统寄存器接口。
+    ///
+    /// # Safety
+    /// 全局初始化须已完成并对本核可见。GICR 窗口须已有有效的 Device 映射，
+    /// EL1 须可访问 GIC 系统寄存器。调用时本核 IRQ 须屏蔽，affinity 须属于本核。
+    /// 若 `GICR_WAKER` 由固件管理，固件须已唤醒本核的重分发器。
+    unsafe fn init_cpu<C: LoaderConfig>(&self, config: &Self::Config, mpidr_affinity: u64) {
+        // SAFETY: 调用方保证 GICR 已映射，本核独占对应的重分发器和 CPU 接口。
+        unsafe {
+            let rdist = config.rdist_base(mpidr_affinity);
+            wake_rdist(rdist);
+            rdist_init(rdist);
+            cpu_interface_init(const { needs_rss::<C>() });
+        }
     }
 
     /// 将板型指定的 affinity 和触发方式写入分发器，各条 SPI 保持禁用。
@@ -217,22 +221,17 @@ impl GicV3 {
     /// # Safety
     /// 全局初始化须已完成并对调用核可见，调用期间须独占分发器。
     /// 板级串口须保持可用。
-    pub(super) unsafe fn init_spi_routes<C: LoaderConfig>(&self) {
+    unsafe fn init_spi_routes<C: LoaderConfig>(&self) {
         if C::SPI_ROUTES.is_empty() {
             return;
         }
         print!("SPI routes:");
         // SAFETY: 全局初始化已发布分发器基址和中断范围。
         let Distributor { base, irqs } = unsafe { self.dist.get() };
-        let cpus = CpuMap::new::<C>();
         for route in C::SPI_ROUTES {
             let intid = route.intid as usize;
-            assert!((FIRST_SPI..irqs).contains(&intid), "invalid GICv3 SPI {intid}");
+            assert!(intid < irqs, "GICv3 does not implement SPI {intid}");
             let affinity = route.target_mpidr_affinity;
-            let cpuid = cpus.cpuid(affinity).unwrap_or_else(|| {
-                panic!("GICv3: SPI {intid} targets unconfigured affinity {affinity:#010x}")
-            });
-            let affinity = affinity & MPIDR_AFFINITY_MASK;
 
             // SAFETY: 分发器映射有效，调用方独占寄存器访问，且 INTID 已校验。
             unsafe {
@@ -249,10 +248,7 @@ impl GicV3 {
                 };
                 writel_relaxed(config_reg, config | trigger);
             }
-            print!(
-                "\n  SPI {intid}: CPU{cpuid}, affinity={affinity:#010x}, trigger={:?}",
-                route.trigger
-            );
+            print!("\n  SPI {intid}: affinity={affinity:#010x}, trigger={:?}", route.trigger);
         }
         println!();
     }

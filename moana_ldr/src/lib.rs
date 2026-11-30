@@ -3,7 +3,9 @@
 #![no_std]
 #![allow(internal_features)]
 #![feature(allow_internal_unstable)]
+#![feature(const_heap)]
 #![feature(const_trait_impl)]
+#![feature(core_intrinsics)]
 
 #[macro_use]
 mod print;

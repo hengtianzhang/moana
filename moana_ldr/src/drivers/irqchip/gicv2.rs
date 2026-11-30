@@ -13,11 +13,12 @@ use moa_sizes::Sizes;
 use moa_sync::InitOnce;
 use moa_uapi::PhysAddr;
 
-use crate::config::{FIRST_SPI, IrqTrigger, SpiRoute};
+use super::dispatch::Irqchip;
+use super::gic_common::{FIRST_SPI, MAX_GIC_IRQS};
+use crate::config::{IrqTrigger, LoaderConfig};
+use crate::drivers::dispatch::{MmioRanges, const_mmio_table};
 use crate::mmap::phys_to_device_virt;
 
-const NR_GIC_CPU_IF: usize = 8;
-const MAX_GIC_IRQS: usize = 1020;
 const UNREGISTERED_AFFINITY: u64 = u64::MAX;
 
 const GIC_DIST_CTRL: usize = 0x000;
@@ -59,16 +60,12 @@ pub struct GicV2Config {
 }
 
 impl GicV2Config {
+    /// `GICD_ITARGETSR` 为每条 SPI 提供的 CPU 目标位数。
+    pub(crate) const MAX_CPUS: usize = u8::BITS as usize;
+
     /// 以 4 KiB 的 `GICD` 和 8 KiB 的 `GICC` 窗口基址构造配置。
     pub const fn new(distributor: PhysAddr, cpu_interface: PhysAddr) -> Self {
         Self { distributor, cpu_interface }
-    }
-
-    pub(super) const fn mmio_ranges(self) -> [PhysRange; 2] {
-        [
-            PhysRange::from(self.distributor, u64::SZ_4K),
-            PhysRange::from(self.cpu_interface, u64::SZ_8K),
-        ]
     }
 }
 
@@ -83,10 +80,20 @@ struct Registers {
 pub(super) struct GicV2 {
     regs: InitOnce<Registers>,
     // 下标为 GICD_ITARGETSR 中硬件目标位的位置，值为该核的 MPIDR affinity。
-    affinities: [AtomicU64; NR_GIC_CPU_IF],
+    affinities: [AtomicU64; GicV2Config::MAX_CPUS],
 }
 
-impl GicV2 {
+impl const MmioRanges<GicV2Config> for GicV2 {
+    fn mmio_ranges(config: &GicV2Config) -> &[PhysRange] {
+        let distributor = PhysRange::from(config.distributor, u64::SZ_4K);
+        let cpu_interface = PhysRange::from(config.cpu_interface, u64::SZ_8K);
+        const_mmio_table(&[&[distributor, cpu_interface]])
+    }
+}
+
+impl Irqchip for GicV2 {
+    type Config = GicV2Config;
+
     /// 配置分发器，清空可配置的 SPI 目标，并保持 SPI 禁用。
     ///
     /// # Safety
@@ -94,8 +101,8 @@ impl GicV2 {
     /// 要配置的中断须对加载器当前安全状态可见。
     /// 须从启动核调用一次，调用期间须独占控制器并屏蔽本地 IRQ。
     /// 板级串口须已初始化。
-    pub(super) unsafe fn init_global(&self, config: GicV2Config) {
-        let GicV2Config { distributor, cpu_interface } = config;
+    unsafe fn init_global<C: LoaderConfig>(&self, config: &Self::Config) {
+        let GicV2Config { distributor, cpu_interface } = *config;
         // SAFETY: 调用方保证寄存器映射有效，并独占控制器。
         let (version, irqs) = unsafe {
             let dist = phys_to_device_virt(distributor);
@@ -136,7 +143,7 @@ impl GicV2 {
     /// # Safety
     /// 全局初始化须已完成并对本核可见。须在本核 IRQ 屏蔽时调用，
     /// `mpidr_affinity` 须是当前核的 affinity。
-    pub(super) unsafe fn init_cpu(&self, mpidr_affinity: u64) {
+    unsafe fn init_cpu<C: LoaderConfig>(&self, _: &Self::Config, mpidr_affinity: u64) {
         // SAFETY: 全局初始化已发布基址，本核访问银行化的分发器和 CPU 接口寄存器。
         unsafe {
             let Registers { dist, cpu, .. } = self.regs.get();
@@ -173,16 +180,16 @@ impl GicV2 {
     /// # Safety
     /// 全局初始化须已完成，已登记的本核初始化结果须对调用核可见。
     /// 调用期间须独占 Distributor，板级串口须保持可用。
-    pub(super) unsafe fn init_spi_routes(&self, routes: &[SpiRoute]) {
-        if routes.is_empty() {
+    unsafe fn init_spi_routes<C: LoaderConfig>(&self) {
+        if C::SPI_ROUTES.is_empty() {
             return;
         }
         print!("SPI routes:");
         // SAFETY: 全局初始化已发布寄存器基址和中断范围。
         let Registers { dist, irqs, .. } = unsafe { self.regs.get() };
-        for route in routes {
+        for route in C::SPI_ROUTES {
             let intid = route.intid as usize;
-            assert!((FIRST_SPI..irqs).contains(&intid), "invalid GICv2 SPI {intid}");
+            assert!(intid < irqs, "GICv2 does not implement SPI {intid}");
             let affinity = route.target_mpidr_affinity;
             let target = self
                 .affinities
@@ -225,7 +232,7 @@ impl GicV2 {
 
 pub(super) static GIC: GicV2 = GicV2 {
     regs: InitOnce::uninit(),
-    affinities: [const { AtomicU64::new(UNREGISTERED_AFFINITY) }; NR_GIC_CPU_IF],
+    affinities: [const { AtomicU64::new(UNREGISTERED_AFFINITY) }; GicV2Config::MAX_CPUS],
 };
 
 /// 从银行化的 ITARGETSR 读取当前核的硬件目标位。

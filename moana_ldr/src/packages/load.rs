@@ -6,8 +6,7 @@ use core::sync::atomic::AtomicU32;
 
 use moa_align::{align_down, align_up};
 use moa_boot::{
-    BOOT_INFO_MAGIC, BootInfo, BootTable, KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_WINDOW_BASE,
-    PhysRange,
+    BootInfo, BootTable, KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_WINDOW_BASE, PhysRange,
 };
 use moa_cpio::CpioArchive;
 use moa_elf::{Elf64, SegmentFlags};
@@ -132,7 +131,7 @@ impl<'a> PreparedPackages<'a> {
         unsafe {
             let affinities = C::CPU_MAP.iter().map(|cpu| cpu.mpidr_affinity);
             let cpu_affinities = write_table(info, &mut table_offset, affinities);
-            let private_ram = write_table(info, &mut table_offset, cpu.ram.iter().copied());
+            let private_ram = write_table(info, &mut table_offset, cpu.rams.iter().copied());
             let shared_ram = write_table(info, &mut table_offset, C::SHARED_RAM.iter().copied());
             let devices = write_table(info, &mut table_offset, cpu.devices.iter().copied());
             let spi_intids =
@@ -140,7 +139,7 @@ impl<'a> PreparedPackages<'a> {
             let padding = align_up(table_offset, size_of::<u64>()) - table_offset;
             ptr::write_bytes((info + table_offset as u64) as *mut u8, 0, padding);
             (info as *mut BootInfo).write(BootInfo {
-                magic: BOOT_INFO_MAGIC,
+                magic: BootInfo::MAGIC,
                 byte_len,
                 cpuid: u32::try_from(cpuid).expect("BootInfo CPU ID"),
                 kernel_phys_base: layout.kernel.start,
@@ -156,7 +155,7 @@ impl<'a> PreparedPackages<'a> {
         }
 
         println!("CPU{cpuid}: Boot layout");
-        phys_ranges("Private RAM", cpu.ram.iter().copied());
+        phys_ranges("Private RAM", cpu.rams.iter().copied());
         phys_ranges("Device MMIO", cpu.devices.iter().copied());
         for (label, range) in [
             ("Mapped RAM", layout.mapped),
@@ -183,21 +182,21 @@ impl<'a> PreparedPackages<'a> {
             image::kernel_end(kernel, KERNEL_LINK_BASE..KERNEL_WINDOW_END) - KERNEL_LINK_BASE;
         let root_span = image::root_span(root, 1 << C::VA_BITS);
 
-        let range_count = cpu.ram.len() + C::SHARED_RAM.len() + cpu.devices.len();
+        let range_count = cpu.rams.len() + C::SHARED_RAM.len() + cpu.devices.len();
         let spi_count = config::spi_intids::<C>(cpu.mpidr_affinity).count();
         let info_len = INFO_HEADER_SIZE
             + C::CPU_MAP.len() * size_of::<u64>()
             + range_count * size_of::<PhysRange>()
             + align_up(spi_count * size_of::<u16>(), size_of::<u64>());
         let info_len = u64::from(u32::try_from(info_len).expect("BootInfo exceeds maximum length"));
-        let root_end = cpu.ram.iter().map(|range| range.end.value()).max().unwrap_or(0);
+        let root_end = cpu.rams.iter().map(|range| range.end.value()).max().unwrap_or(0);
         let root_end = align_down(root_end, PAGE_SIZE);
         let root_start = root_end
             .checked_sub(root_span.end - root_span.start)
             .unwrap_or_else(|| panic!("CPU{cpuid} has no private RAM for its root task"));
         let root_range = PhysRange::new(root_start, root_end);
         assert!(
-            memory::available(cpu.ram, C::LOADER_RAM, self.loader)
+            memory::available(cpu.rams, C::LOADER_RAM, self.loader)
                 .any(|area| area.start <= root_range.start && root_range.end <= area.end),
             "CPU{cpuid} root task does not fit at the top of its private RAM"
         );
@@ -210,7 +209,7 @@ impl<'a> PreparedPackages<'a> {
             panic!("CPU{cpuid} cannot place the kernel and boot metadata below its root task")
         });
         assert!(
-            memory::mapped_ranges(cpu.ram, C::LOADER_RAM)
+            memory::mapped_ranges(cpu.rams, C::LOADER_RAM)
                 .any(|area| area.start <= layout.mapped.start && layout.mapped.end <= area.end),
             "CPU{cpuid} kernel entry window must fit in contiguous, mapped private RAM"
         );

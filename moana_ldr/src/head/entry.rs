@@ -18,6 +18,7 @@ unsafe extern "C" {
 /// # Safety
 ///
 /// 只能由加载器启动汇编在 `AArch64` 裸机 `softfloat` 入口跳转到本符号。
+/// 板型配置须已通过 [`__validate`](crate::config::__validate) 的静态校验。
 /// 进入时须处于小端模式的 `EL1` 或 `EL2`，当前异常级的 `MMU` 和数据缓存须已关闭。
 /// 从 `EL1` 进入时，异常须已屏蔽。
 /// 加载器镜像须位于 `C::LOADER_RAM` 覆盖的恒等映射范围内。

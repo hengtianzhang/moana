@@ -5,12 +5,6 @@ use core::sync::atomic::AtomicU32;
 
 use moa_uapi::PhysAddr;
 
-/// [`BootInfo`] 的固定标识，按小端表示为 `MOABOOT\0`。
-pub const BOOT_INFO_MAGIC: u64 = u64::from_le_bytes(*b"MOABOOT\0");
-
-/// 从核脱离加载器后写入的交接确认值。
-pub const LOADER_ACK_MAGIC: u32 = u32::from_le_bytes(*b"LEFT");
-
 /// 左闭右开的物理地址区间。
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -89,7 +83,7 @@ pub struct RootTaskImage {
 #[derive(Debug)]
 #[repr(C)]
 pub struct BootInfo {
-    /// 固定值 [`BOOT_INFO_MAGIC`]。
+    /// 固定值 [`Self::MAGIC`]。
     pub magic: u64,
     /// 从 `BootInfo` 起点到内核物理装载基址的字节数。
     /// 涵盖头部、尾随表、临时页表和这些区域之间的对齐填充。
@@ -101,7 +95,7 @@ pub struct BootInfo {
     /// 内核各 `PT_LOAD` 段使用相同的虚实地址偏移。
     pub kernel_phys_base: PhysAddr,
     /// 由加载器初始化为零的交接标记。
-    /// 从核脱离加载器后以 `Release` 写入 [`LOADER_ACK_MAGIC`]。
+    /// 从核脱离加载器后以 `Release` 写入 [`Self::LOADER_ACK_MAGIC`]。
     pub loader_ack: AtomicU32,
 
     /// 已经装载到本核私有 RAM 的首个用户任务。
@@ -122,4 +116,11 @@ pub struct BootInfo {
     /// 每 8 字节存放四个 INTID，末组未使用的槽填零。
     /// 表项数记录实际分配的 INTID 数量。
     pub spi_intids: BootTable,
+}
+
+impl BootInfo {
+    /// 从核脱离加载器后写入的交接确认值。
+    pub const LOADER_ACK_MAGIC: u32 = u32::from_le_bytes(*b"LEFT");
+    /// 启动信息的固定标识，按小端表示为 `MOABOOT\0`。
+    pub const MAGIC: u64 = u64::from_le_bytes(*b"MOABOOT\0");
 }

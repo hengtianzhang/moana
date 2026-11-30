@@ -128,7 +128,7 @@ pub enum SerialStopBits {
 
 /// 由板级代码指定的串口输入时钟和线路配置。
 #[derive(Clone, Copy, Debug)]
-pub struct SerialConfig {
+pub struct SerialLineConfig {
     /// 实际送入串口分频器的时钟频率，单位为 Hz。
     pub clock_hz: u32,
     /// 目标波特率。

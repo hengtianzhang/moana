@@ -1,12 +1,17 @@
 //! 加载器启动阶段的虚拟计数器。
 
+use crate::config::LoaderConfig;
+
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
 
 /// 校验板型频率与 `CNTFRQ_EL0` 一致，并输出计数周期。
-pub(crate) fn validate_frequency(configured: u64) {
+pub(crate) fn tick_init<C: LoaderConfig>() {
     let frequency = counter_frequency();
-    assert_ne!(frequency, 0, "CNTFRQ_EL0 reports a zero counter frequency");
-    assert_eq!(configured, frequency, "configured counter frequency differs from CNTFRQ_EL0");
+    assert_eq!(
+        C::COUNTER_FREQUENCY_HZ,
+        frequency,
+        "configured counter frequency differs from CNTFRQ_EL0"
+    );
 
     let period = (NANOS_PER_SECOND * 1_000 + frequency / 2) / frequency;
     let nanos = period / 1_000;

@@ -4,18 +4,16 @@ use core::mem::offset_of;
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use moa_barrier::{cpu_relax, smp_store_complete};
-use moa_boot::{BootInfo, LOADER_ACK_MAGIC, PhysRange};
+use moa_boot::{BootInfo, PhysRange};
 use moa_uapi::PhysAddr;
 
 use crate::config::LoaderConfig;
-use crate::cpus::{
-    bringup, cpus_init_cpu, publish_secondary_online, this_affinity, validate_psci_version,
-};
+use crate::cpus::{bringup, cpus_init_cpu, psci_init, publish_secondary_online, this_affinity};
 use crate::drivers::{irqchip, serial};
 use crate::head::{enable_exceptions, enter_kernel, loader_range};
 use crate::mmap::{PAGE_SIZE, phys_ranges};
 use crate::packages::{BootPackages, KernelLaunch};
-use crate::tick::{tick, validate_frequency};
+use crate::tick::{tick, tick_init};
 
 const KERNEL_ACK_TIMEOUT_SECS: u64 = 5;
 
@@ -41,12 +39,10 @@ static LAUNCH: LaunchSlot =
 pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, allocated_end: u64) -> ! {
     C::early_init();
 
-    // SAFETY: 调用方保证启动环境和串口硬件已就绪，初始化期间由主核独占设备。
-    unsafe { serial::init::<C>() };
+    serial::init::<C>();
     println!("Entering Moana loader ({})", C::BOARDNAME);
-    validate_frequency(C::COUNTER_FREQUENCY_HZ);
-    // SAFETY: 板型配置提供了固件在当前异常级支持的 PSCI 调用通道。
-    unsafe { validate_psci_version(C::PSCI_CONDUIT) };
+    tick_init::<C>();
+    psci_init::<C>();
 
     // SAFETY: 启动主核独占控制器，Device 映射有效，本核 IRQ 仍处于屏蔽状态。
     unsafe {
@@ -75,9 +71,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     // SAFETY: 主核独占共享应用包的目标物理范围，尚未向任何内核交接。
     let packages = unsafe { packages.prepare::<C>(loader_range(), tables) };
 
-    let ack_timeout = C::COUNTER_FREQUENCY_HZ
-        .checked_mul(KERNEL_ACK_TIMEOUT_SECS)
-        .expect("kernel ACK timeout exceeds counter range");
+    let ack_timeout = const { C::COUNTER_FREQUENCY_HZ * KERNEL_ACK_TIMEOUT_SECS };
     for secondary in (0..C::CPU_MAP.len()).filter(|&secondary| secondary != cpuid) {
         // SAFETY: 目标从核仍在加载器等待，装载布局已在任何放行前校验。
         let (launch, bootinfo_pa) = unsafe { packages.load_cpu::<C>(secondary) };
@@ -93,10 +87,10 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
             (bootinfo_pa.value() + offset_of!(BootInfo, loader_ack) as u64) as *const AtomicU32;
         // SAFETY: 目标 BootInfo 已初始化。内核在确认前后都保留这页，交接标记只由原子操作访问。
         let ack = unsafe { &*ack };
-        while ack.load(Ordering::Acquire) != LOADER_ACK_MAGIC {
+        while ack.load(Ordering::Acquire) != BootInfo::LOADER_ACK_MAGIC {
             assert!(
                 tick().wrapping_sub(start) < ack_timeout
-                    || ack.load(Ordering::Acquire) == LOADER_ACK_MAGIC,
+                    || ack.load(Ordering::Acquire) == BootInfo::LOADER_ACK_MAGIC,
                 "timed out waiting for CPU{secondary} to acknowledge kernel entry"
             );
             cpu_relax();

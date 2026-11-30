@@ -100,7 +100,7 @@
 //!    以及交接后仍需使用的页表。共享应用包须在第一个从核放行前准备完毕。
 //! 2. 从核进入内核后，切到自己的栈、异常向量和页表，并完成地址翻译同步。
 //!    脱离加载器资源后，从核以 `Release` 向本核 [`BootInfo::loader_ack`] 写入，
-//!    写入值为 [`LOADER_ACK_MAGIC`]。切换后的页表须保留 `x0` 所指的映射，
+//!    写入值为 [`BootInfo::LOADER_ACK_MAGIC`]。切换后的页表须保留 `x0` 所指的映射，
 //!    并允许写入该字段。
 //! 3. 加载器和从核以一致的 Normal 内存及共享属性访问同一个标记。
 //!    加载器主核以 `Acquire` 读到确认值后，才继续装载或放行下一个从核。
@@ -120,9 +120,7 @@ mod bootinfo;
 mod layout;
 mod psci;
 
-pub use bootinfo::{
-    BOOT_INFO_MAGIC, BootInfo, BootTable, ImageRegion, LOADER_ACK_MAGIC, PhysRange, RootTaskImage,
-};
+pub use bootinfo::{BootInfo, BootTable, ImageRegion, PhysRange, RootTaskImage};
 pub use layout::{
     KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_STACK_SIZE, KERNEL_WINDOW_BASE, LOADER_STACK_SIZE,
     ROOT_TASK_STACK_SIZE, USER_LINK_BASE,

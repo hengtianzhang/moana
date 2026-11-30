@@ -8,11 +8,11 @@ mod serial;
 
 pub(crate) use cpu::CpuMap;
 pub use cpu::CpuMapEntry;
-pub(crate) use irqchip::{FIRST_SPI, spi_intids};
+pub(crate) use irqchip::spi_intids;
 pub use irqchip::{IrqTrigger, IrqchipConfig, SpiRoute};
 #[doc(hidden)]
 pub use loader::__validate;
 pub use loader::LoaderConfig;
 pub(crate) use memory::LoaderLayout;
 pub use moa_cpucap::CpuCap;
-pub use serial::EarlySerialConfig;
+pub use serial::SerialConfig;

@@ -1,11 +1,13 @@
 //! 16550 兼容的 MMIO 串口。
 
+use moa_align::is_aligned;
 use moa_boot::PhysRange;
 use moa_mmio::{readb, readl, readw, writeb, writel, writew};
 use moa_uapi::PhysAddr;
 
-use super::config::{self, SerialConfig, SerialDataBits, SerialParity, SerialStopBits};
-use super::dispatch::BASE;
+use super::config::{self, SerialDataBits, SerialLineConfig, SerialParity, SerialStopBits};
+use super::dispatch::{BASE, Serial};
+use crate::drivers::dispatch::{MmioRanges, const_mmio_table};
 use crate::mmap::phys_to_device_virt;
 
 const UART_THR: usize = 0;
@@ -65,7 +67,11 @@ impl Uart16550Config {
     ///
     /// # Panics
     /// 首个寄存器地址溢出、波特率为零、分频超出范围或线路格式不受支持时触发。
-    pub const fn new(phys: PhysAddr, registers: Uart16550Registers, config: SerialConfig) -> Self {
+    pub const fn new(
+        phys: PhysAddr,
+        registers: Uart16550Registers,
+        config: SerialLineConfig,
+    ) -> Self {
         Self {
             phys: PhysAddr::from(phys.value().strict_add(registers.offset as u64)),
             shift: registers.shift,
@@ -73,18 +79,6 @@ impl Uart16550Config {
             divisor: divisor(config),
             lcr: line_control(config),
         }
-    }
-
-    /// 覆盖从首个寄存器到暂存寄存器 SCR 最后一个总线字节的区间。
-    pub(super) const fn mmio_range(&self) -> PhysRange {
-        let stride = 1u64.strict_shl(self.shift);
-        let width = match self.width {
-            Uart16550IoWidth::Byte => size_of::<u8>(),
-            Uart16550IoWidth::HalfWord => size_of::<u16>(),
-            Uart16550IoWidth::Word => size_of::<u32>(),
-        };
-        let size = (UART_SCR as u64).strict_mul(stride).strict_add(width as u64);
-        PhysRange::from(self.phys, size)
     }
 
     #[inline(always)]
@@ -112,14 +106,34 @@ impl Uart16550Config {
             }
         }
     }
+}
 
+impl const MmioRanges<Self> for Uart16550Config {
+    fn mmio_ranges(config: &Self) -> &[PhysRange] {
+        // 窗口从首个寄存器延伸到暂存寄存器 SCR 的最后一个总线字节。
+        let stride = 1u64.strict_shl(config.shift);
+        let width = match config.width {
+            Uart16550IoWidth::Byte => size_of::<u8>(),
+            Uart16550IoWidth::HalfWord => size_of::<u16>(),
+            Uart16550IoWidth::Word => size_of::<u32>(),
+        } as u64;
+        assert!(
+            is_aligned(config.phys.value(), width) && stride >= width,
+            "16550 register base and stride must be aligned to the access width"
+        );
+        let size = (UART_SCR as u64).strict_mul(stride).strict_add(width);
+        const_mmio_table(&[&[PhysRange::from(config.phys, size)]])
+    }
+}
+
+impl Serial for Uart16550Config {
     /// 屏蔽串口中断，配置分频、线路和 FIFO。
     ///
     /// # Safety
     /// 须在加载器主核进入 Rust 后调用。Device 映射须覆盖所用寄存器，
     /// 寄存器布局和访问宽度须符合硬件。调用方须独占设备，并保证时钟及引脚已就绪，
     /// 设备已上电、解除复位，且可写入线路控制寄存器。
-    pub(super) unsafe fn init(&self) {
+    unsafe fn init(&self) {
         // SAFETY: 调用方保证设备映射、寄存器布局和访问宽度均有效。
         unsafe {
             let base = phys_to_device_virt(self.phys);
@@ -149,7 +163,7 @@ impl Uart16550Config {
     ///
     /// # Safety
     /// 须先成功初始化设备。调用期间映射须持续有效，且调用方独占寄存器访问。
-    pub(super) unsafe fn write_bytes(&self, bytes: &[u8]) {
+    unsafe fn write_bytes(&self, bytes: &[u8]) {
         // SAFETY: 调用方持有有效设备映射，成功初始化后基址有效且 DLAB 已清零。
         unsafe {
             let base = BASE.get();
@@ -162,7 +176,7 @@ impl Uart16550Config {
     }
 }
 
-const fn line_control(config: SerialConfig) -> u8 {
+const fn line_control(config: SerialLineConfig) -> u8 {
     let five_bits = matches!(config.data_bits, SerialDataBits::Five);
     let stop = match config.stop_bits {
         SerialStopBits::One => 0,
@@ -185,7 +199,7 @@ const fn line_control(config: SerialConfig) -> u8 {
     config.data_bits.word_length() | stop | parity
 }
 
-const fn divisor(config: SerialConfig) -> u16 {
+const fn divisor(config: SerialLineConfig) -> u16 {
     let baudrate = config.baudrate.hz() as u64;
     assert!(baudrate != 0, "16550 baudrate must be nonzero");
     let divisor = (config.clock_hz as u64) / (16 * baudrate);
@@ -199,28 +213,31 @@ mod tests {
     use moa_uapi::PhysAddr;
 
     use super::{Uart16550Config, Uart16550IoWidth, Uart16550Registers};
+    use crate::drivers::dispatch::MmioRanges;
     use crate::drivers::serial::{
-        SerialBaudrate, SerialConfig, SerialDataBits, SerialParity, SerialStopBits,
+        SerialBaudrate, SerialDataBits, SerialLineConfig, SerialParity, SerialStopBits,
     };
 
-    #[test]
-    fn register_window_includes_offset_stride_and_last_access_width() {
-        let line = SerialConfig {
+    const fn window(shift: u32, width: Uart16550IoWidth) -> (u64, u64) {
+        let line = SerialLineConfig {
             clock_hz: 24_000_000,
             baudrate: SerialBaudrate::B115200,
             data_bits: SerialDataBits::Eight,
             parity: SerialParity::None,
             stop_bits: SerialStopBits::One,
         };
-        for (shift, width, end) in [
-            (0, Uart16550IoWidth::Byte, 0x2008),
-            (2, Uart16550IoWidth::HalfWord, 0x201e),
-            (2, Uart16550IoWidth::Word, 0x2020),
-        ] {
-            let registers = Uart16550Registers { offset: 0x1000, shift, width };
-            let uart = Uart16550Config::new(PhysAddr::from(0x1000), registers, line);
-            let range = uart.mmio_range();
-            assert_eq!((range.start.value(), range.end.value()), (0x2000, end));
-        }
+        let registers = Uart16550Registers { offset: 0x1000, shift, width };
+        let uart = Uart16550Config::new(PhysAddr::from(0x1000), registers, line);
+        let [range] = Uart16550Config::mmio_ranges(&uart) else {
+            panic!("expected one UART register window");
+        };
+        (range.start.value(), range.end.value())
+    }
+
+    #[test]
+    fn register_window_includes_offset_stride_and_last_access_width() {
+        assert_eq!(const { window(0, Uart16550IoWidth::Byte) }, (0x2000, 0x2008));
+        assert_eq!(const { window(2, Uart16550IoWidth::HalfWord) }, (0x2000, 0x201e));
+        assert_eq!(const { window(2, Uart16550IoWidth::Word) }, (0x2000, 0x2020));
     }
 }

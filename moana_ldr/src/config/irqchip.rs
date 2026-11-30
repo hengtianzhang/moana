@@ -3,9 +3,7 @@
 
 use super::cpu::CpuMap;
 use super::loader::LoaderConfig;
-use crate::drivers::irqchip::{GicV2Config, GicV3Config};
-
-pub(crate) const FIRST_SPI: usize = 32;
+use crate::drivers::irqchip::{FIRST_SPI, GicV2Config, GicV3Config, MAX_GIC_IRQS};
 
 /// GIC 的 SPI 输入触发方式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -19,7 +17,7 @@ pub enum IrqTrigger {
 /// 单个共享外设中断（SPI）的静态路由。
 #[derive(Clone, Copy, Debug)]
 pub struct SpiRoute {
-    /// GIC 的硬件 SPI INTID，从 32 开始。
+    /// GIC 的常规 SPI INTID，范围为 32 至 1019。
     pub intid: u16,
     /// 目标核心，编码与 [`CpuMapEntry::mpidr_affinity`](super::CpuMapEntry::mpidr_affinity) 相同。
     pub target_mpidr_affinity: u64,
@@ -45,12 +43,22 @@ pub(crate) fn spi_intids<C: LoaderConfig>(affinity: u64) -> impl Iterator<Item =
         .map(|route| route.intid)
 }
 
-/// 检查 SPI 的 INTID 和目标核。
+/// 校验中断控制器配置及 SPI 路由的 INTID 和目标核。
 pub(super) const fn validate<C: LoaderConfig>() {
+    match C::IRQCHIP {
+        IrqchipConfig::GicV2(_) => {
+            assert!(C::CPU_MAP.len() <= GicV2Config::MAX_CPUS, "GICv2 supports at most 8 CPUs");
+        },
+        IrqchipConfig::GicV3(_) => {
+            assert!(C::CPU_CAP.has_gicv3, "GICv3 requires CPU_CAP.has_gicv3");
+        },
+    }
+
     let cpus = CpuMap::new::<C>();
     let mut routes = C::SPI_ROUTES;
     while let Some((route, remaining)) = routes.split_first() {
-        assert!(route.intid as usize >= FIRST_SPI, "SPI_ROUTES contains an SGI or PPI INTID");
+        let intid = route.intid as usize;
+        assert!(intid >= FIRST_SPI && intid < MAX_GIC_IRQS, "SPI_ROUTES INTID must be 32..=1019");
         assert!(
             cpus.cpuid(route.target_mpidr_affinity).is_some(),
             "SPI_ROUTES targets an affinity missing from CPU_MAP"

@@ -6,6 +6,6 @@ mod cputype;
 mod psci;
 
 pub(crate) use bringup::{bringup, publish_secondary_online};
-pub(crate) use cpu::{cpus_init_cpu, this_affinity};
+pub(crate) use cpu::{MPIDR_AFFINITY_MASK, cpus_init_cpu, this_affinity};
 pub(crate) use cputype::CpuType;
-pub(crate) use psci::validate_psci_version;
+pub(crate) use psci::psci_init;

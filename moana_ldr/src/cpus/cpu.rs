@@ -3,6 +3,8 @@
 use crate::config::{CpuMap, LoaderConfig};
 use crate::cpus::CpuType;
 
+pub(crate) const MPIDR_AFFINITY_MASK: u64 = 0x0000_00ff_00ff_ffff;
+
 /// 每个 CPU 在串口初始化后调用一次，打印本核信息并返回逻辑编号。
 ///
 /// # Panics
@@ -33,7 +35,7 @@ pub(crate) fn this_affinity() -> u64 {
                     options(nomem, nostack, preserves_flags),
                 );
             }
-            mpidr & 0x0000_00ff_00ff_ffff
+            mpidr & MPIDR_AFFINITY_MASK
         }
         _ => unreachable!("MPIDR_EL1 requires an AArch64 bare-metal softfloat target"),
     }

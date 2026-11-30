@@ -32,10 +32,10 @@ pub(super) unsafe extern "C" fn create_loader_tables<C: LoaderConfig>(
     pgd: u64,
     primary: usize,
 ) -> LoaderTables {
-    let layout = const { LoaderLayout::new::<C>() };
+    let layout = LoaderLayout::new::<C>();
     let image = loader_range();
     let area = C::LOADER_ALLOC_RAM;
-    let owner_ram = C::CPU_MAP[layout.allocation_owner].ram;
+    let owner_ram = C::CPU_MAP[layout.allocation_owner].rams;
     if primary != layout.allocation_owner
         || image.is_empty()
         || contiguous_end(owner_ram, image.start) < image.end
@@ -51,9 +51,7 @@ pub(super) unsafe extern "C" fn create_loader_tables<C: LoaderConfig>(
     unsafe {
         clear_table(pgd);
         map_blocks(pgd, C::LOADER_RAM, 0, BOOT_MM_NORMALFLAGS, &mut allocated_end);
-        for devices in layout.mmio {
-            map_blocks(pgd, devices, layout.device_offset, BOOT_MM_DEVICEFLAGS, &mut allocated_end);
-        }
+        map_blocks(pgd, layout.mmio, layout.device_offset, BOOT_MM_DEVICEFLAGS, &mut allocated_end);
         // 页表写入完成后，丢弃此期间可能进入缓存的旧行。
         invalidate_cache(pgd, PAGE_SIZE);
         invalidate_cache(start, allocated_end - start);

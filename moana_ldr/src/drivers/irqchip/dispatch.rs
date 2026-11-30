@@ -2,18 +2,43 @@
 
 use moa_boot::PhysRange;
 
-use super::{gicv2, gicv3};
+use super::gicv2::{self, GicV2};
+use super::gicv3::{self, GicV3};
 use crate::config::{IrqchipConfig, LoaderConfig};
+use crate::drivers::dispatch::MmioRanges;
 
-/// 返回分发器区间，以及 `GICv2` 的 CPU 接口区间或 `GICv3` 的所有重分发器区间。
-pub(crate) const fn mmio_ranges<C: LoaderConfig>() -> (PhysRange, &'static [PhysRange]) {
+/// 加载器按全局初始化、各核初始化、SPI 路由的顺序调用中断控制器驱动。
+pub(super) trait Irqchip: const MmioRanges<Self::Config> {
+    /// 此驱动使用的板级寄存器配置。
+    type Config;
+
+    /// 初始化共享分发器，保持 SPI 禁用。
+    ///
+    /// # Safety
+    /// 主核须在设备映射和串口就绪后、屏蔽本核 IRQ 时独占调用一次。
+    /// 配置须与硬件一致，固件须允许访问相应寄存器。
+    unsafe fn init_global<C: LoaderConfig>(&self, config: &Self::Config);
+
+    /// 初始化当前核的中断接口。
+    ///
+    /// # Safety
+    /// 全局初始化须已发布，当前核须屏蔽 IRQ 并独占本地接口。
+    /// 配置须与全局初始化一致，`mpidr_affinity` 须属于当前核。
+    unsafe fn init_cpu<C: LoaderConfig>(&self, config: &Self::Config, mpidr_affinity: u64);
+
+    /// 设置板级 SPI 的目标核和触发方式，保持中断禁用。
+    ///
+    /// # Safety
+    /// 调用核须已观察到所有目标核的初始化结果，并在调用期间独占分发器。
+    unsafe fn init_spi_routes<C: LoaderConfig>(&self);
+}
+
+/// 返回分发器和全部本地接口的物理区间。
+pub(crate) const fn mmio_ranges<C: LoaderConfig>() -> &'static [PhysRange] {
     const {
-        match C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => {
-                let [distributor, cpu_interface] = config.mmio_ranges();
-                (distributor, &[cpu_interface])
-            },
-            IrqchipConfig::GicV3(config) => config.mmio_ranges(),
+        match &C::IRQCHIP {
+            IrqchipConfig::GicV2(config) => GicV2::mmio_ranges(config),
+            IrqchipConfig::GicV3(config) => GicV3::mmio_ranges(config),
         }
     }
 }
@@ -25,9 +50,9 @@ pub(crate) const fn mmio_ranges<C: LoaderConfig>() -> (PhysRange, &'static [Phys
 pub(crate) unsafe fn init_global<C: LoaderConfig>() {
     // SAFETY: 调用方保证设备映射及独占访问。
     unsafe {
-        match C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => gicv2::GIC.init_global(config),
-            IrqchipConfig::GicV3(config) => gicv3::GIC.init_global::<C>(&config),
+        match &C::IRQCHIP {
+            IrqchipConfig::GicV2(config) => gicv2::GIC.init_global::<C>(config),
+            IrqchipConfig::GicV3(config) => gicv3::GIC.init_global::<C>(config),
         }
     }
 }
@@ -39,9 +64,9 @@ pub(crate) unsafe fn init_global<C: LoaderConfig>() {
 pub(crate) unsafe fn init_cpu<C: LoaderConfig>(mpidr_affinity: u64) {
     // SAFETY: 调用方保证全局配置可见且当前核独占本核中断接口。
     unsafe {
-        match C::IRQCHIP {
-            IrqchipConfig::GicV2(_) => gicv2::GIC.init_cpu(mpidr_affinity),
-            IrqchipConfig::GicV3(config) => config.init_cpu::<C>(mpidr_affinity),
+        match &C::IRQCHIP {
+            IrqchipConfig::GicV2(config) => gicv2::GIC.init_cpu::<C>(config, mpidr_affinity),
+            IrqchipConfig::GicV3(config) => gicv3::GIC.init_cpu::<C>(config, mpidr_affinity),
         }
     }
 }
@@ -54,7 +79,7 @@ pub(crate) unsafe fn init_spi_routes<C: LoaderConfig>() {
     // SAFETY: 调用方保证设备映射有效及本地初始化已发布。
     unsafe {
         match C::IRQCHIP {
-            IrqchipConfig::GicV2(_) => gicv2::GIC.init_spi_routes(C::SPI_ROUTES),
+            IrqchipConfig::GicV2(_) => gicv2::GIC.init_spi_routes::<C>(),
             IrqchipConfig::GicV3(_) => gicv3::GIC.init_spi_routes::<C>(),
         }
     }

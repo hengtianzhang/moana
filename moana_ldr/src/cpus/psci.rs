@@ -2,17 +2,17 @@
 
 use moa_boot::PsciConduit;
 
+use crate::config::LoaderConfig;
+
 const PSCI_VERSION: u32 = 0x8400_0000;
 const PSCI_CPU_ON: u32 = 0xc400_0003;
 const PSCI_0_2: u32 = 0x0000_0002;
 
-/// 读取并打印 PSCI 版本，要求固件版本高于 0.2。
-///
-/// # Safety
-/// 所选调用通道须由固件提供并允许从当前异常级调用。
-pub(crate) unsafe fn validate_psci_version(conduit: PsciConduit) {
+/// 通过板型配置的调用通道查询 PSCI 固件，确认版本高于 0.2 后打印版本和通道。
+pub(crate) fn psci_init<C: LoaderConfig>() {
+    let conduit = C::PSCI_CONDUIT;
     let method = conduit.as_str();
-    // SAFETY: 调用方已确认调用通道，PSCI_VERSION 无参数。
+    // SAFETY: 使用板型指定的固件通道，PSCI_VERSION 只查询版本，所有参数均为零。
     let status = unsafe { call(conduit, PSCI_VERSION, 0, 0, 0) };
     let version = u32::try_from(status)
         .unwrap_or_else(|_| panic!("PSCI_VERSION via {method} failed: {status}"));

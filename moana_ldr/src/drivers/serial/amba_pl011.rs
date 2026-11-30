@@ -1,12 +1,14 @@
 //! PL011 和固定波特率 SBSA 串口。
 
+use moa_align::is_aligned;
 use moa_boot::PhysRange;
 use moa_mmio::{readl, writel};
 use moa_sizes::Sizes;
 use moa_uapi::PhysAddr;
 
 use super::config::{self, SerialBaudrate};
-use super::dispatch::BASE;
+use super::dispatch::{BASE, Serial};
+use crate::drivers::dispatch::{MmioRanges, const_mmio_table};
 use crate::mmap::phys_to_device_virt;
 
 const UART_DR: usize = 0x00;
@@ -64,18 +66,23 @@ impl Pl011Config {
     pub const fn new_sbsa(phys: PhysAddr) -> Self {
         Self { phys, divisors: None }
     }
+}
 
-    pub(super) const fn mmio_range(&self) -> PhysRange {
-        PhysRange::from(self.phys, u64::SZ_4K)
+impl const MmioRanges<Self> for Pl011Config {
+    fn mmio_ranges(config: &Self) -> &[PhysRange] {
+        assert!(is_aligned(config.phys.value(), u64::SZ_4), "PL011 base must be 4-byte aligned");
+        const_mmio_table(&[&[PhysRange::from(config.phys, u64::SZ_4K)]])
     }
+}
 
+impl Serial for Pl011Config {
     /// 屏蔽串口中断，配置 PL011 分频、8N1 和 FIFO。SBSA 模式沿用平台配置。
     ///
     /// # Safety
     /// 须在加载器主核进入 Rust 后调用，基址须按 4 字节对齐。
     /// 加载器的 Device 映射须覆盖该串口用到的寄存器。
     /// 调用方须保证设备已上电、解除复位，时钟及引脚已配置，并独占寄存器访问。
-    pub(super) unsafe fn init(&self) {
+    unsafe fn init(&self) {
         // SAFETY: 调用方保证加载器已完成 Device 映射，所访问寄存器均支持 32 位访问。
         unsafe {
             let base = phys_to_device_virt(self.phys);
@@ -98,7 +105,7 @@ impl Pl011Config {
     ///
     /// # Safety
     /// 须先成功初始化设备。调用期间映射须持续有效，且调用方独占寄存器访问。
-    pub(super) unsafe fn write_bytes(bytes: &[u8]) {
+    unsafe fn write_bytes(&self, bytes: &[u8]) {
         // SAFETY: 调用方保证初始化已完成且 Device 映射有效，FR 和 DR 支持 32 位访问。
         unsafe {
             let base = BASE.get();
