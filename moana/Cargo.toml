@@ -9,6 +9,7 @@ repository.workspace = true
 description = "moana 内核"
 
 [dependencies]
+moa_align.workspace = true
 moa_barrier.workspace = true
 moa_boot.workspace = true
 moa_cpucap.workspace = true

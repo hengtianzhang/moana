@@ -12,6 +12,7 @@ mod init;
 mod kernel;
 
 pub mod config;
+pub mod memblock;
 
 #[doc(hidden)]
 pub use arch::__entry;

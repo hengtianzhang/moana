@@ -371,6 +371,7 @@ dependencies = [
 name = "moana"
 version = "0.9.0"
 dependencies = [
+ "moa_align",
  "moa_barrier",
  "moa_boot",
  "moa_cpucap",
