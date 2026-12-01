@@ -10,6 +10,7 @@ mod arch;
 mod halt;
 mod init;
 mod kernel;
+mod mmap;
 
 pub mod config;
 pub mod memblock;

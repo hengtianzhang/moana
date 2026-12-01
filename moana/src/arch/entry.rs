@@ -11,6 +11,7 @@ use crate::init::start_kernel;
 /// 加载器须在屏蔽异常的 `EL1h` 跳入，`x0` 须携带本核 `BootInfo` 的高地址。
 /// 高地址映射须覆盖启动信息、内核代码、异常向量和可写内核栈。
 /// 即使启动信息的标识错误，固定头部仍须已初始化、有效对齐并可访问，状态字须可写。
+/// 标识有效时，`x0` 指向整个启动信息块，区间表须已初始化并在内核读取期间保持只读。
 /// 加载器须已填写并发布 `BootInfo::idmap_pgd` 指向的本核页表。
 #[doc(hidden)]
 #[moa_sec_macros::naked]
@@ -19,8 +20,9 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::mem::offset_of;
+            use core::ptr;
 
-            use moa_boot::{BootInfo, KernelBootStatus};
+            use moa_boot::{BootInfo, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus};
 
             use super::regs;
             use crate::halt;
@@ -33,6 +35,12 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
             extern "C" fn validate_bootinfo(bootinfo: &BootInfo) -> &BootInfo {
                 if bootinfo.magic != BootInfo::MAGIC {
                     bootinfo.report_kernel_status(KernelBootStatus::INVALID_BOOTINFO_MAGIC);
+                    halt::halt();
+                }
+                let len = u64::from(bootinfo.byte_len);
+                let addr = ptr::from_ref(bootinfo).addr() as u64;
+                if len > KERNEL_OFFSET || addr != KERNEL_LINK_BASE - len {
+                    bootinfo.report_kernel_status(KernelBootStatus::INVALID_BOOTINFO_LAYOUT);
                     halt::halt();
                 }
                 bootinfo

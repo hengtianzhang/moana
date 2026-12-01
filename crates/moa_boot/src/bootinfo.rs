@@ -87,12 +87,16 @@ impl KernelBootStatus {
     pub const ACK: Self = Self::from(0);
     /// 启动信息的标识与 [`BootInfo::MAGIC`] 不符。
     pub const INVALID_BOOTINFO_MAGIC: Self = Self::from(1);
+    /// 启动信息的虚拟地址或长度与内核入口映射不符。
+    pub const INVALID_BOOTINFO_LAYOUT: Self = Self::from(2);
     /// 本核系统计数器频率与内核配置不符。
-    pub const COUNTER_FREQUENCY_MISMATCH: Self = Self::from(2);
+    pub const COUNTER_FREQUENCY_MISMATCH: Self = Self::from(3);
     /// 固件版本查询失败，或 PSCI 版本不高于 0.2。
-    pub const UNSUPPORTED_PSCI_VERSION: Self = Self::from(3);
+    pub const UNSUPPORTED_PSCI_VERSION: Self = Self::from(4);
     /// 本核的硬件能力不满足内核镜像的要求。
-    pub const CPU_CAP_MISMATCH: Self = Self::from(4);
+    pub const CPU_CAP_MISMATCH: Self = Self::from(5);
+    /// 内核无法登记启动内存区间或保留已占用的物理内存。
+    pub const MEMBLOCK_FAILED: Self = Self::from(6);
     /// 等待内核回复。
     pub const PENDING: Self = Self::from(u32::MAX);
 }
@@ -102,9 +106,11 @@ impl fmt::Display for KernelBootStatus {
         match *self {
             Self::ACK => f.write_str("ACK"),
             Self::INVALID_BOOTINFO_MAGIC => f.write_str("invalid BootInfo magic"),
+            Self::INVALID_BOOTINFO_LAYOUT => f.write_str("invalid BootInfo layout"),
             Self::COUNTER_FREQUENCY_MISMATCH => f.write_str("counter frequency mismatch"),
             Self::UNSUPPORTED_PSCI_VERSION => f.write_str("unsupported PSCI version"),
             Self::CPU_CAP_MISMATCH => f.write_str("CPU capability mismatch"),
+            Self::MEMBLOCK_FAILED => f.write_str("memblock initialization failed"),
             Self::PENDING => f.write_str("Pending"),
             code => write!(f, "error {}", code.value()),
         }
