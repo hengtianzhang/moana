@@ -5,6 +5,8 @@ cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         /// 置位后禁止通过 `TTBR0_EL1` 遍历页表。
         pub(super) const TCR_EPD0: u64 = 1 << 7;
+        /// 置位后禁止通过 `TTBR1_EL1` 遍历页表。
+        pub(super) const TCR_EPD1: u64 = 1 << 23;
 
         /// `ESR_EL1.EC` 位于第 31 至 26 位。
         pub(super) const ESR_EC_SHIFT: u32 = 26;

@@ -5,7 +5,10 @@ use core::ptr;
 use core::sync::atomic::AtomicU32;
 
 use moa_align::{align_down, align_up};
-use moa_boot::{BootInfo, BootTable, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus, PhysRange};
+use moa_boot::{
+    BootInfo, BootTable, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus, PhysRange,
+    RootTaskStack,
+};
 use moa_cpio::CpioArchive;
 use moa_elf::{Elf64, SegmentFlags};
 use moa_uapi::PhysAddr;
@@ -71,6 +74,7 @@ struct CpuImages<'a> {
     kernel: Elf64<'a>,
     root: Elf64<'a>,
     root_link_base: u64,
+    root_stack: RootTaskStack,
     layout: Layout,
 }
 
@@ -112,7 +116,12 @@ impl<'a> PreparedPackages<'a> {
 
         // SAFETY: 布局已验证所有目标范围可独占写入，且与加载器和其他核的 RAM 分开。
         let root_task = unsafe {
-            image::load_root(images.root, images.root_link_base, layout.root.start.value())
+            image::load_root(
+                images.root,
+                images.root_link_base,
+                layout.root.start.value(),
+                images.root_stack,
+            )
         };
         let root_text = root_task.text.paddr.value();
         clean_kernel_code::<C>(PhysRange::new(root_text, root_text + root_task.text.len));
@@ -188,7 +197,7 @@ impl<'a> PreparedPackages<'a> {
         let root = Elf64::parse(root)
             .unwrap_or_else(|error| panic!("CPU{cpuid} root task ELF: {error:?}"));
         let kernel_len = image::kernel_end(kernel) - KERNEL_LINK_BASE;
-        let root_span = image::root_span(root, 1 << C::VA_BITS);
+        let (root_span, root_stack) = image::root_layout(root, 1 << C::VA_BITS);
 
         let range_count = rams.len() + C::SHARED_RAM.len() + cpu.devices().len();
         let spi_count = config::spi_intids::<C>(cpu.mpidr_affinity()).count();
@@ -230,7 +239,7 @@ impl<'a> PreparedPackages<'a> {
             "CPU{cpuid} kernel and boot metadata overlap loader memory"
         );
 
-        CpuImages { kernel, root, root_link_base: root_span.start, layout }
+        CpuImages { kernel, root, root_link_base: root_span.start, root_stack, layout }
     }
 }
 

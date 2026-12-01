@@ -7,11 +7,11 @@ use moa_align::{align_down, align_up};
 use moa_boot::{BootInfo, BootTable, PhysRange};
 use moa_sizes::Sizes;
 
-use crate::config::{IrqchipConfig, KernelConfig};
+use crate::config::KernelConfig;
 use crate::memblock::{MemBlockError, MemBlockType, Memblock, Result};
 use crate::mmap::kernel_to_phys;
 
-/// 登记本核内存和启动占用区间。
+/// 登记本核内存和启动占用区间，返回从 `BootInfo` 到内核镜像末尾的物理区间。
 ///
 /// # Safety
 /// 加载器须按交接协议映射启动信息块及内核入口窗口，各尾随表在调用期间须有效且只读。
@@ -19,7 +19,7 @@ use crate::mmap::kernel_to_phys;
 pub(super) unsafe fn init_memblock<C: KernelConfig>(
     memblock: &mut Memblock,
     info: &BootInfo,
-) -> Result<()> {
+) -> Result<PhysRange> {
     let ranges = |table: BootTable| -> &[PhysRange] {
         let addr = ptr::from_ref(info).addr() + table.offset as usize;
         // SAFETY: 加载器保证表位于启动映射中，按 PhysRange 对齐且表项已初始化。
@@ -39,17 +39,7 @@ pub(super) unsafe fn init_memblock<C: KernelConfig>(
         memblock.add_device(range)?;
     }
     let devices = memblock.device();
-    let overlaps_irqchip = match C::IRQCHIP {
-        IrqchipConfig::GicV2 { distributor, cpu_interface } => {
-            devices.overlaps(PhysRange::from(distributor, u64::SZ_4K))
-                || devices.overlaps(PhysRange::from(cpu_interface, u64::SZ_8K))
-        },
-        IrqchipConfig::GicV3 { distributor, redistributors } => {
-            devices.overlaps(PhysRange::from(distributor, u64::SZ_64K))
-                || redistributors.iter().any(|&range| devices.overlaps(range))
-        },
-    };
-    if overlaps_irqchip {
+    if C::IRQCHIP.mmio_ranges().any(|range| devices.overlaps(range)) {
         return Err(MemBlockError::InvalidRange);
     }
 
@@ -65,7 +55,7 @@ pub(super) unsafe fn init_memblock<C: KernelConfig>(
             reserve_pages(memblock, start, end)?;
         }
     }
-    Ok(())
+    Ok(PhysRange { start: bootinfo_phys, end: kernel_end })
 }
 
 fn contains(table: &MemBlockType, range: PhysRange) -> bool {

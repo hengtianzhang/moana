@@ -4,6 +4,7 @@
 use core::fmt;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use moa_elf::SegmentFlags;
 use moa_types::newtype;
 use moa_uapi::PhysAddr;
 
@@ -61,7 +62,19 @@ pub struct ImageRegion {
     pub len: u64,
 }
 
-/// 加载器已经装载好的首个用户任务。
+/// 首个用户任务的初始栈，由内核分配并映射物理页。
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct RootTaskStack {
+    /// 用户栈最低虚拟地址，包含。
+    pub base: u64,
+    /// 用户栈虚拟地址上界，也是初始 `SP_EL0`。
+    pub top: u64,
+    /// ELF 的 `PT_GNU_STACK.p_flags`。
+    pub flags: SegmentFlags,
+}
+
+/// 首个用户任务的装载段和初始栈布局。
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RootTaskImage {
@@ -75,6 +88,8 @@ pub struct RootTaskImage {
     pub data: ImageRegion,
     /// 可读写段中由加载器清零的尾部，与 `data` 一起映射。
     pub bss: ImageRegion,
+    /// ELF 声明的用户栈虚拟范围与权限。
+    pub stack: RootTaskStack,
 }
 
 newtype! {

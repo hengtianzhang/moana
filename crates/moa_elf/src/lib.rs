@@ -30,6 +30,8 @@ const PT_DYNAMIC: u32 = 2;
 const PT_INTERP: u32 = 3;
 /// `PT_TLS` 程序头，描述线程本地存储模板。
 pub const PT_TLS: u32 = 7;
+/// `PT_GNU_STACK` 程序头，记录初始栈的属性。
+pub const PT_GNU_STACK: u32 = 0x6474_e551;
 
 /// 映像解析失败的原因。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

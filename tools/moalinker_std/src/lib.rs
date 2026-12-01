@@ -5,13 +5,15 @@
 //! 用户程序使用 aarch64-unknown-none、静态重定位和 local-exec TLS，
 //! 以 release profile 构建。
 //! 加载者按 `PT_LOAD` 映射并清零 `p_memsz` 超出 `p_filesz` 的部分，
-//! 再提供按 16 字节对齐的初始栈和 x0 参数，栈空间须足以容纳 TLS 与运行时栈帧。
+//! 初始栈的虚拟区间和权限记录在 `PT_GNU_STACK` 中。
+//! 内核映射栈页，将 SP 设为栈顶，并通过 x0 传递启动参数。
+//! 栈空间须足以容纳 TLS 与运行时栈帧。
 //! `_start` 固定预留并初始化首线程 TLS，然后设置 TP，不依赖加载者提供的初始 TP。
 
 use std::path::PathBuf;
 use std::{env, fs, io};
 
-use moa_boot::USER_LINK_BASE;
+use moa_boot::{ROOT_TASK_STACK_SIZE, USER_LINK_BASE, USER_STACK_TOP};
 use moa_sizes::Sizes;
 
 /// 生成用户链接脚本并传入脚本路径，只接受 `AArch64` 裸机用户态目标。
@@ -42,7 +44,9 @@ pub fn genlinker() -> io::Result<()> {
 fn render() -> String {
     include_str!("user.lds")
         .replace("@USER_LINK_BASE@", &format!("{USER_LINK_BASE:#x}"))
+        .replace("@USER_STACK_TOP@", &format!("{USER_STACK_TOP:#x}"))
         .replace("@PAGE_SIZE@", &u64::SZ_4K.to_string())
+        .replace("@ROOT_TASK_STACK_SIZE@", &ROOT_TASK_STACK_SIZE.to_string())
 }
 
 #[cfg(test)]
@@ -52,8 +56,8 @@ mod tests {
     use std::process::{Command, Output};
     use std::{env, fs, process};
 
-    use moa_boot::USER_LINK_BASE;
-    use moa_elf::{Elf64, PT_TLS, ProgramHeader};
+    use moa_boot::{ROOT_TASK_STACK_SIZE, USER_LINK_BASE, USER_STACK_TOP};
+    use moa_elf::{Elf64, PT_GNU_STACK, PT_TLS, ProgramHeader, SegmentFlags};
     use moa_sizes::Sizes;
     use moatargets::AARCH64;
 
@@ -219,10 +223,6 @@ mod tests {
     fn check_loads(elf: Elf64<'_>) {
         assert_eq!(elf.entry(), USER_LINK_BASE);
         assert!(elf.program_headers().all(|header| header.kind() != 0x6474_e552));
-        assert!(
-            elf.program_headers()
-                .any(|header| { header.kind() == 0x6474_e551 && header.flags().value() == 6 })
-        );
         let loads = elf.load_segments();
         for (index, load) in loads.clone().enumerate() {
             assert!(load.align().is_power_of_two());
@@ -245,6 +245,17 @@ mod tests {
         let elf = Elf64::parse(bytes).unwrap();
         check_loads(elf);
         let symbols = symbols(bytes);
+        let mut stacks = elf.program_headers().filter(|header| header.kind() == PT_GNU_STACK);
+        let stack = stacks.next().unwrap();
+        assert!(stacks.next().is_none());
+        assert_eq!(stack.flags(), SegmentFlags::READ | SegmentFlags::WRITE);
+        assert_eq!(stack.filesz(), 0);
+        assert_eq!(stack.memsz(), ROOT_TASK_STACK_SIZE as u64);
+        assert_eq!(stack.vaddr(), find(&symbols, "__stack_base"));
+        assert_eq!(stack.vaddr() + stack.memsz(), find(&symbols, "__stack_top"));
+        assert_eq!(find(&symbols, "__stack_top"), USER_STACK_TOP);
+        assert!(moa_align::is_aligned(stack.vaddr(), u64::SZ_4K));
+        assert!(elf.load_segments().all(|load| load.vaddr() + load.memsz() <= stack.vaddr()));
         assert_eq!(word(bytes_at(elf, find(&symbols, "ro_value"), 8, 4), 0), 42);
         let loads = elf.load_segments().count();
         assert_eq!(loads, if layout.data { 3 } else { 2 }, "{layout:?}");

@@ -3,9 +3,9 @@
 use core::ops::Range;
 use core::ptr;
 
-use moa_align::{align_down, align_up};
-use moa_boot::{ImageRegion, KERNEL_LINK_BASE, RootTaskImage};
-use moa_elf::{Elf64, ProgramHeader, SegmentFlags};
+use moa_align::{align_down, align_up, is_aligned};
+use moa_boot::{ImageRegion, KERNEL_LINK_BASE, RootTaskImage, RootTaskStack};
+use moa_elf::{Elf64, PT_GNU_STACK, ProgramHeader, SegmentFlags};
 use moa_uapi::PhysAddr;
 
 use crate::mmap::PAGE_SIZE;
@@ -23,14 +23,31 @@ pub(super) fn kernel_end(elf: Elf64<'_>) -> u64 {
     end
 }
 
-pub(super) fn root_span(elf: Elf64<'_>, limit: u64) -> Range<u64> {
+fn root_stack(elf: Elf64<'_>, limit: u64) -> RootTaskStack {
+    let mut headers = elf.program_headers().filter(|header| header.kind() == PT_GNU_STACK);
+    let header = headers.next().expect("missing root task PT_GNU_STACK");
+    assert!(headers.next().is_none(), "duplicate root task PT_GNU_STACK");
+    let base = header.vaddr();
+    let top = base.checked_add(header.memsz()).expect("root task stack wraps");
+    assert!(
+        top == limit && base < top && is_aligned(base, PAGE_SIZE),
+        "invalid root task stack range"
+    );
+    assert_eq!(header.filesz(), 0, "root task stack must not contain file data");
+    let flags = header.flags();
+    assert!(flags.contains(SegmentFlags::READ | SegmentFlags::WRITE), "root task stack needs RW");
+    RootTaskStack { base, top, flags }
+}
+
+/// 返回需要装载的页范围，以及由内核提供物理页的用户栈。
+pub(super) fn root_layout(elf: Elf64<'_>, limit: u64) -> (Range<u64>, RootTaskStack) {
+    let stack = root_stack(elf, limit);
     let mut start = u64::MAX;
     let mut end = 0;
     let mut permissions = 0;
     for segment in elf.load_segments() {
         let region = root_pages(segment);
         assert!(region.start >= end, "root task PT_LOAD pages overlap or are unordered");
-        assert!(region.end <= limit, "root task PT_LOAD exceeds user address space");
         start = start.min(region.start);
         end = region.end;
 
@@ -42,7 +59,8 @@ pub(super) fn root_span(elf: Elf64<'_>, limit: u64) -> Range<u64> {
         assert_eq!(permissions & (1 << flags), 0, "root task PT_LOAD permission appears twice");
         permissions |= 1 << flags;
     }
-    start..end
+    assert!(end <= stack.base, "root task PT_LOAD exceeds the start of the user stack");
+    (start..end, stack)
 }
 
 const EMPTY_REGION: ImageRegion = ImageRegion { paddr: PhysAddr::from(0), vaddr: 0, len: 0 };
@@ -54,6 +72,7 @@ pub(super) unsafe fn load_root(
     elf: Elf64<'_>,
     virtual_base: u64,
     physical_base: u64,
+    stack: RootTaskStack,
 ) -> RootTaskImage {
     let mut image = RootTaskImage {
         entry: elf.entry(),
@@ -61,6 +80,7 @@ pub(super) unsafe fn load_root(
         rodata: EMPTY_REGION,
         data: EMPTY_REGION,
         bss: EMPTY_REGION,
+        stack,
     };
     for segment in elf.load_segments() {
         let pages = root_pages(segment);

@@ -28,6 +28,22 @@ pub enum IrqchipConfig {
     },
 }
 
+impl IrqchipConfig {
+    pub(crate) fn mmio_ranges(self) -> impl Iterator<Item = PhysRange> {
+        let (dist, cpu, redistributors) = match self {
+            Self::GicV2 { distributor, cpu_interface } => (
+                PhysRange::from(distributor, u64::SZ_4K),
+                Some(PhysRange::from(cpu_interface, u64::SZ_8K)),
+                [].as_slice(),
+            ),
+            Self::GicV3 { distributor, redistributors } => {
+                (PhysRange::from(distributor, u64::SZ_64K), None, redistributors)
+            },
+        };
+        core::iter::once(dist).chain(cpu).chain(redistributors.iter().copied())
+    }
+}
+
 /// 一份内核镜像的编译期配置。
 ///
 /// 内核二进制程序按核心组实现此 trait，通用配置来自 `moatargets` 的构建计划。

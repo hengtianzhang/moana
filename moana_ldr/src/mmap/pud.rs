@@ -1,9 +1,8 @@
 //! `TTBR0` 的 1 GiB 块映射和 PUD 页数计算。
 
 use moa_align::align_down;
-use moa_boot::PhysRange;
+use moa_boot::{DESC_TABLE, PhysRange};
 
-use super::descriptor::DESC_TABLE;
 use super::geometry::{ENTRIES, PAGE_SIZE, PGD_WINDOW_SIZE, PUD_BLOCK_SIZE};
 
 /// 标记区间命中的 PGD 槽，返回新增的 PUD 页数。偏移须按 1 GiB 对齐。

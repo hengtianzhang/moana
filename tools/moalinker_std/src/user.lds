@@ -83,6 +83,13 @@ SECTIONS
     ASSERT(SIZEOF(.dynamic) == 0, "dynamic linking is not supported")
     ASSERT(SIZEOF(.interp) == 0, "ELF interpreters are not supported")
 
+    . = @USER_STACK_TOP@ - @ROOT_TASK_STACK_SIZE@;
+    .stack ALIGN(@PAGE_SIZE@) (NOLOAD) : {
+        __stack_base = .;
+        . += @ROOT_TASK_STACK_SIZE@;
+        __stack_top = .;
+    } :stack
+
     /DISCARD/ : {
         *(.eh_frame .eh_frame_hdr)
         *(.comment .note .note.* .ARM.attributes)

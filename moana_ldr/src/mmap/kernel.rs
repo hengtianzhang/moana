@@ -4,10 +4,10 @@ use core::mem::MaybeUninit;
 use core::{ptr, slice};
 
 use moa_align::{align_down, is_aligned};
-use moa_boot::{KERNEL_WINDOW_BASE, PhysRange};
+use moa_boot::{DESC_TABLE, KERNEL_WINDOW_BASE, PhysRange};
 use moa_uapi::PhysAddr;
 
-use super::descriptor::{BOOT_MM_NORMALFLAGS, DESC_CONT, DESC_TABLE};
+use super::descriptor::{BOOT_MM_NORMALFLAGS, DESC_CONT};
 use super::geometry::{
     ENTRIES, PAGE_SIZE, PGD_WINDOW_SIZE, PMD_BLOCK_SIZE, PMD_CONTIGUOUS_SIZE, PUD_BLOCK_SIZE,
 };

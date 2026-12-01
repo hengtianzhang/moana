@@ -220,7 +220,6 @@ unsafe extern "C" fn cpu_setup<C: LoaderConfig>() {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use super::regs;
             use super::trap::__boot_panic;
-            use crate::mmap::MAIR_ATTR;
 
             core::arch::naked_asm!(
                 // 清除本核 EL1 的旧地址翻译。
@@ -269,7 +268,7 @@ unsafe extern "C" fn cpu_setup<C: LoaderConfig>() {
                 PMUVER_SHIFT = const regs::ID_AA64DFR0_PMUVER_SHIFT,
                 PMUVER_NI = const regs::ID_AA64DFR0_PMUVER_NI,
                 PMUVER_IMP_DEF = const regs::ID_AA64DFR0_PMUVER_IMP_DEF,
-                MAIR_ATTR = const MAIR_ATTR,
+                MAIR_ATTR = const moa_boot::MAIR_ATTR,
                 SCTLR_EL1_SET = const regs::SCTLR_EL1_SET,
                 TCR_FLAGS = const (regs::TCR_FLAGS | (regs::pa_range(C::PA_BITS) << regs::TCR_IPS_SHIFT)),
                 TCR_IPS = const regs::pa_range(C::PA_BITS),
@@ -280,9 +279,6 @@ unsafe extern "C" fn cpu_setup<C: LoaderConfig>() {
         _ => {
             use core::any::type_name;
 
-            use crate::mmap::MAIR_ATTR;
-
-            let _ = MAIR_ATTR;
             unreachable!(
                 "loader configuration {} requires an AArch64 bare-metal softfloat target",
                 type_name::<C>()

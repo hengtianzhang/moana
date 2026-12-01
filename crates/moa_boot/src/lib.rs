@@ -91,6 +91,7 @@
 //! 高地址窗口内的每个块须完全位于本核私有 RAM 内，覆盖 `BootInfo` 的块须可写。
 //! 末尾的 2 MiB 映射块可能顺带覆盖首个用户任务的部分或全部物理页。
 //! 首个用户任务的用户态映射由内核根据 [`BootInfo::root_task`] 建立。
+//! [`RootTaskImage::stack`] 描述用户栈的虚拟区间和权限，内核为该区间分配物理页。
 //!
 //! `TTBR1` 页表紧接内核装载基址之前，依次为一页 PGD、P 页 PUD 和 M 页 PMD。
 //! P 为入口映射字节数除以 512 GiB 向上取整，M 为同一字节数除以 1 GiB 向上取整。
@@ -103,7 +104,8 @@
 //!
 //! 进入内核时，`TTBR0_EL1` 仍指向加载器的页表。内核接管高地址栈和异常向量后，
 //! 将 [`BootInfo::idmap_pgd`] 安装到本核 `TTBR0_EL1` 并完成本地 TLB 同步。
-//! `TTBR0` 和 `TTBR1` 的页表分别在对应的映射被替换并同步后才能回收。
+//! 内核安装自己的 `TTBR1` 并回到高地址后，停用低地址页表遍历，清空 `TTBR0_EL1`。
+//! 本核完成 TLB 同步后即可回收这两套启动页表。
 //!
 //! ## 逐核交接与回收
 //!
@@ -128,12 +130,20 @@
 #![no_std]
 
 mod bootinfo;
+mod descriptor;
 mod layout;
 mod psci;
 
-pub use bootinfo::{BootInfo, BootTable, ImageRegion, KernelBootStatus, PhysRange, RootTaskImage};
+pub use bootinfo::{
+    BootInfo, BootTable, ImageRegion, KernelBootStatus, PhysRange, RootTaskImage, RootTaskStack,
+};
+pub use descriptor::{
+    DESC_AF, DESC_BLOCK, DESC_DEVICE_NGNRE, DESC_INNER_SHAREABLE, DESC_NORMAL, DESC_PXN,
+    DESC_TABLE, DESC_UXN, MAIR_ATTR,
+};
 pub use layout::{
     KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_STACK_SIZE, KERNEL_WINDOW_BASE, LOADER_STACK_SIZE,
-    ROOT_TASK_STACK_SIZE, USER_LINK_BASE,
+    ROOT_TASK_STACK_SIZE, USER_LINK_BASE, USER_STACK_TOP,
 };
+pub use moa_elf::SegmentFlags;
 pub use psci::PsciConduit;

@@ -5,6 +5,7 @@ use crate::config::{KernelConfig, check_kernel_config};
 use crate::halt;
 use crate::kernel::KERNEL;
 use crate::memblock::Memblock;
+use crate::mmap::init_paging;
 
 /// 本核的 Rust 启动入口，接收加载器通过 `x0` 传入的启动信息。
 #[doc(hidden)]
@@ -21,11 +22,13 @@ pub(crate) extern "Rust" fn start_kernel<C: KernelConfig>(bootinfo: &BootInfo) -
 
     let mut memblock = Memblock::new();
     // SAFETY: 汇编入口传入加载器的启动信息，尾随表在初始化期间保持有效。
-    if unsafe { init_memblock::<C>(&mut memblock, bootinfo) }.is_err() {
+    let Ok(image) = (unsafe { init_memblock::<C>(&mut memblock, bootinfo) }) else {
         bootinfo.report_kernel_status(KernelBootStatus::MEMBLOCK_FAILED);
         halt::halt();
-    }
+    };
     bootinfo.report_kernel_status(KernelBootStatus::ACK);
 
+    // SAFETY: 本核独占启动页表，TTBR0 已恒等映射私有 RAM，image 覆盖当前内核和启动信息。
+    unsafe { init_paging::<C>(&mut memblock, image) }.unwrap();
     halt::halt()
 }
