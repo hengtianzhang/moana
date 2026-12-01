@@ -3,6 +3,8 @@
 //! 进入 EL0 前，`SP_EL1` 须指向当前线程独占且 16 字节对齐的 `TrapFrame`。
 //! `EL1h` 同步异常和 `SError` 使本核停机，`EL1h` IRQ 仅从 idle 进入。
 
+use super::handlers;
+
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         use core::mem::offset_of;
@@ -10,8 +12,7 @@ cfg_select! {
         use moa_uapi::Syscall;
 
         use super::frame::TrapFrame;
-        use super::handlers;
-        use crate::arch::regs;
+        use super::regs;
         use crate::halt;
 
         core::arch::global_asm!(
@@ -202,5 +203,32 @@ cfg_select! {
             handle_user_serror = sym handlers::handle_user_serror,
         );
     }
-    _ => {}
+    _ => {
+        // 这些目标仅在编译期引用向量表的 Rust 处理函数。
+        const _: () = {
+            let _ = (
+                handlers::handle_interrupt,
+                handlers::handle_data_fault,
+                handlers::handle_instruction_fault,
+                handlers::handle_user_exception,
+                handlers::handle_syscall_fastpath_call,
+                handlers::handle_syscall_fastpath_signal,
+                handlers::handle_syscall_fastpath_reply_recv_call,
+                handlers::handle_syscall_slowpath,
+                handlers::handle_user_serror,
+            );
+        };
+    }
+}
+
+/// 在 `AArch64` 内核态设置本核的 DAIF 屏蔽位，屏蔽调试异常、SError、IRQ 和 FIQ。
+#[inline(always)]
+pub(crate) fn disable_exceptions() {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            // SAFETY: 内核在 EL1 执行，可以设置本核的异常屏蔽位。
+            unsafe { core::arch::asm!("msr daifset, #0xf", options(nostack, preserves_flags)) };
+        }
+        _ => unreachable!(),
+    }
 }

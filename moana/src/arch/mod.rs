@@ -1,6 +1,8 @@
 //! 内核使用的架构接口。
 
 mod entry;
+mod frame;
+mod handlers;
 mod regs;
 mod trap;
 
