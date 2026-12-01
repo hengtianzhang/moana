@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+//! 本核启动时核对的 CPU 能力。
+
+use super::KernelConfig;
+use crate::arch::{Ctr, Isar0, Pfr0, asid_bits};
+
+#[moa_sec_macros::init]
+pub(super) fn check<C: KernelConfig>() -> bool {
+    let pfr0 = Pfr0::read();
+    // 用户 ABI 要求基础 FP 和 ASIMD。
+    if !pfr0.has_fp || !pfr0.has_asimd || (C::CPU_CAP.has_gicv3 && !pfr0.has_gicv3) {
+        return false;
+    }
+
+    if C::CPU_CAP.has_crc32 || C::CPU_CAP.has_atomics {
+        let isar0 = Isar0::read();
+        if (C::CPU_CAP.has_crc32 && !isar0.has_crc32)
+            || (C::CPU_CAP.has_atomics && !isar0.has_atomics)
+        {
+            return false;
+        }
+    }
+
+    if asid_bits().is_none_or(|bits| C::ASID_BITS > bits) {
+        return false;
+    }
+
+    let ctr = Ctr::read();
+    if C::ICACHE_MAINTENANCE_STEP_BYTES > ctr.iline_bytes
+        || C::DCACHE_MAINTENANCE_STEP_BYTES > ctr.dline_bytes
+    {
+        return false;
+    }
+
+    if C::DMA_CACHE_ALIGNMENT != 0
+        && (C::DMA_CACHE_ALIGNMENT < ctr.dline_bytes as usize
+            || ctr.writeback_granule_bytes.is_some_and(|bytes| C::DMA_CACHE_ALIGNMENT < bytes))
+    {
+        return false;
+    }
+
+    !C::CPU_CAP.has_cache_idc || ctr.effective_idc()
+}

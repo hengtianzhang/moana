@@ -58,5 +58,5 @@ condense_wildcard_suffixes = true
 # 分支体（=> 右侧）由默认开启的 format_macro_bodies 负责
 format_macro_matchers = true
 
-# impl 块内按 type、const、宏调用、fn 的顺序排列，type 之间按名称排序
-reorder_impl_items = true
+# 保留 impl 内的声明顺序，协议常量可按编码排列
+reorder_impl_items = false

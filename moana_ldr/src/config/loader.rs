@@ -2,8 +2,7 @@
 //! 加载器板型配置及其通用校验。
 
 use moa_boot::{PhysRange, PsciConduit};
-use moa_cpucap::CpuCap;
-use moa_sizes::Sizes;
+use moa_cpucap::{CpuCap, valid_cache_step};
 
 use super::cpu::{self, CpuMapEntry};
 use super::irqchip::{self, IrqchipConfig, SpiRoute};
@@ -107,8 +106,4 @@ pub const fn __validate<C: LoaderConfig>() {
     cpu::validate::<C>();
     irqchip::validate::<C>();
     let _ = LoaderLayout::new::<C>();
-}
-
-const fn valid_cache_step(bytes: u32) -> bool {
-    bytes.is_power_of_two() && bytes >= u32::SZ_4 && bytes <= u32::SZ_128K
 }

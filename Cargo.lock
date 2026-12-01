@@ -260,6 +260,7 @@ dependencies = [
 name = "moa_cpucap"
 version = "0.9.0"
 dependencies = [
+ "moa_sizes",
  "moa_types",
 ]
 
@@ -375,6 +376,7 @@ dependencies = [
  "moa_cpucap",
  "moa_rt_macros",
  "moa_sec_macros",
+ "moa_sizes",
  "moa_sync",
  "moa_uapi",
 ]
