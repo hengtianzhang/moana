@@ -3,7 +3,8 @@
 //! 进入 EL0 前，`SP_EL1` 须指向当前线程独占且 16 字节对齐的 `TrapFrame`。
 //! `EL1h` 同步异常和 `SError` 使本核停机，`EL1h` IRQ 仅从 idle 进入。
 
-use super::handlers;
+use super::{debug, handlers};
+use crate::kernel::Tcb;
 
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
@@ -218,6 +219,63 @@ cfg_select! {
                 handlers::handle_user_serror,
             );
         };
+    }
+}
+
+/// 恢复当前线程并返回 EL0，保留其现场地址作为下次异常入口的 `SP_EL1`。
+///
+/// # Safety
+/// 须在屏蔽异常的 `EL1h` 调用。已选线程的 EL0 现场和地址空间须已就绪。
+#[moa_sec_macros::trap]
+pub(super) unsafe fn restore_user_context() -> ! {
+    let tcb = Tcb::current();
+
+    debug::restore_user_dbg_context(tcb);
+
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            // SAFETY: 当前 TCB 由本核独占，返回 EL0 及下次异常入栈期间地址稳定。
+            let frame = unsafe { &raw mut (*tcb).frame };
+            // SAFETY: 现场与 kernel_enter 使用相同布局，所有临时寄存器均在 eret 前恢复。
+            unsafe {
+                core::arch::asm!(
+                    "mov sp, {frame}",
+                    "ldp x30, x21, [sp, #{LR}]",
+                    "ldp x22, x23, [sp, #{ELR_EL1}]",
+                    "msr sp_el0, x21",
+                    "msr elr_el1, x22",
+                    "msr spsr_el1, x23",
+                    "ldp x21, x22, [sp, #{TPIDR_EL0}]",
+                    "msr tpidr_el0, x21",
+                    "msr tpidrro_el0, x22",
+
+                    "ldp x0,  x1,  [sp, #16 * 0]",
+                    "ldp x2,  x3,  [sp, #16 * 1]",
+                    "ldp x4,  x5,  [sp, #16 * 2]",
+                    "ldp x6,  x7,  [sp, #16 * 3]",
+                    "ldp x8,  x9,  [sp, #16 * 4]",
+                    "ldp x10, x11, [sp, #16 * 5]",
+                    "ldp x12, x13, [sp, #16 * 6]",
+                    "ldp x14, x15, [sp, #16 * 7]",
+                    "ldp x16, x17, [sp, #16 * 8]",
+                    "ldp x18, x19, [sp, #16 * 9]",
+                    "ldp x20, x21, [sp, #16 * 10]",
+                    "ldp x22, x23, [sp, #16 * 11]",
+                    "ldp x24, x25, [sp, #16 * 12]",
+                    "ldp x26, x27, [sp, #16 * 13]",
+                    "ldp x28, x29, [sp, #16 * 14]",
+                    "eret",
+                    frame = in(reg) frame,
+                    LR = const offset_of!(TrapFrame, x) + 30 * size_of::<u64>(),
+                    ELR_EL1 = const offset_of!(TrapFrame, elr_el1),
+                    TPIDR_EL0 = const offset_of!(TrapFrame, tpidr_el0),
+                    options(noreturn),
+                );
+            }
+        }
+        _ => {
+            unreachable!()
+        }
     }
 }
 

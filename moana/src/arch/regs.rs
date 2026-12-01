@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 内核使用的 `AArch64` 系统寄存器和字段。
 
+/// `ESR_EL1.EC` 位于第 31 至 26 位。
+pub(super) const ESR_EC_SHIFT: u32 = 26;
+
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         /// 置位后禁止通过 `TTBR0_EL1` 遍历页表。
@@ -8,8 +11,6 @@ cfg_select! {
         /// 置位后禁止通过 `TTBR1_EL1` 遍历页表。
         pub(super) const TCR_EPD1: u64 = 1 << 23;
 
-        /// `ESR_EL1.EC` 位于第 31 至 26 位。
-        pub(super) const ESR_EC_SHIFT: u32 = 26;
         /// 来自较低异常级的数据中止。
         pub(super) const ESR_EC_LEL_DABT: u32 = 0x24;
         /// 来自较低异常级的指令中止。
@@ -20,15 +21,15 @@ cfg_select! {
     _ => {}
 }
 
-/// 定义内核在 EL1 读取本核只读标识寄存器的函数。
-macro_rules! read_id_register {
+/// 定义内核在 EL1 读取本核系统寄存器的函数。
+macro_rules! read_register {
     ($reg:ident) => {
         #[inline]
         fn $reg() -> u64 {
             cfg_select! {
                 all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                     let value: u64;
-                    // SAFETY: 内核在 EL1 读取本核的标识或缓存特征寄存器。
+                    // SAFETY: 内核在 EL1 读取本核的系统寄存器。
                     unsafe {
                         core::arch::asm!(
                             concat!("mrs {}, ", stringify!($reg)),
@@ -44,11 +45,31 @@ macro_rules! read_id_register {
     };
 }
 
-read_id_register!(id_aa64pfr0_el1);
-read_id_register!(id_aa64isar0_el1);
-read_id_register!(id_aa64mmfr0_el1);
-read_id_register!(ctr_el0);
-read_id_register!(clidr_el1);
+read_register!(id_aa64pfr0_el1);
+read_register!(id_aa64isar0_el1);
+read_register!(id_aa64mmfr0_el1);
+read_register!(ctr_el0);
+read_register!(clidr_el1);
+read_register!(esr_el1);
+
+/// 仅在架构化 RAS `SError` 报告错误已纠正或尚未被消费时允许继续执行。
+#[inline]
+pub(super) fn serror_can_resume() -> bool {
+    const EC_SERROR: u64 = 0x2f;
+    const ISS_IDS: u64 = 1 << 24;
+    const FSC_SERROR: u64 = 0x11;
+    const AET_UNCONSUMED: u64 = 0b010;
+    const AET_CORRECTED: u64 = 0b110;
+
+    let esr = esr_el1();
+    let ras = (id_aa64pfr0_el1() >> 28) & 0xf;
+    let aet = (esr >> 10) & 7;
+    matches!(ras, 1..=3)
+        && (esr >> ESR_EC_SHIFT) & 0x3f == EC_SERROR
+        && esr & ISS_IDS == 0
+        && esr & 0x3f == FSC_SERROR
+        && matches!(aet, AET_UNCONSUMED | AET_CORRECTED)
+}
 
 /// `ID_AA64PFR0_EL1` 报告的处理器能力。
 pub(crate) struct Pfr0 {

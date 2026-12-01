@@ -4,7 +4,7 @@ use core::mem::offset_of;
 
 /// EL0 的整数寄存器现场。ELR 保留硬件返回地址，SVC 的指令地址为 ELR 减 4。
 #[repr(C, align(16))]
-pub(super) struct TrapFrame {
+pub(crate) struct TrapFrame {
     pub(super) x: [u64; 31],
     pub(super) sp_el0: u64,
     pub(super) elr_el1: u64,
