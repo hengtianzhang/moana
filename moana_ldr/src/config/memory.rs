@@ -2,7 +2,7 @@
 //! 加载器页表的编译期布局计算和校验。
 
 use moa_align::{align_down, align_up, is_aligned};
-use moa_boot::PhysRange;
+use moa_uapi::PhysRange;
 
 use super::loader::LoaderConfig;
 use crate::drivers;

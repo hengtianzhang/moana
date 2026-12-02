@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 启动物理内存的区间管理和分配。
 
-use moa_boot::PhysRange;
 use moa_sizes::Sizes;
-use moa_uapi::PhysAddr;
+use moa_uapi::{PhysAddr, PhysRange};
 use moana::memblock::{MemBlockError, MemBlockType, Memblock};
 
 #[test]

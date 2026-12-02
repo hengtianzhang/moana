@@ -1,9 +1,8 @@
 //! 16550 兼容的 MMIO 串口。
 
 use moa_align::is_aligned;
-use moa_boot::PhysRange;
 use moa_mmio::{readb, readl, readw, writeb, writel, writew};
-use moa_uapi::PhysAddr;
+use moa_uapi::{PhysAddr, PhysRange};
 
 use super::config::{self, SerialDataBits, SerialLineConfig, SerialParity, SerialStopBits};
 use super::dispatch::{BASE, Serial};

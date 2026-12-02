@@ -1,10 +1,9 @@
 //! PL011 和固定波特率 SBSA 串口。
 
 use moa_align::is_aligned;
-use moa_boot::PhysRange;
 use moa_mmio::{readl, writel};
 use moa_sizes::Sizes;
-use moa_uapi::PhysAddr;
+use moa_uapi::{PhysAddr, PhysRange};
 
 use super::config::{self, SerialBaudrate};
 use super::dispatch::{BASE, Serial};

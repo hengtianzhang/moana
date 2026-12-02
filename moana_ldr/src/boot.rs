@@ -4,8 +4,8 @@ use core::mem::offset_of;
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use moa_barrier::{cpu_relax, smp_store_complete};
-use moa_boot::{BootInfo, KernelBootStatus, PhysRange};
-use moa_uapi::PhysAddr;
+use moa_boot::{BootInfo, KernelBootStatus};
+use moa_uapi::{PhysAddr, PhysRange};
 
 use crate::arch::{enable_exceptions, enter_kernel, loader_range};
 use crate::config::LoaderConfig;

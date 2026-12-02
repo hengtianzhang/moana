@@ -6,7 +6,7 @@ use core::intrinsics::{const_allocate, const_make_global};
 use core::ptr::NonNull;
 use core::{ptr, slice};
 
-use moa_boot::PhysRange;
+use moa_uapi::PhysRange;
 
 use super::{irqchip, serial};
 use crate::config::LoaderConfig;
@@ -57,7 +57,7 @@ pub(crate) const fn devices_ranges<C: LoaderConfig>() -> &'static [PhysRange] {
 
 #[cfg(test)]
 mod tests {
-    use moa_boot::PhysRange;
+    use moa_uapi::PhysRange;
 
     use super::const_mmio_table;
 

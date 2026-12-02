@@ -1,7 +1,7 @@
 //! 按板型配置选择早期串口。
 
-use moa_boot::PhysRange;
 use moa_sync::InitOnce;
+use moa_uapi::PhysRange;
 
 use super::amba_pl011::Pl011Config;
 use super::uart16550::Uart16550Config;

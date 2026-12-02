@@ -1,7 +1,7 @@
 //! 启动包的物理区间分配。
 
 use moa_align::align_up;
-use moa_boot::PhysRange;
+use moa_uapi::PhysRange;
 
 use crate::config::LoaderConfig;
 use crate::mmap::contiguous_end;

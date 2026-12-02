@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 加载器板型配置及其通用校验。
 
-use moa_boot::{PhysRange, PsciConduit};
+use moa_boot::PsciConduit;
 use moa_cpucap::{CpuCap, valid_cache_step};
+use moa_uapi::PhysRange;
 
 use super::cpu::{self, CpuMapEntry};
 use super::irqchip::{self, IrqchipConfig, SpiRoute};
@@ -38,7 +39,7 @@ pub trait LoaderConfig {
     /// 系统计数器的非零频率，单位为 `Hz`，须与 `CNTFRQ_EL0` 的 32 位频率值一致。
     const COUNTER_FREQUENCY_HZ: u64;
 
-    /// 平台提供的 `PSCI` 调用通道，固件版本须高于 0.2。
+    /// 平台提供的 `PSCI` 调用通道，固件版本须至少为 0.2。
     const PSCI_CONDUIT: PsciConduit;
 
     /// 每个启动核一条，须包含启动主核。表项下标是逻辑 CPU 编号。

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 板型 CPU 映射与 affinity 查询。
 
-use moa_boot::PhysRange;
+use moa_uapi::PhysRange;
 
 use super::loader::LoaderConfig;
 use crate::cpus::MPIDR_AFFINITY_MASK;

@@ -5,11 +5,10 @@
 
 use moa_align::is_aligned;
 use moa_barrier::cpu_relax;
-use moa_boot::PhysRange;
 use moa_mmio::{readl_relaxed, readq_relaxed, writel, writel_relaxed, writeq_relaxed};
 use moa_sizes::Sizes;
 use moa_sync::InitOnce;
-use moa_uapi::PhysAddr;
+use moa_uapi::{PhysAddr, PhysRange};
 
 use super::dispatch::Irqchip;
 use super::gic_common::{FIRST_SPI, MAX_GIC_IRQS};

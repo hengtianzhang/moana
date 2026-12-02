@@ -4,8 +4,8 @@ use core::mem::MaybeUninit;
 use core::{ptr, slice};
 
 use moa_align::{align_down, is_aligned};
-use moa_boot::{DESC_TABLE, KERNEL_WINDOW_BASE, PhysRange};
-use moa_uapi::PhysAddr;
+use moa_boot::{DESC_TABLE, KERNEL_WINDOW_BASE};
+use moa_uapi::{PhysAddr, PhysRange};
 
 use super::descriptor::{BOOT_MM_NORMALFLAGS, DESC_CONT};
 use super::geometry::{
@@ -104,8 +104,7 @@ fn write_descriptors(
 mod tests {
     extern crate std;
 
-    use moa_boot::PhysRange;
-    use moa_uapi::PhysAddr;
+    use moa_uapi::{PhysAddr, PhysRange};
 
     use super::{
         BOOT_MM_NORMALFLAGS, DESC_CONT, DESC_TABLE, ENTRIES, PAGE_SIZE, PGD_WINDOW_SIZE,

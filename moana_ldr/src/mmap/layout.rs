@@ -2,9 +2,8 @@
 
 use core::{fmt, iter};
 
-use moa_boot::PhysRange;
 use moa_sizes::Sizes;
-use moa_uapi::PhysAddr;
+use moa_uapi::{PhysAddr, PhysRange};
 
 /// 从起点开始，返回一组物理区间可连续覆盖的最远地址。
 pub(crate) const fn contiguous_end(ranges: &[PhysRange], start: PhysAddr) -> PhysAddr {

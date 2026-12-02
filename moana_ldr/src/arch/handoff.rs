@@ -1,6 +1,6 @@
 //! 从加载器的异常级和地址空间切换到本核内核入口。
 
-use moa_boot::PhysRange;
+use moa_uapi::PhysRange;
 
 use crate::config::LoaderConfig;
 use crate::packages::KernelLaunch;
