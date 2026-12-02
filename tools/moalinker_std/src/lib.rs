@@ -6,7 +6,7 @@
 //! 以 release profile 构建。
 //! 加载者按 `PT_LOAD` 映射并清零 `p_memsz` 超出 `p_filesz` 的部分，
 //! 初始栈的虚拟区间和权限记录在 `PT_GNU_STACK` 中。
-//! 内核映射栈页，将 SP 设为栈顶，并通过 x0 传递启动参数。
+//! 内核在栈区顶部放置启动信息，初始 SP 和 x0 均指向启动信息。
 //! 栈空间须足以容纳 TLS 与运行时栈帧。
 //! `_start` 固定预留并初始化首线程 TLS，然后设置 TP，不依赖加载者提供的初始 TP。
 
@@ -251,9 +251,7 @@ mod tests {
         assert_eq!(stack.flags(), SegmentFlags::READ | SegmentFlags::WRITE);
         assert_eq!(stack.filesz(), 0);
         assert_eq!(stack.memsz(), ROOT_TASK_STACK_SIZE as u64);
-        assert_eq!(stack.vaddr(), find(&symbols, "__stack_base"));
-        assert_eq!(stack.vaddr() + stack.memsz(), find(&symbols, "__stack_top"));
-        assert_eq!(find(&symbols, "__stack_top"), USER_STACK_TOP);
+        assert_eq!(stack.vaddr() + stack.memsz(), USER_STACK_TOP);
         assert!(moa_align::is_aligned(stack.vaddr(), u64::SZ_4K));
         assert!(elf.load_segments().all(|load| load.vaddr() + load.memsz() <= stack.vaddr()));
         assert_eq!(word(bytes_at(elf, find(&symbols, "ro_value"), 8, 4), 0), 42);

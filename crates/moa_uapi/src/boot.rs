@@ -12,7 +12,7 @@
 //!
 //! ```text
 //! Low addresses
-//! 0x0000_ffff_ffff_b000  +--------------------------------------+  stack_base
+//! 0x0000_ffff_ffff_c000  +--------------------------------------+  stack_base
 //!                        | Stack grows toward lower addresses   |
 //!                        +--------------------------------------+  +0x00 (x0 = initial SP)
 //!                        | RootBootInfo header (72 B)           |
@@ -37,6 +37,7 @@
 //! 内核从栈区上界减去头部和两张表的总长度，再向下对齐到 16 字节，得到初始 SP。
 //! 对齐产生的填充在 SPI 表之后。头部、两张表和填充均位于栈区最高的 4 KiB 页内，
 //! 默认布局下该页起点为 `0x0000_ffff_ffff_f000`。
+//! 默认栈区总长 16 KiB，初始 SP 到栈区下界的距离是根任务实际可用的栈空间。
 
 use moa_types::repr_enum;
 

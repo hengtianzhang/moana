@@ -85,9 +85,7 @@ SECTIONS
 
     . = @USER_STACK_TOP@ - @ROOT_TASK_STACK_SIZE@;
     .stack ALIGN(@PAGE_SIZE@) (NOLOAD) : {
-        __stack_base = .;
         . += @ROOT_TASK_STACK_SIZE@;
-        __stack_top = .;
     } :stack
 
     /DISCARD/ : {

@@ -21,5 +21,5 @@ pub const USER_STACK_TOP: u64 = VA_WINDOW_SIZE;
 pub const LOADER_STACK_SIZE: usize = usize::SZ_16K;
 /// 每个内核实例的启动栈大小，单位为字节。
 pub const KERNEL_STACK_SIZE: usize = usize::SZ_16K;
-/// 首个用户任务的初始栈大小，单位为字节。
+/// 首个用户任务的初始栈区总大小，包含高地址端的启动信息。
 pub const ROOT_TASK_STACK_SIZE: usize = usize::SZ_16K;
