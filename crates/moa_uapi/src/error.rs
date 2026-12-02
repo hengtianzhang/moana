@@ -4,7 +4,7 @@
 use moa_types::repr_enum;
 
 repr_enum! {
-    /// [`ErrorCode::FailedLookup`] 的 MR1，编号沿用 seL4。
+    /// [`ErrorCode::FailedLookup`] 回复中 MR1 表示的查找失败原因。
     ///
     /// MR0 为源／目标标记；下表的字数包含 MR0 和 MR1。
     /// 所有位数均在 0–64 之间，仍按完整的 64 位消息字传输。
@@ -32,12 +32,8 @@ repr_enum! {
 repr_enum! {
     /// 内核对象回复的 [`MessageInfo::label`](crate::MessageInfo::label) 值。
     ///
-    /// 编号沿用 seL4。零表示成功，其他值表示对象操作错误；
-    /// IPC 系统调用本身不额外返回这个枚举，用户消息的 label 也不受本枚举约束。
-    /// 对象方法声明的语义原型以 `ErrorCode` 表示回复结果，实际仍通过消息头传递。
-    ///
-    /// 错误详情位于回复 MR 中，只能读取回复消息头的 `nr_mrs` 覆盖的部分。
-    /// 没有错误详情的变体产生零个 MR；成功回复的 MR 由具体对象方法定义。
+    /// 成功回复的 MR 布局由对象方法定义，错误详情的布局见各变体。
+    /// 只读取回复消息头 `nr_mrs` 指定的有效消息字。
     pub enum ErrorCode: u64, start = 0, step = 1 {
         /// 操作成功。
         NoError,
@@ -65,5 +61,7 @@ repr_enum! {
         RevokeFirst,
         /// 可用内存不足，MR0 为剩余字节数。
         NotEnoughMemory,
+        /// 资源当前状态不允许执行该操作，状态改变后可重试。
+        ResourceBusy,
     }
 }

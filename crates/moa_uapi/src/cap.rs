@@ -151,7 +151,8 @@ cap_markers! {
     /// 向固定的逻辑 CPU 集合发送指定核间中断（IPI）的能力。
     ///
     /// 由 [`IrqControlOp::IssueIpiSignal`](crate::IrqControlOp::IssueIpiSignal) 创建，
-    /// 创建时固定中断编号与目标集合。每次发送都向集合中的所有核触发该中断。
+    /// 创建时固定中断编号与目标集合。
+    /// 发送给集合中在线或正在挂起的核。
     /// `IpiSignal` 没有对象方法 label，也不使用 `CapRights` 的四位权限掩码。
     /// 能力副本共享同一块保存目标集合的内存，并保留中断编号。接收端的 handler 独立领取。
     /// 撤销后备 Untyped 将移除这些能力。最后一份能力删除后，后备内存可再次使用。
@@ -189,10 +190,12 @@ cap_markers! {
     ///
     /// 接受 [`DomainSetOp`](crate::DomainSetOp) 定义的对象方法。
     DomainSet,
-    /// 固件调用能力。
+    /// 本核和整机电源管理能力。
     ///
-    /// 接受 [`FirmwareOp`](crate::FirmwareOp) 定义的对象方法。
-    Firmware,
+    /// 各核根任务从 [`InitialCap::PowerManage`](crate::InitialCap::PowerManage) 获得完整权限。
+    /// Copy 或 Mint 按源权限与请求掩码的交集派生副本。
+    /// 方法分组见 [`PowerManageOp::required_right`](crate::PowerManageOp::required_right)。
+    PowerManage,
 }
 
 // Rust 接口接受的能力类别，不增加内核对象类型。

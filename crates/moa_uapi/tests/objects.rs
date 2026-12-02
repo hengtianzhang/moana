@@ -3,10 +3,10 @@
 use core::mem::{align_of, size_of};
 
 use moa_uapi::{
-    AsidControlOp, AsidPoolOp, BreakpointAccess, BreakpointType, CopyRegistersFlags, DomainSetOp,
-    FirmwareOp, FrameOp, IpiNumber, IrqControlOp, IrqHandlerOp, PageTableOp, PhysAddr, Priority,
-    ReadRegistersFlags, SchedContextFlags, SchedContextOp, SchedControlOp, TcbFlags, TcbOp, TimeNs,
-    VSpaceOp, VmAttributes, WriteRegistersFlags,
+    AsidControlOp, AsidPoolOp, BreakpointAccess, BreakpointType, CapRights, CopyRegistersFlags,
+    CpuState, DomainSetOp, FrameOp, IpiNumber, IrqControlOp, IrqHandlerOp, PageTableOp, PhysAddr,
+    PowerManageOp, Priority, ReadRegistersFlags, SchedContextFlags, SchedContextOp, SchedControlOp,
+    TcbFlags, TcbOp, TimeNs, VSpaceOp, VmAttributes, WriteRegistersFlags,
 };
 
 macro_rules! check_numbers {
@@ -86,10 +86,34 @@ fn virtual_memory_method_numbers_are_fixed() {
 }
 
 #[test]
-fn interrupt_and_firmware_method_numbers_are_fixed() {
+fn interrupt_and_power_method_numbers_are_fixed() {
     check_numbers!(IrqControlOp, [Get = 1, IssueIpiSignal = 2]);
     check_numbers!(IrqHandlerOp, [SetNotification = 1, Ack = 2, Clear = 3]);
-    check_numbers!(FirmwareOp, [Call = 1]);
+    check_numbers!(CpuState, [Starting = 0, Online = 1, Suspending = 2, Offlining = 3, Off = 4]);
+    check_numbers!(PowerManageOp, [
+        SuspendLight = 1,
+        SuspendDeep = 2,
+        Offline = 3,
+        CpuState = 4,
+        Online = 5,
+        SystemOff = 6,
+        SystemReset = 7
+    ]);
+}
+
+#[test]
+fn power_methods_require_one_of_four_independent_rights() {
+    for (op, right) in [
+        (PowerManageOp::CpuState, CapRights::READ),
+        (PowerManageOp::SuspendLight, CapRights::WRITE),
+        (PowerManageOp::Offline, CapRights::WRITE),
+        (PowerManageOp::SuspendDeep, CapRights::GRANT),
+        (PowerManageOp::Online, CapRights::GRANT),
+        (PowerManageOp::SystemOff, CapRights::GRANT_REPLY),
+        (PowerManageOp::SystemReset, CapRights::GRANT_REPLY),
+    ] {
+        assert_eq!(op.required_right(), right);
+    }
 }
 
 #[test]

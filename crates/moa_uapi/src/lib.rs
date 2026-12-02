@@ -21,10 +21,12 @@
 #![no_std]
 
 mod badge;
+mod boot;
 mod cap;
 mod capdata;
 mod context;
 mod error;
+mod fault;
 mod ipcbuf;
 mod msginfo;
 mod object;
@@ -34,21 +36,24 @@ mod time;
 mod vmattr;
 
 pub use badge::Badge;
+pub use boot::{BootMemory, BootMemoryKind, BootTable, InitialCap, PhysRange, RootBootInfo};
 pub use cap::{
-    AnyObject, AsidControl, AsidPool, CNode, Cap, DomainSet, Endpoint, Firmware, Frame, IpiSignal,
-    IrqControl, IrqHandler, Notification, PageTable, Reply, SchedBindable, SchedContext,
-    SchedControl, Tcb, Untyped, VSpace, Waitable,
+    AnyObject, AsidControl, AsidPool, CNode, Cap, DomainSet, Endpoint, Frame, IpiSignal,
+    IrqControl, IrqHandler, Notification, PageTable, PowerManage, Reply, SchedBindable,
+    SchedContext, SchedControl, Tcb, Untyped, VSpace, Waitable,
 };
 pub use capdata::CapData;
 pub use context::{FrameRegisters, IntegerRegisters, UserContext};
 pub use error::{ErrorCode, LookupFailure};
+pub use fault::FaultLabel;
 pub use ipcbuf::IpcBuffer;
 pub use msginfo::MessageInfo;
 pub use object::{
     AsidControlOp, AsidPoolOp, Breakpoint, BreakpointAccess, BreakpointType, CNodeOp,
-    CopyRegistersFlags, DomainSetOp, FirmwareOp, FrameOp, IpiNumber, IrqControlOp, IrqHandlerOp,
-    ObjectType, PageTableOp, PhysAddr, Priority, ReadRegistersFlags, SchedContextFlags,
-    SchedContextOp, SchedControlOp, TcbFlags, TcbOp, UntypedOp, VSpaceOp, WriteRegistersFlags,
+    CopyRegistersFlags, CpuState, DomainSetOp, FrameOp, IpiNumber, IrqControlOp, IrqHandlerOp,
+    ObjectType, PageTableOp, PhysAddr, PowerManageOp, Priority, ReadRegistersFlags,
+    SchedContextFlags, SchedContextOp, SchedControlOp, TcbFlags, TcbOp, UntypedOp, VSpaceOp,
+    WriteRegistersFlags,
 };
 pub use rights::CapRights;
 pub use syscall::Syscall;

@@ -36,3 +36,8 @@ repr_enum! {
         Page1G,
     }
 }
+
+impl ObjectType {
+    /// 单个对象的最大字节大小指数，以 2 为底。
+    pub const MAX_SIZE_BITS: u32 = 47;
+}

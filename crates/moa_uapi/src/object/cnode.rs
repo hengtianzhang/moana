@@ -81,7 +81,7 @@ repr_enum! {
         /// | `src_root` | `caps_or_badges[0]` |
         ///
         /// 成功时保留源能力，目标槽得到按 `rights` 减权并应用 `data` 的派生能力。
-        /// Endpoint 和 Notification 的源 badge 必须为零，新 badge 取 `data` 的完整值。
+        /// Endpoint 和 Notification 要求源 badge 为零，新 badge 取 `data` 的完整值。
         /// CNode 按 [`CapData::cnode`](crate::CapData::cnode) 的格式设置 guard，
         /// guard_size 加槽索引位数不得超过 64。其他能力按自身规则解释或忽略附加数据。
         ///
@@ -123,7 +123,7 @@ repr_enum! {
         /// | `src_root` | `caps_or_badges[0]` |
         ///
         /// 槽位要求和移动结果同 [`Move`](CNodeOp::Move)，不会改变权限或建立派生关系。
-        /// CNode 可以更新 guard；Endpoint 和 Notification 不允许此操作，
+        /// CNode 可以更新 guard。Endpoint、Notification 和 PowerManage 不允许此操作，
         /// 即使新数据等于旧 badge 也不允许。其他能力按自身规则处理附加数据。
         ///
         /// 除移动的错误外，数据更新不被该类型接受或 CNode guard 无效时返回 `IllegalOperation`。

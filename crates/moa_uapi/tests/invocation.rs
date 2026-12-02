@@ -38,7 +38,7 @@ fn creatable_object_numbers_match_the_moana_abi() {
 }
 
 #[test]
-fn object_result_numbers_match_sel4() {
+fn object_result_numbers_are_fixed() {
     let expected = [
         (ErrorCode::NoError, 0),
         (ErrorCode::InvalidArgument, 1),
@@ -51,13 +51,14 @@ fn object_result_numbers_match_sel4() {
         (ErrorCode::DeleteFirst, 8),
         (ErrorCode::RevokeFirst, 9),
         (ErrorCode::NotEnoughMemory, 10),
+        (ErrorCode::ResourceBusy, 11),
     ];
     assert_eq!(ErrorCode::ALL.len(), expected.len());
     for (error, value) in expected {
         assert_eq!(error.value(), value);
         assert_eq!(ErrorCode::try_from(value), Some(error));
     }
-    for value in [11, 255, 1 << 32, (1 << 32) | 0xa, u64::MAX] {
+    for value in [12, 255, 1 << 32, (1 << 32) | 0xa, u64::MAX] {
         assert_eq!(ErrorCode::try_from(value), None);
     }
 }

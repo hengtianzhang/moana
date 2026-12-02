@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+//! 初始根任务的能力和启动信息。
+//!
+//! 根任务在 EL0 入口收到的 `x0` 和初始 `SP` 均指向 [`RootBootInfo`]。
+//! 启动信息和尾表紧贴栈区上界。IPC buffer 位于单独映射的可读写页，
+//! 用户地址由 [`RootBootInfo::ipc_buffer`] 给出，对应的能力为 [`InitialCap::IpcBufferFrame`]。
+//!
+//! ## `AArch64` 启动栈布局
+//!
+//! 下图的固定地址取自默认用户链接布局。带 `+` 的偏移相对于入口 `x0`。
+//! `N` 是 [`RootBootInfo::memory`] 的表项数，`M` 是 [`RootBootInfo::spi_intids`] 的表项数。
+//!
+//! ```text
+//! Low addresses
+//! 0x0000_ffff_ffff_b000  +--------------------------------------+  stack_base
+//!                        | Stack grows toward lower addresses   |
+//!                        +--------------------------------------+  +0x00 (x0 = initial SP)
+//!                        | RootBootInfo header (72 B)           |
+//!                        |   +0x00 cpuid, +0x04 cnode_radix     |
+//!                        |   +0x08 first_free_slot              |
+//!                        |   +0x10 ipc_buffer                   |
+//!                        |   +0x18 stack_base                   |
+//!                        |   +0x20 memory (offset, count)       |
+//!                        |   +0x28 spi_intids (offset, count)   |
+//!                        |   +0x30 cpu_count                    |
+//!                        |   +0x38 app_package (start, end)     |
+//!                        +--------------------------------------+  +72 (memory.offset)
+//!                        | BootMemory[N] (32 B per entry)       |
+//!                        +--------------------------------------+  +72 + 32*N (spi_intids.offset)
+//!                        | SPI INTID[M] (u16, 2 B per entry)    |
+//!                        +--------------------------------------+  +72 + 32*N + 2*M
+//!                        | Stack-end padding (0-14 B)           |
+//! 0x0001_0000_0000_0000  +--------------------------------------+  exclusive stack end
+//! High addresses
+//! ```
+//!
+//! 内核从栈区上界减去头部和两张表的总长度，再向下对齐到 16 字节，得到初始 SP。
+//! 对齐产生的填充在 SPI 表之后。头部、两张表和填充均位于栈区最高的 4 KiB 页内，
+//! 默认布局下该页起点为 `0x0000_ffff_ffff_f000`。
+
+use moa_types::repr_enum;
+
+use crate::{IpcBuffer, ObjectType, PhysAddr};
+
+repr_enum! {
+    /// 根任务初始 CSpace 中的固定能力槽。
+    ///
+    /// 槽零保留为空，能力地址按启动信息中的完整根深度解析。
+    pub enum InitialCap: u64, start = 1, step = 1 {
+        /// 根 CNode。
+        RootCNode,
+        /// 根任务线程。
+        RootTcb,
+        /// 根任务地址空间。
+        RootVSpace,
+        /// 根任务调度上下文。
+        RootSchedContext,
+        /// 本核调度控制。
+        SchedControl,
+        /// 中断控制。
+        IrqControl,
+        /// ASID 控制。
+        AsidControl,
+        /// 初始 ASID 池。
+        AsidPool,
+        /// 调度域控制。
+        DomainSet,
+        /// 每个根任务持有四组权限齐全的电源管理能力。
+        PowerManage,
+        /// 根任务 IPC buffer 所在的 4 KiB Frame，已映射到根地址空间。
+        /// 缓冲区占用页首 1 KiB，其余 3 KiB 由根任务支配。
+        IpcBufferFrame,
+    }
+}
+
+/// 启动信息块内连续存放的表，起点须按表项类型对齐。
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct BootTable {
+    /// 相对于启动信息块起点的字节偏移。
+    pub offset: u32,
+    /// 表项数。
+    pub count: u32,
+}
+
+/// 左闭右开的物理地址区间。
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct PhysRange {
+    /// 起始物理地址，包含。
+    pub start: PhysAddr,
+    /// 结束物理地址，不包含。
+    pub end: PhysAddr,
+}
+
+impl PhysRange {
+    /// 从起止物理地址构造左闭右开区间。
+    pub const fn new(start: u64, end: u64) -> Self {
+        Self { start: PhysAddr::from(start), end: PhysAddr::from(end) }
+    }
+
+    /// 从起始物理地址和字节数构造左闭右开区间。
+    ///
+    /// # Panics
+    /// 排他终点超出 `u64` 时触发。
+    pub const fn from(start: PhysAddr, size: u64) -> Self {
+        Self::new(start.value(), start.value().strict_add(size))
+    }
+
+    /// 终点小于或等于起点时，区间为空。
+    pub const fn is_empty(&self) -> bool {
+        self.end.value() <= self.start.value()
+    }
+}
+
+/// 根任务可重类型化的物理内存。共享 RAM 和设备只能产生 Frame 或子 Untyped。
+#[repr(u64)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BootMemoryKind {
+    /// 本核独占的普通物理内存。
+    Private,
+    /// 内核间共享的普通内存，保留原有内容。
+    Shared,
+    /// 设备寄存器。
+    Device,
+}
+
+/// 这一物理区间覆盖的初始能力位于连续的槽中。
+#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+pub struct BootMemory {
+    /// 两端均按页对齐的物理区间。
+    pub range: PhysRange,
+    /// 第一份 Untyped 的能力地址。
+    pub first_slot: u64,
+    /// 可创建的对象类型及物理内存属性。
+    pub kind: BootMemoryKind,
+}
+
+impl BootMemory {
+    /// 依次返回能力地址、物理起点和以 2 为底的字节大小对数。
+    #[inline(always)]
+    pub fn blocks(self) -> impl Iterator<Item = (u64, u64, u8)> {
+        let mut next = self.range.start.value();
+        let end = self.range.end.value();
+        let mut slot = Some(self.first_slot);
+        core::iter::from_fn(move || {
+            if next >= end {
+                return None;
+            }
+            let bits =
+                next.trailing_zeros().min((end - next).ilog2()).min(ObjectType::MAX_SIZE_BITS);
+            let block = (slot?, next, u8::try_from(bits).ok()?);
+            next += 1 << bits;
+            slot = block.0.checked_add(1);
+            Some(block)
+        })
+    }
+}
+
+/// 每核首个用户任务通过 x0 收到的启动信息。尾随表偏移均相对于本头部起点。
+#[repr(C)]
+#[derive(Debug)]
+pub struct RootBootInfo {
+    /// 根任务所在 CPU 的逻辑核号。
+    pub cpuid: u32,
+    /// 根 `CNode` 的槽索引位宽。使用完整的 64 位能力地址。
+    pub cnode_radix: u32,
+    /// 根任务启动时可分配的槽位范围为 `first_free_slot..(1 << cnode_radix)`。
+    pub first_free_slot: u64,
+    /// 已绑定的 IPC buffer 用户地址。
+    pub ipc_buffer: *mut IpcBuffer,
+    /// 根任务初始栈映射的最低用户虚拟地址，栈向低地址增长。
+    pub stack_base: u64,
+    /// 根任务的内存区间表，表项为 [`BootMemory`]。
+    pub memory: BootTable,
+    /// 本核可领取的 SPI INTID 表，表项为 `u16`。
+    pub spi_intids: BootTable,
+    /// 已启动的内核实例数量，供构造 IPI 目标掩码使用。
+    pub cpu_count: u64,
+    /// 共享应用包的物理区间。
+    pub app_package: PhysRange,
+}

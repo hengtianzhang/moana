@@ -14,7 +14,7 @@ repr_enum! {
     /// 系统调用采用 seL4 MCS 的对象调用模型。目标为 endpoint、notification 或 reply 时，
     /// 执行对应的 IPC 操作；目标为内核对象时，由能力的对象类型和消息头的 `label` 选择方法。
     /// 内核对象方法使用 [`Call`](Syscall::Call) 获得回复，
-    /// 也可用 [`Send`](Syscall::Send) 或 [`TrySend`](Syscall::TrySend) 调用而不接收结果。
+    /// 也可通过 [`Send`](Syscall::Send) 或 [`TrySend`](Syscall::TrySend) 发起单向调用。
     /// 对象方法不单独占用 syscall 编号。
     ///
     /// `signal`、`wait`、`try_wait`、`reply` 和 `ipi_signal` 是用户态封装，
@@ -243,7 +243,7 @@ repr_enum! {
         ///
         /// 组合发送允许将当前调度上下文交给无调度上下文的 endpoint 接收者。
         /// 发送阶段禁止调用 `TCB`、`CNode`、`DomainSet`、`SchedControl` 和 `SchedContext`，
-        /// 与 seL4 MCS 组合调用第一阶段的限制相同。
+        /// 这些限制沿用 seL4 MCS。
         ///
         /// 发送错误静默丢弃，接收错误按 [`RecvCall`](Syscall::RecvCall) 处理。
         TrySendRecvCall,

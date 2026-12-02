@@ -22,6 +22,7 @@ repr_enum! {
     /// 要求 `0 <= start < end <= 页大小`，否则返回 `InvalidArgument`。
     /// 能力必须记录仍然有效的映射；未映射返回 `IllegalOperation`，
     /// ASID 已失效返回 `FailedLookup`，叶映射与能力记录不符返回 `InvalidCapability`。
+    /// 设备映射的缓存维护返回 IllegalOperation。
     /// 维护按缓存行执行，范围边界可能影响同一缓存行内的相邻字节，耗时随范围增长。
     pub enum FrameOp: u64, start = 1, step = 1 {
         /// 建立或更新一个物理页映射。
@@ -35,7 +36,8 @@ repr_enum! {
         /// 权限受 Frame 能力自身读写权限限制，Grant 和 GrantReply 不参与页权限计算。
         /// AArch64 不支持仅写的用户页；没有 Read 权限时不会得到用户可写映射。
         /// 内存类型和执行权限由 [`VmAttributes`](crate::VmAttributes) 决定。
-        /// 默认使用普通可缓存内存。`NOCACHE` 选择普通不可缓存内存，
+        /// 设备 Frame 固定使用 Device 属性。普通 Frame 默认使用普通可缓存内存。
+        /// `NOCACHE` 选择普通不可缓存内存，
         /// `DEVICE` 选择设备内存。两位同时设置返回 `InvalidArgument`。
         /// `UXN` 禁止用户态执行普通内存页，`DEVICE` 映射始终禁止执行。
         ///
