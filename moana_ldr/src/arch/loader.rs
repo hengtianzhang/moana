@@ -78,10 +78,12 @@ unsafe fn clear_table(phys: u64) {
 unsafe fn invalidate_cache(start: u64, len: u64) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            use moa_barrier::system_complete;
+
+            system_complete();
             // SAFETY: 调用方保证地址对应独占的物理页，当前在 EL1 且 MMU 关闭。
             unsafe {
                 core::arch::asm!(
-                    "dsb sy",
                     "mrs {step}, ctr_el0",
                     "ubfx {step}, {step}, #16, #4",
                     "lsl {step}, {word_size}, {step}",
@@ -89,7 +91,6 @@ unsafe fn invalidate_cache(start: u64, len: u64) {
                     "add {address}, {address}, {step}",
                     "cmp {address}, {end}",
                     "b.lo 2b",
-                    "dsb sy",
                     address = inout(reg) start => _,
                     end = in(reg) start + len,
                     word_size = in(reg) 4_u64,
@@ -97,6 +98,7 @@ unsafe fn invalidate_cache(start: u64, len: u64) {
                     options(nostack),
                 );
             }
+            system_complete();
         }
         _ => {
             let _ = (start, len);

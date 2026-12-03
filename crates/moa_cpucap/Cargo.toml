@@ -9,7 +9,6 @@ repository.workspace = true
 description = "Moana 镜像的 CPU 能力配置"
 
 [dependencies]
-moa_sizes.workspace = true
 moa_types.workspace = true
 
 [lints]

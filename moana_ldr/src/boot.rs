@@ -3,7 +3,7 @@
 use core::mem::offset_of;
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
-use moa_barrier::{cpu_relax, smp_store_complete};
+use moa_barrier::{cpu_relax, inner_store_complete};
 use moa_boot::{BootInfo, KernelBootStatus};
 use moa_uapi::{PhysAddr, PhysRange};
 
@@ -75,7 +75,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     for secondary in (0..C::CPU_MAP.len()).filter(|&secondary| secondary != cpuid) {
         // SAFETY: 目标从核仍在加载器等待，装载布局已在任何放行前校验。
         let (launch, bootinfo_pa) = unsafe { packages.load_cpu::<C>(secondary) };
-        smp_store_complete();
+        inner_store_complete();
         LAUNCH.entry.store(launch.entry, Ordering::Relaxed);
         LAUNCH.bootinfo.store(launch.bootinfo, Ordering::Relaxed);
         LAUNCH.pgd.store(launch.pgd.value(), Ordering::Relaxed);

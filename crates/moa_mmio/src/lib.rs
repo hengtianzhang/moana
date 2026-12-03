@@ -20,7 +20,7 @@
 
 #![no_std]
 
-use moa_barrier::{io_rmb, io_wmb};
+use moa_barrier::{after_mmio_read, before_mmio_write};
 
 /// 为某一访问宽度生成 4 个访问器：`{read,write}_relaxed`（裸 volatile）与带 I/O 屏障的
 /// `{read,write}`。
@@ -53,7 +53,7 @@ macro_rules! mmio_accessors {
             unsafe { reg.read_volatile() }
         }
 
-        #[doc = concat!("带屏障的 ", $bits, " 位 MMIO 写：写前发 [`io_wmb`]（aarch64 `dmb oshst`），")]
+        #[doc = concat!("带屏障的 ", $bits, " 位 MMIO 写，写前调用 [`before_mmio_write`]。")]
         #[doc = "在 Outer Shareable 域内排序此前的写与该寄存器写，不保证设备命令完成或刷新非一致性 DMA 缓存。"]
         #[doc = ""]
         #[doc = "# Panics"]
@@ -64,12 +64,12 @@ macro_rules! mmio_accessors {
         #[doc = "设备和平台须支持本访问宽度；访问不得触发异常，设备副作用不得破坏 Rust 内存安全。"]
         #[inline(always)]
         pub unsafe fn $write(base: usize, val: $ty) {
-            io_wmb();
+            before_mmio_write();
             // SAFETY: 由本函数的调用方保证地址有效性与对齐。
             unsafe { $write_relaxed(base, val) };
         }
 
-        #[doc = concat!("带屏障的 ", $bits, " 位 MMIO 读：读后发 [`io_rmb`]（aarch64 `dmb oshld` 加读回值控制依赖），")]
+        #[doc = concat!("带屏障的 ", $bits, " 位 MMIO 读，读后以寄存器值调用 [`after_mmio_read`]。")]
         #[doc = "在 Outer Shareable 域内排序该寄存器读与后续读、写，并保证读后延时在读返回后才开始计时；"]
         #[doc = "不保证设备命令完成。"]
         #[doc = ""]
@@ -83,7 +83,7 @@ macro_rules! mmio_accessors {
         pub unsafe fn $read(base: usize) -> $ty {
             // SAFETY: 由本函数的调用方保证地址有效性与对齐。
             let val = unsafe { $read_relaxed(base) };
-            io_rmb(u64::from(val));
+            after_mmio_read(u64::from(val));
             val
         }
     };

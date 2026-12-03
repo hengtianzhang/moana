@@ -1,14 +1,14 @@
 //! 校验部署目标并生成配置常量和编译选项。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use moa_boot::PsciConduit;
 use moa_cpucap::CpuCap;
-use moa_sizes::Sizes;
 
 use crate::{
-    BuildConfig, Capability, Codegen, ConfigError, CoreGroup, Parameter, Scope, Status, TargetId,
-    TargetSpec, TranslationMode, capability_definition,
+    BuildConfig, Capability, Codegen, ConfigError, CoreGroup, CoreParameters, Parameter, Scope,
+    Status, TargetId, TargetSpec, capability_definition,
 };
 
 /// 配置常量的取值，类型与运行库配置 trait 中的声明一致。
@@ -45,6 +45,21 @@ impl ConstValue {
     }
 }
 
+/// 按 Rust 常量表达式输出，供板型的构建脚本生成实现。
+impl fmt::Display for ConstValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Bool(value) => value.fmt(f),
+            Self::U8(value) => value.fmt(f),
+            Self::U32(value) => value.fmt(f),
+            Self::U64(value) => value.fmt(f),
+            Self::Usize(value) => value.fmt(f),
+            Self::PsciConduit(value) => write!(f, "PsciConduit::{value:?}"),
+            Self::CpuCap(value) => write!(f, "{value:?}"),
+        }
+    }
+}
+
 /// 生成工程据此写出配置 trait 的关联常量。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConstItem {
@@ -77,9 +92,7 @@ impl CorePlan {
         self.target.has(self.core, capability)
     }
 
-    /// 构建计划为该核心组和作用侧提供的运行库配置常量。
-    ///
-    /// 内核侧先输出平台和核心组参数，最后输出 `CPU_CAP`。
+    /// 构建计划为该核心组提供的常量。内核侧返回完整的 `moa_boot::BootConfig`。
     pub fn constants(self, scope: Scope) -> Vec<ConstItem> {
         core_constants(&self.target, self.core, scope)
     }
@@ -110,18 +123,7 @@ impl BuildPlan {
 
     fn new(target: &TargetSpec) -> Result<Self, ConfigError> {
         target.validate()?;
-        // Moana 固定采用普通描述符、4 KiB 基础页和 48 位 VA 的构建契约。
-        // 目标侧的页表层级、启动 TCR 和地址布局须遵守同一契约。
-        let parameters = target.parameters;
-        if parameters.translation_mode != TranslationMode::Standard {
-            return Err(ConfigError::UnimplementedParameter(Parameter::TranslationMode));
-        }
-        if parameters.page_size != u64::SZ_4K {
-            return Err(ConfigError::UnimplementedParameter(Parameter::PageSize));
-        }
-        if parameters.va_bits != 48 {
-            return Err(ConfigError::UnimplementedParameter(Parameter::VaBits));
-        }
+        target.parameters.check_boot_layout()?;
         if let Some((_, capability)) = target.unimplemented_capabilities().next() {
             return Err(ConfigError::Unimplemented(capability));
         }
@@ -159,8 +161,7 @@ pub struct LoaderPlan {
     common_codegen: Vec<Codegen>,
     capabilities: Vec<Capability>,
     rustflags: Vec<String>,
-    icache_maintenance_step_bytes: u32,
-    dcache_maintenance_step_bytes: u32,
+    constants: Vec<ConstItem>,
 }
 
 impl LoaderPlan {
@@ -186,14 +187,9 @@ impl LoaderPlan {
         &self.rustflags
     }
 
-    /// 共用的 I-cache 维护步长，单位为字节。
-    pub const fn icache_maintenance_step_bytes(&self) -> u32 {
-        self.icache_maintenance_step_bytes
-    }
-
-    /// 共用的 D-cache 维护步长，单位为字节。
-    pub const fn dcache_maintenance_step_bytes(&self) -> u32 {
-        self.dcache_maintenance_step_bytes
+    /// 本加载器镜像实现 `moa_boot::BootConfig` 所需的全部常量。
+    pub fn constants(&self) -> &[ConstItem] {
+        &self.constants
     }
 }
 
@@ -214,6 +210,7 @@ impl TargetSpec {
             return Err(ConfigError::NoLoaderCpus);
         }
         self.validate_cpu_assignments()?;
+        self.parameters.check_boot_layout()?;
         let mut group_ids = BTreeSet::new();
         for &affinity in cpu_affinities {
             let cpu = self
@@ -224,10 +221,16 @@ impl TargetSpec {
             group_ids.insert(cpu.core_group);
         }
         let groups: Vec<_> = group_ids.into_iter().map(|index| self.core_groups[index]).collect();
-        let mut icache_step = u32::MAX;
-        let mut dcache_step = u32::MAX;
+        let mut baseline = groups[0].parameters;
+        for parameter in [Parameter::CounterFrequencyHz, Parameter::DmaCacheAlignmentBytes] {
+            if let Some(value) = parameter.value(self.parameters, baseline) {
+                parameter.validate_value(value)?;
+            }
+        }
         for group in &groups {
             for parameter in [
+                Parameter::PaBits,
+                Parameter::AsidBits,
                 Parameter::IcacheLineBytes,
                 Parameter::DcacheLineBytes,
                 Parameter::IcacheMaintenanceStepBytes,
@@ -239,8 +242,16 @@ impl TargetSpec {
                 parameter.validate_value(value)?;
             }
             group.parameters.check_cache_steps()?;
-            icache_step = icache_step.min(group.parameters.icache_maintenance_step_bytes);
-            dcache_step = dcache_step.min(group.parameters.dcache_maintenance_step_bytes);
+            let p = group.parameters;
+            baseline.pa_bits = baseline.pa_bits.min(p.pa_bits);
+            baseline.asid_bits = baseline.asid_bits.min(p.asid_bits);
+            baseline.icache_line_bytes = baseline.icache_line_bytes.min(p.icache_line_bytes);
+            baseline.dcache_line_bytes = baseline.dcache_line_bytes.min(p.dcache_line_bytes);
+            baseline.icache_pipt &= p.icache_pipt;
+            baseline.icache_maintenance_step_bytes =
+                baseline.icache_maintenance_step_bytes.min(p.icache_maintenance_step_bytes);
+            baseline.dcache_maintenance_step_bytes =
+                baseline.dcache_maintenance_step_bytes.min(p.dcache_maintenance_step_bytes);
         }
         let common_codegen: Vec<_> = Codegen::ALL
             .iter()
@@ -261,13 +272,14 @@ impl TargetSpec {
 
         let capabilities = self.loader_capabilities(&groups, requirements)?;
         let rustflags = loader_rustflags(self.build, requirements.codegen, &capabilities)?;
+        let constants =
+            boot_constants(&self, baseline, |cap| groups.iter().all(|&group| self.has(group, cap)));
         Ok(LoaderPlan {
             target_triple: self.build.kernel.triple,
             common_codegen,
             capabilities,
             rustflags,
-            icache_maintenance_step_bytes: icache_step,
-            dcache_maintenance_step_bytes: dcache_step,
+            constants,
         })
     }
 
@@ -339,59 +351,51 @@ impl TargetSpec {
     }
 }
 
-fn core_constants(target: &TargetSpec, core: CoreGroup, scope: Scope) -> Vec<ConstItem> {
-    let mut items = Vec::new();
-    if scope == Scope::Kernel {
-        items.push(ConstItem {
+fn boot_constants(
+    target: &TargetSpec,
+    core: CoreParameters,
+    has: impl Fn(Capability) -> bool,
+) -> Vec<ConstItem> {
+    let platform = target.parameters;
+    let cpu_cap = CpuCap {
+        has_atomics: has(Capability::Atomics),
+        has_cache_dic: has(Capability::CacheDic),
+        has_cache_idc: has(Capability::CacheIdc),
+        has_crc32: has(Capability::Crc32),
+        has_gicv3: has(Capability::Gicv3),
+        ..CpuCap::NONE
+    };
+    vec![
+        ConstItem { name: "PA_BITS", value: ConstValue::U8(core.pa_bits) },
+        ConstItem { name: "VA_BITS", value: ConstValue::U8(platform.va_bits) },
+        ConstItem {
             name: "COUNTER_FREQUENCY_HZ",
-            value: ConstValue::U64(target.parameters.counter_frequency_hz),
-        });
-        items.push(ConstItem {
-            name: "PSCI_CONDUIT",
-            value: ConstValue::PsciConduit(target.parameters.psci_conduit),
-        });
-        // 构建计划已校验对齐不超过 4096，转换不会失败；无需额外对齐时取 0。
-        let alignment = target
-            .parameters
-            .dma_cache_alignment_bytes
-            .map_or(0, |bytes| usize::try_from(bytes).unwrap_or(usize::MAX));
-        items.push(ConstItem { name: "DMA_CACHE_ALIGNMENT", value: ConstValue::Usize(alignment) });
-        items.push(ConstItem {
-            name: "ASID_BITS",
-            value: ConstValue::U8(core.parameters.asid_bits),
-        });
-        items.push(ConstItem {
-            name: "ICACHE_LINE_BYTES",
-            value: ConstValue::U32(core.parameters.icache_line_bytes),
-        });
-        items.push(ConstItem {
-            name: "DCACHE_LINE_BYTES",
-            value: ConstValue::U32(core.parameters.dcache_line_bytes),
-        });
-        items.push(ConstItem {
-            name: "ICACHE_PIPT",
-            value: ConstValue::Bool(core.parameters.icache_pipt),
-        });
-        items.push(ConstItem {
+            value: ConstValue::U64(platform.counter_frequency_hz),
+        },
+        ConstItem { name: "PSCI_CONDUIT", value: ConstValue::PsciConduit(platform.psci_conduit) },
+        ConstItem {
+            name: "DMA_CACHE_ALIGNMENT",
+            value: ConstValue::Usize(platform.dma_cache_alignment_bytes.unwrap_or(0) as usize),
+        },
+        ConstItem { name: "ASID_BITS", value: ConstValue::U8(core.asid_bits) },
+        ConstItem { name: "ICACHE_LINE_BYTES", value: ConstValue::U32(core.icache_line_bytes) },
+        ConstItem { name: "DCACHE_LINE_BYTES", value: ConstValue::U32(core.dcache_line_bytes) },
+        ConstItem { name: "ICACHE_PIPT", value: ConstValue::Bool(core.icache_pipt) },
+        ConstItem {
             name: "ICACHE_MAINTENANCE_STEP_BYTES",
-            value: ConstValue::U32(core.parameters.icache_maintenance_step_bytes),
-        });
-        items.push(ConstItem {
+            value: ConstValue::U32(core.icache_maintenance_step_bytes),
+        },
+        ConstItem {
             name: "DCACHE_MAINTENANCE_STEP_BYTES",
-            value: ConstValue::U32(core.parameters.dcache_maintenance_step_bytes),
-        });
-        items.push(ConstItem {
-            name: "CPU_CAP",
-            value: ConstValue::CpuCap(Box::new(CpuCap {
-                has_atomics: target.has(core, Capability::Atomics),
-                has_cache_dic: target.has(core, Capability::CacheDic),
-                has_cache_idc: target.has(core, Capability::CacheIdc),
-                has_crc32: target.has(core, Capability::Crc32),
-                has_gicv3: target.has(core, Capability::Gicv3),
-                ..CpuCap::NONE
-            })),
-        });
-        return items;
+            value: ConstValue::U32(core.dcache_maintenance_step_bytes),
+        },
+        ConstItem { name: "CPU_CAP", value: ConstValue::CpuCap(Box::new(cpu_cap)) },
+    ]
+}
+
+fn core_constants(target: &TargetSpec, core: CoreGroup, scope: Scope) -> Vec<ConstItem> {
+    if scope == Scope::Kernel {
+        return boot_constants(target, core.parameters, |cap| target.has(core, cap));
     }
     // 多项能力可共用一个常量，任一项被选择即为 true；按名称排序输出。
     let mut flags: BTreeMap<&'static str, bool> = BTreeMap::new();
@@ -405,12 +409,10 @@ fn core_constants(target: &TargetSpec, core: CoreGroup, scope: Scope) -> Vec<Con
         };
         *flags.entry(name).or_default() |= target.has(core, capability);
     }
-    items.extend(
-        flags
-            .into_iter()
-            .map(|(name, selected)| ConstItem { name, value: ConstValue::Bool(selected) }),
-    );
-    items
+    flags
+        .into_iter()
+        .map(|(name, selected)| ConstItem { name, value: ConstValue::Bool(selected) })
+        .collect()
 }
 
 fn core_rustflags(target: &TargetSpec, core: CoreGroup, scope: Scope) -> Vec<String> {
@@ -618,7 +620,7 @@ mod tests {
 
     /// 按声明顺序取出配置 trait 中的关联常量名与类型。
     fn trait_constants(source: &str, name: &str) -> Vec<(String, String)> {
-        let start = source.find(&format!("pub trait {name} {{")).unwrap();
+        let start = source.find(&format!("pub trait {name}")).unwrap();
         let body = &source[start..source[start..].find("\n}").unwrap() + start];
         body.lines()
             .filter_map(|line| line.trim().strip_prefix("const ")?.strip_suffix(';'))
@@ -644,15 +646,9 @@ mod tests {
     }
 
     #[test]
-    fn generated_constants_match_the_runtime_config_traits() {
-        let mut kernel =
-            trait_constants(include_str!("../../../moana/src/config/kernel.rs"), "KernelConfig");
-        // 多内核下每个内核实例只管理一个核心，配置 trait 不声明 CPU 容量常量。
-        assert!(!kernel.iter().any(|(name, _)| name.starts_with("CPUS")));
-        // 中断拓扑、唤醒源和固件电源状态由板级代码填写。
-        kernel.retain(|(name, _)| {
-            !matches!(name.as_str(), "IRQCHIP" | "TIMER_INTID" | "LIGHT_SLEEP" | "DEEP_SLEEP")
-        });
+    fn generated_kernel_constants_match_boot_config() {
+        let boot =
+            trait_constants(include_str!("../../../crates/moa_boot/src/config.rs"), "BootConfig");
         for target in TargetId::ALL.iter().map(|id| id.spec()) {
             for &core in target.core_groups {
                 // 核对构建计划所提供常量的名称、类型与声明顺序。
@@ -660,7 +656,7 @@ mod tests {
                     .into_iter()
                     .map(|item| (item.name.to_owned(), item.value.ty().to_owned()))
                     .collect();
-                assert_eq!(generated, kernel, "{}", target.name);
+                assert_eq!(generated, boot, "{}", target.name);
                 assert_eq!(
                     constant(&target, core, Scope::Kernel, "COUNTER_FREQUENCY_HZ"),
                     Some(ConstValue::U64(target.parameters.counter_frequency_hz)),

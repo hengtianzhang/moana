@@ -45,13 +45,8 @@ pub(crate) fn spi_intids<C: LoaderConfig>(affinity: u64) -> impl Iterator<Item =
 
 /// 校验中断控制器配置及 SPI 路由的 INTID 和目标核。
 pub(super) const fn validate<C: LoaderConfig>() {
-    match C::IRQCHIP {
-        IrqchipConfig::GicV2(_) => {
-            assert!(C::CPU_MAP.len() <= GicV2Config::MAX_CPUS, "GICv2 supports at most 8 CPUs");
-        },
-        IrqchipConfig::GicV3(_) => {
-            assert!(C::CPU_CAP.has_gicv3, "GICv3 requires CPU_CAP.has_gicv3");
-        },
+    if let IrqchipConfig::GicV2(_) = C::IRQCHIP {
+        assert!(C::CPU_MAP.len() <= GicV2Config::MAX_CPUS, "GICv2 supports at most 8 CPUs");
     }
 
     let cpus = CpuMap::new::<C>();

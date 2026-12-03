@@ -270,8 +270,8 @@ unsafe extern "C" fn cpu_setup<C: LoaderConfig>() {
                 PMUVER_IMP_DEF = const regs::ID_AA64DFR0_PMUVER_IMP_DEF,
                 MAIR_ATTR = const moa_boot::MAIR_ATTR,
                 SCTLR_EL1_SET = const regs::SCTLR_EL1_SET,
-                TCR_FLAGS = const (regs::TCR_FLAGS | (regs::pa_range(C::PA_BITS) << regs::TCR_IPS_SHIFT)),
-                TCR_IPS = const regs::pa_range(C::PA_BITS),
+                TCR_FLAGS = const (regs::TCR_FLAGS | (moa_boot::pa_range(C::PA_BITS) << regs::TCR_IPS_SHIFT)),
+                TCR_IPS = const moa_boot::pa_range(C::PA_BITS),
                 TGRAN_SHIFT = const regs::ID_AA64MMFR0_TGRAN_SHIFT,
                 PARANGE_SHIFT = const regs::ID_AA64MMFR0_PARANGE_SHIFT,
             )

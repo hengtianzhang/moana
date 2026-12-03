@@ -244,6 +244,8 @@ version = "0.9.0"
 name = "moa_boot"
 version = "0.9.0"
 dependencies = [
+ "moa_barrier",
+ "moa_cpucap",
  "moa_elf",
  "moa_sizes",
  "moa_types",
@@ -261,7 +263,6 @@ dependencies = [
 name = "moa_cpucap"
 version = "0.9.0"
 dependencies = [
- "moa_sizes",
  "moa_types",
 ]
 

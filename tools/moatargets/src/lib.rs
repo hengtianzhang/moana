@@ -25,8 +25,8 @@
 //!
 //! [`TargetId::build_plan`] 逐个核心组校验依赖、互斥和实现状态，
 //! 工具通过返回的 [`BuildPlan`] 生成运行库配置 trait 的常量和目标编译选项。
-//! [`CorePlan::constants`] 给出该核心组 `impl KernelConfig` 可由构建计划提供的常量，
-//! 包含 ASID 位宽、DMA 对齐等平台和核心组参数，以及统一的 `CPU_CAP`。
+//! [`CorePlan::constants`] 在内核侧生成核心组的完整 [`moa_boot::BootConfig`]。
+//! [`LoaderPlan::constants`] 按实际执行加载器的核心组生成同一组常量。
 //! `IRQCHIP` 和 `TIMER_INTID` 由内核二进制程序的板级代码填写。
 //! FP/ASIMD 已由用户 ABI 固定要求，不设置可关闭的常量。
 //! 配置常量选择支持代码，目标指令扩展由 [`CorePlan::rustflags`] 单独启用。

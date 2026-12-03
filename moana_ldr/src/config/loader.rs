@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 加载器板型配置及其通用校验。
 
-use moa_boot::PsciConduit;
-use moa_cpucap::{CpuCap, valid_cache_step};
+use moa_boot::{BootConfig, validate_boot_config};
 use moa_uapi::PhysRange;
 
 use super::cpu::{self, CpuMapEntry};
 use super::irqchip::{self, IrqchipConfig, SpiRoute};
 use super::memory::LoaderLayout;
 use super::serial::SerialConfig;
-use crate::arch::pa_range;
 
 /// 由加载器二进制程序实现的静态配置。
 ///
@@ -17,30 +15,9 @@ use crate::arch::pa_range;
 /// 这些区间须与 [`Self::LOADER_RAM`] 互不重叠。各设备使用同一虚实地址差，
 /// 以 Device 属性映射到 RAM 恒等映射之后。1 GiB 块可能覆盖区间边缘的空洞，
 /// 设备须经 Device 虚拟地址访问。
-pub trait LoaderConfig {
+pub trait LoaderConfig: BootConfig {
     /// 启动日志使用的板型名称，由加载器二进制程序指定。
     const BOARDNAME: &'static str;
-
-    /// 输出物理地址位宽。
-    const PA_BITS: u8;
-
-    /// 虚拟地址位宽。
-    const VA_BITS: u8;
-
-    /// 按虚拟地址维护指令缓存的步长，须为 4 字节至 128 KiB 之间的 2 的幂。
-    const ICACHE_MAINTENANCE_STEP_BYTES: u32;
-
-    /// 按虚拟地址维护数据缓存的步长，须为 4 字节至 128 KiB 之间的 2 的幂。
-    const DCACHE_MAINTENANCE_STEP_BYTES: u32;
-
-    /// 该加载器镜像的 CPU 能力配置。
-    const CPU_CAP: CpuCap;
-
-    /// 系统计数器的非零频率，单位为 `Hz`，须与 `CNTFRQ_EL0` 的 32 位频率值一致。
-    const COUNTER_FREQUENCY_HZ: u64;
-
-    /// 平台提供的 `PSCI` 调用通道，固件版本须至少为 0.2。
-    const PSCI_CONDUIT: PsciConduit;
 
     /// 每个启动核一条，须包含启动主核。表项下标是逻辑 CPU 编号。
     /// 各核的私有 RAM 区间不得重叠。
@@ -90,20 +67,7 @@ pub trait LoaderConfig {
 /// 由 `runtime_ldr` 在绑定板型时校验静态配置。
 #[doc(hidden)]
 pub const fn __validate<C: LoaderConfig>() {
-    let _ = pa_range(C::PA_BITS);
-    assert!(
-        valid_cache_step(C::ICACHE_MAINTENANCE_STEP_BYTES),
-        "ICACHE_MAINTENANCE_STEP_BYTES must be a power of two from 4 bytes to 128 KiB"
-    );
-    assert!(
-        valid_cache_step(C::DCACHE_MAINTENANCE_STEP_BYTES),
-        "DCACHE_MAINTENANCE_STEP_BYTES must be a power of two from 4 bytes to 128 KiB"
-    );
-    assert!(
-        C::COUNTER_FREQUENCY_HZ != 0 && C::COUNTER_FREQUENCY_HZ <= u32::MAX as u64,
-        "COUNTER_FREQUENCY_HZ must fit the nonzero 32-bit CNTFRQ_EL0 frequency"
-    );
-
+    validate_boot_config::<C>(matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)));
     cpu::validate::<C>();
     irqchip::validate::<C>();
     let _ = LoaderLayout::new::<C>();

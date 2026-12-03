@@ -47,6 +47,21 @@ pub struct TargetParameters {
     pub dma_cache_alignment_bytes: Option<u32>,
 }
 
+impl TargetParameters {
+    pub(crate) fn check_boot_layout(self) -> Result<(), ConfigError> {
+        if self.translation_mode != TranslationMode::Standard {
+            return Err(ConfigError::UnimplementedParameter(Parameter::TranslationMode));
+        }
+        if self.page_size != u64::SZ_4K {
+            return Err(ConfigError::UnimplementedParameter(Parameter::PageSize));
+        }
+        if self.va_bits != 48 {
+            return Err(ConfigError::UnimplementedParameter(Parameter::VaBits));
+        }
+        Ok(())
+    }
+}
+
 /// 核心组参数，同一核心组内的核心共用；使用前仍须逐核核验。
 #[derive(Clone, Copy, Debug)]
 pub struct CoreParameters {

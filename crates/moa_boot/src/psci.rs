@@ -46,6 +46,23 @@ impl PsciConduit {
         }
     }
 
+    /// 查询并校验固件版本，返回 PSCI 主次版本的原始编码。
+    ///
+    /// # Errors
+    ///
+    /// 查询失败或版本低于 0.2 时返回固件的原始结果。
+    ///
+    /// # Safety
+    ///
+    /// 调用者须在固件支持的特权态使用平台指定的通道。
+    #[inline]
+    pub unsafe fn validate_version(self) -> Result<u32, i32> {
+        // SAFETY: 调用方已选择有效通道，PSCI_VERSION 无参数。
+        let version = unsafe { self.invoke(PsciFunction::Version, 0, 0, 0) };
+        let encoded = u32::try_from(version).map_err(|_| version)?;
+        if version >= PSCI_0_2 { Ok(encoded) } else { Err(version) }
+    }
+
     /// 通过板型指定的通道执行 PSCI 操作。
     ///
     /// # Safety
@@ -65,7 +82,7 @@ impl PsciConduit {
                     };
                 }
                 if matches!(function, PsciFunction::On | PsciFunction::Off | PsciFunction::Suspend) {
-                    unsafe { asm!("dsb sy", options(nostack)); }
+                    moa_barrier::system_complete();
                 }
                 match self {
                     Self::Hvc => invoke!("hvc #0"),

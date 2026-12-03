@@ -1,6 +1,6 @@
 //! 加载器的 PSCI 版本查询与起核调用。
 
-use moa_boot::{PSCI_0_2, PsciConduit, PsciFunction};
+use moa_boot::{PsciConduit, PsciFunction};
 
 use crate::config::LoaderConfig;
 
@@ -9,15 +9,16 @@ pub(crate) fn psci_init<C: LoaderConfig>() {
     let conduit = C::PSCI_CONDUIT;
     let method = conduit.as_str();
     // SAFETY: 使用板型指定的固件通道，PSCI_VERSION 只查询版本，所有参数均为零。
-    let status = unsafe { conduit.invoke(PsciFunction::Version, 0, 0, 0) };
-    let version = u32::try_from(status)
-        .unwrap_or_else(|_| panic!("PSCI_VERSION via {method} failed: {status}"));
+    let version = unsafe { conduit.validate_version() }.unwrap_or_else(|status| {
+        assert!(status >= 0, "PSCI_VERSION via {method} failed: {status}");
+        let major = status >> 16;
+        let minor = status & i32::from(u16::MAX);
+        panic!(
+            "PSCI {major}.{minor} via {method} is unsupported, expected a version of at least 0.2"
+        );
+    });
     let major = version >> 16;
     let minor = version & u32::from(u16::MAX);
-    assert!(
-        status >= PSCI_0_2,
-        "PSCI {major}.{minor} via {method} is unsupported, expected a version of at least 0.2"
-    );
     println!("PSCI firmware: version={major}.{minor}, conduit={method}");
 }
 

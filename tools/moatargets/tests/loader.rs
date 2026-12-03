@@ -1,8 +1,8 @@
 //! 加载器的共同编译基线和执行核心约束。
 
 use moatargets::{
-    Capability, Codegen, ConfigError, CoreGroup, CoreParameters, Cpu, LoaderRequirements,
-    Parameter, Scope, TargetId, TargetSpec,
+    Capability, Codegen, ConfigError, ConstValue, CoreGroup, CoreParameters, Cpu, LoaderPlan,
+    LoaderRequirements, Parameter, Scope, TargetId, TargetSpec,
 };
 
 const A53: CoreGroup = TargetId::QemuVirtCortexA53.spec().core_groups[0];
@@ -53,10 +53,11 @@ fn limits_the_intersection_to_the_cores_that_execute_the_loader() {
 }
 
 #[test]
-fn takes_the_two_cache_step_minima_independently() {
+fn boot_constants_follow_the_executing_core_groups() {
     const GROUPS: &[CoreGroup] = &[
         CoreGroup {
             parameters: CoreParameters {
+                asid_bits: 8,
                 icache_maintenance_step_bytes: 32,
                 dcache_line_bytes: 128,
                 dcache_maintenance_step_bytes: 128,
@@ -66,6 +67,7 @@ fn takes_the_two_cache_step_minima_independently() {
         },
         CoreGroup {
             parameters: CoreParameters {
+                pa_bits: 44,
                 icache_line_bytes: 128,
                 icache_maintenance_step_bytes: 128,
                 dcache_maintenance_step_bytes: 64,
@@ -75,13 +77,27 @@ fn takes_the_two_cache_step_minima_independently() {
         },
     ];
     let target = TargetSpec { core_groups: GROUPS, ..MIXED_TARGET };
+    let value = |plan: &LoaderPlan, name: &str| {
+        plan.constants().iter().find(|item| item.name == name).unwrap().value.clone()
+    };
     let plan = target.loader_plan(&[0, 0x400], LoaderRequirements::default()).unwrap();
-    assert_eq!(plan.icache_maintenance_step_bytes(), 32);
-    assert_eq!(plan.dcache_maintenance_step_bytes(), 64);
+    assert_eq!(value(&plan, "ICACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(32));
+    assert_eq!(value(&plan, "DCACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(64));
+    assert_eq!(value(&plan, "DCACHE_LINE_BYTES"), ConstValue::U32(64));
+    assert_eq!(value(&plan, "ICACHE_PIPT"), ConstValue::Bool(false));
+    assert_eq!(value(&plan, "PA_BITS"), ConstValue::U8(40));
+    assert_eq!(value(&plan, "ASID_BITS"), ConstValue::U8(8));
+    let ConstValue::CpuCap(cap) = value(&plan, "CPU_CAP") else { panic!() };
+    assert!(cap.has_crc32 && !cap.has_atomics);
 
     let plan = target.loader_plan(&[0x400], LoaderRequirements::default()).unwrap();
-    assert_eq!(plan.icache_maintenance_step_bytes(), 128);
-    assert_eq!(plan.dcache_maintenance_step_bytes(), 64);
+    assert_eq!(value(&plan, "ICACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(128));
+    assert_eq!(value(&plan, "DCACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(64));
+    assert_eq!(value(&plan, "ICACHE_PIPT"), ConstValue::Bool(true));
+    assert_eq!(value(&plan, "PA_BITS"), ConstValue::U8(44));
+    assert_eq!(value(&plan, "ASID_BITS"), ConstValue::U8(16));
+    let ConstValue::CpuCap(cap) = value(&plan, "CPU_CAP") else { panic!() };
+    assert!(cap.has_crc32 && cap.has_atomics);
 }
 
 #[test]

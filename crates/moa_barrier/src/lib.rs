@@ -5,7 +5,7 @@
 //! 均可在 EL0 执行，共享域及内存属性仍须与使用场景匹配。
 //! 屏障不替代 Rust 原子操作或锁，不能使普通变量的数据竞争合法化。
 //!
-//! [`barrier`] 是通用编译器屏障；其余接口目前仅实现 `AArch64` 裸机目标，
+//! [`compiler_barrier`] 是通用编译器屏障；其余接口目前仅实现 `AArch64` 裸机目标，
 //! 在其他目标调用会 panic。
 
 #![no_std]
@@ -42,11 +42,11 @@ pub fn cpu_relax() {
 ///
 /// 阻止编译器将内存读写跨越此屏障重排序。
 #[inline(always)]
-pub fn barrier() {
+pub fn compiler_barrier() {
     atomic::compiler_fence(Ordering::SeqCst);
 }
 
-/// 处理器读内存屏障(rmb)
+/// Inner Shareable 域读屏障。
 ///
 /// `AArch64` 使用 `dmb ishld`，排序 Inner Shareable 域内屏障前的读与屏障后的读、写。
 ///
@@ -54,7 +54,7 @@ pub fn barrier() {
 ///
 /// 在非 `AArch64` 裸机目标上调用时 panic。
 #[inline(always)]
-pub fn smp_rmb() {
+pub fn inner_read_barrier() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DMB 只约束访存顺序，不访问内存；ISHLD 为合法共享域参数。
@@ -63,12 +63,12 @@ pub fn smp_rmb() {
             }
         }
         _ => {
-            unreachable!("smp_rmb is only implemented for aarch64 bare-metal targets");
+            unreachable!("inner_read_barrier is only implemented for aarch64 bare-metal targets");
         }
     }
 }
 
-/// 处理器写内存屏障(wmb)
+/// Inner Shareable 域写屏障。
 ///
 /// `AArch64` 使用 `dmb ishst`，排序 Inner Shareable 域内屏障前后的写。
 ///
@@ -76,7 +76,7 @@ pub fn smp_rmb() {
 ///
 /// 在非 `AArch64` 裸机目标上调用时 panic。
 #[inline(always)]
-pub fn smp_wmb() {
+pub fn inner_write_barrier() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DMB 只约束访存顺序，不访问内存；ISHST 为合法共享域参数。
@@ -85,12 +85,12 @@ pub fn smp_wmb() {
             }
         }
         _ => {
-            unreachable!("smp_wmb is only implemented for aarch64 bare-metal targets");
+            unreachable!("inner_write_barrier is only implemented for aarch64 bare-metal targets");
         }
     }
 }
 
-/// 处理器内存屏障
+/// Inner Shareable 域全屏障。
 ///
 /// `AArch64` 使用 `dmb ish`，排序 Inner Shareable 域内屏障前后的读、写。
 ///
@@ -98,7 +98,7 @@ pub fn smp_wmb() {
 ///
 /// 在非 `AArch64` 裸机目标上调用时 panic。
 #[inline(always)]
-pub fn smp_mb() {
+pub fn inner_full_barrier() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DMB 只约束访存顺序，不访问内存；ISH 为合法共享域参数。
@@ -107,22 +107,22 @@ pub fn smp_mb() {
             }
         }
         _ => {
-            unreachable!("smp_mb is only implemented for aarch64 bare-metal targets");
+            unreachable!("inner_full_barrier is only implemented for aarch64 bare-metal targets");
         }
     }
 }
 
-/// 多处理器写入完成屏障
+/// Inner Shareable 域写入完成屏障。
 ///
-/// 等待此前的写入对所有处理器完成，再执行后续指令，包括 IPI 发送、TLB 维护等不经内存的
-/// 操作。[`smp_wmb`] 只排序写入，不等待完成；需要让非内存副作用观察到此前写入时使用本屏障。
+/// 等待本核此前的写入在 Inner Shareable 域内完成，再执行后续指令。
+/// 例如，先发布共享数据，再通过 GIC 发送 IPI。仅需排序写入时可使用 [`inner_write_barrier`]。
 /// `AArch64` 使用 `dsb ishst`。
 ///
 /// # Panics
 ///
 /// 在非 `AArch64` 裸机目标上调用时 panic。
 #[inline(always)]
-pub fn smp_store_complete() {
+pub fn inner_store_complete() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DSB 只等待访存完成，不访问内存；ISHST 为合法共享域参数。
@@ -131,8 +131,27 @@ pub fn smp_store_complete() {
             }
         }
         _ => {
-            unreachable!("smp_store_complete is only implemented for aarch64 bare-metal targets");
+            unreachable!("inner_store_complete is only implemented for aarch64 bare-metal targets");
         }
+    }
+}
+
+/// 全系统完成屏障。
+///
+/// 等待本核此前的显式内存访问和缓存维护在全系统共享域内完成，再执行后续指令。
+/// `AArch64` 使用 `dsb sy`。
+///
+/// # Panics
+///
+/// 在非 `AArch64` 裸机目标上调用时 panic。
+#[inline(always)]
+pub fn system_complete() {
+    core::cfg_select! {
+        all(target_arch = "aarch64", target_os = "none") => {
+            // SAFETY: DSB 在 EL0 及更高异常级可执行，SY 指定全系统域内的读写。
+            unsafe { aarch64::__dsb(aarch64::SY) };
+        }
+        _ => unreachable!("system_complete is only implemented for aarch64 bare-metal targets"),
     }
 }
 
@@ -148,7 +167,7 @@ pub fn smp_store_complete() {
 ///
 /// 在非 `AArch64` 裸机目标上调用时 panic。
 #[inline(always)]
-pub fn dma_rmb() {
+pub fn dma_read_barrier() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DMB 只约束访存顺序，不访问内存；OSHLD 为合法共享域参数。
@@ -157,7 +176,7 @@ pub fn dma_rmb() {
             }
         }
         _ => {
-            unreachable!("dma_rmb is only implemented for aarch64 bare-metal targets");
+            unreachable!("dma_read_barrier is only implemented for aarch64 bare-metal targets");
         }
     }
 }
@@ -167,14 +186,14 @@ pub fn dma_rmb() {
 /// 排序 CPU 对与设备共享的一致性内存的写：屏障前的写先于屏障后的写被设备观察到。典型用法
 /// 是先填好描述符内容，再写所有权位把描述符交给设备。`AArch64` 使用 `dmb oshst`。
 ///
-/// 写描述符后通过 `writel` 类访问器敲门铃时无需再加本屏障，带屏障的 MMIO 写已包含
-/// 同样的排序（见 [`io_wmb`]）。只排序访问，不等待完成，也不替代缓存维护。
+/// 通过 `writel` 类访问器写门铃时，访问器已调用 [`before_mmio_write`] 完成所需排序。
+/// 非一致性 DMA 的缓存维护由调用者负责。
 ///
 /// # Panics
 ///
 /// 在非 `AArch64` 裸机目标上调用时 panic。
 #[inline(always)]
-pub fn dma_wmb() {
+pub fn dma_write_barrier() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DMB 只约束访存顺序，不访问内存；OSHST 为合法共享域参数。
@@ -183,22 +202,22 @@ pub fn dma_wmb() {
             }
         }
         _ => {
-            unreachable!("dma_wmb is only implemented for aarch64 bare-metal targets");
+            unreachable!("dma_write_barrier is only implemented for aarch64 bare-metal targets");
         }
     }
 }
 
 /// DMA 一致性内存全屏障
 ///
-/// 排序 CPU 对与设备共享的一致性内存的读、写：屏障前的读、写先于屏障后的读、写。用于
-/// 写后须读（如交还描述符后读设备更新的状态）等 [`dma_rmb`]、[`dma_wmb`] 都不覆盖的
-/// 场景。`AArch64` 使用 `dmb osh`。只排序访问，不等待完成，也不替代缓存维护。
+/// 排序 CPU 对与设备共享的一致性内存的读、写。
+/// 例如，交还描述符后再读取设备更新的状态时，需要写后读排序。
+/// `AArch64` 使用 `dmb osh`。非一致性 DMA 的缓存维护由调用者负责。
 ///
 /// # Panics
 ///
 /// 在非 `AArch64` 裸机目标上调用时 panic。
 #[inline(always)]
-pub fn dma_mb() {
+pub fn dma_full_barrier() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DMB 只约束访存顺序，不访问内存；OSH 为合法共享域参数。
@@ -207,46 +226,46 @@ pub fn dma_mb() {
             }
         }
         _ => {
-            unreachable!("dma_mb is only implemented for aarch64 bare-metal targets");
+            unreachable!("dma_full_barrier is only implemented for aarch64 bare-metal targets");
         }
     }
 }
 
 /// MMIO 写前屏障(写设备寄存器之前)
 ///
-/// 即 [`dma_wmb`]：排序此前对普通内存（含 DMA 缓冲区）的写与后续 MMIO 写，配合 `writel`
-/// 类访问器使用；不提供 DSB 的完成性保证。
+/// 在 `writel` 类访问器写设备寄存器前调用 [`dma_write_barrier`]，
+/// 使此前对普通内存（含 DMA 缓冲区）的写排在该 MMIO 写之前。
 ///
 /// # Panics
 ///
 /// 在非 `AArch64` 裸机目标上调用时 panic。
 #[inline(always)]
-pub fn io_wmb() {
-    dma_wmb();
+pub fn before_mmio_write() {
+    dma_write_barrier();
 }
 
 /// MMIO 读后屏障(读设备寄存器之后)
 ///
-/// `val` 为刚读回的寄存器值，配合 `readl` 类访问器使用。先发 [`dma_rmb`]，排序此前的
-/// MMIO 读与后续读、写；`AArch64` 再由 `val` 构造一个恒不跳转的条件分支，使后续指令控制
-/// 依赖于该读的返回数据。DMB 不排序系统寄存器访问，后续读取计时器前的 [`context_sync`]
-/// 须等此分支解析后才能完成，从而保证读后延时从 MMIO 读返回之后才开始计时。
+/// `value` 为 `readl` 类访问器刚读回的寄存器值。
+/// [`dma_read_barrier`] 使该 MMIO 读排在后续读写之前。
+/// `AArch64` 再用 `value` 构造控制依赖，计时器读取前的 [`context_sync`] 须等分支解析，
+/// 从而保证读后延时从 MMIO 读返回后才开始计时。
 ///
 /// # Panics
 ///
 /// 在非 `AArch64` 裸机目标上调用时 panic。
 #[inline(always)]
-pub fn io_rmb(val: u64) {
-    dma_rmb();
+pub fn after_mmio_read(value: u64) {
+    dma_read_barrier();
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: 只对寄存器做 EOR，tmp 恒为 0，CBNZ 永不跳转；不访问内存、不使用栈、
             // 不改标志位。未声明 nomem，与前面的 DMB 一样充当编译器屏障，二者不会被重排。
             unsafe {
                 core::arch::asm!(
-                    "eor {tmp}, {val}, {val}",
+                    "eor {tmp}, {value}, {value}",
                     "cbnz {tmp}, .",
-                    val = in(reg) val,
+                    value = in(reg) value,
                     tmp = out(reg) _,
                     options(nostack, preserves_flags),
                 );
@@ -254,8 +273,8 @@ pub fn io_rmb(val: u64) {
         }
         _ => {
             // 读回值只用于构造 AArch64 控制依赖，其他目标无对应实现。
-            let _ = val;
-            unreachable!("io_rmb is only implemented for aarch64 bare-metal targets");
+            let _ = value;
+            unreachable!("after_mmio_read is only implemented for aarch64 bare-metal targets");
         }
     }
 }

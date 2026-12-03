@@ -19,7 +19,6 @@ pub(crate) struct LoaderLayout {
 impl LoaderLayout {
     pub(crate) const fn new<C: LoaderConfig>() -> Self {
         const {
-            assert!(C::VA_BITS == 48, "loader boot page tables require 48-bit VA");
             let pa_bits = if C::PA_BITS < C::VA_BITS { C::PA_BITS } else { C::VA_BITS };
             let pa_limit = 1u64 << pa_bits;
             let ram = C::LOADER_RAM;

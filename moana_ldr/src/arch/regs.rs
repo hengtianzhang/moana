@@ -67,16 +67,3 @@ cfg_select! {
     }
     _ => {}
 }
-
-/// 将板型物理地址位宽转换为 `TCR_EL1.IPS`，启动页表采用至多 48 位的格式。
-pub(crate) const fn pa_range(pa_bits: u8) -> u64 {
-    match pa_bits {
-        32 => 0,
-        36 => 1,
-        40 => 2,
-        42 => 3,
-        44 => 4,
-        48 | 52 => 5,
-        _ => panic!("unsupported loader physical address width"),
-    }
-}
