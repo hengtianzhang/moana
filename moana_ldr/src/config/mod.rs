@@ -14,5 +14,7 @@ pub use irqchip::{IrqTrigger, IrqchipConfig, SpiRoute};
 pub use loader::__validate;
 pub use loader::LoaderConfig;
 pub(crate) use memory::LoaderLayout;
+pub use moa_boot::{BootConfig, PsciConduit};
 pub use moa_cpucap::CpuCap;
+pub use moa_uapi::{PhysAddr, PhysRange};
 pub use serial::SerialConfig;

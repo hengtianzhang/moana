@@ -10,7 +10,13 @@ description = "moana 用户态运行库"
 
 [dependencies]
 moa_align.workspace = true
+moa_barrier.workspace = true
+moa_bitflags.workspace = true
+moa_cpio.workspace = true
+moa_elf.workspace = true
+moa_mmio.workspace = true
 moa_sizes.workspace = true
+moa_sync.workspace = true
 moa_types.workspace = true
 moa_uapi.workspace = true
 

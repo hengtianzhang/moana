@@ -392,6 +392,7 @@ version = "0.9.0"
 dependencies = [
  "moa_align",
  "moa_barrier",
+ "moa_bitflags",
  "moa_boot",
  "moa_cpio",
  "moa_cpucap",
@@ -410,8 +411,14 @@ name = "moana_std"
 version = "0.9.0"
 dependencies = [
  "moa_align",
+ "moa_barrier",
+ "moa_bitflags",
+ "moa_cpio",
+ "moa_elf",
+ "moa_mmio",
  "moa_rt_std_macros",
  "moa_sizes",
+ "moa_sync",
  "moa_types",
  "moa_uapi",
 ]

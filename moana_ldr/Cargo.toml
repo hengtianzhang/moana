@@ -11,6 +11,7 @@ description = "moana 启动加载器"
 [dependencies]
 moa_align.workspace = true
 moa_barrier.workspace = true
+moa_bitflags.workspace = true
 moa_boot.workspace = true
 moa_cpio.workspace = true
 moa_cpucap.workspace = true
