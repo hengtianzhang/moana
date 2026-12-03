@@ -72,9 +72,11 @@ repr_enum! {
     pub enum TcbOp: u64, start = 1, step = 1 {
         /// 同时设置线程的 CSpace、VSpace 和 IPC buffer。
         ///
-        /// `pub fn tcb_configure(tcb: Cap<Tcb>, cspace_root: Cap<CNode>, cspace_data: CapData,
-        /// vspace_root: Cap<VSpace>, vspace_data: u64, buffer: u64,
-        /// buffer_frame: Cap<Frame>) -> ErrorCode;`
+        /// ```text
+        /// pub fn tcb_configure(tcb: Cap<Tcb>, cspace_root: Cap<CNode>, cspace_data: CapData,
+        ///     vspace_root: Cap<VSpace>, vspace_data: u64, buffer: u64,
+        ///     buffer_frame: Cap<Frame>) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(1, 0, 3, 3)`。
         /// MR0–MR2 为 `cspace_data`、`vspace_data`、`buffer`；
@@ -88,9 +90,10 @@ repr_enum! {
         Configure,
         /// 设置普通故障端点以及 CSpace、VSpace 根能力。
         ///
-        /// `pub fn tcb_set_space(tcb: Cap<Tcb>, fault_ep: Cap<Endpoint>,
-        /// cspace_root: Cap<CNode>, cspace_data: CapData, vspace_root: Cap<VSpace>,
-        /// vspace_data: u64) -> ErrorCode;`
+        /// ```text
+        /// pub fn tcb_set_space(tcb: Cap<Tcb>, fault_ep: Cap<Endpoint>, cspace_root: Cap<CNode>,
+        ///     cspace_data: CapData, vspace_root: Cap<VSpace>, vspace_data: u64) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(2, 0, 3, 2)`。
         /// MR0、MR1 为 `cspace_data`、`vspace_data`；
@@ -100,8 +103,10 @@ repr_enum! {
         SetSpace,
         /// 设置内核访问 IPC buffer 所需的 Frame 与用户虚拟地址。
         ///
-        /// `pub fn tcb_set_ipc_buffer(tcb: Cap<Tcb>, buffer: u64,
-        /// buffer_frame: Cap<Frame>) -> ErrorCode;`
+        /// ```text
+        /// pub fn tcb_set_ipc_buffer(tcb: Cap<Tcb>, buffer: u64,
+        ///     buffer_frame: Cap<Frame>) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(3, 0, 1, 1)`，MR0 为 `buffer`，附带能力 0 为 `buffer_frame`。
         /// 非零地址须按 1 KiB 对齐，Frame 必须为普通内存；
@@ -114,7 +119,10 @@ repr_enum! {
         SetIpcBuffer,
         /// 设置线程优先级。
         ///
-        /// `pub fn tcb_set_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>, prio: Priority) -> ErrorCode;`
+        /// ```text
+        /// pub fn tcb_set_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>,
+        ///     prio: Priority) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(4, 0, 1, 1)`，MR0 为 `prio`，附带能力 0 为 `authority`。
         /// 上限取 authority 的 MCP，不取目标 TCB 的 MCP；不会修改 MCP。
@@ -122,7 +130,10 @@ repr_enum! {
         SetPriority,
         /// 设置线程的最大可控优先级 MCP。
         ///
-        /// `pub fn tcb_set_mc_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>, mcp: Priority) -> ErrorCode;`
+        /// ```text
+        /// pub fn tcb_set_mc_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>,
+        ///     mcp: Priority) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(5, 0, 1, 1)`，MR0 为 `mcp`，附带能力 0 为 `authority`。
         /// 上限取 authority 的 MCP，不自动降低目标线程的当前优先级。
@@ -130,8 +141,10 @@ repr_enum! {
         SetMcPriority,
         /// 设置 MCP、优先级、调度上下文和普通故障端点。
         ///
-        /// `pub fn tcb_set_sched_params(tcb: Cap<Tcb>, authority: Cap<Tcb>, mcp: Priority,
-        /// prio: Priority, sc: Cap<SchedContext>, fault_ep: Cap<Endpoint>) -> ErrorCode;`
+        /// ```text
+        /// pub fn tcb_set_sched_params(tcb: Cap<Tcb>, authority: Cap<Tcb>, mcp: Priority,
+        ///     prio: Priority, sc: Cap<SchedContext>, fault_ep: Cap<Endpoint>) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(6, 0, 3, 2)`，MR0、MR1 为 `mcp`、`prio`；
         /// 附带能力 0–2 为 `authority`、`sc`、`fault_ep`。
@@ -144,7 +157,9 @@ repr_enum! {
         SetSchedParams,
         /// 设置超时故障端点。
         ///
-        /// `pub fn tcb_set_timeout_endpoint(tcb: Cap<Tcb>, timeout_ep: Cap<Endpoint>) -> ErrorCode;`
+        /// ```text
+        /// pub fn tcb_set_timeout_endpoint(tcb: Cap<Tcb>, timeout_ep: Cap<Endpoint>) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(7, 0, 1, 0)`，附带能力 0 为 `timeout_ep`。
         /// 接受空能力以停用；非空时遵循故障端点的权限要求，否则返回 `InvalidCapability`。
@@ -152,8 +167,10 @@ repr_enum! {
         SetTimeoutEndpoint,
         /// 读取目标线程的寄存器前缀。
         ///
-        /// `pub fn tcb_read_registers(tcb: Cap<Tcb>, flags: ReadRegistersFlags,
-        /// count: u64, regs: &mut UserContext) -> (ErrorCode, u64);`
+        /// ```text
+        /// pub fn tcb_read_registers(tcb: Cap<Tcb>, flags: ReadRegistersFlags, count: u64,
+        ///     regs: &mut UserContext) -> (ErrorCode, u64);
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(8, 0, 0, 2)`，MR0、MR1 为 `flags`、`count`。
         /// `count` 为 1–36，越界返回 `RangeError`；读取当前调用线程返回 `IllegalOperation`。
@@ -164,8 +181,10 @@ repr_enum! {
         ReadRegisters,
         /// 写入目标线程的寄存器前缀。
         ///
-        /// `pub fn tcb_write_registers(tcb: Cap<Tcb>, flags: WriteRegistersFlags,
-        /// count: u64, regs: &UserContext) -> ErrorCode;`
+        /// ```text
+        /// pub fn tcb_write_registers(tcb: Cap<Tcb>, flags: WriteRegistersFlags, count: u64,
+        ///     regs: &UserContext) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(9, 0, 0, 2 + count)`，MR0、MR1 为 `flags`、`count`；
         /// MR2 起先按 `regs.frame`、再按 `regs.integer` 的字段顺序传输前 `count` 个字；
@@ -177,8 +196,10 @@ repr_enum! {
         WriteRegisters,
         /// 在内核内按组选取并复制两个线程的寄存器。
         ///
-        /// `pub fn tcb_copy_registers(tcb: Cap<Tcb>, source: Cap<Tcb>,
-        /// flags: CopyRegistersFlags) -> ErrorCode;`
+        /// ```text
+        /// pub fn tcb_copy_registers(tcb: Cap<Tcb>, source: Cap<Tcb>,
+        ///     flags: CopyRegistersFlags) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(10, 0, 1, 1)`，MR0 为 `flags`，附带能力 0 为 `source`。
         /// TRANSFER_FRAME 选择 [`UserContext::frame`](crate::UserContext::frame)，

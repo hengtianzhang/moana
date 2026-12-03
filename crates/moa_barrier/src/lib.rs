@@ -1,8 +1,9 @@
 //! CPU 屏障与处理器提示
 //!
 //! `AArch64` 实现在 `target_os = "none"` 的目标上启用，不限制 ABI，用户态与内核态共用。
-//! 接口按同步语义命名，不暴露架构指令；`AArch64` 实现使用的 DMB、DSB、ISB 和 YIELD
-//! 均可在 EL0 执行，共享域及内存属性仍须与使用场景匹配。
+//! 接口按同步语义命名，不暴露架构指令。
+//! `AArch64` 实现使用的 DMB、DSB、ISB 和 YIELD 均可在 EL0 执行，
+//! 共享域及内存属性仍须与使用场景匹配。
 //! 屏障不替代 Rust 原子操作或锁，不能使普通变量的数据竞争合法化。
 //!
 //! [`compiler_barrier`] 是通用编译器屏障；其余接口目前仅实现 `AArch64` 裸机目标，
@@ -14,8 +15,6 @@
     feature(stdarch_arm_hints, stdarch_arm_barrier)
 )]
 
-#[cfg(all(target_arch = "aarch64", target_os = "none"))]
-use core::arch::aarch64;
 use core::sync::atomic::{self, Ordering};
 
 /// 自旋等待中的处理器提示，不调用调度器或阻塞当前线程。
@@ -29,7 +28,7 @@ pub fn cpu_relax() {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: YIELD 只是调度提示，不访问内存，也不改变架构状态。
             unsafe {
-                aarch64::__yield();
+                core::arch::aarch64::__yield();
             }
         }
         _ => {
@@ -59,7 +58,7 @@ pub fn inner_read_barrier() {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DMB 只约束访存顺序，不访问内存；ISHLD 为合法共享域参数。
             unsafe {
-                aarch64::__dmb(aarch64::ISHLD);
+                core::arch::aarch64::__dmb(core::arch::aarch64::ISHLD);
             }
         }
         _ => {
@@ -81,7 +80,7 @@ pub fn inner_write_barrier() {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DMB 只约束访存顺序，不访问内存；ISHST 为合法共享域参数。
             unsafe {
-                aarch64::__dmb(aarch64::ISHST);
+                core::arch::aarch64::__dmb(core::arch::aarch64::ISHST);
             }
         }
         _ => {
@@ -103,7 +102,7 @@ pub fn inner_full_barrier() {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DMB 只约束访存顺序，不访问内存；ISH 为合法共享域参数。
             unsafe {
-                aarch64::__dmb(aarch64::ISH);
+                core::arch::aarch64::__dmb(core::arch::aarch64::ISH);
             }
         }
         _ => {
@@ -127,7 +126,7 @@ pub fn inner_store_complete() {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DSB 只等待访存完成，不访问内存；ISHST 为合法共享域参数。
             unsafe {
-                aarch64::__dsb(aarch64::ISHST);
+                core::arch::aarch64::__dsb(core::arch::aarch64::ISHST);
             }
         }
         _ => {
@@ -149,7 +148,7 @@ pub fn system_complete() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DSB 在 EL0 及更高异常级可执行，SY 指定全系统域内的读写。
-            unsafe { aarch64::__dsb(aarch64::SY) };
+            unsafe { core::arch::aarch64::__dsb(core::arch::aarch64::SY) };
         }
         _ => unreachable!("system_complete is only implemented for aarch64 bare-metal targets"),
     }
@@ -157,8 +156,9 @@ pub fn system_complete() {
 
 /// DMA 一致性内存读屏障
 ///
-/// 排序 CPU 对与设备共享的一致性内存的读：屏障前的读先于屏障后的读、写。典型用法是先读
-/// 描述符的所有权或状态位，确认设备已交还后，再读描述符其余字段或数据缓冲区。
+/// 对 CPU 读取设备共享的一致性内存进行排序。屏障前的读先于屏障后的读、写。
+/// 典型用法是先读描述符的所有权或状态位，确认设备已交还后，
+/// 再读描述符其余字段或数据缓冲区。
 /// `AArch64` 使用 `dmb oshld`（Outer Shareable 域，覆盖设备所在的观察者）。
 ///
 /// 只排序访问，不等待完成，也不替代非一致性 DMA 的缓存维护。
@@ -172,7 +172,7 @@ pub fn dma_read_barrier() {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DMB 只约束访存顺序，不访问内存；OSHLD 为合法共享域参数。
             unsafe {
-                aarch64::__dmb(aarch64::OSHLD);
+                core::arch::aarch64::__dmb(core::arch::aarch64::OSHLD);
             }
         }
         _ => {
@@ -183,8 +183,9 @@ pub fn dma_read_barrier() {
 
 /// DMA 一致性内存写屏障
 ///
-/// 排序 CPU 对与设备共享的一致性内存的写：屏障前的写先于屏障后的写被设备观察到。典型用法
-/// 是先填好描述符内容，再写所有权位把描述符交给设备。`AArch64` 使用 `dmb oshst`。
+/// 对 CPU 写入设备共享的一致性内存进行排序。设备先观察到屏障前的写，再观察到屏障后的写。
+/// 典型用法是先填好描述符内容，再写所有权位把描述符交给设备。
+/// `AArch64` 使用 `dmb oshst`。
 ///
 /// 通过 `writel` 类访问器写门铃时，访问器已调用 [`before_mmio_write`] 完成所需排序。
 /// 非一致性 DMA 的缓存维护由调用者负责。
@@ -198,7 +199,7 @@ pub fn dma_write_barrier() {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DMB 只约束访存顺序，不访问内存；OSHST 为合法共享域参数。
             unsafe {
-                aarch64::__dmb(aarch64::OSHST);
+                core::arch::aarch64::__dmb(core::arch::aarch64::OSHST);
             }
         }
         _ => {
@@ -222,7 +223,7 @@ pub fn dma_full_barrier() {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DMB 只约束访存顺序，不访问内存；OSH 为合法共享域参数。
             unsafe {
-                aarch64::__dmb(aarch64::OSH);
+                core::arch::aarch64::__dmb(core::arch::aarch64::OSH);
             }
         }
         _ => {
@@ -293,7 +294,7 @@ pub fn context_sync() {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: ISB 只刷新流水线，不访问内存；SY 为唯一合法参数。
             unsafe {
-                aarch64::__isb(aarch64::SY);
+                core::arch::aarch64::__isb(core::arch::aarch64::SY);
             }
         }
         _ => {

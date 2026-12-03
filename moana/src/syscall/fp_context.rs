@@ -93,12 +93,12 @@ mod tests {
     use core::mem;
 
     use super::{ErrorCode, FpContext, InvocationError, Tcb};
-    use crate::kernel::KernelGlobal;
+    use crate::kernel::KernelState;
 
     #[test]
     fn only_one_context_can_own_a_binding_and_detach_rearms_first_use() {
-        let mut global = KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         let mut first = Tcb::new();
         let mut second = Tcb::new();
         // SAFETY: 全零是 Untyped 创建的有效 FP 上下文。两个对象均由测试独占。

@@ -4,7 +4,7 @@
 use core::mem::size_of;
 use core::ptr;
 
-use moa_align::align_up;
+use moa_align::{align_up, floor_log2};
 use moa_sizes::Sizes;
 use moa_uapi::{CapRights, ErrorCode, LookupFailure, ObjectType, UntypedOp};
 
@@ -53,7 +53,7 @@ impl ObjectLayout {
                 }
                 requested
                     + if ty == ObjectType::CNode {
-                        u64::from(size_of::<CapabilitySlot>().ilog2())
+                        u64::from(floor_log2(size_of::<CapabilitySlot>()))
                     } else {
                         0
                     }
@@ -312,14 +312,15 @@ mod tests {
     use super::{
         Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, Tcb, UntypedRegion,
     };
-    use crate::kernel::KernelGlobal;
-    use crate::syscall::{TcbSlot, TestEntry};
+    use crate::config::KernelConfig;
+    use crate::kernel::KernelState;
+    use crate::syscall::{KernelEntry, TcbSlot};
 
     #[repr(C, align(4096))]
     struct Page([u8; usize::SZ_4K]);
 
-    unsafe fn retype(
-        kernel: &mut TestEntry<'_>,
+    unsafe fn retype<C: KernelConfig>(
+        kernel: &mut KernelEntry<'_, C, 0>,
         source: *mut CapabilitySlot,
         slots: &mut [CapabilitySlot; 8],
         ty: ObjectType,
@@ -370,8 +371,8 @@ mod tests {
     fn interrupted_reset_records_progress_before_installing_any_capability() {
         let mut memory = Page([0xa5; usize::SZ_4K]);
         let mut slots = array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         kernel.sched.reschedule = true;
         // SAFETY: 本测试独占对齐的页、源能力和目标槽。
         unsafe {
@@ -405,77 +406,83 @@ mod tests {
 
     #[test]
     fn private_region_reports_padding_and_restarts_after_children_are_deleted() {
-        let mut pages: [Page; 3] = array::from_fn(|_| Page([0xa5; usize::SZ_4K]));
-        let mut slots = array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
-        let base = pages.as_mut_ptr() as u64;
-        let mut region = UntypedRegion::new(PhysRange::new(base, base + 3 * u64::SZ_4K));
-        let size = size_of::<Tcb>() as u64;
-        // SAFETY: 连续三页属于同一区间，常驻描述符、源槽和目标槽均保活至测试结束。
-        unsafe {
-            let cap = Capability::new(
-                CapabilityKind::Untyped,
-                &raw mut region as u64,
-                0,
-                CapRights::ALL,
-                0,
-                false,
-            );
-            let mut source = CapabilitySlot::new(cap);
-            let src = &raw mut source;
-            kernel.sched.reschedule = true;
-            kernel.syscall.operation_steps = 99;
-            assert!(retype(&mut kernel, src, &mut slots, ObjectType::Tcb, 0, 2).is_err());
-            assert!(kernel.syscall.preempted);
-            assert_eq!(region.initialized, 2 * size);
-            assert_eq!(source.cap.data(), 0);
-            assert_eq!(slots[0].cap, Capability::NULL);
-            kernel.syscall.preempted = false;
-            assert_eq!(retype(&mut kernel, src, &mut slots, ObjectType::Tcb, 0, 2), Ok(2 * size));
-            assert_eq!(slots[1].cap.address(), base + size);
-            assert_eq!(pages[0].0[2 * size_of::<Tcb>()], 0xa5);
-            let before = source.cap;
-            let failure = retype(&mut kernel, src, &mut slots, ObjectType::Page4K, 2, 3);
-            assert_eq!(
-                failure,
-                Err(InvocationError::argument(
-                    ErrorCode::NotEnoughMemory,
-                    3 * u64::SZ_4K - 2 * size
-                ))
-            );
-            assert_eq!(source.cap, before);
-            assert_eq!(slots[2].cap, Capability::NULL);
-            assert_eq!(
-                retype(&mut kernel, src, &mut slots, ObjectType::Page4K, 2, 2),
-                Ok(3 * u64::SZ_4K)
-            );
-            assert_eq!(slots[2].cap.address(), base + u64::SZ_4K);
-            assert!(pages[2].0.iter().all(|&byte| byte == 0));
-            for slot in &mut slots[..4] {
-                kernel.delete_slot(slot).unwrap();
+        fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
+            let mut pages: [Page; 3] = array::from_fn(|_| Page([0xa5; usize::SZ_4K]));
+            let mut slots = array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
+            let base = pages.as_mut_ptr() as u64;
+            let mut region = UntypedRegion::new(PhysRange::new(base, base + 3 * u64::SZ_4K));
+            let size = size_of::<Tcb>() as u64;
+            // SAFETY: 连续三页属于同一区间，常驻描述符、源槽和目标槽均保活至测试结束。
+            unsafe {
+                let cap = Capability::new(
+                    CapabilityKind::Untyped,
+                    &raw mut region as u64,
+                    0,
+                    CapRights::ALL,
+                    0,
+                    false,
+                );
+                let mut source = CapabilitySlot::new(cap);
+                let src = &raw mut source;
+                kernel.sched.reschedule = true;
+                kernel.syscall.operation_steps = 99;
+                assert!(retype(&mut kernel, src, &mut slots, ObjectType::Tcb, 0, 2).is_err());
+                assert!(kernel.syscall.preempted);
+                assert_eq!(region.initialized, 2 * size);
+                assert_eq!(source.cap.data(), 0);
+                assert_eq!(slots[0].cap, Capability::NULL);
+                kernel.syscall.preempted = false;
+                assert_eq!(
+                    retype(&mut kernel, src, &mut slots, ObjectType::Tcb, 0, 2),
+                    Ok(2 * size)
+                );
+                assert_eq!(slots[1].cap.address(), base + size);
+                assert_eq!(pages[0].0[2 * size_of::<Tcb>()], 0xa5);
+                let before = source.cap;
+                let failure = retype(&mut kernel, src, &mut slots, ObjectType::Page4K, 2, 3);
+                assert_eq!(
+                    failure,
+                    Err(InvocationError::argument(
+                        ErrorCode::NotEnoughMemory,
+                        3 * u64::SZ_4K - 2 * size
+                    ))
+                );
+                assert_eq!(source.cap, before);
+                assert_eq!(slots[2].cap, Capability::NULL);
+                assert_eq!(
+                    retype(&mut kernel, src, &mut slots, ObjectType::Page4K, 2, 2),
+                    Ok(3 * u64::SZ_4K)
+                );
+                assert_eq!(slots[2].cap.address(), base + u64::SZ_4K);
+                assert!(pages[2].0.iter().all(|&byte| byte == 0));
+                for slot in &mut slots[..4] {
+                    kernel.delete_slot(slot).unwrap();
+                }
+                let mut copy = CapabilitySlot::new(Capability::NULL);
+                let derived = KernelEntry::<C, 0>::derive_cap(src, source.cap).unwrap();
+                KernelEntry::<C, 0>::insert_cap(src, &raw mut copy, derived);
+                assert!(KernelEntry::<C, 0>::has_children(src));
+                assert_eq!(source.cap.data(), 3 * u64::SZ_4K);
+                assert_eq!(
+                    retype(&mut kernel, &raw mut copy, &mut slots, ObjectType::Tcb, 0, 1),
+                    Ok(size)
+                );
+                kernel.delete_slot(&raw mut copy).unwrap();
+                assert!(KernelEntry::<C, 0>::has_children(src));
+                kernel.delete_slot(&raw mut slots[0]).unwrap();
+                assert_eq!(retype(&mut kernel, src, &mut slots, ObjectType::Tcb, 0, 1), Ok(size));
             }
-            let mut copy = CapabilitySlot::new(Capability::NULL);
-            let derived = <TestEntry>::derive_cap(src, source.cap).unwrap();
-            <TestEntry>::insert_cap(src, &raw mut copy, derived);
-            assert!(<TestEntry>::has_children(src));
-            assert_eq!(source.cap.data(), 3 * u64::SZ_4K);
-            assert_eq!(
-                retype(&mut kernel, &raw mut copy, &mut slots, ObjectType::Tcb, 0, 1),
-                Ok(size)
-            );
-            kernel.delete_slot(&raw mut copy).unwrap();
-            assert!(<TestEntry>::has_children(src));
-            kernel.delete_slot(&raw mut slots[0]).unwrap();
-            assert_eq!(retype(&mut kernel, src, &mut slots, ObjectType::Tcb, 0, 1), Ok(size));
         }
+
+        let mut global = KernelState::test_storage();
+        check(KernelState::test_entry(&mut global));
     }
 
     #[test]
     fn large_frames_align_the_physical_address_inside_a_device_region() {
         for (size, ty) in [(u64::SZ_2M, ObjectType::Page2M), (u64::SZ_1G, ObjectType::Page1G)] {
-            let global = &mut KernelGlobal::new();
-            let mut kernel = global.test_entry();
+            let mut global = KernelState::test_storage();
+            let mut kernel = KernelState::test_entry(&mut global);
             let mut region = UntypedRegion::new(PhysRange::new(size - u64::SZ_4K, 2 * size));
             let mut slots = array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
             // SAFETY: 设备页只发布物理地址；描述符和能力槽由测试独占。

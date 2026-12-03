@@ -335,13 +335,14 @@ mod tests {
     use moa_uapi::Syscall;
 
     use super::{Invocation, Refill, SchedulingContext, Tcb, ThreadState};
-    use crate::kernel::KernelGlobal;
-    use crate::syscall::TestEntry;
+    use crate::config::KernelConfig;
+    use crate::kernel::KernelState;
+    use crate::syscall::KernelEntry;
 
     #[test]
     fn replacing_a_yield_waiter_leaves_other_contexts_pending() {
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::new());
         let mut refills = [[Refill::EMPTY; 2]; 2];
         // SAFETY: 两个 SC 和全部调用者在延期读取完成前保持地址稳定。
@@ -378,18 +379,25 @@ mod tests {
 
     #[test]
     fn sched_durations_round_to_ticks_and_respect_the_refill_limit() {
-        let narrow = u64::MAX / 62_500_000;
-        for nanos in [0, 1, 16, 17, narrow, narrow + 1, u64::MAX] {
-            assert_eq!(TestEntry::<62_500_000>::nanos_to_ticks(nanos, false), Some(nanos / 16));
-            assert_eq!(
-                TestEntry::<62_500_000>::nanos_to_ticks(nanos, true),
-                Some(nanos.div_ceil(16))
-            );
+        fn nanos_to_ticks<C: KernelConfig>(
+            _kernel: &KernelEntry<'_, C, 0>,
+            nanos: u64,
+            round_up: bool,
+        ) -> Option<u64> {
+            KernelEntry::<C, 0>::nanos_to_ticks(nanos, round_up)
         }
-        assert_eq!(
-            TestEntry::<1_000_000_000>::nanos_to_ticks(u64::MAX / 4, true),
-            Some(u64::MAX / 4)
-        );
-        assert_eq!(TestEntry::<1_000_000_000>::nanos_to_ticks(u64::MAX / 4 + 1, false), None);
+
+        let mut global = KernelState::test_storage();
+        {
+            let kernel = KernelState::test_entry_at::<62_500_000>(&mut global);
+            let narrow = u64::MAX / 62_500_000;
+            for nanos in [0, 1, 16, 17, narrow, narrow + 1, u64::MAX] {
+                assert_eq!(nanos_to_ticks(&kernel, nanos, false), Some(nanos / 16));
+                assert_eq!(nanos_to_ticks(&kernel, nanos, true), Some(nanos.div_ceil(16)));
+            }
+        }
+        let kernel = KernelState::test_entry(&mut global);
+        assert_eq!(nanos_to_ticks(&kernel, u64::MAX / 4, true), Some(u64::MAX / 4));
+        assert_eq!(nanos_to_ticks(&kernel, u64::MAX / 4 + 1, false), None);
     }
 }

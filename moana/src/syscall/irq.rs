@@ -3,6 +3,7 @@
 
 use core::ptr;
 
+use moa_align::floor_log2;
 use moa_uapi::{CapRights, ErrorCode, IrqControlOp, IrqHandlerOp};
 
 use super::capability::lookup_empty_slot;
@@ -128,7 +129,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 start,
                 number,
                 CapRights::WRITE,
-                u8::try_from(bytes.ilog2()).unwrap(),
+                u8::try_from(floor_log2(bytes)).unwrap(),
                 false,
             );
             Self::insert_cap(request.extra[0], slot, cap);

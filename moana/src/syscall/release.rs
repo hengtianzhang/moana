@@ -99,13 +99,13 @@ mod tests {
     use moa_time::Tick;
 
     use super::Tcb;
-    use crate::kernel::KernelGlobal;
+    use crate::kernel::KernelState;
     use crate::syscall::{Refill, SchedulingContext, ThreadState};
 
     #[test]
     fn simultaneous_refills_append_fifo_and_dispatch_highest_active_priority() {
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         let mut threads: [Tcb; 68] = array::from_fn(|_| Tcb::new());
         let mut refills = [[Refill::EMPTY; 2]; 68];
         // SAFETY: 各线程独占自己的 SC，所有队列和预算数据在测试结束前地址稳定。

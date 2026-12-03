@@ -35,20 +35,6 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         FakeLock::fake_unlock(self.global);
     }
 
-    /// 设置本次入口的当前线程与已结算时间。
-    ///
-    /// # Safety
-    ///
-    /// 线程、可达能力、队列和 SC 必须地址稳定且由本实例独占。
-    /// 异常入口须已保存完整用户现场，当前线程拥有有效 SC，预算定时器已经设置。
-    /// now 为最近一次记账时刻；同一 SC 的快速移交不要求重新读取计时器或结算预算。
-    /// 当前线程不在就绪队列中，不允许从其他核心进入本实例。
-    #[cfg(test)]
-    pub(crate) unsafe fn set_current(&mut self, thread: *mut Tcb, now: u64) {
-        self.current = thread;
-        self.sched.now = now;
-    }
-
     /// 把可运行且具有预算的线程加入本核就绪队列。
     ///
     /// # Safety
@@ -247,24 +233,23 @@ impl<C, const RAM_BASE: u64> DerefMut for KernelEntry<'_, C, RAM_BASE> {
 }
 
 #[cfg(test)]
-pub(crate) use testing::TestEntry;
-
-#[cfg(test)]
-mod testing {
+mod tests {
+    use core::marker::PhantomData;
     use core::{array, ptr};
 
     use moa_boot::{BootConfig, PsciConduit};
     use moa_cpucap::CpuCap;
+    use moa_sync::FakeLock;
     use moa_uapi::PhysAddr;
 
-    use super::{KernelEntry, PhantomData};
+    use super::KernelEntry;
     use crate::config::{IrqchipConfig, KernelConfig};
-    use crate::kernel::KernelGlobal;
+    use crate::kernel::KernelState;
     use crate::syscall::{Refill, SchedulingContext, Tcb, ThreadState};
 
-    pub(crate) struct Board<const HZ: u64>;
+    pub(crate) struct TestBoard<const HZ: u64>;
 
-    impl<const HZ: u64> BootConfig for Board<HZ> {
+    impl<const HZ: u64> BootConfig for TestBoard<HZ> {
         const PA_BITS: u8 = 48;
         const VA_BITS: u8 = 48;
         const COUNTER_FREQUENCY_HZ: u64 = HZ;
@@ -279,7 +264,7 @@ mod testing {
         const CPU_CAP: CpuCap = CpuCap::NONE;
     }
 
-    impl<const HZ: u64> KernelConfig for Board<HZ> {
+    impl<const HZ: u64> KernelConfig for TestBoard<HZ> {
         const TIMER_INTID: u16 = 27;
         const IRQCHIP: IrqchipConfig = IrqchipConfig::GicV2 {
             irq_count: 1020,
@@ -288,24 +273,45 @@ mod testing {
         };
     }
 
-    // 宿主用进程内的表地址构造测试页表，物理地址和可解引用地址相同。
-    pub(crate) type TestEntry<'a, const HZ: u64 = 1_000_000_000> = KernelEntry<'a, Board<HZ>, 0>;
+    impl KernelState {
+        pub(crate) fn test_entry(
+            storage: &mut FakeLock<Self>,
+        ) -> KernelEntry<'_, TestBoard<1_000_000_000>, 0> {
+            Self::test_entry_at(storage)
+        }
 
-    impl KernelGlobal {
-        pub(crate) fn test_entry(&mut self) -> TestEntry<'_> {
+        // 宿主测试页表直接使用进程内地址，因此物理地址无需换算。
+        pub(crate) fn test_entry_at<const HZ: u64>(
+            storage: &mut FakeLock<Self>,
+        ) -> KernelEntry<'_, TestBoard<HZ>, 0> {
             // SAFETY: 测试独占自己的实例，guard 的生命周期受此借用约束。
-            TestEntry {
-                global: unsafe { self.fake_lock() },
+            KernelEntry {
+                global: unsafe { storage.fake_lock() },
                 current: ptr::null_mut(),
                 config: PhantomData,
             }
         }
     }
 
+    impl<C: KernelConfig> KernelEntry<'_, C, 0> {
+        /// 设置本次入口的当前线程与已结算时间。
+        ///
+        /// # Safety
+        ///
+        /// 线程、可达能力、队列和 SC 必须地址稳定且由本实例独占。
+        /// 异常入口须已保存完整用户现场，当前线程拥有有效 SC，预算定时器已经设置。
+        /// now 为最近一次记账时刻；同一 SC 的快速移交不要求重新读取计时器或结算预算。
+        /// 当前线程不在就绪队列中，不允许从其他核心进入本实例。
+        pub(crate) unsafe fn set_current(&mut self, thread: *mut Tcb, now: u64) {
+            self.current = thread;
+            self.sched.now = now;
+        }
+    }
+
     #[test]
     fn enqueue_front_preserves_active_and_inactive_domain_order() {
-        let mut global = KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::new());
         let mut refills = [[Refill::EMPTY; 2]; 5];
         // SAFETY: 所有线程、SC 和补充数组在两个域的队列排空之前保持有效。

@@ -10,8 +10,9 @@
 //! 栈空间须足以容纳 TLS 与运行时栈帧。
 //! `_start` 固定预留并初始化首线程 TLS，然后设置 TP，不依赖加载者提供的初始 TP。
 
+use std::io::{self, Error, ErrorKind};
 use std::path::PathBuf;
-use std::{env, fs, io};
+use std::{env, fs};
 
 use moa_boot::{ROOT_TASK_STACK_SIZE, USER_LINK_BASE, USER_STACK_TOP};
 use moa_sizes::Sizes;
@@ -30,10 +31,9 @@ pub fn genlinker() -> io::Result<()> {
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
     if arch != "aarch64" || os != "none" || !abi.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected aarch64-unknown-none"));
+        return Err(Error::new(ErrorKind::InvalidInput, "expected aarch64-unknown-none"));
     }
-    let out =
-        PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("missing OUT_DIR"))?);
+    let out = PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| Error::other("missing OUT_DIR"))?);
     let path = out.join("moana-user.lds");
     fs::write(&path, render())?;
     println!("cargo::rustc-link-arg=-zmax-page-size={}", u64::SZ_4K);

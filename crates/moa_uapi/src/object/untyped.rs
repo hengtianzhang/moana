@@ -16,9 +16,11 @@ repr_enum! {
     pub enum UntypedOp: u64 {
         /// 从 Untyped 创建对象，并把新能力放入目标 CNode 的连续空槽。
         ///
-        /// `pub fn untyped_retype(untyped: Cap<Untyped>, ty: ObjectType, log2_size: u64,
-        /// dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
-        /// offset: u64, count: u64) -> (ErrorCode, u64);`
+        /// ```text
+        /// pub fn untyped_retype(untyped: Cap<Untyped>, ty: ObjectType, log2_size: u64,
+        ///     dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64, offset: u64,
+        ///     count: u64) -> (ErrorCode, u64);
+        /// ```
         ///
         /// `untyped`（`x0`）为调用目标，请求消息头为 `MessageInfo::new(1, 0, 1, 6)`。
         /// 调用线程须提供可读的 IPC buffer，供内核读取 MR4、MR5 和附带能力 0。

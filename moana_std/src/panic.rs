@@ -1,7 +1,5 @@
 //! Panic 入口及可由用户属性宏覆盖的默认处理。
 
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = ""))]
-use core::arch::asm;
 use core::cfg_select;
 use core::panic::PanicInfo;
 
@@ -27,7 +25,7 @@ fn default_panic(_: &PanicInfo<'_>) -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             // SAFETY: 目标地址未映射，跳转将产生取指故障，控制流不会返回此处。
-            unsafe { asm!("mov x16, #0x0de0", "br x16", options(noreturn, nostack)) }
+            unsafe { core::arch::asm!("mov x16, #0x0de0", "br x16", options(noreturn, nostack)) }
         }
         _ => { unreachable!() }
     }

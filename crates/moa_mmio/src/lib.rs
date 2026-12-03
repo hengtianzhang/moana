@@ -3,12 +3,13 @@
 //! 提供 8/16/32/64 位 MMIO 读写，命名沿用 Linux 约定（`b`=8、`w`=16、`l`=32、`q`=64）。
 //! 内核与用户态驱动均可复用。每个宽度有两档访问器：
 //!
-//! - `*_relaxed`（如 [`readl_relaxed`]）：裸 volatile，**不发任何屏障**。访问间的顺序仅由该
-//!   物理区的内存类型 / PMA 保证（如 aarch64 `Device-nGnRE` 已保证对同一外设的寄存器访问
-//!   不重排）。适合连续操作同一外设、且不涉及跨普通内存排序的场景。
+//! - `*_relaxed`（如 [`readl_relaxed`]）：裸 volatile，**不发任何屏障**。
+//!   访问间的顺序仅由该物理区的内存类型或 PMA 保证。
+//!   例如，`AArch64` 的 `Device-nGnRE` 保证对同一外设的寄存器访问不重排。
+//!   适合连续操作同一外设、且不涉及跨普通内存排序的场景。
 //! - 带屏障版（如 [`readl`] / [`writel`]）：读后或写前插入 [`moa_barrier`] 的 I/O 屏障，
-//!   在屏障覆盖的共享域内排序相应访问；不保证设备已完成命令，也不代替 DMA 缓存维护。 目前仅实现
-//!   `AArch64`，其他架构调用带屏障版会 panic。
+//!   在屏障覆盖的共享域内排序相应访问；不保证设备已完成命令，也不代替 DMA 缓存维护。
+//!   目前仅支持 `AArch64`，其他架构调用带屏障版会 panic。
 //!
 //! 访问使用目标原生字节序，不做大小端转换。设备和平台必须支持所选访问宽度，
 //! 尤其不能假定所有平台的 64 位 volatile 访问都对应单次不可分割的设备事务。
@@ -22,8 +23,8 @@
 
 use moa_barrier::{after_mmio_read, before_mmio_write};
 
-/// 为某一访问宽度生成 4 个访问器：`{read,write}_relaxed`（裸 volatile）与带 I/O 屏障的
-/// `{read,write}`。
+/// 为某一访问宽度生成 4 个访问器，包括裸 volatile 的 `{read,write}_relaxed`，
+/// 以及带 I/O 屏障的 `{read,write}`。
 macro_rules! mmio_accessors {
     ($ty:ty, $bits:literal, $read_relaxed:ident, $write_relaxed:ident, $read:ident, $write:ident) => {
         #[doc = concat!($bits, " 位 MMIO 写（relaxed，无屏障）。顺序仅由该地址物理区的内存类型 / PMA 保证；")]

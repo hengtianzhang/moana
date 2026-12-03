@@ -2,7 +2,7 @@
 //! 从本核 memblock 建立首个线程、调度上下文和初始能力。
 use core::{ptr, slice};
 
-use moa_align::{align_down, align_up};
+use moa_align::{align_down, align_up, floor_log2};
 use moa_boot::{BootCpu, BootInfo};
 use moa_sizes::Sizes;
 use moa_sync::FakeLock;
@@ -65,7 +65,7 @@ unsafe fn root_cnode<C: KernelConfig>(
         let slots = (usize::try_from(first_slot).unwrap() + grants + 256).next_power_of_two();
         let bytes = (slots * size_of::<CapabilitySlot>()) as u64;
         let cnode = allocate::<CapabilitySlot>(memblock, bytes, bytes);
-        let radix = u8::try_from(slots.ilog2()).unwrap();
+        let radix = u8::try_from(floor_log2(slots)).unwrap();
         let root_cap = Capability::new(
             CapabilityKind::CNode,
             cnode as u64,

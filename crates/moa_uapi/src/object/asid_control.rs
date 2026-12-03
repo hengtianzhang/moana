@@ -14,8 +14,10 @@ repr_enum! {
     pub enum AsidControlOp: u64 {
         /// 从普通 Untyped 创建 ASID 池，把能力写入目标空槽。
         ///
-        /// `pub fn asid_control_make_pool(ctl: Cap<AsidControl>, untyped: Cap<Untyped>,
-        /// dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64) -> ErrorCode;`
+        /// ```text
+        /// pub fn asid_control_make_pool(ctl: Cap<AsidControl>, untyped: Cap<Untyped>,
+        ///     dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(1, 0, 2, 2)`。
         /// MR0、MR1 为 `dest_index`、`dest_depth`；附带能力 0、1 为 `untyped`、`dest_root`。

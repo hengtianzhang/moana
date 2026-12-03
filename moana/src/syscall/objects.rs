@@ -38,35 +38,6 @@ pub(crate) struct Refill {
     pub(crate) amount: u64,
 }
 
-#[cfg(test)]
-impl Refill {
-    /// 空补充项。
-    pub(crate) const EMPTY: Self = Self { ready: 0, amount: 0 };
-}
-
-/// 同步会合点，一条按优先级排列的双向等待队列。
-#[repr(C)]
-#[derive(Debug)]
-pub(crate) struct Endpoint {
-    pub(crate) waiters: WaitQueue,
-    pub(crate) sending: bool,
-    pub(super) badges: *mut Tcb,
-}
-
-impl Endpoint {
-    /// 发送线程从队列指针找回 badge 索引，保留完整端点指针的来源。
-    #[inline(always)]
-    pub(super) const fn wait_queue(endpoint: *mut Self) -> *mut WaitQueue {
-        const { assert!(core::mem::offset_of!(Endpoint, waiters) == 0) };
-        endpoint.cast()
-    }
-
-    /// 构造空端点。
-    pub(crate) const fn new() -> Self {
-        Self { waiters: WaitQueue::EMPTY, sending: false, badges: ptr::null_mut() }
-    }
-}
-
 /// 通知对象，独立保存待处理状态，零 badge 也可以是有效信号。
 #[repr(C)]
 #[derive(Debug)]
@@ -387,6 +358,29 @@ impl Tcb {
     }
 }
 
+/// 同步会合点，一条按优先级排列的双向等待队列。
+#[repr(C)]
+#[derive(Debug)]
+pub(crate) struct Endpoint {
+    pub(crate) waiters: WaitQueue,
+    pub(crate) sending: bool,
+    pub(super) badges: *mut Tcb,
+}
+
+impl Endpoint {
+    /// 发送线程从队列指针找回 badge 索引，保留完整端点指针的来源。
+    #[inline(always)]
+    pub(super) const fn wait_queue(endpoint: *mut Self) -> *mut WaitQueue {
+        const { assert!(core::mem::offset_of!(Endpoint, waiters) == 0) };
+        endpoint.cast()
+    }
+
+    /// 构造空端点。
+    pub(crate) const fn new() -> Self {
+        Self { waiters: WaitQueue::EMPTY, sending: false, badges: ptr::null_mut() }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use core::mem::size_of;
@@ -394,6 +388,11 @@ mod tests {
     use moa_sizes::Sizes;
 
     use super::{Refill, SchedulingContext};
+
+    impl Refill {
+        /// 空补充项。
+        pub(crate) const EMPTY: Self = Self { ready: 0, amount: 0 };
+    }
 
     #[test]
     fn minimum_sc_keeps_two_refills_and_preserves_the_sporadic_flag() {

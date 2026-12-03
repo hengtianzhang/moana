@@ -529,8 +529,9 @@ mod tests {
     use moa_uapi::{CapRights, ErrorCode};
 
     use super::{Capability, CapabilityKind, CapabilitySlot, Endpoint, mask_rights, update_data};
-    use crate::kernel::KernelGlobal;
-    use crate::syscall::{Tcb, TcbSlot, TestEntry};
+    use crate::config::KernelConfig;
+    use crate::kernel::KernelState;
+    use crate::syscall::{KernelEntry, Tcb, TcbSlot};
 
     #[test]
     fn power_derivations_intersect_rights_and_ignore_cap_data() {
@@ -549,106 +550,115 @@ mod tests {
 
     #[test]
     fn revoke_badged_parent_removes_copies_but_preserves_sibling_badge() {
-        let mut endpoint = Endpoint::new();
-        let mut slots: [CapabilitySlot; 4] =
-            array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
-        // SAFETY: 独占对象和四个槽地址固定，派生过程维护 MDB。
-        unsafe {
-            let cap = Capability::new(
-                CapabilityKind::Endpoint,
-                ptr::from_mut(&mut endpoint) as u64,
-                0,
-                CapRights::ALL,
-                5,
-                false,
-            );
-            let base = slots.as_mut_ptr();
-            (*base).cap = cap;
-            (*base).next_flags = 3;
-            TestEntry::<1_000_000_000>::insert_cap(base, base.add(3), cap.with_data(22));
-            TestEntry::<1_000_000_000>::insert_cap(base, base.add(1), cap.with_data(11));
-            TestEntry::<1_000_000_000>::insert_cap(base.add(1), base.add(2), cap.with_data(11));
-            assert!(TestEntry::<1_000_000_000>::has_children(base.add(1)));
-            kernel.delete_slot(base.add(2)).unwrap();
-            assert!(!TestEntry::<1_000_000_000>::has_children(base.add(1)));
-            assert!(TestEntry::<1_000_000_000>::has_children(base));
-            assert_eq!((*base.add(3)).cap.data(), 22);
-            assert_eq!(TestEntry::<1_000_000_000>::derive_cap(base, cap).unwrap(), cap);
-            assert_eq!(
-                TestEntry::<1_000_000_000>::derive_cap(base, Capability::NULL).unwrap_err().code,
-                ErrorCode::IllegalOperation
-            );
+        fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
+            let mut endpoint = Endpoint::new();
+            let mut slots: [CapabilitySlot; 4] =
+                array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
+            // SAFETY: 独占对象和四个槽地址固定，派生过程维护 MDB。
+            unsafe {
+                let cap = Capability::new(
+                    CapabilityKind::Endpoint,
+                    ptr::from_mut(&mut endpoint) as u64,
+                    0,
+                    CapRights::ALL,
+                    5,
+                    false,
+                );
+                let base = slots.as_mut_ptr();
+                (*base).cap = cap;
+                (*base).next_flags = 3;
+                KernelEntry::<C, 0>::insert_cap(base, base.add(3), cap.with_data(22));
+                KernelEntry::<C, 0>::insert_cap(base, base.add(1), cap.with_data(11));
+                KernelEntry::<C, 0>::insert_cap(base.add(1), base.add(2), cap.with_data(11));
+                assert!(KernelEntry::<C, 0>::has_children(base.add(1)));
+                kernel.delete_slot(base.add(2)).unwrap();
+                assert!(!KernelEntry::<C, 0>::has_children(base.add(1)));
+                assert!(KernelEntry::<C, 0>::has_children(base));
+                assert_eq!((*base.add(3)).cap.data(), 22);
+                assert_eq!(KernelEntry::<C, 0>::derive_cap(base, cap).unwrap(), cap);
+                assert_eq!(
+                    KernelEntry::<C, 0>::derive_cap(base, Capability::NULL).unwrap_err().code,
+                    ErrorCode::IllegalOperation
+                );
+            }
         }
+
+        let mut global = KernelState::test_storage();
+        check(KernelState::test_entry(&mut global));
     }
 
     #[test]
     fn deleting_last_tcb_unlinks_both_endpoint_slots() {
-        let mut endpoint = Endpoint::new();
-        let mut thread = Tcb::new();
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
-        // SAFETY: 线程和端点在整个删除过程中地址稳定，外部槽保活端点。
-        unsafe {
-            let endpoint_cap = Capability::new(
-                CapabilityKind::Endpoint,
-                &raw mut endpoint as u64,
-                0,
-                CapRights::ALL,
-                0,
-                false,
-            );
-            let mut source = CapabilitySlot::new(endpoint_cap);
-            let mut tcb = CapabilitySlot::new(Capability::new(
-                CapabilityKind::Tcb,
-                &raw mut thread as u64,
-                0,
-                CapRights::ALL,
-                0,
-                false,
-            ));
-            for index in [TcbSlot::FaultEndpoint, TcbSlot::TimeoutEndpoint] {
-                TestEntry::<1_000_000_000>::insert_cap(
-                    &raw mut source,
-                    &raw mut thread.slots[index.value()],
-                    endpoint_cap,
+        fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
+            let mut endpoint = Endpoint::new();
+            let mut thread = Tcb::new();
+            // SAFETY: 线程和端点在整个删除过程中地址稳定，外部槽保活端点。
+            unsafe {
+                let endpoint_cap = Capability::new(
+                    CapabilityKind::Endpoint,
+                    &raw mut endpoint as u64,
+                    0,
+                    CapRights::ALL,
+                    0,
+                    false,
                 );
+                let mut source = CapabilitySlot::new(endpoint_cap);
+                let mut tcb = CapabilitySlot::new(Capability::new(
+                    CapabilityKind::Tcb,
+                    &raw mut thread as u64,
+                    0,
+                    CapRights::ALL,
+                    0,
+                    false,
+                ));
+                for index in [TcbSlot::FaultEndpoint, TcbSlot::TimeoutEndpoint] {
+                    KernelEntry::<C, 0>::insert_cap(
+                        &raw mut source,
+                        &raw mut thread.slots[index.value()],
+                        endpoint_cap,
+                    );
+                }
+                kernel.delete_slot(&raw mut tcb).unwrap();
+                assert!(thread.slots.iter().all(|slot| slot.cap == Capability::NULL));
+                assert_eq!(tcb.cap, Capability::NULL);
+                assert_eq!(source.cap, endpoint_cap);
+                assert!(source.next().is_null());
             }
-            kernel.delete_slot(&raw mut tcb).unwrap();
-            assert!(thread.slots.iter().all(|slot| slot.cap == Capability::NULL));
-            assert_eq!(tcb.cap, Capability::NULL);
-            assert_eq!(source.cap, endpoint_cap);
-            assert!(source.next().is_null());
         }
+
+        let mut global = KernelState::test_storage();
+        check(KernelState::test_entry(&mut global));
     }
 
     #[test]
     fn deleting_last_cnode_handles_a_self_referential_slot() {
-        let mut slots: [CapabilitySlot; 2] =
-            array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
-        // SAFETY: CNode 存储是两个有效槽，测试结束前全部对象保持稳定。
-        unsafe {
-            let cap = Capability::new(
-                CapabilityKind::CNode,
-                slots.as_mut_ptr() as u64,
-                0,
-                CapRights::NONE,
-                1,
-                false,
-            );
-            let mut external = CapabilitySlot::new(cap);
-            TestEntry::<1_000_000_000>::move_cap(
-                ptr::from_mut(&mut external),
-                slots.as_mut_ptr(),
-                cap,
-            );
-            kernel.delete_slot(slots.as_mut_ptr()).unwrap();
-            assert_eq!(slots[0].cap, Capability::NULL);
-            assert_eq!(slots[1].cap, Capability::NULL);
-            assert_eq!(external.cap, Capability::NULL);
+        fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
+            let mut slots: [CapabilitySlot; 2] =
+                array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
+            // SAFETY: CNode 存储是两个有效槽，测试结束前全部对象保持稳定。
+            unsafe {
+                let cap = Capability::new(
+                    CapabilityKind::CNode,
+                    slots.as_mut_ptr() as u64,
+                    0,
+                    CapRights::NONE,
+                    1,
+                    false,
+                );
+                let mut external = CapabilitySlot::new(cap);
+                KernelEntry::<C, 0>::move_cap(
+                    ptr::from_mut(&mut external),
+                    slots.as_mut_ptr(),
+                    cap,
+                );
+                kernel.delete_slot(slots.as_mut_ptr()).unwrap();
+                assert_eq!(slots[0].cap, Capability::NULL);
+                assert_eq!(slots[1].cap, Capability::NULL);
+                assert_eq!(external.cap, Capability::NULL);
+            }
         }
+
+        let mut global = KernelState::test_storage();
+        check(KernelState::test_entry(&mut global));
     }
 }

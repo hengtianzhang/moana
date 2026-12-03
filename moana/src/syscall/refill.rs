@@ -56,18 +56,6 @@ impl SchedulingContext {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) unsafe fn budget(&self) -> u64 {
-        let mut sum = 0;
-        // SAFETY: 只读取环的有效项。
-        unsafe {
-            for offset in 0..self.length {
-                sum += (*self.refills.add(self.refill_index(offset))).amount;
-            }
-        }
-        sum
-    }
-
     pub(crate) unsafe fn configure_refills(
         &mut self,
         now: u64,
@@ -208,6 +196,19 @@ impl SchedulingContext {
 #[cfg(test)]
 mod tests {
     use super::{Refill, SchedulingContext};
+
+    impl SchedulingContext {
+        pub(crate) unsafe fn budget(&self) -> u64 {
+            let mut sum = 0;
+            // SAFETY: 只读取环的有效项。
+            unsafe {
+                for offset in 0..self.length {
+                    sum += (*self.refills.add(self.refill_index(offset))).amount;
+                }
+            }
+            sum
+        }
+    }
 
     #[test]
     fn split_full_ring_and_overrun_conserve_budget() {

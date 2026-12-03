@@ -95,8 +95,10 @@ repr_enum! {
     pub enum Syscall: u64, start = 0, step = 1 {
         /// 发送消息、通知或调用对象。
         ///
-        /// `pub fn send(dest: Cap<AnyObject>, info: MessageInfo,
-        /// mr0: u64, mr1: u64, mr2: u64, mr3: u64);`
+        /// ```text
+        /// pub fn send(dest: Cap<AnyObject>, info: MessageInfo, mr0: u64, mr1: u64, mr2: u64,
+        ///     mr3: u64);
+        /// ```
         ///
         /// `dest`（`x0`）指定发送目标，`info`（`x1`）描述发送消息，
         /// `mr0`–`mr3`（`x2`–`x5`）是消息的前四个字，其余消息字和附带能力见通用约定。
@@ -109,8 +111,10 @@ repr_enum! {
         Send,
         /// 非阻塞地发送消息、通知或调用对象。
         ///
-        /// `pub fn try_send(dest: Cap<AnyObject>, info: MessageInfo,
-        /// mr0: u64, mr1: u64, mr2: u64, mr3: u64);`
+        /// ```text
+        /// pub fn try_send(dest: Cap<AnyObject>, info: MessageInfo, mr0: u64, mr1: u64, mr2: u64,
+        ///     mr3: u64);
+        /// ```
         ///
         /// `dest`（`x0`）指定发送目标，`info`（`x1`）和 `mr0`–`mr3`（`x2`–`x5`）为发送内容。
         /// 没有返回值，参数寄存器保持原值，不报告消息是否交付。
@@ -154,9 +158,10 @@ repr_enum! {
         TryRecv,
         /// 发出请求并等待回复。
         ///
-        /// `pub fn call(dest: Cap<AnyObject>, info: MessageInfo,
-        /// mr0: u64, mr1: u64, mr2: u64, mr3: u64)
-        /// -> (Badge, MessageInfo, u64, u64, u64, u64);`
+        /// ```text
+        /// pub fn call(dest: Cap<AnyObject>, info: MessageInfo, mr0: u64, mr1: u64, mr2: u64,
+        ///     mr3: u64) -> (Badge, MessageInfo, u64, u64, u64, u64);
+        /// ```
         ///
         /// `dest`（`x0`）指定调用目标，`info`（`x1`）和 `mr0`–`mr3`（`x2`–`x5`）为请求内容。
         /// 收到回复时，返回 `(badge, info, mr0, mr1, mr2, mr3)`，依次位于 `x0`–`x5`：
@@ -176,8 +181,10 @@ repr_enum! {
         Call,
         /// 接收请求并提供回复对象。
         ///
-        /// `pub fn recv_call(src: Cap<Waitable>, reply: Cap<Reply>)
-        /// -> (Badge, MessageInfo, u64, u64, u64, u64);`
+        /// ```text
+        /// pub fn recv_call(src: Cap<Waitable>,
+        ///     reply: Cap<Reply>) -> (Badge, MessageInfo, u64, u64, u64, u64);
+        /// ```
         ///
         /// `src`（`x0`）指定接收源，`reply`（`x6`）指定保存调用者的回复对象。
         /// `reply` 虽是第二个参数，仍固定放在 `x6`，`x1`–`x5` 不传递输入。
@@ -197,8 +204,10 @@ repr_enum! {
         RecvCall,
         /// 非阻塞地接收请求并提供回复对象。
         ///
-        /// `pub fn try_recv_call(src: Cap<Waitable>, reply: Cap<Reply>)
-        /// -> (Badge, MessageInfo, u64, u64, u64, u64);`
+        /// ```text
+        /// pub fn try_recv_call(src: Cap<Waitable>,
+        ///     reply: Cap<Reply>) -> (Badge, MessageInfo, u64, u64, u64, u64);
+        /// ```
         ///
         /// `src`（`x0`）指定接收源，`reply`（`x6`）指定回复对象，`x1`–`x5` 不传递输入。
         /// 返回 `(badge, info, mr0, mr1, mr2, mr3)`，依次位于 `x0`–`x5`。
@@ -211,9 +220,10 @@ repr_enum! {
         TryRecvCall,
         /// 回复当前请求并接收下一请求。
         ///
-        /// `pub fn reply_recv_call(src: Cap<Waitable>, info: MessageInfo,
-        /// mr0: u64, mr1: u64, mr2: u64, mr3: u64, reply: Cap<Reply>)
-        /// -> (Badge, MessageInfo, u64, u64, u64, u64);`
+        /// ```text
+        /// pub fn reply_recv_call(src: Cap<Waitable>, info: MessageInfo, mr0: u64, mr1: u64,
+        ///     mr2: u64, mr3: u64, reply: Cap<Reply>) -> (Badge, MessageInfo, u64, u64, u64, u64);
+        /// ```
         ///
         /// `src`（`x0`）指定下一次接收的来源，`info`（`x1`）和 MR（`x2`–`x5`）为当前回复内容。
         /// `reply`（`x6`）先用于回复当前调用者，再用于保存下一次调用者；`x7` 不参与此调用。
@@ -229,9 +239,11 @@ repr_enum! {
         ReplyRecvCall,
         /// 非阻塞发送后接收请求，并提供回复对象。
         ///
-        /// `pub fn try_send_recv_call(src: Cap<Waitable>, info: MessageInfo,
-        /// mr0: u64, mr1: u64, mr2: u64, mr3: u64, reply: Cap<Reply>, dest: Cap<AnyObject>)
-        /// -> (Badge, MessageInfo, u64, u64, u64, u64);`
+        /// ```text
+        /// pub fn try_send_recv_call(src: Cap<Waitable>, info: MessageInfo, mr0: u64, mr1: u64,
+        ///     mr2: u64, mr3: u64, reply: Cap<Reply>,
+        ///     dest: Cap<AnyObject>) -> (Badge, MessageInfo, u64, u64, u64, u64);
+        /// ```
         ///
         /// `src`（`x0`）指定接收源，`info`（`x1`）和 MR（`x2`–`x5`）为发送内容。
         /// `reply`（`x6`）指定接收时使用的回复对象，`dest`（`x7`）指定发送目标。
@@ -250,9 +262,11 @@ repr_enum! {
         TrySendRecvCall,
         /// 非阻塞发送后接收，不提供回复对象。
         ///
-        /// `pub fn try_send_recv(src: Cap<Waitable>, info: MessageInfo,
-        /// mr0: u64, mr1: u64, mr2: u64, mr3: u64, dest: Cap<AnyObject>)
-        /// -> (Badge, MessageInfo, u64, u64, u64, u64);`
+        /// ```text
+        /// pub fn try_send_recv(src: Cap<Waitable>, info: MessageInfo, mr0: u64, mr1: u64,
+        ///     mr2: u64, mr3: u64,
+        ///     dest: Cap<AnyObject>) -> (Badge, MessageInfo, u64, u64, u64, u64);
+        /// ```
         ///
         /// `src`（`x0`）指定接收源，`info`（`x1`）和 MR（`x2`–`x5`）为发送内容。
         /// `dest` 固定放在 `x7`，`x6` 不参与此调用，不能按参数顺序把 `dest` 放进 `x6`。

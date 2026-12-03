@@ -5,7 +5,7 @@ use moa_boot::PsciFunction;
 use moa_time::Tick;
 use moa_uapi::{ErrorCode, PowerManageOp};
 
-use super::gic::Gic;
+use super::gic::{Gic, LocalState};
 use super::{dispatch, gic, regs, resume};
 use crate::config::{KernelConfig, SuspendState};
 use crate::syscall::{InvocationError, KernelEntry};
@@ -72,7 +72,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig, const RAM_BASE: u64>(
                 }
             }
         }
-        let local = (!light).then(|| gic::LocalState::save::<C>(&k.irq.gic));
+        let local = (!light).then(|| LocalState::save::<C>(&k.irq.gic));
         let dist = state.save_distributor.then(|| gic::distributor_save::<C>(k.power.spi_save));
         let mut paused = 0;
         let interrupted =

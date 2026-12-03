@@ -1,5 +1,7 @@
 //! 内核镜像的配置及其静态和逐核校验。
 
+use core::iter;
+
 use moa_boot::{
     BootConfig, BootInfo, KernelBootStatus, validate_boot_config, validate_counter_frequency,
 };
@@ -51,7 +53,7 @@ impl IrqchipConfig {
                 (PhysRange::from(distributor, u64::SZ_64K), None, redistributors)
             },
         };
-        core::iter::once(dist).chain(cpu).chain(redistributors.iter().copied())
+        iter::once(dist).chain(cpu).chain(redistributors.iter().copied())
     }
 }
 

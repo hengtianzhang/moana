@@ -133,6 +133,7 @@ impl KernelState {
 const _: () = {
     use core::mem::offset_of;
 
+    use moa_align::is_aligned;
     use moa_sizes::Sizes;
 
     assert!(offset_of!(KernelState, sched.domain) < usize::SZ_64);
@@ -141,9 +142,9 @@ const _: () = {
         offset_of!(KernelState, syscall.result) / usize::SZ_64
             == offset_of!(KernelState, syscall.result_len) / usize::SZ_64
     );
-    assert!(offset_of!(KernelState, ready.bitmap).is_multiple_of(usize::SZ_32));
-    assert!(offset_of!(KernelState, ready.queues).is_multiple_of(usize::SZ_16));
-    assert!(offset_of!(KernelState, vm.asid_pools).is_multiple_of(usize::SZ_16));
+    assert!(is_aligned(offset_of!(KernelState, ready.bitmap), usize::SZ_32));
+    assert!(is_aligned(offset_of!(KernelState, ready.queues), usize::SZ_16));
+    assert!(is_aligned(offset_of!(KernelState, vm.asid_pools), usize::SZ_16));
     assert!(offset_of!(KernelState, vm.asid_pools) < usize::SZ_4K);
 };
 
@@ -169,3 +170,16 @@ impl Deref for KernelGlobal {
 unsafe impl Sync for KernelGlobal {}
 
 pub(crate) static KERNEL: KernelGlobal = KernelGlobal::new();
+
+#[cfg(test)]
+mod tests {
+    use moa_sync::FakeLock;
+
+    use super::KernelState;
+
+    impl KernelState {
+        pub(crate) const fn test_storage() -> FakeLock<Self> {
+            FakeLock::new(Self::new())
+        }
+    }
+}

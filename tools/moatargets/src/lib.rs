@@ -74,7 +74,7 @@
 //!
 //! # DMA 对齐
 //!
-//! [`TargetParameters::dma_cache_alignment_bytes`] 声明目标支持的 DMA 路径是否需要额外缓存隔离对齐。
+//! [`TargetParameters::dma_cache_alignment_bytes`] 指定 DMA 路径所需的额外缓存隔离对齐。
 //! 无需额外对齐时取 `None`，构建计划生成内核常量 `DMA_CACHE_ALIGNMENT = 0`。
 //! 需要额外对齐时取 `Some(n)`，其中 `n` 为 4 至 4096 字节的二次幂。
 //! 用户态通过系统查询取得内核核验后的值。

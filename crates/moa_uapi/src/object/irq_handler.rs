@@ -14,8 +14,10 @@ repr_enum! {
     pub enum IrqHandlerOp: u64, start = 1, step = 1 {
         /// 设置中断到达时发送信号的 Notification。
         ///
-        /// `pub fn irq_handler_set_notification(handler: Cap<IrqHandler>,
-        /// ntfn: Cap<Notification>) -> ErrorCode;`
+        /// ```text
+        /// pub fn irq_handler_set_notification(handler: Cap<IrqHandler>,
+        ///     ntfn: Cap<Notification>) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(1, 0, 1, 0)`，附带能力 0 为 `ntfn`。
         /// 必须是具有 Write 权限的 Notification，否则返回 `InvalidCapability`。

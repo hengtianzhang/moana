@@ -13,11 +13,6 @@ pub(crate) struct AsidPool {
     pub(crate) roots: [*mut u64; 512],
 }
 
-#[cfg(test)]
-impl AsidPool {
-    pub(crate) const EMPTY: Self = Self { roots: [ptr::null_mut(); 512] };
-}
-
 /// 已登记的 ASID 池。只有前 initialized 个根槽可以读取。
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AsidPoolEntry {

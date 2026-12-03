@@ -1,9 +1,8 @@
 //! Moana 内核的静态 ELF 链接支持。
 //!
-//! 内核二进制的 `build.rs` 调用 [`genlinker`]。内核在
-//! `.head.text.entry` 中定义入口 `_head`，加载器通过 `x0` 传入
-//! `BootInfo` 的内核虚拟地址。内核以 [`moa_boot::KERNEL_LINK_BASE`] 链接，
-//! 加载器根据各核的私有 RAM 布局确定物理装载地址。
+//! 内核二进制的 `build.rs` 调用 [`genlinker`]。
+//! 内核在 `.head.text.entry` 中定义入口 `_head`，加载器通过 `x0` 传入 `BootInfo` 的内核虚拟地址。
+//! 内核以 [`moa_boot::KERNEL_LINK_BASE`] 链接，加载器根据各核的私有 RAM 布局确定物理装载地址。
 //! 镜像头记录常驻入口 `__resume` 相对于 `__kernel_start` 的偏移。
 //!
 //! `__kernel_start..__kernel_end` 是按页对齐的内核映像区间，
@@ -11,8 +10,9 @@
 //! 常驻的代码、只读数据、可写数据和 BSS 各自导出起止符号，末端均为开区间。
 //! `__stack_bottom..__stack_top` 是常驻内核栈的范围，入口用 `__stack_top` 设置 `SP`。
 
+use std::io::{self, Error, ErrorKind};
 use std::path::PathBuf;
-use std::{env, fs, io};
+use std::{env, fs};
 
 use moa_boot::{KERNEL_LINK_BASE, KERNEL_RESUME_FIELD, KERNEL_STACK_SIZE};
 use moa_sizes::Sizes;
@@ -29,13 +29,9 @@ pub fn genlinker() -> io::Result<()> {
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
     if arch != "aarch64" || os != "none" || abi != "softfloat" {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "expected aarch64-unknown-none-softfloat",
-        ));
+        return Err(Error::new(ErrorKind::InvalidInput, "expected aarch64-unknown-none-softfloat"));
     }
-    let out =
-        PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("missing OUT_DIR"))?);
+    let out = PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| Error::other("missing OUT_DIR"))?);
     let path = out.join("moana-kernel.lds");
     let page_size = u64::SZ_4K;
     let script = include_str!("kernel.lds")

@@ -15,7 +15,9 @@ repr_enum! {
     pub enum SchedContextOp: u64, start = 1, step = 1 {
         /// 绑定到线程或通知对象。
         ///
-        /// `pub fn sched_context_bind(sc: Cap<SchedContext>, obj: Cap<SchedBindable>) -> ErrorCode;`
+        /// ```text
+        /// pub fn sched_context_bind(sc: Cap<SchedContext>, obj: Cap<SchedBindable>) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(1, 0, 1, 0)`，附带能力 0 为 `obj`。
         /// 对 TCB 绑定时，双方不能已有 TCB–SC 绑定；
@@ -35,8 +37,10 @@ repr_enum! {
         Unbind,
         /// 只解除与指定对象的绑定。
         ///
-        /// `pub fn sched_context_unbind_object(sc: Cap<SchedContext>,
-        /// obj: Cap<SchedBindable>) -> ErrorCode;`
+        /// ```text
+        /// pub fn sched_context_unbind_object(sc: Cap<SchedContext>,
+        ///     obj: Cap<SchedBindable>) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(3, 0, 1, 0)`，附带能力 0 为 `obj`。
         /// 指定对象必须实际绑定到此 SC，其他种类的绑定保持不变。

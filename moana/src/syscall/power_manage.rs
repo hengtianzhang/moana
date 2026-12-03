@@ -5,8 +5,6 @@ use moa_boot::PsciFunction;
 use moa_uapi::{CpuState, ErrorCode, PowerManageOp};
 
 use super::{Invocation, InvocationError, KernelEntry};
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-use crate::arch;
 use crate::config::KernelConfig;
 
 const fn denied() -> InvocationError {
@@ -113,7 +111,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     target_os = "none",
                     target_abi = "softfloat"
                 ))]
-                return unsafe { arch::sleep(self, op) };
+                return unsafe { crate::arch::sleep(self, op) };
                 #[cfg(not(all(
                     target_arch = "aarch64",
                     target_os = "none",

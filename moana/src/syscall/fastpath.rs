@@ -3,8 +3,6 @@
 
 use core::ptr;
 
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-use moa_uapi::IrqHandlerOp;
 use moa_uapi::{CapRights, FrameOp, MessageInfo, Syscall};
 
 use super::capability::{lookup_fast_slot, lookup_ipc_pair};
@@ -151,7 +149,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if !target.can_call_endpoint() {
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
                 if target.kind() == CapabilityKind::IrqHandler
-                    && MessageInfo::from(info).label() == IrqHandlerOp::Ack.value()
+                    && MessageInfo::from(info).label() == moa_uapi::IrqHandlerOp::Ack.value()
                 {
                     self.ack_irq(usize::try_from(target.data()).unwrap());
                     (*sender).frame.x[0] = 0;
@@ -338,7 +336,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
 
 #[cfg(test)]
 mod tests {
-    use crate::kernel::KernelGlobal;
+    use crate::kernel::KernelState;
     extern crate std;
 
     use core::{array, ptr};
@@ -441,10 +439,10 @@ mod tests {
     #[test]
     fn call_and_reply_transfer_sc_and_only_valid_mrs() {
         let mut f = Fixture::new();
-        let mut pool = AsidPool::EMPTY;
+        let mut pool = AsidPool { roots: [ptr::null_mut(); _] };
         pool.roots[1] = f.root.as_mut_ptr();
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         kernel.vm.asid_pools[0] = AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
         // SAFETY: fixture 提供完整有效的队列、能力和 SC，当前线程有足够预算。
         unsafe {
@@ -496,10 +494,10 @@ mod tests {
             let mut f = Fixture::new();
             let original = f.client.frame;
             let receiver = f.server.frame;
-            let mut pool = AsidPool::EMPTY;
+            let mut pool = AsidPool { roots: [ptr::null_mut(); _] };
             pool.roots[1] = f.root.as_mut_ptr();
-            let global = &mut KernelGlobal::new();
-            let mut kernel = global.test_entry();
+            let mut global = KernelState::test_storage();
+            let mut kernel = KernelState::test_entry(&mut global);
             kernel.vm.asid_pools[0] =
                 AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
             // SAFETY: fixture 保持完整有效的本核对象关系，源和目标为不同线程。
@@ -530,9 +528,9 @@ mod tests {
     #[test]
     fn frame_query_keeps_the_caller_and_checks_extra_caps_before_replying() {
         let mut f = Fixture::new();
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
-        let page = AsidPool::EMPTY;
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
+        let page = AsidPool { roots: [ptr::null_mut(); _] };
         let caller = ptr::from_mut(&mut *f.client);
         let mut saved = f.client.frame;
         // SAFETY: 能力引用仍存活的对齐页，线程在测试中独占其寄存器现场。
@@ -569,7 +567,7 @@ mod tests {
     fn failed_call_checks_do_not_commit_any_state() {
         for condition in 0..7 {
             let mut f = Fixture::new();
-            let mut pool = AsidPool::EMPTY;
+            let mut pool = AsidPool { roots: [ptr::null_mut(); _] };
             pool.roots[1] = f.root.as_mut_ptr();
             if condition == 0 {
                 pool.roots[1] = ptr::null_mut();
@@ -600,8 +598,8 @@ mod tests {
                 f.client.fault = 1;
             }
             let before = f.server.frame;
-            let global = &mut KernelGlobal::new();
-            let mut kernel = global.test_entry();
+            let mut global = KernelState::test_storage();
+            let mut kernel = KernelState::test_entry(&mut global);
             kernel.vm.asid_pools[0] =
                 AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
             let info = MessageInfo::new(7, 0, u64::from(condition == 6), 4).value();
@@ -628,10 +626,10 @@ mod tests {
     #[test]
     fn reply_outside_chain_head_falls_back_without_returning_budget() {
         let mut f = Fixture::new();
-        let mut pool = AsidPool::EMPTY;
+        let mut pool = AsidPool { roots: [ptr::null_mut(); _] };
         pool.roots[1] = f.root.as_mut_ptr();
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         kernel.vm.asid_pools[0] = AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
         // SAFETY: fixture 保持所有对象有效；测试只改变链顶标识，不制造悬空指针。
         unsafe {

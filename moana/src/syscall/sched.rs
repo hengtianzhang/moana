@@ -268,51 +268,61 @@ mod tests {
     use moa_uapi::{CapRights, FaultLabel};
 
     use super::{DomainEntry, SchedulingContext, Tcb, ThreadState};
-    use crate::kernel::KernelGlobal;
+    use crate::config::KernelConfig;
+    use crate::kernel::KernelState;
     use crate::syscall::{
-        Capability, CapabilityKind, CapabilitySlot, Endpoint, Notification, Refill, Reply, TcbSlot,
-        TestEntry,
+        Capability, CapabilityKind, CapabilitySlot, Endpoint, KernelEntry, Notification, Refill,
+        Reply, TcbSlot,
     };
 
     #[test]
     fn consumed_time_preserves_ticks_beyond_one_reply() {
-        let mut refills = [Refill::EMPTY; 2];
+        fn check<C: KernelConfig>(_kernel: KernelEntry<'_, C, 0>) {
+            let mut refills = [Refill::EMPTY; 2];
 
-        let narrow = u64::MAX / 1_000_000_000;
-        let maximum = u64::MAX / 16;
-        // SAFETY: 本测试独占 SC 和其存储，连续两次读取同一累计值。
-        unsafe {
-            let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
-            for ticks in [narrow, narrow + 1, maximum, maximum + 3] {
-                sc.consumed = u128::from(ticks);
-                assert_eq!(
-                    TestEntry::<62_500_000>::consumed_ns(&raw mut sc),
-                    ticks.min(maximum) * 16
-                );
-                assert_eq!(
-                    TestEntry::<62_500_000>::consumed_ns(&raw mut sc),
-                    ticks.saturating_sub(maximum) * 16
-                );
-                assert_eq!(sc.consumed, 0);
+            let narrow = u64::MAX / 1_000_000_000;
+            let maximum = u64::MAX / 16;
+            // SAFETY: 本测试独占 SC 和其存储，连续两次读取同一累计值。
+            unsafe {
+                let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
+                for ticks in [narrow, narrow + 1, maximum, maximum + 3] {
+                    sc.consumed = u128::from(ticks);
+                    assert_eq!(
+                        KernelEntry::<C, 0>::consumed_ns(&raw mut sc),
+                        ticks.min(maximum) * 16
+                    );
+                    assert_eq!(
+                        KernelEntry::<C, 0>::consumed_ns(&raw mut sc),
+                        ticks.saturating_sub(maximum) * 16
+                    );
+                    assert_eq!(sc.consumed, 0);
+                }
             }
         }
+
+        let mut global = KernelState::test_storage();
+        check(KernelState::test_entry_at::<62_500_000>(&mut global));
     }
 
     #[test]
     fn wide_consumption_at_high_frequency_preserves_the_excess() {
-        type Entry = TestEntry<'static, 2_000_000_000>;
-        let max = u128::from(u64::MAX);
-        let mut refills = [Refill::EMPTY; 2];
-        // SAFETY: 本测试独占 SC 和它的补给队列。
-        unsafe {
-            let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
-            for ticks in [max + 1, 2 * max - 1, 2 * max, 2 * max + 1, u128::MAX] {
-                let expected = u64::try_from(ticks / 2).unwrap_or(u64::MAX);
-                sc.consumed = ticks;
-                assert_eq!(Entry::consumed_ns(&raw mut sc), expected);
-                assert_eq!(sc.consumed, ticks.saturating_sub(2 * max));
+        fn check<C: KernelConfig>(_kernel: KernelEntry<'_, C, 0>) {
+            let max = u128::from(u64::MAX);
+            let mut refills = [Refill::EMPTY; 2];
+            // SAFETY: 本测试独占 SC 和它的补给队列。
+            unsafe {
+                let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
+                for ticks in [max + 1, 2 * max - 1, 2 * max, 2 * max + 1, u128::MAX] {
+                    let expected = u64::try_from(ticks / 2).unwrap_or(u64::MAX);
+                    sc.consumed = ticks;
+                    assert_eq!(KernelEntry::<C, 0>::consumed_ns(&raw mut sc), expected);
+                    assert_eq!(sc.consumed, ticks.saturating_sub(2 * max));
+                }
             }
         }
+
+        let mut global = KernelState::test_storage();
+        check(KernelState::test_entry_at::<2_000_000_000>(&mut global));
     }
 
     #[test]
@@ -321,8 +331,8 @@ mod tests {
         let mut second = Tcb::new();
         let mut first_refills = [Refill::EMPTY; 2];
         let mut second_refills = [Refill::EMPTY; 2];
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         // SAFETY: 测试对象均在栈上稳定存活，调度器独占所有链接。
         unsafe {
             let mut first_sc = SchedulingContext::new(first_refills.as_mut_ptr(), 2);
@@ -343,8 +353,8 @@ mod tests {
 
     #[test]
     fn release_queue_preserves_equal_deadlines_when_reordered_or_cancelled() {
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::new());
         let mut refills = [[Refill::EMPTY; 2]; 5];
         // SAFETY: 线程、SC 与补充数组在队列排空前保持地址稳定。
@@ -378,8 +388,8 @@ mod tests {
     fn exhausted_budget_releases_and_yield_does_not_count_as_execution() {
         let mut thread = Tcb::new();
         let mut refills = [Refill::EMPTY; 2];
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         // SAFETY: SC 数组和线程保持地址稳定，所有入口时间单调。
         unsafe {
             let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
@@ -403,8 +413,8 @@ mod tests {
             let mut thread = Tcb::new();
             let mut endpoint = Endpoint::new();
             let mut refills = [Refill::EMPTY; 2];
-            let global = &mut KernelGlobal::new();
-            let mut kernel = global.test_entry();
+            let mut global = KernelState::test_storage();
+            let mut kernel = KernelState::test_entry(&mut global);
             // SAFETY: 安装的故障能力指向仍存活的端点，线程和 SC 由本测试独占。
             unsafe {
                 let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
@@ -442,8 +452,8 @@ mod tests {
         second.domain = 1;
         let mut first_refills = [Refill::EMPTY; 2];
         let mut second_refills = [Refill::EMPTY; 2];
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         // SAFETY: 两域线程与独立 SC 在测试期间有效。
         unsafe {
             let mut first_sc = SchedulingContext::new(first_refills.as_mut_ptr(), 2);
@@ -474,8 +484,8 @@ mod tests {
         let mut notification = Notification::new();
         let mut reply = Reply::new();
         let mut refills = [Refill::EMPTY; 2];
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         // SAFETY: 构造一条有效的 SC 绑定和延期读取链，删除发生在对象销毁之前。
         unsafe {
             let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);

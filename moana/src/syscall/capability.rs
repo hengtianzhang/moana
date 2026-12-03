@@ -9,6 +9,7 @@ use moa_types::{newtype, repr_enum};
 use moa_uapi::{CapData, CapRights, ErrorCode, LookupFailure, PhysRange};
 
 use super::InvocationError;
+use crate::mmap;
 
 repr_enum! {
     /// 内核能力种类，不作为用户 ABI 编号。
@@ -111,7 +112,7 @@ pub(crate) struct Capability {
 impl Capability {
     const ADDRESS_MASK: u64 = (1 << 48) - 1;
     const DEVICE_BIT: u64 = 1 << 63;
-    const DIRECT_MAP: u64 = crate::mmap::RAM_VIRT_BASE;
+    const DIRECT_MAP: u64 = mmap::RAM_VIRT_BASE;
     const KIND_MASK: u64 = 0x1f << Self::KIND_SHIFT;
     const KIND_SHIFT: u32 = 48;
     /// 空能力的全零表示。
@@ -125,7 +126,6 @@ impl Capability {
 
     /// Untyped 的物理起点和字节数。初始能力以零大小位标记内核私有的精确范围。
     pub(super) fn untyped_bounds(self) -> (u64, u64) {
-        debug_assert!(self.is_untyped());
         if self.size_bits() == 0 {
             // SAFETY: 初始能力的区间边界在启动时写定，子 Untyped 的大小位至少为四。
             let range = unsafe { (*self.pointer::<UntypedRegion>()).range };

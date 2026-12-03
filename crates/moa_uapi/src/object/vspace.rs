@@ -36,15 +36,18 @@ repr_enum! {
         InvalidateData,
         /// 写回脏数据并使数据缓存失效。
         ///
-        /// `pub fn vspace_clean_invalidate_data(vspace: Cap<VSpace>,
-        /// start: u64, end: u64) -> ErrorCode;`
+        /// ```text
+        /// pub fn vspace_clean_invalidate_data(vspace: Cap<VSpace>, start: u64,
+        ///     end: u64) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(3, 0, 0, 2)`，MR0、MR1 为 `start`、`end`。
         CleanInvalidateData,
         /// 将数据写到统一点并使对应指令缓存失效。
         ///
-        /// `pub fn vspace_unify_instruction(vspace: Cap<VSpace>,
-        /// start: u64, end: u64) -> ErrorCode;`
+        /// ```text
+        /// pub fn vspace_unify_instruction(vspace: Cap<VSpace>, start: u64, end: u64) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(4, 0, 0, 2)`，MR0、MR1 为 `start`、`end`。
         /// 本核通过指定的用户 VA 同步取指。存在多个执行别名时，应分别同步。

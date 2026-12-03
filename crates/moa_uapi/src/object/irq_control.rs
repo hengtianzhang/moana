@@ -20,8 +20,10 @@ repr_enum! {
     pub enum IrqControlOp: u64, start = 1, step = 1 {
         /// 领取一个中断的处理能力，保留现有触发方式。
         ///
-        /// `pub fn irq_control_get(ctl: Cap<IrqControl>, irq: u64,
-        /// dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64) -> ErrorCode;`
+        /// ```text
+        /// pub fn irq_control_get(ctl: Cap<IrqControl>, irq: u64, dest_root: Cap<CNode>,
+        ///     dest_index: u64, dest_depth: u64) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(1, 0, 1, 3)`。
         /// MR0–MR2 为 `irq`、`dest_index`、`dest_depth`，附带能力 0 为 `dest_root`。
@@ -31,9 +33,11 @@ repr_enum! {
         Get,
         /// 从普通 Untyped 创建绑定编号和目标核集合的核间中断发送能力。
         ///
-        /// `pub fn irq_control_issue_ipi_signal(ctl: Cap<IrqControl>, untyped: Cap<Untyped>,
-        /// number: IpiNumber, cpumask: &[u64], dest_root: Cap<CNode>, dest_index: u64,
-        /// dest_depth: u64) -> ErrorCode;`
+        /// ```text
+        /// pub fn irq_control_issue_ipi_signal(ctl: Cap<IrqControl>, untyped: Cap<Untyped>,
+        ///     number: IpiNumber, cpumask: &[u64], dest_root: Cap<CNode>, dest_index: u64,
+        ///     dest_depth: u64) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(2, 0, 2, 3 + cpumask.len() as u64)`。
         /// MR0–MR2 为 `number`、`dest_index`、`dest_depth`，MR3 起为 `cpumask`。

@@ -7,6 +7,29 @@
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
 
+/// 独占访问 guard；不持有实际锁，析构不执行解锁。
+#[must_use = "the exclusive borrow lasts while the guard is held"]
+#[derive(Debug)]
+pub struct FakeLockGuard<'a, T: ?Sized> {
+    data: &'a mut T,
+}
+
+impl<T: ?Sized> Deref for FakeLockGuard<'_, T> {
+    type Target = T;
+
+    #[inline(always)]
+    fn deref(&self) -> &T {
+        self.data
+    }
+}
+
+impl<T: ?Sized> DerefMut for FakeLockGuard<'_, T> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut T {
+        self.data
+    }
+}
+
 /// 与内部值具有相同的内存布局。访问约束见模块文档。
 #[repr(transparent)]
 #[derive(Debug)]
@@ -16,15 +39,9 @@ pub struct FakeLock<T: ?Sized> {
 
 // SAFETY: 移动容器会转移 T 的所有权。
 unsafe impl<T: ?Sized + Send> Send for FakeLock<T> {}
+
 // SAFETY: T 可以跨线程转移、共享；访问时的互斥与发布由 unsafe 方法的调用方保证。
 unsafe impl<T: ?Sized + Send + Sync> Sync for FakeLock<T> {}
-
-/// 独占访问 guard；不持有实际锁，析构不执行解锁。
-#[must_use = "the exclusive borrow lasts while the guard is held"]
-#[derive(Debug)]
-pub struct FakeLockGuard<'a, T: ?Sized> {
-    data: &'a mut T,
-}
 
 impl<T> FakeLock<T> {
     /// 构造容器。
@@ -58,20 +75,4 @@ impl<T: ?Sized> FakeLock<T> {
     /// 消费 guard，结束独占借用；没有实际解锁动作。
     #[inline(always)]
     pub const fn fake_unlock(_guard: FakeLockGuard<'_, T>) {}
-}
-
-impl<T: ?Sized> Deref for FakeLockGuard<'_, T> {
-    type Target = T;
-
-    #[inline(always)]
-    fn deref(&self) -> &T {
-        self.data
-    }
-}
-
-impl<T: ?Sized> DerefMut for FakeLockGuard<'_, T> {
-    #[inline(always)]
-    fn deref_mut(&mut self) -> &mut T {
-        self.data
-    }
 }

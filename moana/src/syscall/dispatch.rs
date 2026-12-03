@@ -10,7 +10,7 @@ use super::{
     CapabilityKind, CapabilitySlot, Invocation, InvocationError, KernelEntry, Notification, Reply,
     Tcb, TcbSlot, ThreadState, lookup_slot,
 };
-use crate::arch::TrapFrame;
+use crate::arch::{self, TrapFrame};
 use crate::config::KernelConfig;
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
@@ -415,7 +415,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
 
     /// 已完成一个可独立提交的工作段，检查硬件中断和预算是否需要立即交回调度器。
     pub(super) fn check_preemption(&mut self) -> Result<(), InvocationError> {
-        if !self.sched.reschedule && !crate::arch::preemption_pending(self) {
+        if !self.sched.reschedule && !arch::preemption_pending(self) {
             return Ok(());
         }
         self.syscall.preempted = true;
@@ -435,13 +435,13 @@ mod tests {
     };
 
     use super::{CapabilityKind, CapabilitySlot, Notification, Tcb, ThreadState};
-    use crate::kernel::KernelGlobal;
+    use crate::kernel::KernelState;
     use crate::syscall::{Capability, Refill, SchedulingContext, TcbSlot};
 
     #[test]
     fn resolved_send_waits_for_budget_before_signalling() {
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         let mut thread = Tcb::new();
         let mut notification = Notification::new();
         let mut refills = [Refill::EMPTY; 2];
@@ -477,8 +477,8 @@ mod tests {
     #[test]
     fn one_way_power_queries_execute_without_writing_a_reply() {
         const CPU: BootCpu = BootCpu { affinity: 0, resume: PhysAddr::from(0x1000) };
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         kernel.topology.cpus = slice::from_ref(&CPU);
         let mut thread = Tcb::new();
         thread.state = ThreadState::Runnable;
@@ -518,8 +518,8 @@ mod tests {
         for i in 0..7 {
             *target.frame.abi_word_mut(i) = 10 + u64::try_from(i).unwrap();
         }
-        let global = &mut KernelGlobal::new();
-        let kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let kernel = KernelState::test_entry(&mut global);
         // SAFETY: 对齐页和两个独立线程在整个回复期间存活，本测试独占其存储。
         unsafe {
             IpcBuffer::init(buffer);
@@ -553,8 +553,8 @@ mod tests {
         let mut thread = Tcb::new();
         let mut slots: [CapabilitySlot; 2] =
             array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         // SAFETY: CSpace、通知和线程在调用期间独占且地址稳定。
         unsafe {
             slots[1] = CapabilitySlot::new(Capability::new(
@@ -609,8 +609,8 @@ mod tests {
 
     #[test]
     fn preemption_is_checked_every_hundred_units_only_when_requested() {
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         kernel.sched.reschedule = true;
         for _ in 0..99 {
             assert!(kernel.preemption_point().is_ok());

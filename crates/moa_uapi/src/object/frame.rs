@@ -28,8 +28,10 @@ repr_enum! {
     pub enum FrameOp: u64, start = 1, step = 1 {
         /// 建立或更新一个物理页映射。
         ///
-        /// `pub fn page_map(frame: Cap<Frame>, vspace: Cap<VSpace>, vaddr: u64,
-        /// rights: CapRights, attr: VmAttributes) -> ErrorCode;`
+        /// ```text
+        /// pub fn page_map(frame: Cap<Frame>, vspace: Cap<VSpace>, vaddr: u64, rights: CapRights,
+        ///     attr: VmAttributes) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(1, 0, 1, 3)`。
         /// MR0–MR2 为 `vaddr`、`rights`、`attr`，附带能力 0 为 `vspace`。
@@ -82,8 +84,9 @@ repr_enum! {
         InvalidateData,
         /// 写回并失效指定页内范围的数据缓存。
         ///
-        /// `pub fn page_clean_invalidate_data(frame: Cap<Frame>,
-        /// start: u64, end: u64) -> ErrorCode;`
+        /// ```text
+        /// pub fn page_clean_invalidate_data(frame: Cap<Frame>, start: u64, end: u64) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(6, 0, 0, 2)`，MR0、MR1 为 `start`、`end`。
         CleanInvalidateData,

@@ -59,8 +59,10 @@ repr_enum! {
         Unbind,
         /// 设置硬件指令断点或数据观察点。
         ///
-        /// `pub fn debug_set_breakpoint(debug: Cap<DebugContext>, bp: u64, vaddr: u64,
-        /// kind: BreakpointType, size: u64, access: BreakpointAccess) -> ErrorCode;`
+        /// ```text
+        /// pub fn debug_set_breakpoint(debug: Cap<DebugContext>, bp: u64, vaddr: u64,
+        ///     kind: BreakpointType, size: u64, access: BreakpointAccess) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(3, 0, 0, 5)`。
         /// MR0–MR4 为 `bp`、`vaddr`、`kind`、`size`、`access`。
@@ -72,8 +74,10 @@ repr_enum! {
         SetBreakpoint,
         /// 读取一个硬件断点的设置。
         ///
-        /// `pub fn debug_get_breakpoint(debug: Cap<DebugContext>, bp: u64)
-        /// -> (ErrorCode, Breakpoint);`
+        /// ```text
+        /// pub fn debug_get_breakpoint(debug: Cap<DebugContext>,
+        ///     bp: u64) -> (ErrorCode, Breakpoint);
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(4, 0, 0, 1)`，MR0 为 `bp`。
         /// 成功回复 MR0–MR4 为 `vaddr`、`kind`、`size`、`access`、`enabled`；
@@ -90,8 +94,10 @@ repr_enum! {
         UnsetBreakpoint,
         /// 设置单步执行的指令数量。
         ///
-        /// `pub fn debug_configure_single_step(debug: Cap<DebugContext>, bp: u64, n_insns: u64)
-        /// -> (ErrorCode, bool);`
+        /// ```text
+        /// pub fn debug_configure_single_step(debug: Cap<DebugContext>, bp: u64,
+        ///     n_insns: u64) -> (ErrorCode, bool);
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(6, 0, 0, 2)`，MR0、MR1 为 `bp`、`n_insns`。
         /// n_insns 为零停用单步，否则在相应指令数量后产生调试故障；此操作不恢复线程。

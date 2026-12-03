@@ -44,9 +44,11 @@ repr_enum! {
     pub enum CNodeOp: u64, start = 1, step = 1 {
         /// 派生一份能力到目标空槽，并按掩码限制权限。
         ///
-        /// `pub fn cnode_copy(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
-        /// src_root: Cap<CNode>, src_index: u64, src_depth: u64, rights: CapRights)
-        /// -> ErrorCode;`
+        /// ```text
+        /// pub fn cnode_copy(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
+        ///     src_root: Cap<CNode>, src_index: u64, src_depth: u64,
+        ///     rights: CapRights) -> ErrorCode;
+        /// ```
         ///
         /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::new(1, 0, 1, 5)`。
         ///
@@ -67,9 +69,11 @@ repr_enum! {
         Copy,
         /// 派生并减权，同时设置新能力的附加数据。
         ///
-        /// `pub fn cnode_mint(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
-        /// src_root: Cap<CNode>, src_index: u64, src_depth: u64,
-        /// rights: CapRights, data: CapData) -> ErrorCode;`
+        /// ```text
+        /// pub fn cnode_mint(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
+        ///     src_root: Cap<CNode>, src_index: u64, src_depth: u64, rights: CapRights,
+        ///     data: CapData) -> ErrorCode;
+        /// ```
         ///
         /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::new(2, 0, 1, 6)`。
         ///
@@ -90,8 +94,10 @@ repr_enum! {
         Mint,
         /// 把源能力移入目标空槽。
         ///
-        /// `pub fn cnode_move(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
-        /// src_root: Cap<CNode>, src_index: u64, src_depth: u64) -> ErrorCode;`
+        /// ```text
+        /// pub fn cnode_move(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
+        ///     src_root: Cap<CNode>, src_index: u64, src_depth: u64) -> ErrorCode;
+        /// ```
         ///
         /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::new(3, 0, 1, 4)`。
         ///
@@ -109,9 +115,10 @@ repr_enum! {
         Move,
         /// 移动能力，同时更新附加数据。
         ///
-        /// `pub fn cnode_mutate(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
-        /// src_root: Cap<CNode>, src_index: u64, src_depth: u64, data: CapData)
-        /// -> ErrorCode;`
+        /// ```text
+        /// pub fn cnode_mutate(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
+        ///     src_root: Cap<CNode>, src_index: u64, src_depth: u64, data: CapData) -> ErrorCode;
+        /// ```
         ///
         /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::new(4, 0, 1, 5)`。
         ///
@@ -130,10 +137,12 @@ repr_enum! {
         Mutate,
         /// 将中间槽移到目标槽，再将源槽移到中间槽。
         ///
-        /// `pub fn cnode_rotate(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
-        /// pivot_data: CapData, pivot_root: Cap<CNode>, pivot_index: u64, pivot_depth: u64,
-        /// src_data: CapData, src_root: Cap<CNode>, src_index: u64, src_depth: u64)
-        /// -> ErrorCode;`
+        /// ```text
+        /// pub fn cnode_rotate(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
+        ///     pivot_data: CapData, pivot_root: Cap<CNode>, pivot_index: u64, pivot_depth: u64,
+        ///     src_data: CapData, src_root: Cap<CNode>, src_index: u64,
+        ///     src_depth: u64) -> ErrorCode;
+        /// ```
         ///
         /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::new(5, 0, 2, 8)`。
         ///
@@ -161,8 +170,10 @@ repr_enum! {
         Rotate,
         /// 删除一个能力并清空其槽。
         ///
-        /// `pub fn cnode_delete(slot_root: Cap<CNode>, slot_index: u64, slot_depth: u64)
-        /// -> ErrorCode;`
+        /// ```text
+        /// pub fn cnode_delete(slot_root: Cap<CNode>, slot_index: u64,
+        ///     slot_depth: u64) -> ErrorCode;
+        /// ```
         ///
         /// `slot_root` 为调用目标，请求消息头为 `MessageInfo::new(6, 0, 0, 2)`。
         /// `slot_index`、`slot_depth` 分别位于 MR0、MR1，不传附带能力。
@@ -179,8 +190,10 @@ repr_enum! {
         Delete,
         /// 删除目标能力的可撤销派生后代。
         ///
-        /// `pub fn cnode_revoke(slot_root: Cap<CNode>, slot_index: u64, slot_depth: u64)
-        /// -> ErrorCode;`
+        /// ```text
+        /// pub fn cnode_revoke(slot_root: Cap<CNode>, slot_index: u64,
+        ///     slot_depth: u64) -> ErrorCode;
+        /// ```
         ///
         /// `slot_root` 为调用目标，请求消息头为 `MessageInfo::new(7, 0, 0, 2)`。
         /// `slot_index`、`slot_depth` 分别位于 MR0、MR1，不传附带能力。
@@ -196,8 +209,10 @@ repr_enum! {
         Revoke,
         /// 取消指定 Endpoint 与 badge 上尚未交付的发送。
         ///
-        /// `pub fn cnode_cancel_badged_sends(slot_root: Cap<CNode>, slot_index: u64,
-        /// slot_depth: u64) -> ErrorCode;`
+        /// ```text
+        /// pub fn cnode_cancel_badged_sends(slot_root: Cap<CNode>, slot_index: u64,
+        ///     slot_depth: u64) -> ErrorCode;
+        /// ```
         ///
         /// `slot_root` 为调用目标，请求消息头为 `MessageInfo::new(8, 0, 0, 2)`。
         /// `slot_index`、`slot_depth` 分别位于 MR0、MR1，不传附带能力。

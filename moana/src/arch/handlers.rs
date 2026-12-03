@@ -6,8 +6,6 @@ use moa_uapi::{AnyObject, Cap, FaultLabel, MessageInfo, Reply, Syscall, Waitable
 use super::{TrapFrame, debug, dispatch, regs, trap};
 use crate::config::KernelConfig;
 use crate::halt;
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-use crate::kernel::KERNEL;
 use crate::syscall::{IpcPath, KernelEntry};
 
 pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(interrupted: *const TrapFrame) -> ! {
@@ -115,7 +113,7 @@ pub(super) extern "C" fn handle_user_exception<C: KernelConfig>() -> ! {
     // SAFETY: 用户异常入口已保存整数现场，当前 TCB 始终由本核独占。
     unsafe {
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-        if class == 0x07 && KERNEL.fake_lock().context.fp.fault() {
+        if class == 0x07 && crate::kernel::KERNEL.fake_lock().context.fp.fault() {
             trap::restore_user_context()
         }
         if matches!(class, 0x30 | 0x32 | 0x34 | 0x3c) {

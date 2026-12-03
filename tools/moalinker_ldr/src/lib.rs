@@ -4,8 +4,9 @@
 //! 镜像链接地址与物理加载地址相同，入口 `_head` 由加载器运行时宏生成。
 //! 启动栈由 `moana_ldr` 管理。
 
+use std::io::{self, Error, ErrorKind};
 use std::path::PathBuf;
-use std::{env, fs, io};
+use std::{env, fs};
 
 use moa_align::is_aligned;
 use moa_sizes::Sizes;
@@ -26,19 +27,12 @@ pub fn genlinker(load_address: u64) -> io::Result<()> {
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
     if arch != "aarch64" || os != "none" || abi != "softfloat" {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "expected aarch64-unknown-none-softfloat",
-        ));
+        return Err(Error::new(ErrorKind::InvalidInput, "expected aarch64-unknown-none-softfloat"));
     }
     if !is_aligned(load_address, INSTRUCTION_ALIGN) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "load address must be 4-byte aligned",
-        ));
+        return Err(Error::new(ErrorKind::InvalidInput, "load address must be 4-byte aligned"));
     }
-    let out =
-        PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("missing OUT_DIR"))?);
+    let out = PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| Error::other("missing OUT_DIR"))?);
     let path = out.join("moana-loader.lds");
     let page_size = u64::SZ_4K;
     let script = include_str!("loader.lds")

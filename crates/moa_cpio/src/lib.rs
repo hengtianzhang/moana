@@ -92,24 +92,6 @@ impl<'a> CpioEntry<'a> {
     }
 }
 
-/// 借用一段归档字节的只读视图。
-#[derive(Clone, Copy, Debug)]
-pub struct CpioArchive<'a> {
-    bytes: &'a [u8],
-}
-
-impl<'a> CpioArchive<'a> {
-    /// 借用输入字节，在遍历时解析条目。
-    pub const fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes }
-    }
-
-    /// 遍历至第一个 `TRAILER!!!`。遇到格式错误时产出一次错误后停止。
-    pub const fn entries(&self) -> CpioIter<'a> {
-        CpioIter { remaining: Some(self.bytes) }
-    }
-}
-
 /// 按归档顺序读取条目的迭代器。
 #[derive(Debug)]
 pub struct CpioIter<'a> {
@@ -132,6 +114,24 @@ impl<'a> Iterator for CpioIter<'a> {
 }
 
 impl FusedIterator for CpioIter<'_> {}
+
+/// 借用一段归档字节的只读视图。
+#[derive(Clone, Copy, Debug)]
+pub struct CpioArchive<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> CpioArchive<'a> {
+    /// 借用输入字节，在遍历时解析条目。
+    pub const fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes }
+    }
+
+    /// 遍历至第一个 `TRAILER!!!`。遇到格式错误时产出一次错误后停止。
+    pub const fn entries(&self) -> CpioIter<'a> {
+        CpioIter { remaining: Some(self.bytes) }
+    }
+}
 
 fn parse_entry(bytes: &[u8]) -> Result<Option<(CpioEntry<'_>, &[u8])>, CpioError> {
     let header = bytes.get(..HEADER_SIZE).ok_or(CpioError::Truncated)?;

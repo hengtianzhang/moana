@@ -36,8 +36,6 @@ pub(crate) use fastpath::IpcPath;
 pub(crate) use fp_context::FpContext;
 pub(crate) use invocation::Invocation;
 pub(crate) use kernel::KernelEntry;
-#[cfg(test)]
-pub(crate) use kernel::TestEntry;
 pub(crate) use objects::{
     Endpoint, Notification, Refill, Reply, SchedulingContext, Tcb, TcbSlot, ThreadState,
 };

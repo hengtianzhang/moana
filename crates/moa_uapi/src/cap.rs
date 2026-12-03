@@ -42,7 +42,7 @@ cap_markers! {
     /// - [`Syscall::Recv`](crate::Syscall::Recv) 与 [`Syscall::TryRecv`](crate::Syscall::TryRecv)：
     ///   先收取绑定 Notification 的待处理信号，否则取优先级最高的队首发送者。
     ///   二者都不提供 Reply，不能完成正常的 Call 回复协议。
-    /// - [`Syscall::RecvCall`](crate::Syscall::RecvCall) 与 [`Syscall::TryRecvCall`](crate::Syscall::TryRecvCall)：
+    /// - [`RecvCall`](crate::Syscall::RecvCall) 与 [`TryRecvCall`](crate::Syscall::TryRecvCall)：
     ///   按相同接收规则处理，并用 `x6` 指定的 Reply 保存调用关系。
     ///
     /// 组合 syscall 的先后次序、调度上下文转交规则以及是否等待由各自契约规定。
@@ -61,7 +61,7 @@ cap_markers! {
     ///
     /// IPC 不以 `ErrorCode` 统一返回错误；查找故障、无效权限和非阻塞发送丢弃遵循 syscall 契约。
     /// 最终删除 Endpoint 会取消其排队 IPC；
-    /// [`CNodeOp::CancelBadgedSends`](crate::CNodeOp::CancelBadgedSends) 可取消特定 badge 的排队发送。
+    /// [`CancelBadgedSends`](crate::CNodeOp::CancelBadgedSends) 可取消特定 badge 的排队发送。
     /// 复制量受消息长度限制，队列操作受等待线程数量影响，阻塞等待没有固定时间上限。
     Endpoint,
     /// 异步通知对象，累积 64 位 badge 标志。
@@ -70,7 +70,7 @@ cap_markers! {
     /// 接收要求 [`CapRights::READ`](crate::CapRights::READ)，Grant 和 `GrantReply` 不参与权限检查。
     /// Mint 可从零 badge 源能力设置新 badge，后续副本共享同一个通知状态。
     ///
-    /// 对该能力使用 [`Syscall::Send`](crate::Syscall::Send) 或 [`Syscall::TrySend`](crate::Syscall::TrySend)，
+    /// 对该能力使用 [`Send`](crate::Syscall::Send) 或 [`TrySend`](crate::Syscall::TrySend)，
     /// 即发送一次信号；通常以 `MessageInfo::new(0, 0, 0, 0)` 和零 MR 调用。
     /// 信号只使用 cap 的 badge，不传输消息或附带能力；发送不等待接收者。
     /// 没有等待者时进入待处理状态，再次发送把 badge 按位或入已有值；
@@ -98,12 +98,12 @@ cap_markers! {
     ///
     /// Reply 是可从 Untyped 创建的独立内核对象，没有对象方法 label。
     /// 多份 Reply 能力引用同一对象、共享当前调用关系；复制 Rust 的 `Cap<Reply>` 只复制地址。
-    /// 接收方通过 [`Syscall::RecvCall`](crate::Syscall::RecvCall) 等带 Reply 的 syscall 提供该对象，
+    /// 接收方通过 [`RecvCall`](crate::Syscall::RecvCall) 等带 Reply 的 syscall 提供该对象，
     /// 收到 Call 或故障调用时由内核记录调用者。收到普通发送不建立回复关系。
     /// 用仍有旧调用者的 Reply 再次接收 Endpoint，会先取消旧关系并使旧调用者 Inactive，
     /// 即使这次非阻塞接收没有收到新请求，也不能保留原调用关系。
     ///
-    /// 对 Reply 使用 [`Syscall::Send`](crate::Syscall::Send) 或 [`Syscall::TrySend`](crate::Syscall::TrySend)，
+    /// 对 Reply 使用 [`Send`](crate::Syscall::Send) 或 [`TrySend`](crate::Syscall::TrySend)，
     /// 将消息交付给所记录的、正在等待回复的调用者，然后消耗这一次回复关系。
     /// 消息 label 由应用回复协议解释；普通回复的接收 badge 固定为零。
     /// 没有待回复调用者时为空操作，不等待未来调用者，也不报告“回复不存在”。
@@ -161,7 +161,7 @@ cap_markers! {
     /// 能力副本共享同一块保存目标集合的内存，并保留中断编号。接收端的 handler 独立领取。
     /// 撤销后备 Untyped 将移除这些能力。最后一份能力删除后，后备内存可再次使用。
     ///
-    /// 对能力使用 [`Syscall::Send`](crate::Syscall::Send) 或 [`Syscall::TrySend`](crate::Syscall::TrySend)，
+    /// 对能力使用 [`Send`](crate::Syscall::Send) 或 [`TrySend`](crate::Syscall::TrySend)，
     /// 即可发送 IPI。通常以 `MessageInfo::new(0, 0, 0, 0)` 和零 MR 调用。
     /// 消息 label 和 MR 不作为中断参数，不传递附带能力或 badge，不等待远端处理或确认。
     /// Call 也只触发发送，不建立远端回复关系。

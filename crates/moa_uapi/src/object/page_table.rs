@@ -14,8 +14,10 @@ repr_enum! {
     pub enum PageTableOp: u64, start = 1, step = 1 {
         /// 把页表挂到指定虚拟地址路径上的首个缺失层级。
         ///
-        /// `pub fn page_table_map(pt: Cap<PageTable>, vspace: Cap<VSpace>,
-        /// vaddr: u64, attr: VmAttributes) -> ErrorCode;`
+        /// ```text
+        /// pub fn page_table_map(pt: Cap<PageTable>, vspace: Cap<VSpace>, vaddr: u64,
+        ///     attr: VmAttributes) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(1, 0, 1, 2)`。
         /// MR0、MR1 为 `vaddr`、`attr`，附带能力 0 为 `vspace`。

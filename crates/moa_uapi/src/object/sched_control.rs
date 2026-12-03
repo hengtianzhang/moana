@@ -24,9 +24,11 @@ repr_enum! {
     pub enum SchedControlOp: u64 {
         /// 配置调度上下文的预算、周期、补充项容量和超时标识。
         ///
-        /// `pub fn sched_control_configure(ctl: Cap<SchedControl>, sc: Cap<SchedContext>,
-        /// budget: TimeNs, period: TimeNs, extra_refills: u64, badge: Badge,
-        /// flags: SchedContextFlags) -> ErrorCode;`
+        /// ```text
+        /// pub fn sched_control_configure(ctl: Cap<SchedControl>, sc: Cap<SchedContext>,
+        ///     budget: TimeNs, period: TimeNs, extra_refills: u64, badge: Badge,
+        ///     flags: SchedContextFlags) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(1, 0, 1, 5)`。
         /// MR0–MR4 依次为 `budget`、`period`、`extra_refills`、`badge`、`flags`；

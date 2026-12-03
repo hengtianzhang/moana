@@ -131,13 +131,14 @@ mod tests {
     use core::{array, ptr};
 
     use super::{Endpoint, Tcb, ThreadState};
-    use crate::kernel::KernelGlobal;
-    use crate::syscall::TestEntry;
+    use crate::config::KernelConfig;
+    use crate::kernel::KernelState;
+    use crate::syscall::KernelEntry;
 
     #[test]
     fn cancellation_resumes_after_queue_changes_in_priority_order() {
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         let mut endpoint = Endpoint::new();
         let mut threads: [Tcb; 32] = array::from_fn(|_| Tcb::new());
         // SAFETY: 两条队列及所有线程在本测试内地址稳定，线程没有可捐出的 SC。
@@ -174,26 +175,29 @@ mod tests {
 
     #[test]
     fn leaf_substitution_preserves_long_common_prefix_and_zero_badge() {
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
-        let mut endpoint = Endpoint::new();
-        let mut threads: [Tcb; 65] = array::from_fn(|_| Tcb::new());
-        // SAFETY: 相同低位前缀形成深树，逐个摘除内部节点后重新核对所有存活链接。
-        unsafe {
-            for (i, thread) in threads.iter_mut().enumerate() {
-                thread.send_badge = if i == 64 { 0 } else { 1 << i };
-                thread.state = ThreadState::Sending;
-                kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
-            }
-            kernel.cancel_badged_sends(&raw mut endpoint, 0).unwrap();
-            for i in 0..64 {
-                TestEntry::<1_000_000_000>::remove_waiter(&raw mut threads[i]);
-                assert!((*endpoint.badge_slot(1 << i)).is_null());
-                for (j, thread) in threads.iter_mut().enumerate().take(64).skip(i + 1) {
-                    assert_eq!(*endpoint.badge_slot(1 << j), ptr::from_mut(thread));
+        fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
+            let mut endpoint = Endpoint::new();
+            let mut threads: [Tcb; 65] = array::from_fn(|_| Tcb::new());
+            // SAFETY: 相同低位前缀形成深树，逐个摘除内部节点后重新核对所有存活链接。
+            unsafe {
+                for (i, thread) in threads.iter_mut().enumerate() {
+                    thread.send_badge = if i == 64 { 0 } else { 1 << i };
+                    thread.state = ThreadState::Sending;
+                    kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
                 }
+                kernel.cancel_badged_sends(&raw mut endpoint, 0).unwrap();
+                for i in 0..64 {
+                    KernelEntry::<C, 0>::remove_waiter(&raw mut threads[i]);
+                    assert!((*endpoint.badge_slot(1 << i)).is_null());
+                    for (j, thread) in threads.iter_mut().enumerate().take(64).skip(i + 1) {
+                        assert_eq!(*endpoint.badge_slot(1 << j), ptr::from_mut(thread));
+                    }
+                }
+                assert_eq!(endpoint.waiters.head, &raw mut threads[64]);
             }
-            assert_eq!(endpoint.waiters.head, &raw mut threads[64]);
         }
+
+        let mut global = KernelState::test_storage();
+        check(KernelState::test_entry(&mut global));
     }
 }

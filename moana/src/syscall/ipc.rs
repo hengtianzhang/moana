@@ -431,42 +431,46 @@ mod tests {
     use moa_uapi::CapRights;
 
     use super::{Endpoint, Notification, Reply, Tcb, ThreadState};
-    use crate::kernel::KernelGlobal;
-    use crate::syscall::{Refill, SchedulingContext, TestEntry};
+    use crate::config::KernelConfig;
+    use crate::kernel::KernelState;
+    use crate::syscall::{KernelEntry, Refill, SchedulingContext};
 
     #[test]
     fn waiters_keep_fifo_within_each_priority() {
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
-        for state in [ThreadState::Receiving, ThreadState::Sending] {
-            let mut endpoint = Endpoint::new();
-            let mut threads: [Tcb; 7] = array::from_fn(|_| Tcb::new());
-            let entries = [(100, 2), (40, 1), (130, 1), (130, 1), (115, 2), (10, 1), (130, 2)];
-            // SAFETY: 端点和线程均由本测试独占，队列清空前地址稳定。
-            unsafe {
-                for (thread, (priority, badge)) in threads.iter_mut().zip(entries) {
-                    thread.state = state;
-                    thread.priority = priority;
-                    thread.send_badge = badge;
-                    kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
+        fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
+            for state in [ThreadState::Receiving, ThreadState::Sending] {
+                let mut endpoint = Endpoint::new();
+                let mut threads: [Tcb; 7] = array::from_fn(|_| Tcb::new());
+                let entries = [(100, 2), (40, 1), (130, 1), (130, 1), (115, 2), (10, 1), (130, 2)];
+                // SAFETY: 端点和线程均由本测试独占，队列清空前地址稳定。
+                unsafe {
+                    for (thread, (priority, badge)) in threads.iter_mut().zip(entries) {
+                        thread.state = state;
+                        thread.priority = priority;
+                        thread.send_badge = badge;
+                        kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
+                    }
+                    assert_eq!(endpoint.waiters.tail, &raw mut threads[5]);
+                    for i in [2, 3, 6, 4, 0, 1, 5] {
+                        assert_eq!(endpoint.waiters.head, &raw mut threads[i]);
+                        assert!(threads[i].wait_links.previous.is_null());
+                        KernelEntry::<C, 0>::remove_waiter(endpoint.waiters.head);
+                    }
+                    assert!(endpoint.waiters.head.is_null());
+                    assert!(endpoint.waiters.tail.is_null());
+                    assert!(endpoint.badges.is_null());
                 }
-                assert_eq!(endpoint.waiters.tail, &raw mut threads[5]);
-                for i in [2, 3, 6, 4, 0, 1, 5] {
-                    assert_eq!(endpoint.waiters.head, &raw mut threads[i]);
-                    assert!(threads[i].wait_links.previous.is_null());
-                    TestEntry::<1_000_000_000>::remove_waiter(endpoint.waiters.head);
-                }
-                assert!(endpoint.waiters.head.is_null());
-                assert!(endpoint.waiters.tail.is_null());
-                assert!(endpoint.badges.is_null());
             }
         }
+
+        let mut global = KernelState::test_storage();
+        check(KernelState::test_entry(&mut global));
     }
 
     #[test]
     fn notification_reorders_cancels_and_delivers_to_waiters() {
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         let mut notification = Notification::new();
         let mut threads: [Tcb; 3] = array::from_fn(|_| Tcb::new());
         // SAFETY: 本测试独占通知和等待线程，直至最后一个等待者出队。
@@ -499,8 +503,8 @@ mod tests {
         let mut outer = Reply::new();
         let mut inner = Reply::new();
         let mut refills = [Refill::EMPTY; 2];
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         // SAFETY: 所有线程、Reply、SC 和数组在整个测试期间独占且地址稳定。
         unsafe {
             let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);

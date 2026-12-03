@@ -5,17 +5,11 @@ use core::ptr;
 
 use moa_align::{align_down, is_aligned};
 use moa_boot::USER_STACK_TOP as USER_TOP;
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-use moa_sizes::Sizes;
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-use moa_uapi::MessageInfo;
 use moa_uapi::{
     AsidControlOp, AsidPoolOp, CapRights, ErrorCode, FrameOp, LookupFailure, PageTableOp, VSpaceOp,
     VmAttributes,
 };
 
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-use super::Tcb;
 use super::capability::lookup_empty_slot;
 use super::{
     AsidPool, AsidPoolEntry, Capability, CapabilityKind, CapabilitySlot, Invocation,
@@ -121,11 +115,13 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
     pub(super) unsafe fn fast_cache_line(
         &mut self,
-        thread: *mut Tcb,
+        thread: *mut super::Tcb,
         slot: *mut CapabilitySlot,
         target: Capability,
-        info: MessageInfo,
+        info: moa_uapi::MessageInfo,
     ) -> bool {
+        use moa_sizes::Sizes;
+
         let label = info.label();
         let cache = match target.kind() {
             CapabilityKind::Frame => matches!(
@@ -594,7 +590,7 @@ mod tests {
         AsidPool, AsidPoolEntry, Capability, CapabilityKind, CapabilitySlot, Descriptor,
         Invocation, Mapping, user_range, walk,
     };
-    use crate::kernel::KernelGlobal;
+    use crate::kernel::KernelState;
     use crate::syscall::Tcb;
 
     #[repr(C, align(4096))]
@@ -679,10 +675,10 @@ mod tests {
         root.set(0, first.pointer() as u64 | 3);
         first.set(0, second.pointer() as u64 | 3);
         second.set(0, third.pointer() as u64 | 3);
-        let mut pool = AsidPool::EMPTY;
+        let mut pool = AsidPool { roots: [ptr::null_mut(); _] };
         pool.roots[1] = root.pointer();
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         kernel.vm.asid_pools[0] = AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
         let mut thread = Tcb::new();
         thread.frame.x[2] = u64::SZ_4K;
@@ -734,10 +730,10 @@ mod tests {
     fn page_table_detach_clears_entries_and_mapping_record() {
         let mut root = Table::new();
         let mut table = Table::new();
-        let mut pool = AsidPool::EMPTY;
+        let mut pool = AsidPool { roots: [ptr::null_mut(); _] };
         pool.roots[1] = root.pointer();
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         kernel.vm.asid_pools[0] = AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
         let mut thread = Tcb::new();
         // SAFETY: 表、能力槽和线程在整个调用期间稳定且独占。
@@ -776,12 +772,12 @@ mod tests {
     fn asid_finalisation_releases_both_registry_levels() {
         let mut first = Table::new();
         let mut second = Table::new();
-        let mut pool = AsidPool::EMPTY;
+        let mut pool = AsidPool { roots: [ptr::null_mut(); _] };
         // 未分配的槽可以包含上一次使用这张物理页时留下的数据。
         pool.roots[2] = first.pointer();
         pool.roots[511] = second.pointer();
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
         kernel.vm.asid_pools[0] = AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 1 };
         let mut thread = Tcb::new();
         // SAFETY: 两张根表和池均对齐并存活到测试结束，所有能力由本测试独占。
