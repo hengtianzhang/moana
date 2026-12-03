@@ -2,7 +2,7 @@
 
 use core::ptr;
 
-use moa_boot::PhysRange;
+use moa_uapi::PhysRange;
 
 use super::load::PreparedPackages;
 use super::memory;
@@ -61,13 +61,17 @@ impl BootPackages {
     /// # Safety
     /// 静态配置须如实描述本次启动可写的物理内存及其恒等映射。
     /// 源包须位于 `loader` 区间内，调用期间须独占应用包的目标区间。
+    /// 主核的启动信息由加载器独占至所有从核交接完成。
     pub(crate) unsafe fn prepare<C: LoaderConfig>(
         &self,
+        primary: usize,
         loader: PhysRange,
         tables: PhysRange,
     ) -> PreparedPackages<'_> {
         let app_range = memory::app_range::<C>(self.app.len() as u64, loader, PAGE_SIZE);
-        let packages = PreparedPackages::new::<C>(self.kernel, app_range, loader, tables);
+        // SAFETY: 主核在交接任何内核之前独占各核已配置的私有 RAM。
+        let packages =
+            unsafe { PreparedPackages::new::<C>(primary, self.kernel, app_range, loader, tables) };
         if !self.app.is_empty() {
             // SAFETY: 校验已确认目标区域在共享 RAM 内，恒等映射且与加载器镜像分开。
             unsafe {

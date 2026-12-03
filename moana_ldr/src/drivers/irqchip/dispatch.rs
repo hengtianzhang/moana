@@ -1,6 +1,6 @@
 //! 按板型配置初始化中断控制器。
 
-use moa_boot::PhysRange;
+use moa_uapi::PhysRange;
 
 use super::gicv2::{self, GicV2};
 use super::gicv3::{self, GicV3};
@@ -29,8 +29,13 @@ pub(super) trait Irqchip: const MmioRanges<Self::Config> {
     /// 设置板级 SPI 的目标核和触发方式，保持中断禁用。
     ///
     /// # Safety
-    /// 调用核须已观察到所有目标核的初始化结果，并在调用期间独占分发器。
+    /// 调用核须已观察到各核的初始化结果，独占分发器和驱动启动数据。
     unsafe fn init_spi_routes<C: LoaderConfig>(&self);
+
+    /// 返回交给内核的驱动私有数据，在各核登记和 SPI 路由配置完成后读取。
+    fn init_boot_data<C: LoaderConfig>(&self) -> &[u8] {
+        &[]
+    }
 }
 
 /// 返回分发器和全部本地接口的物理区间。
@@ -82,5 +87,13 @@ pub(crate) unsafe fn init_spi_routes<C: LoaderConfig>() {
             IrqchipConfig::GicV2(_) => gicv2::GIC.init_spi_routes::<C>(),
             IrqchipConfig::GicV3(_) => gicv3::GIC.init_spi_routes::<C>(),
         }
+    }
+}
+
+/// 各核接口初始化完成后，提供交接给内核中断控制器驱动的字节。
+pub(crate) fn init_boot_data<C: LoaderConfig>() -> &'static [u8] {
+    match C::IRQCHIP {
+        IrqchipConfig::GicV2(_) => gicv2::GIC.init_boot_data::<C>(),
+        IrqchipConfig::GicV3(_) => gicv3::GIC.init_boot_data::<C>(),
     }
 }

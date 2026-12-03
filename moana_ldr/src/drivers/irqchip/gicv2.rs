@@ -7,11 +7,10 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use moa_boot::PhysRange;
 use moa_mmio::{readl_relaxed, writel, writel_relaxed};
 use moa_sizes::Sizes;
 use moa_sync::InitOnce;
-use moa_uapi::PhysAddr;
+use moa_uapi::{PhysAddr, PhysRange};
 
 use super::dispatch::Irqchip;
 use super::gic_common::{FIRST_SPI, MAX_GIC_IRQS};
@@ -81,6 +80,16 @@ pub(super) struct GicV2 {
     regs: InitOnce<Registers>,
     // 下标为 GICD_ITARGETSR 中硬件目标位的位置，值为该核的 MPIDR affinity。
     affinities: [AtomicU64; GicV2Config::MAX_CPUS],
+    // 各核登记完毕后，按逻辑核号整理供内核发送 SGI 的目标掩码。
+    targets: InitOnce<[u8; GicV2Config::MAX_CPUS]>,
+}
+
+impl GicV2 {
+    fn target_mask(&self, affinity: u64) -> u8 {
+        let bit =
+            self.affinities.iter().position(|cpu| cpu.load(Ordering::Relaxed) == affinity).unwrap();
+        1 << bit
+    }
 }
 
 impl const MmioRanges<GicV2Config> for GicV2 {
@@ -181,6 +190,12 @@ impl Irqchip for GicV2 {
     /// 全局初始化须已完成，已登记的本核初始化结果须对调用核可见。
     /// 调用期间须独占 Distributor，板级串口须保持可用。
     unsafe fn init_spi_routes<C: LoaderConfig>(&self) {
+        let mut targets = [0; GicV2Config::MAX_CPUS];
+        for (target, cpu) in targets.iter_mut().zip(C::CPU_MAP) {
+            *target = self.target_mask(cpu.mpidr_affinity());
+        }
+        // SAFETY: 主核已观察到所有核的登记，且尚未交接启动数据。
+        unsafe { self.targets.set(targets) };
         if C::SPI_ROUTES.is_empty() {
             return;
         }
@@ -191,17 +206,7 @@ impl Irqchip for GicV2 {
             let intid = route.intid as usize;
             assert!(intid < irqs, "GICv2 does not implement SPI {intid}");
             let affinity = route.target_mpidr_affinity;
-            let target = self
-                .affinities
-                .iter()
-                .position(|cpu| {
-                    let registered = cpu.load(Ordering::Relaxed);
-                    registered != UNREGISTERED_AFFINITY && registered == affinity
-                })
-                .unwrap_or_else(|| {
-                    panic!("missing GICv2 CPU interface for affinity {affinity:#010x}")
-                });
-            let target_mask = 1 << target;
+            let target_mask = self.target_mask(affinity);
 
             // SAFETY: 分发器映射有效，调用方独占寄存器访问，且 INTID 已校验。
             unsafe {
@@ -209,7 +214,7 @@ impl Irqchip for GicV2 {
                 let target_reg = dist + GIC_DIST_TARGET + (intid & !3);
                 let target_shift = (intid % 4) * 8;
                 let targets = readl_relaxed(target_reg) & !(0xff << target_shift);
-                writel_relaxed(target_reg, targets | (target_mask << target_shift));
+                writel_relaxed(target_reg, targets | (u32::from(target_mask) << target_shift));
 
                 // 每个 ICFGR 管 16 条中断。该 SPI 的触发位写零为电平，写一为边沿。
                 let config_reg = dist + GIC_DIST_CONFIG + (intid / 16) * 4;
@@ -228,11 +233,18 @@ impl Irqchip for GicV2 {
         }
         println!();
     }
+
+    fn init_boot_data<C: LoaderConfig>(&self) -> &[u8] {
+        // SAFETY: 掩码表由主核在交接前填好，所有尾表写入期间保持只读。
+        let targets = unsafe { self.targets.get_ref() };
+        &targets[..C::CPU_MAP.len()]
+    }
 }
 
 pub(super) static GIC: GicV2 = GicV2 {
     regs: InitOnce::uninit(),
     affinities: [const { AtomicU64::new(UNREGISTERED_AFFINITY) }; GicV2Config::MAX_CPUS],
+    targets: InitOnce::new([0; GicV2Config::MAX_CPUS]),
 };
 
 /// 从银行化的 ITARGETSR 读取当前核的硬件目标位。

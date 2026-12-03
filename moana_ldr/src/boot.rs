@@ -68,8 +68,8 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     );
 
     let tables = PhysRange::new(C::LOADER_ALLOC_RAM.start.value().max(PAGE_SIZE), allocated_end);
-    // SAFETY: 主核独占共享应用包的目标物理范围，尚未向任何内核交接。
-    let packages = unsafe { packages.prepare::<C>(loader_range(), tables) };
+    // SAFETY: 主核独占应用包和本核尾表的目标范围，并在全部从核之后交接。
+    let packages = unsafe { packages.prepare::<C>(cpuid, loader_range(), tables) };
 
     let boot_timeout = const { C::COUNTER_FREQUENCY_HZ * KERNEL_BOOT_TIMEOUT_SECS };
     for secondary in (0..C::CPU_MAP.len()).filter(|&secondary| secondary != cpuid) {

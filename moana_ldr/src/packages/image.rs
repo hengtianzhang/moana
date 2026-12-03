@@ -4,7 +4,7 @@ use core::ops::Range;
 use core::ptr;
 
 use moa_align::{align_down, align_up, is_aligned};
-use moa_boot::{ImageRegion, KERNEL_LINK_BASE, RootTaskImage, RootTaskStack};
+use moa_boot::{ImageRegion, KERNEL_LINK_BASE, KERNEL_RESUME_FIELD, RootTaskImage, RootTaskStack};
 use moa_elf::{Elf64, PT_GNU_STACK, ProgramHeader, SegmentFlags};
 use moa_uapi::PhysAddr;
 
@@ -21,6 +21,25 @@ pub(super) fn kernel_end(elf: Elf64<'_>) -> u64 {
         end = segment.vaddr() + segment.memsz();
     }
     end
+}
+
+/// 从冷启动段读取链接偏移，恢复入口必须位于后续常驻可执行段的文件数据中。
+pub(super) fn resume_offset(elf: Elf64<'_>) -> u64 {
+    let mut segments = elf.load_segments();
+    let head = segments.next().expect("missing kernel entry segment");
+    assert_eq!(head.vaddr(), KERNEL_LINK_BASE, "invalid kernel header address");
+    assert!(head.flags().contains(SegmentFlags::EXECUTE), "kernel header must be executable");
+    let data = head.file_data().expect("missing kernel header");
+    let field = data
+        .get(KERNEL_RESUME_FIELD..KERNEL_RESUME_FIELD + size_of::<u64>())
+        .expect("missing kernel resume offset");
+    let offset = u64::from_le_bytes(field.try_into().unwrap());
+    let entry = KERNEL_LINK_BASE.checked_add(offset).expect("kernel resume address wraps");
+    assert!(
+        segments.any(|segment| segment.contains_instruction(entry)),
+        "kernel resume entry outside resident executable segment"
+    );
+    offset
 }
 
 fn root_stack(elf: Elf64<'_>, limit: u64) -> RootTaskStack {

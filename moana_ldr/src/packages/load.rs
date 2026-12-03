@@ -1,21 +1,21 @@
 //! 规划并装载各核的启动映像、启动信息和入口页表。
 
 use core::mem::{align_of, size_of};
-use core::ptr;
 use core::sync::atomic::AtomicU32;
+use core::{ptr, slice};
 
 use moa_align::{align_down, align_up};
 use moa_boot::{
-    BootInfo, BootTable, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus, PhysRange,
-    RootTaskStack,
+    BootCpu, BootInfo, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus, RootTaskStack,
 };
 use moa_cpio::CpioArchive;
 use moa_elf::{Elf64, SegmentFlags};
-use moa_uapi::PhysAddr;
+use moa_uapi::{BootTable, PhysAddr, PhysRange};
 
 use super::{archive, image, memory};
 use crate::arch::clean_kernel_code;
-use crate::config::{self, CpuMapEntry, LoaderConfig};
+use crate::config::{self, LoaderConfig};
+use crate::drivers::irqchip;
 use crate::mmap::{
     PAGE_SIZE, PMD_BLOCK_SIZE, Ttbr1Tables, phys_ranges, write_kernel_ttbr0, write_kernel_ttbr1,
 };
@@ -85,19 +85,38 @@ pub(crate) struct PreparedPackages<'a> {
     app_range: PhysRange,
     loader: PhysRange,
     loader_tables: PhysRange,
+    cpus: &'a [BootCpu],
 }
 
 impl<'a> PreparedPackages<'a> {
-    pub(super) fn new<C: LoaderConfig>(
+    /// # Safety
+    /// 主核尾表所在的私有 RAM 须可独占写入，主核最后交接。
+    pub(super) unsafe fn new<C: LoaderConfig>(
+        primary: usize,
         kernel: &'a [u8],
         app_range: PhysRange,
         loader: PhysRange,
         loader_tables: PhysRange,
     ) -> Self {
-        let packages = Self { kernel: CpioArchive::new(kernel), app_range, loader, loader_tables };
-        for cpuid in 0..C::CPU_MAP.len() {
-            let _ = packages.plan_cpu::<C>(cpuid);
+        let mut packages =
+            Self { kernel: CpioArchive::new(kernel), app_range, loader, loader_tables, cpus: &[] };
+        // 主核最后交接，直接在它的尾表中备好完整拓扑，再逐核复制。
+        let primary_images = packages.plan_cpu::<C>(primary);
+        let dest = (primary_images.layout.bootinfo.start.value() + INFO_HEADER_SIZE as u64)
+            as *mut BootCpu;
+        for (cpuid, cpu) in C::CPU_MAP.iter().enumerate() {
+            let images =
+                if cpuid == primary { &primary_images } else { &packages.plan_cpu::<C>(cpuid) };
+            let offset = image::resume_offset(images.kernel);
+            let entry = BootCpu {
+                affinity: cpu.mpidr_affinity(),
+                resume: PhysAddr::from(images.layout.kernel.start.value() + offset),
+            };
+            // SAFETY: 主核布局已校验，第一张尾表按逻辑核数预留，且尚未放行内核。
+            unsafe { dest.add(cpuid).write(entry) };
         }
+        // SAFETY: 所有表项均已初始化，主核的尾表在全部交接完成前保持只读。
+        packages.cpus = unsafe { slice::from_raw_parts(dest, C::CPU_MAP.len()) };
         packages
     }
 
@@ -145,15 +164,25 @@ impl<'a> PreparedPackages<'a> {
         let mut table_offset = INFO_HEADER_SIZE;
         // SAFETY: 布局为头部和尾随表预留了足够且对齐的空间，目标核尚未获准读取。
         unsafe {
-            let affinities = C::CPU_MAP.iter().map(CpuMapEntry::mpidr_affinity);
-            let cpu_affinities = write_table(info, &mut table_offset, affinities);
+            let cpus = BootTable {
+                offset: u32::try_from(table_offset).unwrap(),
+                count: u32::try_from(C::CPU_MAP.len()).unwrap(),
+            };
+            let dest = (info + u64::from(cpus.offset)) as *mut BootCpu;
+            if !ptr::eq(self.cpus.as_ptr(), dest) {
+                ptr::copy_nonoverlapping(self.cpus.as_ptr(), dest, self.cpus.len());
+            }
+            table_offset += size_of_val(self.cpus);
             let private_ram = write_table(info, &mut table_offset, cpu.rams().iter().copied());
             let shared_ram = write_table(info, &mut table_offset, C::SHARED_RAM.iter().copied());
             let devices = write_table(info, &mut table_offset, cpu.devices().iter().copied());
             let spi_intids =
                 write_table(info, &mut table_offset, config::spi_intids::<C>(cpu.mpidr_affinity()));
-            let padding = align_up(table_offset, size_of::<u64>()) - table_offset;
-            ptr::write_bytes((info + table_offset as u64) as *mut u8, 0, padding);
+            let irqchip_data = write_table(
+                info,
+                &mut table_offset,
+                irqchip::init_boot_data::<C>().iter().copied(),
+            );
             (info as *mut BootInfo).write(BootInfo {
                 magic: BootInfo::MAGIC,
                 byte_len,
@@ -163,11 +192,12 @@ impl<'a> PreparedPackages<'a> {
                 kernel_status: AtomicU32::new(KernelBootStatus::PENDING.value()),
                 root_task,
                 app_package: self.app_range,
-                cpu_affinities,
+                cpus,
                 private_ram,
                 shared_ram,
                 devices,
                 spi_intids,
+                irqchip_data,
             });
         }
 
@@ -202,9 +232,10 @@ impl<'a> PreparedPackages<'a> {
         let range_count = rams.len() + C::SHARED_RAM.len() + cpu.devices().len();
         let spi_count = config::spi_intids::<C>(cpu.mpidr_affinity()).count();
         let info_len = INFO_HEADER_SIZE
-            + C::CPU_MAP.len() * size_of::<u64>()
+            + C::CPU_MAP.len() * size_of::<BootCpu>()
             + range_count * size_of::<PhysRange>()
-            + align_up(spi_count * size_of::<u16>(), size_of::<u64>());
+            + align_up(spi_count * size_of::<u16>(), size_of::<u64>())
+            + align_up(irqchip::init_boot_data::<C>().len(), size_of::<u64>());
         let info_len = u64::from(u32::try_from(info_len).expect("BootInfo exceeds maximum length"));
         let root_end = rams.iter().map(|range| range.end.value()).max().unwrap_or(0);
         let root_end = align_down(root_end, PAGE_SIZE);
@@ -244,7 +275,7 @@ impl<'a> PreparedPackages<'a> {
 }
 
 /// # Safety
-/// `base + offset` 须按 `T` 对齐，目标存储须能容纳整张表，且由调用方独占。
+/// 起点须按 8 字节和 `T` 对齐。调用方须独占表及其末尾的 8 字节对齐填充。
 unsafe fn write_table<T: Copy>(
     base: u64,
     offset: &mut usize,
@@ -258,14 +289,19 @@ unsafe fn write_table<T: Copy>(
         unsafe { dest.add(count).write(entry) };
         count += 1;
     }
-    *offset += count * size_of::<T>();
+    let bytes = count * size_of::<T>();
+    let padded = align_up(bytes, size_of::<u64>());
+    // SAFETY: 调用方为表项和末尾填充预留了空间。
+    unsafe { ptr::write_bytes(dest.cast::<u8>().add(bytes), 0, padded - bytes) };
+    *offset += padded;
     BootTable { offset: start, count: u32::try_from(count).expect("BootInfo table count") }
 }
 
 #[cfg(test)]
 mod tests {
-    use moa_boot::{KERNEL_OFFSET, PhysRange};
+    use moa_boot::KERNEL_OFFSET;
     use moa_sizes::Sizes;
+    use moa_uapi::PhysRange;
 
     use super::{INFO_HEADER_SIZE, Layout};
     use crate::config::CpuMapEntry;
