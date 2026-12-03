@@ -4,6 +4,7 @@
 use core::mem::size_of;
 use core::ptr;
 
+use moa_time::{NSEC_PER_SEC, Tick};
 use moa_uapi::{
     DomainSetOp, ErrorCode, SchedContextFlags, SchedContextOp, SchedControlOp, Syscall,
 };
@@ -16,18 +17,13 @@ use crate::config::KernelConfig;
 use crate::kernel::NUM_DOMAINS;
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    pub(crate) fn nanos_to_ticks(nanos: u64, round_up: bool) -> Option<u64> {
-        if let Some(product) = nanos.checked_mul(C::COUNTER_FREQUENCY_HZ) {
-            return Some(if round_up {
-                product.div_ceil(1_000_000_000)
-            } else {
-                product / 1_000_000_000
-            });
-        }
-        let product = u128::from(nanos) * u128::from(C::COUNTER_FREQUENCY_HZ);
-        let ticks =
-            if round_up { product.div_ceil(1_000_000_000) } else { product / 1_000_000_000 };
-        u64::try_from(ticks).ok().filter(|value| *value <= u64::MAX / 4)
+    fn nanos_to_ticks(nanos: u64, round_up: bool) -> Option<u64> {
+        let ticks = if round_up {
+            Self::TICK_RATE.nanos_to_ticks_ceil(nanos)
+        } else {
+            Self::TICK_RATE.nanos_to_ticks_floor(nanos)
+        }?;
+        (ticks.value() <= u64::MAX / 4).then_some(ticks.value())
     }
 
     pub(crate) unsafe fn invoke_sched(
@@ -59,11 +55,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let budget_ns = request.word(0);
             let period_ns = request.word(1);
             let extra = request.word(2);
-            let minimum = 1_000_000_000_u64.div_ceil(C::COUNTER_FREQUENCY_HZ);
-            let maximum = u64::try_from(
-                u128::from(u64::MAX / 4) * 1_000_000_000 / u128::from(C::COUNTER_FREQUENCY_HZ),
-            )
-            .unwrap_or(u64::MAX);
+            let minimum = NSEC_PER_SEC.div_ceil(C::COUNTER_FREQUENCY_HZ);
+            let maximum =
+                Self::TICK_RATE.ticks_to_nanos(Tick::from(u64::MAX / 4)).unwrap_or(u64::MAX);
             let budget = Self::nanos_to_ticks(budget_ns, false)
                 .filter(|ticks| *ticks != 0)
                 .ok_or_else(|| InvocationError::range(minimum, maximum))?;
@@ -383,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn tick_conversion_rounds_across_both_product_widths() {
+    fn sched_durations_round_to_ticks_and_respect_the_refill_limit() {
         let narrow = u64::MAX / 62_500_000;
         for nanos in [0, 1, 16, 17, narrow, narrow + 1, u64::MAX] {
             assert_eq!(TestEntry::<62_500_000>::nanos_to_ticks(nanos, false), Some(nanos / 16));

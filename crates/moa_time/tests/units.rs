@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+//! 时间单位换算的常量求值、舍入和饱和边界。
+
+#![feature(const_trait_impl)]
+
+use moa_time::{
+    MSEC_PER_SEC, NSEC_PER_MSEC, NSEC_PER_SEC, NSEC_PER_USEC, SEC_PER_DAY, SEC_PER_HOUR,
+    SEC_PER_MINUTE, USEC_PER_MSEC, USEC_PER_SEC, msec_to_nsec, msec_to_sec, msec_to_usec,
+    nsec_to_msec, nsec_to_sec, nsec_to_usec, sec_to_msec, sec_to_nsec, sec_to_usec, usec_to_msec,
+    usec_to_nsec, usec_to_sec,
+};
+
+#[test]
+fn unit_factors_and_rounding_agree() {
+    const SECOND: u64 = sec_to_nsec(1);
+    assert_eq!(SECOND, NSEC_PER_SEC);
+    assert_eq!(SEC_PER_DAY, 24 * SEC_PER_HOUR);
+    assert_eq!(SEC_PER_HOUR, 60 * SEC_PER_MINUTE);
+    assert_eq!(SEC_PER_MINUTE, 60);
+    assert_eq!(sec_to_msec(1_u64), MSEC_PER_SEC);
+    assert_eq!(sec_to_usec(1_u64), USEC_PER_SEC);
+    assert_eq!(msec_to_usec(1_u64), USEC_PER_MSEC);
+    assert_eq!(msec_to_nsec(1_u64), NSEC_PER_MSEC);
+    assert_eq!(usec_to_nsec(1_u64), NSEC_PER_USEC);
+    assert_eq!(nsec_to_sec(SECOND - 1), 0);
+    assert_eq!(nsec_to_msec(SECOND - 1), MSEC_PER_SEC - 1);
+    assert_eq!(nsec_to_usec(SECOND - 1), USEC_PER_SEC - 1);
+    assert_eq!(usec_to_msec(USEC_PER_SEC - 1), MSEC_PER_SEC - 1);
+    assert_eq!(usec_to_sec(USEC_PER_SEC - 1), 0);
+    assert_eq!(msec_to_sec(MSEC_PER_SEC - 1), 0);
+}
+
+#[test]
+fn finer_units_saturate_at_the_input_type_width() {
+    assert_eq!(sec_to_nsec(4_u32), 4_000_000_000);
+    assert_eq!(sec_to_nsec(5_u32), u32::MAX);
+    assert_eq!(msec_to_usec(usize::MAX), usize::MAX);
+    assert_eq!(usec_to_nsec(u128::MAX), u128::MAX);
+    assert_eq!(sec_to_msec(u64::MAX), u64::MAX);
+}

@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 本核虚拟定时器。
 
-use moa_types::newtype;
-
-newtype! {
-    /// 本核虚拟计数器的绝对时刻，单位为 tick。
-    pub(crate) struct Tick(u64);
-}
+use moa_time::Tick;
 
 /// 用新的绝对截止时刻覆盖比较值，并启用本核虚拟定时器。
 ///

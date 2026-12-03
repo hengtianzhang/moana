@@ -27,6 +27,7 @@ moa_elf = { path = "crates/moa_elf", version = "0.9", default-features = false }
 moa_mmio = { path = "crates/moa_mmio", version = "0.9", default-features = false }
 moa_sizes = { path = "crates/moa_sizes", version = "0.9", default-features = false }
 moa_sync = { path = "crates/moa_sync", version = "0.9", default-features = false }
+moa_time = { path = "crates/moa_time", version = "0.9", default-features = false }
 moa_types = { path = "crates/moa_types", version = "0.9", default-features = false }
 moa_uapi = { path = "crates/moa_uapi", version = "0.9", default-features = false }
 

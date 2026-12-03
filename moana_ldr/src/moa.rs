@@ -9,4 +9,5 @@ pub use moa_elf as elf;
 pub use moa_mmio as mmio;
 pub use moa_sizes as sizes;
 pub use moa_sync as sync;
+pub use moa_time as time;
 pub use moa_types as types;

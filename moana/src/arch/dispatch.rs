@@ -2,12 +2,13 @@
 //! 本核启动和异常返回共用的调度出口。
 use core::ptr;
 
+use moa_time::Tick;
 use moa_uapi::{FaultLabel, MessageInfo};
 
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use super::gic::Gic;
 use super::timer::{disable_timer, program_timer};
-use super::{Tick, TrapFrame, regs, trap, ttbr0_value};
+use super::{TrapFrame, regs, trap, ttbr0_value};
 use crate::config::{IrqchipConfig, KernelConfig};
 use crate::syscall::{KernelEntry, Tcb, TcbSlot, ThreadState};
 

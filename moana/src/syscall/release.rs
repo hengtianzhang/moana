@@ -96,8 +96,9 @@ impl Tcb {
 mod tests {
     use core::{array, ptr};
 
+    use moa_time::Tick;
+
     use super::Tcb;
-    use crate::arch::Tick;
     use crate::kernel::KernelGlobal;
     use crate::syscall::{Refill, SchedulingContext, ThreadState};
 

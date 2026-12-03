@@ -2,10 +2,11 @@
 //! DAIF 屏蔽期间执行本核电源转换，两条恢复路径共用同一调度出口。
 
 use moa_boot::PsciFunction;
+use moa_time::Tick;
 use moa_uapi::{ErrorCode, PowerManageOp};
 
 use super::gic::Gic;
-use super::{Tick, dispatch, gic, regs, resume};
+use super::{dispatch, gic, regs, resume};
 use crate::config::{KernelConfig, SuspendState};
 use crate::syscall::{InvocationError, KernelEntry};
 

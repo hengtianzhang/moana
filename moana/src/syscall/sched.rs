@@ -3,10 +3,10 @@
 
 use core::ptr;
 
+use moa_time::{NSEC_PER_SEC, Tick, TickRate};
 use moa_uapi::MessageInfo;
 
 use super::{KernelEntry, SchedulingContext, Tcb, TcbSlot, ThreadState};
-use crate::arch::Tick;
 use crate::config::KernelConfig;
 
 #[derive(Clone, Copy, Debug)]
@@ -20,6 +20,11 @@ impl DomainEntry {
 }
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
+    pub(super) const TICK_RATE: TickRate = TickRate::new(C::COUNTER_FREQUENCY_HZ);
+
+    const MAX_REPLY_TICKS: u128 =
+        u64::MAX as u128 * C::COUNTER_FREQUENCY_HZ as u128 / NSEC_PER_SEC as u128;
+
     #[inline(always)]
     pub(crate) unsafe fn account(&mut self, now: u64) -> bool {
         let elapsed = now.saturating_sub(self.sched.now);
@@ -55,14 +60,14 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     && !(*sc).ready(now)
                     && endpoint.can_call_endpoint()
                 {
-                    let nanos = (*sc).consumed.saturating_mul(1_000_000_000)
-                        / u128::from(C::COUNTER_FREQUENCY_HZ.max(1));
+                    let ticks = (*sc).consumed;
+                    let nanos = if ticks > Self::MAX_REPLY_TICKS {
+                        u64::MAX
+                    } else {
+                        Self::reply_nanos(ticks)
+                    };
                     self.remove_release(thread);
-                    self.raise_timeout(
-                        thread,
-                        (*sc).badge,
-                        u64::try_from(nanos).unwrap_or(u64::MAX),
-                    );
+                    self.raise_timeout(thread, (*sc).badge, nanos);
                 }
             }
         }
@@ -187,20 +192,22 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         self.switch_domain(index);
     }
 
+    /// 将不超过 `MAX_REPLY_TICKS` 的计数换算为一个消息字的纳秒数。
+    fn reply_nanos(ticks: u128) -> u64 {
+        if let Ok(ticks) = u64::try_from(ticks) {
+            return Self::TICK_RATE.ticks_to_nanos(Tick::from(ticks)).unwrap();
+        }
+        // 仅高于 1 GHz 的计数器可能在一次回复内表示超过 u64::MAX 的 tick。
+        u64::try_from(ticks * u128::from(NSEC_PER_SEC) / u128::from(C::COUNTER_FREQUENCY_HZ))
+            .unwrap()
+    }
+
     pub(crate) unsafe fn consumed_ns(sc: *mut SchedulingContext) -> u64 {
-        let frequency = u128::from(C::COUNTER_FREQUENCY_HZ);
         // SAFETY: SC 有效并由本核独占；分段读取保留超出返回值的计数。
         unsafe {
-            if (*sc).consumed <= u128::from(u64::MAX / 1_000_000_000) {
-                let ticks = u64::try_from((*sc).consumed).unwrap();
-                (*sc).consumed = 0;
-                return ticks * 1_000_000_000 / C::COUNTER_FREQUENCY_HZ;
-            }
-            let maximum = u128::from(u64::MAX) * frequency / 1_000_000_000;
-            let ticks = (*sc).consumed.min(maximum);
-            let nanos = ticks * 1_000_000_000 / frequency;
+            let ticks = (*sc).consumed.min(Self::MAX_REPLY_TICKS);
             (*sc).consumed -= ticks;
-            u64::try_from(nanos).unwrap()
+            Self::reply_nanos(ticks)
         }
     }
 
@@ -257,10 +264,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
 mod tests {
     use core::{array, ptr};
 
+    use moa_time::Tick;
     use moa_uapi::{CapRights, FaultLabel};
 
     use super::{DomainEntry, SchedulingContext, Tcb, ThreadState};
-    use crate::arch::Tick;
     use crate::kernel::KernelGlobal;
     use crate::syscall::{
         Capability, CapabilityKind, CapabilitySlot, Endpoint, Notification, Refill, Reply, TcbSlot,
@@ -287,6 +294,23 @@ mod tests {
                     ticks.saturating_sub(maximum) * 16
                 );
                 assert_eq!(sc.consumed, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn wide_consumption_at_high_frequency_preserves_the_excess() {
+        type Entry = TestEntry<'static, 2_000_000_000>;
+        let max = u128::from(u64::MAX);
+        let mut refills = [Refill::EMPTY; 2];
+        // SAFETY: 本测试独占 SC 和它的补给队列。
+        unsafe {
+            let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
+            for ticks in [max + 1, 2 * max - 1, 2 * max, 2 * max + 1, u128::MAX] {
+                let expected = u64::try_from(ticks / 2).unwrap_or(u64::MAX);
+                sc.consumed = ticks;
+                assert_eq!(Entry::consumed_ns(&raw mut sc), expected);
+                assert_eq!(sc.consumed, ticks.saturating_sub(2 * max));
             }
         }
     }
@@ -375,34 +399,39 @@ mod tests {
 
     #[test]
     fn timeout_waits_for_handler_without_donating_exhausted_sc() {
-        let mut thread = Tcb::new();
-        let mut endpoint = Endpoint::new();
-        let mut refills = [Refill::EMPTY; 2];
-        let global = &mut KernelGlobal::new();
-        let mut kernel = global.test_entry();
-        // SAFETY: 安装的故障能力指向仍存活的端点，线程和 SC 由本测试独占。
-        unsafe {
-            let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
-            sc.configure_refills(0, 10, 100, 2, false);
-            sc.badge = 27;
-            kernel.bind_sc(&raw mut sc, &raw mut thread);
-            thread.slots[TcbSlot::TimeoutEndpoint.value()] = CapabilitySlot::new(Capability::new(
-                CapabilityKind::Endpoint,
-                (&raw mut endpoint) as u64,
-                0,
-                CapRights::ALL,
-                6,
-                false,
-            ));
-            thread.state = ThreadState::Runnable;
-            kernel.set_current(&raw mut thread, 0);
-            assert!(kernel.tick(10).is_null());
-            assert_eq!(thread.fault, FaultLabel::Timeout.value());
-            assert_eq!(thread.fault_details[..2], [27, 10]);
-            assert_eq!(thread.state, ThreadState::Sending);
-            assert_eq!(thread.sc, &raw mut sc);
-            assert!(!thread.send_donate);
-            assert!(!thread.queued);
+        for (prior, expected_ns) in [(0, 10), (u128::from(u64::MAX), u64::MAX)] {
+            let mut thread = Tcb::new();
+            let mut endpoint = Endpoint::new();
+            let mut refills = [Refill::EMPTY; 2];
+            let global = &mut KernelGlobal::new();
+            let mut kernel = global.test_entry();
+            // SAFETY: 安装的故障能力指向仍存活的端点，线程和 SC 由本测试独占。
+            unsafe {
+                let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
+                sc.configure_refills(0, 10, 100, 2, false);
+                sc.badge = 27;
+                kernel.bind_sc(&raw mut sc, &raw mut thread);
+                thread.slots[TcbSlot::TimeoutEndpoint.value()] =
+                    CapabilitySlot::new(Capability::new(
+                        CapabilityKind::Endpoint,
+                        (&raw mut endpoint) as u64,
+                        0,
+                        CapRights::ALL,
+                        6,
+                        false,
+                    ));
+                thread.state = ThreadState::Runnable;
+                kernel.set_current(&raw mut thread, 0);
+                sc.consumed = prior;
+                assert!(kernel.tick(10).is_null());
+                assert_eq!(thread.fault, FaultLabel::Timeout.value());
+                assert_eq!(thread.fault_details[..2], [27, expected_ns]);
+                assert_eq!(sc.consumed, prior + 10);
+                assert_eq!(thread.state, ThreadState::Sending);
+                assert_eq!(thread.sc, &raw mut sc);
+                assert!(!thread.send_donate);
+                assert!(!thread.queued);
+            }
         }
     }
 

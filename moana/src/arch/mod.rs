@@ -40,7 +40,6 @@ pub(crate) use regs::{Ctr, Dfr0, Isar0, Pfr0, asid_bits, cntvct_el0 as counter};
 pub use resume::__resume;
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 pub(crate) use resume::Resume;
-pub(crate) use timer::Tick;
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 pub(crate) use tlb::{tlb_invalidate_asid, tlb_invalidate_asid_va};
 pub(crate) use trap::disable_exceptions;
