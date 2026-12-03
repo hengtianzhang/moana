@@ -14,7 +14,7 @@ fn root_boot_info_packs_cpu_id_and_cnode_radix_into_first_word() {
     assert_eq!(offset_of!(RootBootInfo, cnode_radix), 4);
     assert_eq!(offset_of!(RootBootInfo, first_free_slot), 8);
     assert_eq!(offset_of!(RootBootInfo, ipc_buffer), 16);
-    assert_eq!(size_of::<RootBootInfo>(), 72);
+    assert_eq!(size_of::<RootBootInfo>(), 80);
 }
 
 #[test]
@@ -33,6 +33,12 @@ fn root_boot_info_uses_a_physical_range_for_the_app_package() {
     let _: fn(&RootBootInfo) -> PhysRange = |info| info.app_package;
     assert_eq!(size_of::<PhysRange>(), 16);
     assert_eq!(offset_of!(RootBootInfo, app_package), 56);
+}
+
+#[test]
+fn root_boot_info_exposes_dma_cache_alignment() {
+    let _: fn(&RootBootInfo) -> usize = |info| info.dma_cache_alignment;
+    assert_eq!(offset_of!(RootBootInfo, dma_cache_alignment), 72);
 }
 
 #[test]

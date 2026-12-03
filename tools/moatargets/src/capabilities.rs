@@ -3220,7 +3220,7 @@ Ttl => CapabilityDef { id: "features.ttl", status: Status::Unimplemented,
 //
 // user:
 // 生成或修改可执行代码时遵守内核的代码同步接口约定；不能根据本项省略任意设备缓存维护。
-CacheDic => CapabilityDef { id: "features.cache_dic", status: Status::Unimplemented,
+CacheDic => CapabilityDef { id: "features.cache_dic", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CACHE_DIC"), user: Implementation::NONE },
 
 // hardware:

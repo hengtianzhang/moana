@@ -15,7 +15,7 @@
 //! 0x0000_ffff_ffff_c000  +--------------------------------------+  stack_base
 //!                        | Stack grows toward lower addresses   |
 //!                        +--------------------------------------+  +0x00 (x0 = initial SP)
-//!                        | RootBootInfo header (72 B)           |
+//!                        | RootBootInfo header (80 B)           |
 //!                        |   +0x00 cpuid, +0x04 cnode_radix     |
 //!                        |   +0x08 first_free_slot              |
 //!                        |   +0x10 ipc_buffer                   |
@@ -24,11 +24,12 @@
 //!                        |   +0x28 spi_intids (offset, count)   |
 //!                        |   +0x30 cpu_count                    |
 //!                        |   +0x38 app_package (start, end)     |
-//!                        +--------------------------------------+  +72 (memory.offset)
+//!                        |   +0x48 dma_cache_alignment          |
+//!                        +--------------------------------------+  +80 (memory.offset)
 //!                        | BootMemory[N] (32 B per entry)       |
-//!                        +--------------------------------------+  +72 + 32*N (spi_intids.offset)
+//!                        +--------------------------------------+  +80 + 32*N (spi_intids.offset)
 //!                        | SPI INTID[M] (u16, 2 B per entry)    |
-//!                        +--------------------------------------+  +72 + 32*N + 2*M
+//!                        +--------------------------------------+  +80 + 32*N + 2*M
 //!                        | Stack-end padding (0-14 B)           |
 //! 0x0001_0000_0000_0000  +--------------------------------------+  exclusive stack end
 //! High addresses
@@ -181,4 +182,6 @@ pub struct RootBootInfo {
     pub cpu_count: u64,
     /// 共享应用包的物理区间。
     pub app_package: PhysRange,
+    /// DMA 缓冲区起点和预留长度的缓存隔离对齐，单位为字节。零表示无需额外对齐。
+    pub dma_cache_alignment: usize,
 }

@@ -256,6 +256,7 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::Crc32
                     | Capability::Atomics
                     | Capability::Gicv3
+                    | Capability::CacheDic
                     | Capability::CacheIdc
                     | Capability::CacheGeometry
             )

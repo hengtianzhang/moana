@@ -46,7 +46,7 @@ repr_enum! {
         /// start: u64, end: u64) -> ErrorCode;`
         ///
         /// 请求为 `MessageInfo::new(4, 0, 0, 2)`，MR0、MR1 为 `start`、`end`。
-        /// 用于写入代码后的指令可见性维护，不代替线程间同步或修改执行权限。
+        /// 保证修改后的指令对本核可见；跨核发布和执行共享代码由应用协调。
         UnifyInstruction,
     }
 }

@@ -366,6 +366,7 @@ fn core_constants(target: &TargetSpec, core: CoreGroup, scope: Scope) -> Vec<Con
             name: "CPU_CAP",
             value: ConstValue::CpuCap(Box::new(CpuCap {
                 has_atomics: target.has(core, Capability::Atomics),
+                has_cache_dic: target.has(core, Capability::CacheDic),
                 has_cache_idc: target.has(core, Capability::CacheIdc),
                 has_crc32: target.has(core, Capability::Crc32),
                 has_gicv3: target.has(core, Capability::Gicv3),
@@ -535,7 +536,7 @@ mod tests {
                 dcache_maintenance_step_bytes: u32::SZ_128,
                 ..A72.parameters
             },
-            enable: &[Capability::Crc32, Capability::Atomics],
+            enable: &[Capability::Crc32, Capability::Atomics, Capability::CacheDic],
             kernel_codegen: &[Codegen::Crc, Codegen::Lse],
             user_codegen: &[Codegen::Crc],
         }];
@@ -554,6 +555,7 @@ mod tests {
         assert!(first_cap.has_gicv3 && second_cap.has_gicv3);
         assert!(first_cap.has_crc32 && second_cap.has_crc32);
         assert!(!first_cap.has_atomics && second_cap.has_atomics);
+        assert!(!first_cap.has_cache_dic && second_cap.has_cache_dic);
         // ASID 位宽按组生成。
         assert_eq!(value(first, "ASID_BITS"), ConstValue::U8(16));
         assert_eq!(value(second, "ASID_BITS"), ConstValue::U8(8));
