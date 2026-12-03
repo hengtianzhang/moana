@@ -86,6 +86,8 @@ pub enum Error {
         /// 剩余字节数。
         remaining: u64,
     },
+    /// 资源当前状态不允许执行该操作，状态改变后可重试。
+    ResourceBusy,
     /// 输入的寄存器数量不符合该操作的要求。
     RegisterCount,
     /// 回复缺少所需字段，或字段编码不符合该结果类型。
@@ -115,6 +117,7 @@ impl Display for Error {
             Self::NotEnoughMemory { remaining } => {
                 write!(f, "not enough memory: {remaining} bytes remaining")
             },
+            Self::ResourceBusy => f.write_str("resource busy"),
             Self::RegisterCount => f.write_str("invalid register count"),
             Self::InvalidReply => f.write_str("invalid object reply"),
             Self::Unknown { label } => write!(f, "unknown object error {label}"),
@@ -224,6 +227,7 @@ fn error_from_status(info: MessageInfo, decode: impl FnOnce(ErrorCode) -> Error)
 #[inline(always)]
 const fn error_without_mrs(code: ErrorCode) -> Error {
     match code {
+        ErrorCode::ResourceBusy => Error::ResourceBusy,
         ErrorCode::IllegalOperation => Error::IllegalOperation,
         ErrorCode::AlignmentError => Error::Unaligned,
         ErrorCode::TruncatedMessage => Error::TruncatedMessage,
@@ -305,6 +309,7 @@ mod tests {
             (ErrorCode::IllegalOperation, 0, 91, 92, Error::IllegalOperation),
             (ErrorCode::AlignmentError, 0, 91, 92, Error::Unaligned),
             (ErrorCode::TruncatedMessage, 0, 91, 92, Error::TruncatedMessage),
+            (ErrorCode::ResourceBusy, 0, 91, 92, Error::ResourceBusy),
             (ErrorCode::DeleteFirst, 0, 91, 92, Error::DeleteFirst),
             (ErrorCode::RevokeFirst, 0, 91, 92, Error::RevokeFirst),
         ] {

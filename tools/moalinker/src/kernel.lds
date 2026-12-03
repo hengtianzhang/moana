@@ -1,5 +1,6 @@
 OUTPUT_ARCH(aarch64)
 ENTRY(_head)
+EXTERN(__resume)
 
 PHDRS
 {
@@ -37,6 +38,8 @@ SECTIONS
     __init_start = .;
     .init.text.entry : {
         KEEP(*(.head.text.entry))
+        . = __kernel_start + @KERNEL_RESUME_FIELD@;
+        QUAD(__resume - __kernel_start)
     } :init_text
     ASSERT(
         _head == __kernel_start && _head == ADDR(.init.text.entry) && SIZEOF(.init.text.entry) != 0,
@@ -67,6 +70,8 @@ SECTIONS
         *(.text .text.*)
         __text_end = .;
     } :text
+    ASSERT(__resume >= __text_start && __resume < __text_end && (__resume % 4) == 0,
+           "PSCI resume entry must be in resident text")
     .rodata : {
         __rodata_start = .;
         *(.rodata .rodata.*)

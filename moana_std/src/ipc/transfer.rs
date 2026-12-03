@@ -1,12 +1,12 @@
-//! Endpoint 传输函数族及各调用的参数约定。
+//! IPC 传输与内核对象调用的寄存器接口。
 
-use moa_uapi::{AnyObject, Cap, Endpoint, MessageInfo, Reply, Waitable};
+use moa_uapi::{AnyObject, Cap, MessageInfo, Reply, Waitable};
 
 use crate::sys::define_ipc;
 
 define_ipc! {
     send
-    /// 向 endpoint 发送消息。交付状态由应用协议处理。
+    /// 发送消息或单向调用内核对象的方法。
     ///
     /// # Safety
     ///
@@ -16,18 +16,18 @@ define_ipc! {
     /// 调用前须结束对缓冲区的 Rust 借用。
     /// 能力操作须维护存活的 Rust 内存、引用及线程上下文不变量。
     send, Send;
-    ["x0" => dest: Cap<Endpoint>, "x1" => info: MessageInfo]
+    ["x0" => dest: Cap<AnyObject>, "x1" => info: MessageInfo]
 }
 
 define_ipc! {
     send
-    /// 非阻塞发送消息。返回值为 `()`，交付状态由应用协议处理。
+    /// 非阻塞发送消息或单向调用内核对象的方法。
     ///
     /// # Safety
     ///
     /// 同对应 MR 数量的发送函数，见 [`send0`]。
     try_send, TrySend;
-    ["x0" => dest: Cap<Endpoint>, "x1" => info: MessageInfo]
+    ["x0" => dest: Cap<AnyObject>, "x1" => info: MessageInfo]
 }
 
 define_ipc! {
@@ -140,7 +140,7 @@ define_ipc! {
     [
         "x0" => src: Cap<Waitable>,
         "x1" => info: MessageInfo,
-        "x7" => dest: Cap<Endpoint>
+        "x7" => dest: Cap<AnyObject>
     ]
 }
 
@@ -159,7 +159,7 @@ define_ipc! {
         "x0" => src: Cap<Waitable>,
         "x1" => info: MessageInfo,
         "x6" => reply: Cap<Reply>,
-        "x7" => dest: Cap<Endpoint>
+        "x7" => dest: Cap<AnyObject>
     ];
     full_input [
         #[expect(clippy::too_many_arguments, reason = "完整调用的参数分别对应 x0 到 x7")]

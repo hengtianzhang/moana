@@ -9,7 +9,7 @@ use crate::sys::syscall;
 ///
 /// # Safety
 ///
-/// `dest` 须指向 IPI 发送能力，调用者须维护设备协议及运行时不变量。
+/// `dest` 须指向 IPI 发送能力，目标核下线前，应用须协调各发送方停止投递。
 #[inline(always)]
 pub unsafe fn ipi_signal(dest: Cap<IpiSignal>) {
     // 目标为 IPI 发送能力时，内核仅读取 x0。

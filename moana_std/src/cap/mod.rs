@@ -13,20 +13,22 @@
 //! | `tcb_configure_single_step` | `bool`，MR0 |
 //! | `tcb_read_registers` | 实际字数，并更新 `UserContext` 的对应前缀 |
 //! | `tcb_get_breakpoint` | `Breakpoint`，MR0–MR4 |
-//! | `firmware_call` | `()`，将固件 `x0`–`x7` 原地写回数组 |
+//! | [`cpu_state`] | 目标核的 [`CpuState`]，MR0 |
+//! | [`suspend`]、[`offline`]、[`online`] | `()` |
+//! | [`system_off`]、[`system_reset`] | 成功时不返回 |
 
 mod asid_control;
 mod asid_pool;
 mod cnode;
 mod domain;
 mod error;
-mod firmware;
 mod frame;
 mod ipi;
 mod irq_control;
 mod irq_handler;
 mod notification;
 mod page_table;
+mod power_manage;
 mod sched_context;
 mod sched_control;
 mod tcb;
@@ -41,7 +43,6 @@ pub use cnode::{
 };
 pub use domain::{DomainSet, domain_schedule_configure, domain_schedule_set_start, domain_set};
 pub use error::{Error, ErrorCode, LookupError, Result};
-pub use firmware::{Firmware, firmware_call};
 pub use frame::{
     Frame, PhysAddr, VmAttributes, page_clean_data, page_clean_invalidate_data, page_get_address,
     page_invalidate_data, page_map, page_unify_instruction, page_unmap,
@@ -54,6 +55,10 @@ pub use irq_handler::{
 pub use moa_uapi::{AnyObject, Cap};
 pub use notification::{Notification, signal, try_wait, wait};
 pub use page_table::{PageTable, page_table_map, page_table_unmap};
+pub use power_manage::{
+    CpuState, PowerManage, PowerManageOp, SuspendMode, cpu_state, offline, online, suspend,
+    system_off, system_reset,
+};
 pub use sched_context::{
     SchedBindable, SchedContext, TimeNs, sched_context_bind, sched_context_consumed,
     sched_context_unbind, sched_context_unbind_object, sched_context_yield_to,

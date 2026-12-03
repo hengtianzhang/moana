@@ -16,7 +16,7 @@
 ///     send
 ///     /// 发送消息。
 ///     send, Send;
-///     ["x0" => dest: Cap<Endpoint>, "x1" => info: MessageInfo]
+///     ["x0" => dest: Cap<AnyObject>, "x1" => info: MessageInfo]
 /// }
 /// ```
 ///

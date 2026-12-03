@@ -4,6 +4,7 @@
 //! `.head.text.entry` 中定义入口 `_head`，加载器通过 `x0` 传入
 //! `BootInfo` 的内核虚拟地址。内核以 [`moa_boot::KERNEL_LINK_BASE`] 链接，
 //! 加载器根据各核的私有 RAM 布局确定物理装载地址。
+//! 镜像头记录常驻入口 `__resume` 相对于 `__kernel_start` 的偏移。
 //!
 //! `__kernel_start..__kernel_end` 是按页对齐的内核映像区间，
 //! `__init_start..__init_end` 是可在启动结束后按页回收的子区间。
@@ -13,7 +14,7 @@
 use std::path::PathBuf;
 use std::{env, fs, io};
 
-use moa_boot::{KERNEL_LINK_BASE, KERNEL_STACK_SIZE};
+use moa_boot::{KERNEL_LINK_BASE, KERNEL_RESUME_FIELD, KERNEL_STACK_SIZE};
 use moa_sizes::Sizes;
 
 /// 生成内核链接脚本并向 Cargo 传入脚本路径。
@@ -39,6 +40,7 @@ pub fn genlinker() -> io::Result<()> {
     let page_size = u64::SZ_4K;
     let script = include_str!("kernel.lds")
         .replace("@KERNEL_LINK_BASE@", &format!("{KERNEL_LINK_BASE:#x}"))
+        .replace("@KERNEL_RESUME_FIELD@", &format!("{KERNEL_RESUME_FIELD:#x}"))
         .replace("@KERNEL_STACK_SIZE@", &format!("{KERNEL_STACK_SIZE:#x}"))
         .replace("@PAGE_SIZE@", &format!("{page_size:#x}"));
     fs::write(&path, script)?;
