@@ -67,7 +67,15 @@ pub fn runtime(attr: TokenStream, input: TokenStream) -> TokenStream {
             "b {entry}",
             ".size _head, . - _head",
             ".popsection",
+            ".pushsection \".text.__resume\", \"ax\"",
+            ".global __resume",
+            ".type __resume, %function",
+            "__resume:",
+            "b {resume}",
+            ".size __resume, . - __resume",
+            ".popsection",
             entry = sym #runtime::__entry::<#name>,
+            resume = sym #runtime::__resume::<#name>,
         );
     }
     .into()

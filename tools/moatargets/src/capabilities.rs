@@ -3691,7 +3691,7 @@ HwDbm => CapabilityDef { id: "features.hw_dbm", status: Status::Unimplemented,
 // user:
 // 运行库和用户态驱动须获得一致的缓存维护与对齐约定，不能根据编译器默认 cache line 大小推断硬件。
 CacheGeometry => CapabilityDef { id: "features.cache_geometry", status: Status::Implemented,
- requires: &[], conflicts: &[], parameters: &[Parameter::IcacheMaintenanceStepBytes, Parameter::DcacheMaintenanceStepBytes], parameters_pending: false, kernel: Implementation::constant("CACHE_GEOMETRY"), user: Implementation::NONE },
+ requires: &[], conflicts: &[], parameters: &[Parameter::IcacheLineBytes, Parameter::DcacheLineBytes, Parameter::IcachePipt, Parameter::IcacheMaintenanceStepBytes, Parameter::DcacheMaintenanceStepBytes], parameters_pending: false, kernel: Implementation::constant("CACHE_GEOMETRY"), user: Implementation::NONE },
 
 // hardware:
 // 核验 ID_AA64PFR0_EL1.MPAM/相关版本字段、内存系统 MSC、资源监控能力及固件所有权；

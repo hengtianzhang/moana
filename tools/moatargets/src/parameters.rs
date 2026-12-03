@@ -58,10 +58,28 @@ pub struct CoreParameters {
     pub sve_vl_bits: Option<u32>,
     /// `SME` 流式向量长度，`bit`。
     pub sme_svl_bits: Option<u32>,
+    /// `CTR_EL0.IminLine` 表示的最小指令缓存行字节数。
+    pub icache_line_bytes: u32,
+    /// `CTR_EL0.DminLine` 表示的最小数据缓存行字节数。
+    pub dcache_line_bytes: u32,
+    /// L1 指令缓存采用物理索引和物理标记。
+    pub icache_pipt: bool,
     /// `I`-`cache` 维护步长，`byte`。
     pub icache_maintenance_step_bytes: u32,
     /// `D`-`cache` 维护步长，`byte`。
     pub dcache_maintenance_step_bytes: u32,
+}
+
+impl CoreParameters {
+    pub(crate) const fn check_cache_steps(self) -> Result<(), ConfigError> {
+        if self.icache_maintenance_step_bytes > self.icache_line_bytes {
+            return Err(ConfigError::Parameter(Parameter::IcacheMaintenanceStepBytes));
+        }
+        if self.dcache_maintenance_step_bytes > self.dcache_line_bytes {
+            return Err(ConfigError::Parameter(Parameter::DcacheMaintenanceStepBytes));
+        }
+        Ok(())
+    }
 }
 
 /// 参数校验使用的值。目标配置通过具体类型声明各项参数。
@@ -235,6 +253,29 @@ TranslationMode => ParameterRule {
                 multiple: 1,
                 power_of_two: false,
             },
+    /// 指令缓存最小行字节数。
+IcacheLineBytes => ParameterRule {
+                name: "icache-line-bytes",
+                scopes: &[Scope::Kernel],
+                ..Parameter::IcacheMaintenanceStepBytes.rule()
+            },
+    /// 数据缓存最小行字节数。
+DcacheLineBytes => ParameterRule {
+                name: "dcache-line-bytes",
+                scopes: &[Scope::Kernel],
+                ..Parameter::DcacheMaintenanceStepBytes.rule()
+            },
+    /// L1 指令缓存是否采用 PIPT。
+IcachePipt => ParameterRule {
+                name: "icache-pipt",
+                scopes: &[Scope::Kernel],
+                requires: &[Capability::CacheGeometry],
+                allowed: &[],
+                min: 0,
+                max: 1,
+                multiple: 1,
+                power_of_two: false,
+            },
     /// 按 `VA` 维护 `I`-`cache` 的固定步长。
     /// 不得大于任一可执行该维护路径的 `CPU` 的有效 `IminLine` 字节数；较小步长会重复维护，
     /// 不能据此推断缓冲区对齐。
@@ -329,6 +370,9 @@ impl Parameter {
             Parameter::CounterFrequencyHz => platform.counter_frequency_hz,
             Parameter::SveVlBits => u64::from(core.sve_vl_bits?),
             Parameter::SmeSvlBits => u64::from(core.sme_svl_bits?),
+            Parameter::IcacheLineBytes => u64::from(core.icache_line_bytes),
+            Parameter::DcacheLineBytes => u64::from(core.dcache_line_bytes),
+            Parameter::IcachePipt => u64::from(core.icache_pipt),
             Parameter::IcacheMaintenanceStepBytes => u64::from(core.icache_maintenance_step_bytes),
             Parameter::DcacheMaintenanceStepBytes => u64::from(core.dcache_maintenance_step_bytes),
             Parameter::DmaCacheAlignmentBytes => u64::from(platform.dma_cache_alignment_bytes?),

@@ -380,7 +380,6 @@ dependencies = [
  "moa_rt_macros",
  "moa_sec_macros",
  "moa_sizes",
- "moa_sync",
  "moa_types",
  "moa_uapi",
 ]

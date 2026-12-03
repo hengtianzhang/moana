@@ -48,7 +48,7 @@ pub(crate) const RK3399: TargetSpec = TargetSpec {
         },
         CoreGroup {
             model: CpuModel::CortexA72,
-            parameters: CoreParameters { pa_bits: 44, ..CORE_PARAMETERS },
+            parameters: CoreParameters { pa_bits: 44, icache_pipt: true, ..CORE_PARAMETERS },
             enable: &[
                 Capability::Evtstrm,
                 Capability::Aes,
@@ -81,6 +81,9 @@ const CORE_PARAMETERS: CoreParameters = CoreParameters {
     pa_bits: 40,
     sve_vl_bits: None,
     sme_svl_bits: None,
+    icache_line_bytes: u32::SZ_64,
+    dcache_line_bytes: u32::SZ_64,
+    icache_pipt: false,
     icache_maintenance_step_bytes: u32::SZ_64,
     dcache_maintenance_step_bytes: u32::SZ_64,
 };

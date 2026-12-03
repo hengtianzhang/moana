@@ -1,8 +1,8 @@
 //! 加载器的共同编译基线和执行核心约束。
 
 use moatargets::{
-    Capability, Codegen, ConfigError, CoreGroup, CoreParameters, Cpu, LoaderRequirements, Scope,
-    TargetId, TargetSpec,
+    Capability, Codegen, ConfigError, CoreGroup, CoreParameters, Cpu, LoaderRequirements,
+    Parameter, Scope, TargetId, TargetSpec,
 };
 
 const A53: CoreGroup = TargetId::QemuVirtCortexA53.spec().core_groups[0];
@@ -58,6 +58,7 @@ fn takes_the_two_cache_step_minima_independently() {
         CoreGroup {
             parameters: CoreParameters {
                 icache_maintenance_step_bytes: 32,
+                dcache_line_bytes: 128,
                 dcache_maintenance_step_bytes: 128,
                 ..A53.parameters
             },
@@ -65,6 +66,7 @@ fn takes_the_two_cache_step_minima_independently() {
         },
         CoreGroup {
             parameters: CoreParameters {
+                icache_line_bytes: 128,
                 icache_maintenance_step_bytes: 128,
                 dcache_maintenance_step_bytes: 64,
                 ..A76.parameters
@@ -80,6 +82,23 @@ fn takes_the_two_cache_step_minima_independently() {
     let plan = target.loader_plan(&[0x400], LoaderRequirements::default()).unwrap();
     assert_eq!(plan.icache_maintenance_step_bytes(), 128);
     assert_eq!(plan.dcache_maintenance_step_bytes(), 64);
+}
+
+#[test]
+fn rejects_cache_steps_larger_than_the_core_line() {
+    const BAD_I: CoreGroup =
+        CoreGroup { parameters: CoreParameters { icache_line_bytes: 32, ..A53.parameters }, ..A53 };
+    const BAD_D: CoreGroup =
+        CoreGroup { parameters: CoreParameters { dcache_line_bytes: 32, ..A53.parameters }, ..A53 };
+    for (groups, parameter) in [
+        (&[BAD_I, A76], Parameter::IcacheMaintenanceStepBytes),
+        (&[BAD_D, A76], Parameter::DcacheMaintenanceStepBytes),
+    ] {
+        let target = TargetSpec { core_groups: groups, ..MIXED_TARGET };
+        let error = ConfigError::Parameter(parameter);
+        assert_eq!(target.validate().unwrap_err(), error);
+        assert_eq!(target.loader_plan(&[0], LoaderRequirements::default()).unwrap_err(), error);
+    }
 }
 
 #[test]

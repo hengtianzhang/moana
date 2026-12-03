@@ -54,6 +54,9 @@ fn qemu_targets_have_expected_cache_settings() {
         assert_eq!(target.parameters.dma_cache_alignment_bytes, None, "{}", target.name);
         for &core in target.core_groups {
             assert!(target.has(core, Capability::CacheGeometry));
+            assert_eq!(core.parameters.icache_line_bytes, 64);
+            assert_eq!(core.parameters.dcache_line_bytes, 64);
+            assert_eq!(core.parameters.icache_pipt, core.model != CpuModel::CortexA53);
             assert_eq!(core.parameters.icache_maintenance_step_bytes, 64);
             assert_eq!(core.parameters.dcache_maintenance_step_bytes, 64);
             assert_eq!(
@@ -82,6 +85,7 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
         [(0, 0), (1, 0), (2, 0), (3, 0), (0x100, 1), (0x101, 1),]
     );
     let [a53, a72] = target.core_groups else { panic!("expected A53 and A72 core groups") };
+    assert!(!a53.parameters.icache_pipt && a72.parameters.icache_pipt);
     assert_eq!((a53.model, a53.parameters.pa_bits), (CpuModel::CortexA53, 40));
     assert_eq!((a72.model, a72.parameters.pa_bits), (CpuModel::CortexA72, 44));
     for &core in target.core_groups {
@@ -265,7 +269,7 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
     }
     assert_eq!(Capability::ALL.len(), 210);
     assert_eq!(Codegen::ALL.len(), 35);
-    assert_eq!(Parameter::ALL.len(), 12);
+    assert_eq!(Parameter::ALL.len(), 15);
 }
 
 #[test]

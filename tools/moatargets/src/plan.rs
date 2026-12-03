@@ -7,8 +7,8 @@ use moa_cpucap::CpuCap;
 use moa_sizes::Sizes;
 
 use crate::{
-    BuildConfig, Capability, Codegen, ConfigError, CoreGroup, Parameter, ParameterValue, Scope,
-    Status, TargetId, TargetSpec, TranslationMode, capability_definition,
+    BuildConfig, Capability, Codegen, ConfigError, CoreGroup, Parameter, Scope, Status, TargetId,
+    TargetSpec, TranslationMode, capability_definition,
 };
 
 /// 配置常量的取值，类型与运行库配置 trait 中的声明一致。
@@ -227,14 +227,20 @@ impl TargetSpec {
         let mut icache_step = u32::MAX;
         let mut dcache_step = u32::MAX;
         for group in &groups {
-            let instruction = group.parameters.icache_maintenance_step_bytes;
-            let data = group.parameters.dcache_maintenance_step_bytes;
-            Parameter::IcacheMaintenanceStepBytes
-                .validate_value(ParameterValue::Number(u64::from(instruction)))?;
-            Parameter::DcacheMaintenanceStepBytes
-                .validate_value(ParameterValue::Number(u64::from(data)))?;
-            icache_step = icache_step.min(instruction);
-            dcache_step = dcache_step.min(data);
+            for parameter in [
+                Parameter::IcacheLineBytes,
+                Parameter::DcacheLineBytes,
+                Parameter::IcacheMaintenanceStepBytes,
+                Parameter::DcacheMaintenanceStepBytes,
+            ] {
+                let value = parameter
+                    .value(self.parameters, group.parameters)
+                    .ok_or(ConfigError::Parameter(parameter))?;
+                parameter.validate_value(value)?;
+            }
+            group.parameters.check_cache_steps()?;
+            icache_step = icache_step.min(group.parameters.icache_maintenance_step_bytes);
+            dcache_step = dcache_step.min(group.parameters.dcache_maintenance_step_bytes);
         }
         let common_codegen: Vec<_> = Codegen::ALL
             .iter()
@@ -353,6 +359,18 @@ fn core_constants(target: &TargetSpec, core: CoreGroup, scope: Scope) -> Vec<Con
         items.push(ConstItem {
             name: "ASID_BITS",
             value: ConstValue::U8(core.parameters.asid_bits),
+        });
+        items.push(ConstItem {
+            name: "ICACHE_LINE_BYTES",
+            value: ConstValue::U32(core.parameters.icache_line_bytes),
+        });
+        items.push(ConstItem {
+            name: "DCACHE_LINE_BYTES",
+            value: ConstValue::U32(core.parameters.dcache_line_bytes),
+        });
+        items.push(ConstItem {
+            name: "ICACHE_PIPT",
+            value: ConstValue::Bool(core.parameters.icache_pipt),
         });
         items.push(ConstItem {
             name: "ICACHE_MAINTENANCE_STEP_BYTES",
@@ -532,6 +550,7 @@ mod tests {
             model: CpuModel::CortexA76,
             parameters: CoreParameters {
                 asid_bits: 8,
+                dcache_line_bytes: u32::SZ_128,
                 icache_maintenance_step_bytes: u32::SZ_32,
                 dcache_maintenance_step_bytes: u32::SZ_128,
                 ..A72.parameters
@@ -559,6 +578,10 @@ mod tests {
         // ASID 位宽按组生成。
         assert_eq!(value(first, "ASID_BITS"), ConstValue::U8(16));
         assert_eq!(value(second, "ASID_BITS"), ConstValue::U8(8));
+        assert_eq!(value(first, "DCACHE_LINE_BYTES"), ConstValue::U32(u32::SZ_64));
+        assert_eq!(value(second, "DCACHE_LINE_BYTES"), ConstValue::U32(u32::SZ_128));
+        assert_eq!(value(second, "ICACHE_LINE_BYTES"), ConstValue::U32(u32::SZ_64));
+        assert_eq!(value(second, "ICACHE_PIPT"), ConstValue::Bool(true));
         assert_eq!(value(first, "ICACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(u32::SZ_64));
         assert_eq!(value(first, "DCACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(u32::SZ_64));
         assert_eq!(value(second, "ICACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(u32::SZ_32));

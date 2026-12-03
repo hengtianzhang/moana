@@ -102,6 +102,7 @@ impl TargetSpec {
                 self.require(core, parameter.rule().requires)?;
             }
         }
+        core.parameters.check_cache_steps()?;
         for &capability in Capability::ALL {
             if !self.has(core, capability) {
                 continue;
