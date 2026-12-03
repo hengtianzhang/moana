@@ -11,7 +11,7 @@ use moa_uapi::{
 };
 pub use moa_uapi::{
     CopyRegistersFlags, FrameRegisters, IntegerRegisters, Priority, ReadRegistersFlags, Tcb,
-    TcbFlags, UserContext, WriteRegistersFlags,
+    UserContext, WriteRegistersFlags,
 };
 
 use super::error::{Error, Result, decode_status};
@@ -436,24 +436,6 @@ pub unsafe fn tcb_unbind_notification(tcb: Cap<Tcb>) -> Result<()> {
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info) = unsafe { call0_0(tcb.erase(), info) };
     decode_status!(info)
-}
-
-/// 调用 [`TcbOp::SetFlags`]，返回更新后的标志。
-///
-/// # Errors
-///
-/// 返回携带详情的能力错误。
-///
-/// # Safety
-///
-/// `tcb` 须指向有效的 `Tcb` 能力，调用者须维护存活的内存、引用和线程上下文。
-/// 当前 Rust 代码仍在使用 FP/SIMD 时不得禁用这些寄存器。
-#[inline]
-pub unsafe fn tcb_set_flags(tcb: Cap<Tcb>, clear: TcbFlags, set: TcbFlags) -> Result<TcbFlags> {
-    let info = MessageInfo::new(TcbOp::SetFlags.value(), 0, 0, 2);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
-    let (_, info, mr0) = unsafe { call2_1(tcb.erase(), info, clear.value(), set.value()) };
-    decode_status!(info => Ok(TcbFlags::from(mr0)))
 }
 
 /// 只更新实际交付的寄存器前缀，未交付的字段保持原值。

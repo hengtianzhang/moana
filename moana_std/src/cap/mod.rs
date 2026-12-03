@@ -10,7 +10,6 @@
 //! | 配置、映射、删除、绑定等操作 | `()` |
 //! | `page_get_address` | `PhysAddr`，MR0 |
 //! | `sched_context_consumed`、`sched_context_yield_to` | 纳秒单位的 `TimeNs`，MR0 |
-//! | `tcb_set_flags` | `TcbFlags`，MR0 |
 //! | `debug_configure_single_step` | `bool`，MR0 |
 //! | `tcb_read_registers` | 实际字数，并更新 `UserContext` 的对应前缀 |
 //! | `debug_get_breakpoint` | `Breakpoint`，MR0–MR4 |
@@ -24,6 +23,7 @@ mod cnode;
 mod debug;
 mod domain;
 mod error;
+mod fp_context;
 mod frame;
 mod ipi;
 mod irq_control;
@@ -50,6 +50,7 @@ pub use debug::{
 };
 pub use domain::{DomainSet, domain_schedule_configure, domain_schedule_set_start, domain_set};
 pub use error::{Error, ErrorCode, LookupError, Result};
+pub use fp_context::{FpContext, fp_context_bind, fp_context_unbind};
 pub use frame::{
     Frame, PhysAddr, VmAttributes, page_clean_data, page_clean_invalidate_data, page_get_address,
     page_invalidate_data, page_map, page_unify_instruction, page_unmap,
@@ -73,10 +74,10 @@ pub use sched_context::{
 pub use sched_control::{SchedContextFlags, SchedControl, SchedParams, sched_control_configure};
 pub use tcb::{
     CopyRegistersFlags, FrameRegisters, IntegerRegisters, Priority, ReadRegistersFlags, Tcb,
-    TcbConfig, TcbFlags, UserContext, WriteRegistersFlags, tcb_bind_notification, tcb_configure,
-    tcb_copy_registers, tcb_read_registers, tcb_resume, tcb_set_flags, tcb_set_ipc_buffer,
-    tcb_set_mc_priority, tcb_set_priority, tcb_set_sched_params, tcb_set_space,
-    tcb_set_timeout_endpoint, tcb_suspend, tcb_unbind_notification, tcb_write_registers,
+    TcbConfig, UserContext, WriteRegistersFlags, tcb_bind_notification, tcb_configure,
+    tcb_copy_registers, tcb_read_registers, tcb_resume, tcb_set_ipc_buffer, tcb_set_mc_priority,
+    tcb_set_priority, tcb_set_sched_params, tcb_set_space, tcb_set_timeout_endpoint, tcb_suspend,
+    tcb_unbind_notification, tcb_write_registers,
 };
 pub use untyped::{ObjectType, Untyped, untyped_retype};
 pub use vspace::{

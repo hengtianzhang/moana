@@ -4,9 +4,9 @@ use core::mem::{align_of, size_of};
 
 use moa_uapi::{
     AsidControlOp, AsidPoolOp, BreakpointAccess, BreakpointType, CapRights, CopyRegistersFlags,
-    CpuState, DebugContextOp, DomainSetOp, FrameOp, IpiNumber, IrqControlOp, IrqHandlerOp,
-    PageTableOp, PhysAddr, PowerManageOp, Priority, ReadRegistersFlags, SchedContextFlags,
-    SchedContextOp, SchedControlOp, TcbFlags, TcbOp, TimeNs, VSpaceOp, VmAttributes,
+    CpuState, DebugContextOp, DomainSetOp, FpContextOp, FrameOp, IpiNumber, IrqControlOp,
+    IrqHandlerOp, PageTableOp, PhysAddr, PowerManageOp, Priority, ReadRegistersFlags,
+    SchedContextFlags, SchedContextOp, SchedControlOp, TcbOp, TimeNs, VSpaceOp, VmAttributes,
     WriteRegistersFlags,
 };
 
@@ -42,8 +42,12 @@ fn tcb_method_numbers_are_fixed() {
         Resume = 12,
         BindNotification = 13,
         UnbindNotification = 14,
-        SetFlags = 15,
     ]);
+}
+
+#[test]
+fn fp_context_method_numbers_are_fixed() {
+    check_numbers!(FpContextOp, [Bind = 1, Unbind = 2]);
 }
 
 #[test]
@@ -163,7 +167,6 @@ fn register_transfer_flags_select_the_documented_groups() {
 
 #[test]
 fn scheduling_and_memory_flags_have_fixed_wire_bits() {
-    assert_eq!(TcbFlags::FPU_DISABLED.value(), 1);
     assert_eq!(SchedContextFlags::SPORADIC.value(), 1);
     assert_eq!(VmAttributes::NOCACHE.value(), 1);
     assert_eq!(VmAttributes::DEVICE.value(), 2);
@@ -179,7 +182,6 @@ fn scheduling_and_memory_flags_have_fixed_wire_bits() {
     assert_eq!(VmAttributes::try_from(8), None);
     assert_eq!(VmAttributes::from(8).value(), 8);
     assert_eq!(size_of::<VmAttributes>(), 8);
-    assert_eq!(size_of::<TcbFlags>(), 8);
     assert_eq!(size_of::<SchedContextFlags>(), 8);
 }
 

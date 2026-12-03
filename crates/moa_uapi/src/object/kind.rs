@@ -12,7 +12,7 @@ repr_enum! {
     pub enum ObjectType: u64, start = 0, step = 1 {
         /// Untyped 内存块，`log2_size` 为字节数的以 2 为底的对数。
         Untyped,
-        /// 线程控制块。
+        /// 线程控制块。新线程执行 FP/SIMD 指令前须绑定 [`FpContext`](crate::FpContext)。
         Tcb,
         /// 同步 IPC 会合点。
         Endpoint,
@@ -36,6 +36,8 @@ repr_enum! {
         Page1G,
         /// 本核硬件调试上下文，槽数取决于本核实现的断点和观察点数量。
         DebugContext,
+        /// 线程的 FP/SIMD 寄存器现场，来自本核私有 Untyped。
+        FpContext,
     }
 }
 

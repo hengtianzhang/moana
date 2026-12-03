@@ -19,15 +19,6 @@ impl Priority {
 }
 
 bitflags! {
-    /// TCB 状态标志，未知位由内核忽略。
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-    pub struct TcbFlags: u64 {
-        /// 禁止线程使用浮点与 SIMD 单元，相关指令触发用户故障。
-        const FPU_DISABLED = 1;
-    }
-}
-
-bitflags! {
     /// ReadRegisters 的控制位，未知位由内核忽略。
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
     pub struct ReadRegistersFlags: u64 {
@@ -227,14 +218,5 @@ repr_enum! {
         /// 请求为 `MessageInfo::new(14, 0, 0, 0)`。
         /// 没有绑定时返回 `IllegalOperation`；不清除通知中已累积的 badge 或它绑定的 SC。
         UnbindNotification,
-        /// 先清除指定标志，再设置指定标志。
-        ///
-        /// `pub fn tcb_set_flags(tcb: Cap<Tcb>, clear: TcbFlags, set: TcbFlags)
-        /// -> (ErrorCode, TcbFlags);`
-        ///
-        /// 请求为 `MessageInfo::new(15, 0, 0, 2)`，MR0、MR1 为 `clear`、`set`。
-        /// 成功回复 MR0 为新的 flags；同一位同时出现在 clear 和 set 中时，set 生效。
-        /// 未知位忽略。改变 FPU_DISABLED 可能涉及浮点现场的保存与恢复。
-        SetFlags,
     }
 }

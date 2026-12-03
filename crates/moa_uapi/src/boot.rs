@@ -72,6 +72,8 @@ repr_enum! {
         /// 根任务 IPC buffer 所在的 4 KiB Frame，已映射到根地址空间。
         /// 缓冲区占用页首 1 KiB，其余 3 KiB 由根任务支配。
         IpcBufferFrame,
+        /// 根任务初始绑定的 FP/SIMD 上下文。
+        RootFpContext,
     }
 }
 
