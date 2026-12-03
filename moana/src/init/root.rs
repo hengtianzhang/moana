@@ -13,7 +13,7 @@ use moa_uapi::{
 
 use super::boot::boot_table;
 use crate::arch::{self, TrapFrame};
-use crate::config::KernelConfig;
+use crate::config::{KernelConfig, user_hwcap};
 use crate::kernel::KERNEL;
 use crate::memblock::Memblock;
 use crate::mmap::{RAM_VIRT_BASE, RootPages, init_paging, init_root_vspace, phys_to_virt};
@@ -195,6 +195,7 @@ unsafe fn publish_regions<C: KernelConfig>(
             cpu_count: u64::from(boot.cpus.count),
             app_package: boot.app_package,
             dma_cache_alignment: C::DMA_CACHE_ALIGNMENT,
+            hwcap: const { user_hwcap(&C::CPU_CAP) },
         });
     }
     info_address

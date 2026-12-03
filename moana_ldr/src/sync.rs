@@ -1,4 +1,4 @@
-//! 加载器的原子自旋锁与共用同步类型。
+//! 加载器的原子自旋锁。
 
 use core::cell::UnsafeCell;
 use core::marker::PhantomData;
@@ -6,7 +6,6 @@ use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use moa_barrier::cpu_relax;
-pub use moa_sync::{FakeLock, FakeLockGuard, InitOnce, SeqCount};
 
 /// 保护共享值的自旋锁。
 #[derive(Debug)]

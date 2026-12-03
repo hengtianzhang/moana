@@ -1,8 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 本核启动时核对的 CPU 能力。
 
-use super::KernelConfig;
+use moa_uapi::HwCap;
+
+use super::{CpuCap, KernelConfig};
 use crate::arch::{Ctr, Isar0, Pfr0, asid_bits};
+
+/// 本核启动校验通过后可向 EL0 通告的能力。
+pub(crate) const fn user_hwcap(cap: &CpuCap) -> [u64; HwCap::WORDS] {
+    let mut hwcap = HwCap::Fp.word_mask() | HwCap::Asimd.word_mask();
+    if cap.has_crc32 {
+        hwcap |= HwCap::Crc32.word_mask();
+    }
+    if cap.has_atomics {
+        hwcap |= HwCap::Atomics.word_mask();
+    }
+    [hwcap, 0, 0]
+}
 
 #[moa_sec_macros::init]
 pub(super) fn check<C: KernelConfig>() -> bool {
@@ -42,4 +56,17 @@ pub(super) fn check<C: KernelConfig>() -> bool {
 
     (!C::CPU_CAP.has_cache_idc || ctr.effective_idc())
         && (!C::CPU_CAP.has_cache_dic || ctr.supports_dic())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CpuCap, user_hwcap};
+
+    #[test]
+    fn user_hwcap_adds_only_enabled_and_supported_extensions_to_the_abi() {
+        let base = CpuCap { has_gicv3: true, has_sve: true, ..CpuCap::NONE };
+        assert_eq!(user_hwcap(&base), [0x3, 0, 0]);
+        assert_eq!(user_hwcap(&CpuCap { has_crc32: true, ..base }), [0x83, 0, 0]);
+        assert_eq!(user_hwcap(&CpuCap { has_atomics: true, ..base }), [0x103, 0, 0]);
+    }
 }

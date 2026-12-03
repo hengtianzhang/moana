@@ -15,7 +15,7 @@
 //! 0x0000_ffff_ffff_c000  +--------------------------------------+  stack_base
 //!                        | Stack grows toward lower addresses   |
 //!                        +--------------------------------------+  +0x00 (x0 = initial SP)
-//!                        | RootBootInfo header (80 B)           |
+//!                        | RootBootInfo header (104 B)          |
 //!                        |   +0x00 cpuid, +0x04 cnode_radix     |
 //!                        |   +0x08 first_free_slot              |
 //!                        |   +0x10 ipc_buffer                   |
@@ -25,11 +25,12 @@
 //!                        |   +0x30 cpu_count                    |
 //!                        |   +0x38 app_package (start, end)     |
 //!                        |   +0x48 dma_cache_alignment          |
-//!                        +--------------------------------------+  +80 (memory.offset)
+//!                        |   +0x50 hwcap (3 x u64)              |
+//!                        +--------------------------------------+  +104 (memory.offset)
 //!                        | BootMemory[N] (32 B per entry)       |
-//!                        +--------------------------------------+  +80 + 32*N (spi_intids.offset)
+//!                        +--------------------------------------+  +104 + 32*N (spi_intids.offset)
 //!                        | SPI INTID[M] (u16, 2 B per entry)    |
-//!                        +--------------------------------------+  +80 + 32*N + 2*M
+//!                        +--------------------------------------+  +104 + 32*N + 2*M
 //!                        | Stack-end padding (0-14 B)           |
 //! 0x0001_0000_0000_0000  +--------------------------------------+  exclusive stack end
 //! High addresses
@@ -42,7 +43,7 @@
 
 use moa_types::repr_enum;
 
-use crate::{IpcBuffer, PhysAddr};
+use crate::{HwCap, IpcBuffer, PhysAddr};
 
 repr_enum! {
     /// 根任务初始 CSpace 中的固定能力槽。
@@ -165,4 +166,15 @@ pub struct RootBootInfo {
     pub app_package: PhysRange,
     /// DMA 缓冲区起点和预留长度的缓存隔离对齐，单位为字节。零表示无需额外对齐。
     pub dma_cache_alignment: usize,
+    /// 本核向 EL0 通告的硬件能力，依次为 `HWCAP`、`HWCAP2` 和 `HWCAP3`。
+    /// 线程使用 FP 或 ASIMD 须绑定浮点上下文，根线程在启动时已绑定。
+    pub hwcap: [u64; HwCap::WORDS],
+}
+
+impl RootBootInfo {
+    /// 本核是否向用户程序提供指定的硬件能力。
+    #[inline]
+    pub const fn has_hwcap(&self, cap: HwCap) -> bool {
+        self.hwcap[cap.word_index()] & cap.word_mask() != 0
+    }
 }

@@ -4,8 +4,9 @@
 #![cfg(target_pointer_width = "64")]
 
 use core::mem::offset_of;
+use core::ptr;
 
-use moa_uapi::{BootMemory, BootTable, PhysRange, RootBootInfo};
+use moa_uapi::{BootMemory, BootTable, HwCap, PhysRange, RootBootInfo};
 
 #[test]
 fn root_boot_info_packs_cpu_id_and_cnode_radix_into_first_word() {
@@ -14,7 +15,7 @@ fn root_boot_info_packs_cpu_id_and_cnode_radix_into_first_word() {
     assert_eq!(offset_of!(RootBootInfo, cnode_radix), 4);
     assert_eq!(offset_of!(RootBootInfo, first_free_slot), 8);
     assert_eq!(offset_of!(RootBootInfo, ipc_buffer), 16);
-    assert_eq!(size_of::<RootBootInfo>(), 80);
+    assert_eq!(size_of::<RootBootInfo>(), 104);
 }
 
 #[test]
@@ -39,6 +40,30 @@ fn root_boot_info_uses_a_physical_range_for_the_app_package() {
 fn root_boot_info_exposes_dma_cache_alignment() {
     let _: fn(&RootBootInfo) -> usize = |info| info.dma_cache_alignment;
     assert_eq!(offset_of!(RootBootInfo, dma_cache_alignment), 72);
+}
+
+#[test]
+fn root_boot_info_queries_all_three_hwcap_words() {
+    assert_eq!(offset_of!(RootBootInfo, hwcap), 80);
+    let empty = BootTable { offset: 0, count: 0 };
+    let info = RootBootInfo {
+        cpuid: 0,
+        cnode_radix: 0,
+        first_free_slot: 0,
+        ipc_buffer: ptr::null_mut(),
+        stack_base: 0,
+        memory: empty,
+        spi_intids: empty,
+        cpu_count: 1,
+        app_package: PhysRange::new(0, 0),
+        dma_cache_alignment: 0,
+        hwcap: [1 << 7, 1 << 63, 1],
+    };
+    assert!(info.has_hwcap(HwCap::Crc32));
+    assert!(info.has_hwcap(HwCap::Poe));
+    assert!(info.has_hwcap(HwCap::MteFar));
+    assert!(!info.has_hwcap(HwCap::Atomics));
+    assert!(!info.has_hwcap(HwCap::Dcpodp));
 }
 
 #[test]

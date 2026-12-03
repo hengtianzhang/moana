@@ -18,6 +18,9 @@ macro_rules! capabilities {
         }
 
         impl HwCap {
+            /// 用户 ABI 中依次存放 `HWCAP`、`HWCAP2` 和 `HWCAP3` 的字数。
+            pub const WORDS: usize = 3;
+
             /// 通告位在 `u64` 位图中的字下标。
             pub const fn word_index(self) -> usize {
                 self.value() as usize / u64::BITS as usize

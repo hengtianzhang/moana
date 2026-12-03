@@ -4,6 +4,7 @@ mod cpucap;
 mod kernel;
 mod psci;
 
+pub(crate) use cpucap::user_hwcap;
 #[doc(hidden)]
 pub use kernel::__validate;
 pub(crate) use kernel::check_kernel_config;
