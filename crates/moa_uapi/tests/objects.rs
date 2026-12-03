@@ -89,7 +89,7 @@ fn virtual_memory_method_numbers_are_fixed() {
 fn interrupt_and_power_method_numbers_are_fixed() {
     check_numbers!(IrqControlOp, [Get = 1, IssueIpiSignal = 2]);
     check_numbers!(IrqHandlerOp, [SetNotification = 1, Ack = 2, Clear = 3]);
-    check_numbers!(CpuState, [Starting = 0, Online = 1, Suspending = 2, Offlining = 3, Off = 4]);
+    check_numbers!(CpuState, [Online = 0, Off = 1, Starting = 2]);
     check_numbers!(PowerManageOp, [
         SuspendLight = 1,
         SuspendDeep = 2,

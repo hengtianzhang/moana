@@ -62,7 +62,13 @@ fn reads_high_virtual_addresses_and_borrows_file_contents() {
     assert_eq!(text.file_data().unwrap().as_ptr(), bytes[TEXT_OFFSET..].as_ptr());
     assert_eq!(text.zero_fill(), Some(TEXT_VADDR + 4..TEXT_VADDR + 8));
 
+    assert!(text.contains_instruction(TEXT_VADDR));
+    for address in [TEXT_VADDR + 1, TEXT_VADDR + 4, u64::MAX] {
+        assert!(!text.contains_instruction(address));
+    }
+
     let bss = loads.next().unwrap();
+    assert!(!bss.contains_instruction(BSS_VADDR));
     assert_eq!(bss.file_data(), Some(&[][..]));
     assert_eq!(bss.zero_fill(), Some(BSS_VADDR..BSS_VADDR + 32));
     assert!(loads.next().is_none());

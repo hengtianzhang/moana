@@ -12,7 +12,7 @@
 //! 均须与加载器映像及其分配的页表页分开。
 //! 共享 RAM 由所有启动核的内核共用，与各核私有 RAM 分开。
 //! 加载器原样传递板型配置中的本核私有 RAM、共享 RAM 和本核设备 MMIO 区间。
-//! 各核收到相同的 [`BootInfo::cpu_affinities`] 表，按逻辑 CPU 编号索引。
+//! 各核的 [`BootInfo::cpus`] 尾表各自保存在私有 RAM 中，按逻辑核号索引。
 //!
 //! ## SPI 分配
 //!
@@ -72,7 +72,7 @@
 //!
 //! `BootInfo` 头部大小已满足尾随表的对齐要求，
 //! 因此对齐填充 0 为零。
-//! SPI 表位于尾随表末端，表内的末组填充将其长度对齐到 8 字节。
+//! SPI 表与中断控制器启动数据依次存放，各自的末尾填充到 8 字节对齐。
 //! `BootInfo` 从 `TTBR0` 根表起点向低地址倒排，头部和各表的总长度满足类型对齐，
 //! 因此对齐填充 1 为零。
 //! 临时页表从 2 MiB 对齐的内核起点向低地址倒排，对齐填充 2 因此为零。
@@ -105,7 +105,8 @@
 //! 进入内核时，`TTBR0_EL1` 仍指向加载器的页表。内核接管高地址栈和异常向量后，
 //! 将 [`BootInfo::idmap_pgd`] 安装到本核 `TTBR0_EL1` 并完成本地 TLB 同步。
 //! 内核安装自己的 `TTBR1` 并回到高地址后，停用低地址页表遍历，清空 `TTBR0_EL1`。
-//! 本核完成 TLB 同步后即可回收这两套启动页表。
+//! 本核完成 TLB 同步后即可回收启动 `TTBR1` 页表。电源恢复入口仍需启动 `TTBR0` 页表，
+//! 各核须保留自己的恒等页表和恢复现场。
 //!
 //! ## 逐核交接与回收
 //!
@@ -135,15 +136,15 @@ mod layout;
 mod psci;
 
 pub use bootinfo::{
-    BootInfo, BootTable, ImageRegion, KernelBootStatus, PhysRange, RootTaskImage, RootTaskStack,
+    BootCpu, BootInfo, ImageRegion, KernelBootStatus, RootTaskImage, RootTaskStack,
 };
 pub use descriptor::{
-    DESC_AF, DESC_BLOCK, DESC_DEVICE_NGNRE, DESC_INNER_SHAREABLE, DESC_NORMAL, DESC_PXN,
-    DESC_TABLE, DESC_UXN, MAIR_ATTR,
+    DESC_AF, DESC_BLOCK, DESC_DEVICE_NGNRE, DESC_INNER_SHAREABLE, DESC_NORMAL, DESC_NORMAL_NC,
+    DESC_PXN, DESC_TABLE, DESC_UXN, MAIR_ATTR,
 };
 pub use layout::{
-    KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_STACK_SIZE, KERNEL_WINDOW_BASE, LOADER_STACK_SIZE,
-    ROOT_TASK_STACK_SIZE, USER_LINK_BASE, USER_STACK_TOP,
+    KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_RESUME_FIELD, KERNEL_STACK_SIZE, KERNEL_WINDOW_BASE,
+    LOADER_STACK_SIZE, ROOT_TASK_STACK_SIZE, USER_LINK_BASE, USER_STACK_TOP,
 };
 pub use moa_elf::SegmentFlags;
-pub use psci::PsciConduit;
+pub use psci::{PSCI_0_2, PsciConduit, PsciFunction};

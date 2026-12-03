@@ -376,10 +376,12 @@ dependencies = [
  "moa_barrier",
  "moa_boot",
  "moa_cpucap",
+ "moa_mmio",
  "moa_rt_macros",
  "moa_sec_macros",
  "moa_sizes",
  "moa_sync",
+ "moa_types",
  "moa_uapi",
 ]
 

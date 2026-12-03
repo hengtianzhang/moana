@@ -6,6 +6,7 @@
 //! 再复制文件内容并清零内存中的尾部。裁剪节表和符号表后的映像仍可读。
 
 #![no_std]
+#![feature(const_trait_impl)]
 
 use core::iter::FusedIterator;
 use core::ops::Range;
@@ -128,6 +129,16 @@ impl<'a> ProgramHeader<'a> {
         self.bytes.get(offset..offset.checked_add(size)?)
     }
 
+    /// 给定虚拟地址处是否有一条完整、对齐且由可执行装载段文件数据提供的指令。
+    pub const fn contains_instruction(&self, address: u64) -> bool {
+        let Some(end) = address.checked_add(AARCH64_INSTRUCTION_SIZE) else { return false };
+        self.kind() == PT_LOAD
+            && self.flags().contains(SegmentFlags::EXECUTE)
+            && is_aligned(address, AARCH64_INSTRUCTION_SIZE)
+            && self.vaddr() <= address
+            && end <= self.vaddr() + self.filesz()
+    }
+
     /// 装载段在文件数据之后需要清零的虚拟地址区间。
     /// 文件长度等于内存长度时返回空区间，其他程序头返回 `None`。
     pub const fn zero_fill(&self) -> Option<Range<u64>> {
@@ -229,22 +240,12 @@ impl<'a> Elf64<'a> {
     }
 
     fn validate_segments(&self) -> Result<(), ElfError> {
-        let entry_end =
-            self.entry.checked_add(AARCH64_INSTRUCTION_SIZE).ok_or(ElfError::BadEntry)?;
-        if !is_aligned(self.entry, AARCH64_INSTRUCTION_SIZE) {
-            return Err(ElfError::BadEntry);
-        }
         let mut has_entry = false;
         for header in self.program_headers() {
             match header.kind() {
                 PT_LOAD => {
                     header.validate_load()?;
-                    if header.flags().contains(SegmentFlags::EXECUTE)
-                        && self.entry >= header.vaddr()
-                        && entry_end <= header.vaddr() + header.filesz()
-                    {
-                        has_entry = true;
-                    }
+                    has_entry |= header.contains_instruction(self.entry);
                 },
                 PT_DYNAMIC | PT_INTERP => return Err(ElfError::DynamicLinking),
                 _ => {},

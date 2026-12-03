@@ -6,49 +6,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use moa_elf::SegmentFlags;
 use moa_types::newtype;
-use moa_uapi::PhysAddr;
-
-/// 左闭右开的物理地址区间。
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct PhysRange {
-    /// 起始物理地址，包含。
-    pub start: PhysAddr,
-    /// 结束物理地址，不包含。
-    pub end: PhysAddr,
-}
-
-impl PhysRange {
-    /// 从起止物理地址构造左闭右开区间。
-    pub const fn new(start: u64, end: u64) -> Self {
-        Self { start: PhysAddr::from(start), end: PhysAddr::from(end) }
-    }
-
-    /// 从起始物理地址和字节数构造左闭右开区间。
-    ///
-    /// # Panics
-    /// 排他终点超出 `u64` 时触发。
-    pub const fn from(start: PhysAddr, size: u64) -> Self {
-        Self::new(start.value(), start.value().strict_add(size))
-    }
-
-    /// 终点小于或等于起点时，区间为空。
-    pub const fn is_empty(&self) -> bool {
-        self.end.value() <= self.start.value()
-    }
-}
-
-/// [`BootInfo`] 块内连续存放的表。
-///
-/// 表的起点须按元素类型对齐，整张表须位于固定头部末尾与本核 `TTBR0` 根表之间。
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct BootTable {
-    /// 相对于启动信息块起点的字节偏移。
-    pub offset: u32,
-    /// 表项数。
-    pub count: u32,
-}
+use moa_uapi::{BootTable, PhysAddr, PhysRange};
 
 /// 已装载映像的物理位置、目标虚拟地址和大小。
 #[derive(Clone, Copy, Debug)]
@@ -68,7 +26,7 @@ pub struct ImageRegion {
 pub struct RootTaskStack {
     /// 用户栈最低虚拟地址，包含。
     pub base: u64,
-    /// 用户栈虚拟地址上界，也是初始 `SP_EL0`。
+    /// 用户栈区的排他上界，内核在此地址下方放置根任务启动信息。
     pub top: u64,
     /// ELF 的 `PT_GNU_STACK.p_flags`。
     pub flags: SegmentFlags,
@@ -106,12 +64,14 @@ impl KernelBootStatus {
     pub const INVALID_BOOTINFO_LAYOUT: Self = Self::from(2);
     /// 本核系统计数器频率与内核配置不符。
     pub const COUNTER_FREQUENCY_MISMATCH: Self = Self::from(3);
-    /// 固件版本查询失败，或 PSCI 版本不高于 0.2。
+    /// 固件版本查询失败，或 PSCI 版本低于 0.2。
     pub const UNSUPPORTED_PSCI_VERSION: Self = Self::from(4);
+    /// 板型的挂起状态编码与固件支持的格式不符。
+    pub const INVALID_SUSPEND_STATE: Self = Self::from(5);
     /// 本核的硬件能力不满足内核镜像的要求。
-    pub const CPU_CAP_MISMATCH: Self = Self::from(5);
+    pub const CPU_CAP_MISMATCH: Self = Self::from(6);
     /// 内核无法登记启动内存区间或保留已占用的物理内存。
-    pub const MEMBLOCK_FAILED: Self = Self::from(6);
+    pub const MEMBLOCK_FAILED: Self = Self::from(7);
     /// 等待内核回复。
     pub const PENDING: Self = Self::from(u32::MAX);
 }
@@ -124,6 +84,7 @@ impl fmt::Display for KernelBootStatus {
             Self::INVALID_BOOTINFO_LAYOUT => f.write_str("invalid BootInfo layout"),
             Self::COUNTER_FREQUENCY_MISMATCH => f.write_str("counter frequency mismatch"),
             Self::UNSUPPORTED_PSCI_VERSION => f.write_str("unsupported PSCI version"),
+            Self::INVALID_SUSPEND_STATE => f.write_str("invalid suspend state"),
             Self::CPU_CAP_MISMATCH => f.write_str("CPU capability mismatch"),
             Self::MEMBLOCK_FAILED => f.write_str("memblock initialization failed"),
             Self::PENDING => f.write_str("Pending"),
@@ -132,10 +93,21 @@ impl fmt::Display for KernelBootStatus {
     }
 }
 
+/// 加载器按逻辑核号写入各份启动信息的 CPU 拓扑。
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct BootCpu {
+    /// 目标核的 MPIDR affinity，保留寄存器中的位位置。
+    pub affinity: u64,
+    /// 目标内核常驻 PSCI 恢复入口的物理地址。
+    pub resume: PhysAddr,
+}
+
 /// 加载器通过 `x0` 传给内核的本核启动信息。
 ///
 /// `x0` 携带结构体在内核 `TTBR1` 入口映射中的虚拟地址。
 /// 固定头部和尾随表存放在同一连续区间内。
+/// 各表须完整位于固定头部末尾与本核 `TTBR0` 根表之间。
 /// 内核先校验 [`Self::magic`] 和 [`Self::byte_len`]，再读取各表。
 #[derive(Debug)]
 #[repr(C)]
@@ -163,9 +135,8 @@ pub struct BootInfo {
     /// 所有内核共用的应用包，区间须完全位于 `shared_ram` 中。
     pub app_package: PhysRange,
 
-    /// 所有启动核的 `MPIDR_EL1` affinity 表，元素为 `u64`，保留原寄存器位位置。
-    /// 表的下标就是逻辑 CPU 编号。
-    pub cpu_affinities: BootTable,
+    /// 按逻辑核号索引的 [`BootCpu`] 表，本核持有独立副本。
+    pub cpus: BootTable,
     /// 板型分配给本核的完整私有 RAM 区间表，元素为 [`PhysRange`]。
     pub private_ram: BootTable,
     /// 所有内核共用的完整共享 RAM 区间表，元素为 [`PhysRange`]。
@@ -176,6 +147,9 @@ pub struct BootInfo {
     /// 每 8 字节存放四个 INTID，末组未使用的槽填零。
     /// 表项数记录实际分配的 INTID 数量。
     pub spi_intids: BootTable,
+    /// 中断控制器的启动数据，`count` 为字节数，格式由板型的中断控制器决定。
+    /// `GICv2` 按逻辑核号存放每核一个字节的目标掩码，`GICv3` 为空。
+    pub irqchip_data: BootTable,
 }
 
 impl BootInfo {

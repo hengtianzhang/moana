@@ -12,6 +12,9 @@ pub const KERNEL_WINDOW_BASE: u64 = VA_WINDOW_SIZE.wrapping_neg();
 pub const KERNEL_OFFSET: u64 = u64::SZ_32M;
 /// 所有内核共用的链接虚拟基址。
 pub const KERNEL_LINK_BASE: u64 = KERNEL_WINDOW_BASE + KERNEL_OFFSET;
+/// 内核镜像头中恢复入口偏移字段的位置。字段为小端 u64，相对于镜像起点。
+pub const KERNEL_RESUME_FIELD: usize = 8;
+
 /// 用户程序的链接虚拟基址。
 pub const USER_LINK_BASE: u64 = u64::SZ_4M;
 /// 用户初始栈顶为 `0x0001_0000_0000_0000`，即 48 位 `TTBR0` 低地址空间的排他上界。

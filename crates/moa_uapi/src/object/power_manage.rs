@@ -29,7 +29,7 @@ repr_enum! {
         /// 请求为 `MessageInfo::new(2, 0, 0, 0)`，成功回复不含 MR。
         SuspendDeep,
         /// 以 `WRITE` 权限下线本核，重新上线并恢复原线程后返回。
-        /// 最后一个可唤醒其他核的处理器请求下线时返回 `ResourceBusy`。
+        /// 查询时若其余核均未在线，返回 `ResourceBusy`。下线顺序由应用协调。
         ///
         /// `pub fn offline(cap: Cap<PowerManage>) -> ErrorCode;`
         ///
@@ -77,17 +77,13 @@ impl PowerManageOp {
 }
 
 repr_enum! {
-    /// 管理应用读取的核状态。Off 须经 PSCI AFFINITY_INFO 确认。
+    /// PSCI `AFFINITY_INFO` 在 affinity level 0 返回的处理器电源状态。
     pub enum CpuState: u64, start = 0, step = 1 {
-        /// 已发起启动，目标内核尚未发布就绪。
-        Starting,
-        /// 目标内核已可运行。
+        /// 固件报告 ON，包含可由中断唤醒的待机状态。
         Online,
-        /// 本核正在执行可唤醒的挂起流程。
-        Suspending,
-        /// 本核正在准备下线。
-        Offlining,
-        /// 固件已确认目标核关闭。
+        /// 固件报告 OFF。
         Off,
+        /// 固件已接受 CPU_ON，目标核正在上电。
+        Starting,
     }
 }
