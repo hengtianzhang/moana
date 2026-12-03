@@ -42,7 +42,7 @@
 
 use moa_types::repr_enum;
 
-use crate::{IpcBuffer, ObjectType, PhysAddr};
+use crate::{IpcBuffer, PhysAddr};
 
 repr_enum! {
     /// 根任务初始 CSpace 中的固定能力槽。
@@ -127,37 +127,16 @@ pub enum BootMemoryKind {
     Device,
 }
 
-/// 这一物理区间覆盖的初始能力位于连续的槽中。
+/// 一个连续物理区间及覆盖整个区间的初始 Untyped 能力。
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
 pub struct BootMemory {
     /// 两端均按页对齐的物理区间。
     pub range: PhysRange,
-    /// 第一份 Untyped 的能力地址。
-    pub first_slot: u64,
+    /// 覆盖本区间的 Untyped 能力地址。
+    pub slot: u64,
     /// 可创建的对象类型及物理内存属性。
     pub kind: BootMemoryKind,
-}
-
-impl BootMemory {
-    /// 依次返回能力地址、物理起点和以 2 为底的字节大小对数。
-    #[inline(always)]
-    pub fn blocks(self) -> impl Iterator<Item = (u64, u64, u8)> {
-        let mut next = self.range.start.value();
-        let end = self.range.end.value();
-        let mut slot = Some(self.first_slot);
-        core::iter::from_fn(move || {
-            if next >= end {
-                return None;
-            }
-            let bits =
-                next.trailing_zeros().min((end - next).ilog2()).min(ObjectType::MAX_SIZE_BITS);
-            let block = (slot?, next, u8::try_from(bits).ok()?);
-            next += 1 << bits;
-            slot = block.0.checked_add(1);
-            Some(block)
-        })
-    }
 }
 
 /// 每核首个用户任务通过 x0 收到的启动信息。尾随表偏移均相对于本头部起点。

@@ -34,6 +34,8 @@ repr_enum! {
         Page2M,
         /// 1 GiB 物理页。
         Page1G,
+        /// 本核硬件调试上下文，槽数取决于本核实现的断点和观察点数量。
+        DebugContext,
     }
 }
 

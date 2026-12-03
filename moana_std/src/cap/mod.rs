@@ -6,13 +6,14 @@
 //!
 //! | 调用 | 成功结果 |
 //! | --- | --- |
-//! | 创建、配置、映射、删除、绑定等操作 | `()` |
+//! | `untyped_retype` | 新游标 `next_offset`（字节），MR0 |
+//! | 配置、映射、删除、绑定等操作 | `()` |
 //! | `page_get_address` | `PhysAddr`，MR0 |
 //! | `sched_context_consumed`、`sched_context_yield_to` | 纳秒单位的 `TimeNs`，MR0 |
 //! | `tcb_set_flags` | `TcbFlags`，MR0 |
-//! | `tcb_configure_single_step` | `bool`，MR0 |
+//! | `debug_configure_single_step` | `bool`，MR0 |
 //! | `tcb_read_registers` | 实际字数，并更新 `UserContext` 的对应前缀 |
-//! | `tcb_get_breakpoint` | `Breakpoint`，MR0–MR4 |
+//! | `debug_get_breakpoint` | `Breakpoint`，MR0–MR4 |
 //! | [`cpu_state`] | 目标核的 [`CpuState`]，MR0 |
 //! | [`suspend`]、[`offline`]、[`online`] | `()` |
 //! | [`system_off`]、[`system_reset`] | 成功时不返回 |
@@ -20,6 +21,7 @@
 mod asid_control;
 mod asid_pool;
 mod cnode;
+mod debug;
 mod domain;
 mod error;
 mod frame;
@@ -40,6 +42,11 @@ pub use asid_pool::{AsidPool, asid_pool_assign};
 pub use cnode::{
     CNode, CapData, CapPath, CapRights, cnode_cancel_badged_sends, cnode_copy, cnode_delete,
     cnode_mint, cnode_move, cnode_mutate, cnode_revoke, cnode_rotate,
+};
+pub use debug::{
+    Breakpoint, BreakpointAccess, BreakpointType, DebugContext, debug_bind,
+    debug_configure_single_step, debug_get_breakpoint, debug_set_breakpoint, debug_unbind,
+    debug_unset_breakpoint,
 };
 pub use domain::{DomainSet, domain_schedule_configure, domain_schedule_set_start, domain_set};
 pub use error::{Error, ErrorCode, LookupError, Result};
@@ -65,13 +72,11 @@ pub use sched_context::{
 };
 pub use sched_control::{SchedContextFlags, SchedControl, SchedParams, sched_control_configure};
 pub use tcb::{
-    Breakpoint, BreakpointAccess, BreakpointType, CopyRegistersFlags, FrameRegisters,
-    IntegerRegisters, Priority, ReadRegistersFlags, Tcb, TcbConfig, TcbFlags, UserContext,
-    WriteRegistersFlags, tcb_bind_notification, tcb_configure, tcb_configure_single_step,
-    tcb_copy_registers, tcb_get_breakpoint, tcb_read_registers, tcb_resume, tcb_set_breakpoint,
-    tcb_set_flags, tcb_set_ipc_buffer, tcb_set_mc_priority, tcb_set_priority, tcb_set_sched_params,
-    tcb_set_space, tcb_set_timeout_endpoint, tcb_suspend, tcb_unbind_notification,
-    tcb_unset_breakpoint, tcb_write_registers,
+    CopyRegistersFlags, FrameRegisters, IntegerRegisters, Priority, ReadRegistersFlags, Tcb,
+    TcbConfig, TcbFlags, UserContext, WriteRegistersFlags, tcb_bind_notification, tcb_configure,
+    tcb_copy_registers, tcb_read_registers, tcb_resume, tcb_set_flags, tcb_set_ipc_buffer,
+    tcb_set_mc_priority, tcb_set_priority, tcb_set_sched_params, tcb_set_space,
+    tcb_set_timeout_endpoint, tcb_suspend, tcb_unbind_notification, tcb_write_registers,
 };
 pub use untyped::{ObjectType, Untyped, untyped_retype};
 pub use vspace::{

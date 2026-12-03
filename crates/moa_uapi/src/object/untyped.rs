@@ -18,7 +18,7 @@ repr_enum! {
         ///
         /// `pub fn untyped_retype(untyped: Cap<Untyped>, ty: ObjectType, log2_size: u64,
         /// dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
-        /// offset: u64, count: u64) -> ErrorCode;`
+        /// offset: u64, count: u64) -> (ErrorCode, u64);`
         ///
         /// `untyped`（`x0`）为调用目标，请求消息头为 `MessageInfo::new(1, 0, 1, 6)`。
         /// 调用线程须提供可读的 IPC buffer，供内核读取 MR4、MR5 和附带能力 0。
@@ -34,7 +34,8 @@ repr_enum! {
         /// | 附带能力 0 | `caps_or_badges[0]` | `dest_root` | 查找目标 CNode 的起点 |
         ///
         /// 回复的 `x0` 为零，`x1` 的 label 按 [`ErrorCode`](crate::ErrorCode) 解释。
-        /// 成功时返回 `NoError`，回复的 `nr_mrs`、`extra_caps` 和 `caps_unwrapped` 均为零。
+        /// 成功回复只有 MR0，返回相对源 Untyped 物理起点的新游标 `next_offset`，
+        /// 单位为字节，包含对齐填充。下次分配从该游标按目标对象的要求对齐。
         /// 新能力直接写入目标槽，不通过回复传回；失败时，回复 MR 保存错误详情。
         ///
         /// `dest_depth` 为零时，直接使用 `dest_root` 指向的 CNode，忽略 `dest_index`；
@@ -47,25 +48,24 @@ repr_enum! {
         /// - Untyped：字节数的以 2 为底的对数，至少为 4。
         /// - SchedContext：字节数的以 2 为底的对数，至少为 7。
         /// - CNode：槽数的以 2 为底的对数，至少为 1。
-        /// - 其他类型：对象大小固定，忽略该参数，调用方应填零。
+        /// - 其他类型：内核按类型确定大小，忽略该参数，调用方应填零。
         ///
-        /// 所有类型都要求 `log2_size < 64`，
-        /// 实际字节大小的以 2 为底的对数不超过
-        /// [`ObjectType::MAX_SIZE_BITS`](crate::ObjectType::MAX_SIZE_BITS)。
-        /// 内核从 Untyped 的分配游标向上按对象大小对齐，连续分配 `count` 个对象。
+        /// 所有类型都要求 `log2_size < 64`。
+        /// 单个对象至多占用 `1 << ObjectType::MAX_SIZE_BITS` 字节。
+        /// 内核按对象类型对齐物理地址，再按对象的实际字节数连续分配 `count` 个对象。
         /// `offset` 只控制能力写入位置，不指定物理内存偏移；对齐跳过的空间也被消耗。
         /// 只要仍有派生对象，就不会复用前面的空洞；全部派生对象删除后，
         /// 下一次重类型化可以重置游标并从头使用该内存块。
         ///
         /// 普通 Untyped 在重用内存前完成必要的清零。
-        /// 设备 Untyped 只允许创建 Untyped 或三种物理页，保留设备属性，不清零对应内存。
+        /// 设备和共享 Untyped 只允许创建子 Untyped 或物理页，保留内存属性与内容。
         /// 错误返回前不创建对象或写入目标槽。
         ///
         /// 错误：
         ///
-        /// - `IllegalOperation`：Untyped 不支持请求的 label。
+        /// - `IllegalOperation`：方法编号无效，或本核无硬件调试槽却请求创建 DebugContext。
         /// - `TruncatedMessage`：不足六个消息字，或缺少目标 CNode 能力。
-        /// - `InvalidArgument`：对象类型无效、可变对象过小，或设备内存不允许创建该类型。
+        /// - `InvalidArgument`：对象类型无效、可变对象过小，或内存属性不允许创建该类型。
         /// - `RangeError`：大小参数、寻址深度、起始槽或对象数量越界。
         /// - `FailedLookup`：目标 CNode 的寻址失败，或解析结果不是 CNode。
         /// - `DeleteFirst`：目标连续槽中有非空槽。

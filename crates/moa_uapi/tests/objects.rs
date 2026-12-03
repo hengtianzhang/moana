@@ -4,9 +4,10 @@ use core::mem::{align_of, size_of};
 
 use moa_uapi::{
     AsidControlOp, AsidPoolOp, BreakpointAccess, BreakpointType, CapRights, CopyRegistersFlags,
-    CpuState, DomainSetOp, FrameOp, IpiNumber, IrqControlOp, IrqHandlerOp, PageTableOp, PhysAddr,
-    PowerManageOp, Priority, ReadRegistersFlags, SchedContextFlags, SchedContextOp, SchedControlOp,
-    TcbFlags, TcbOp, TimeNs, VSpaceOp, VmAttributes, WriteRegistersFlags,
+    CpuState, DebugContextOp, DomainSetOp, FrameOp, IpiNumber, IrqControlOp, IrqHandlerOp,
+    PageTableOp, PhysAddr, PowerManageOp, Priority, ReadRegistersFlags, SchedContextFlags,
+    SchedContextOp, SchedControlOp, TcbFlags, TcbOp, TimeNs, VSpaceOp, VmAttributes,
+    WriteRegistersFlags,
 };
 
 macro_rules! check_numbers {
@@ -42,10 +43,18 @@ fn tcb_method_numbers_are_fixed() {
         BindNotification = 13,
         UnbindNotification = 14,
         SetFlags = 15,
-        SetBreakpoint = 16,
-        GetBreakpoint = 17,
-        UnsetBreakpoint = 18,
-        ConfigureSingleStep = 19,
+    ]);
+}
+
+#[test]
+fn debug_method_numbers_are_fixed() {
+    check_numbers!(DebugContextOp, [
+        Bind = 1,
+        Unbind = 2,
+        SetBreakpoint = 3,
+        GetBreakpoint = 4,
+        UnsetBreakpoint = 5,
+        ConfigureSingleStep = 6,
     ]);
 }
 

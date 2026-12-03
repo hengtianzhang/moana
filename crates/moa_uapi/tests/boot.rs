@@ -45,6 +45,6 @@ fn root_boot_info_exposes_dma_cache_alignment() {
 fn boot_memory_uses_a_physical_range() {
     let _: fn(&BootMemory) -> PhysRange = |memory| memory.range;
     assert_eq!(offset_of!(BootMemory, range), 0);
-    assert_eq!(offset_of!(BootMemory, first_slot), 16);
+    assert_eq!(offset_of!(BootMemory, slot), 16);
     assert_eq!(size_of::<BootMemory>(), 32);
 }

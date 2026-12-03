@@ -4,7 +4,7 @@ use moa_uapi::{Cap, IpcBuffer, MessageInfo, UntypedOp};
 pub use moa_uapi::{ObjectType, Untyped};
 
 use super::cnode::CapPath;
-use super::error::{Result, decode_status};
+use super::error::{Error, Result, decode_status};
 use crate::ipc::{call4_4, ipc_buffer};
 
 /// 从 `Untyped` 创建对象，并把新能力放入目标 `CNode` 的连续空槽。
@@ -12,6 +12,7 @@ use crate::ipc::{call4_4, ipc_buffer};
 /// 请求参数、大小单位及行为见 [`UntypedOp::Retype`]。
 /// dest 定位接收能力的 `CNode`；深度为零时直接使用根能力，忽略索引。
 /// offset 是该节点内的起始槽下标，count 是创建数量。
+/// 成功返回相对源 Untyped 物理起点的新游标，单位为字节，包含对齐填充。
 /// MR0–MR3 直接通过寄存器传递，offset、count 和目标根能力写入 IPC buffer。
 ///
 /// # Errors
@@ -31,7 +32,7 @@ pub unsafe fn untyped_retype(
     dest: CapPath,
     offset: u64,
     count: u64,
-) -> Result<()> {
+) -> Result<u64> {
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
@@ -45,5 +46,13 @@ pub unsafe fn untyped_retype(
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(untyped.erase(), info, ty.value(), log2_size, dest.index, dest.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
+    unsafe {
+        decode_status!(info, mr0, mr1, mr2, mr3 => {
+            if info.nr_mrs() == 1 {
+                Ok(mr0)
+            } else {
+                Err(Error::InvalidReply)
+            }
+        })
+    }
 }

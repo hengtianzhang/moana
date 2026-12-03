@@ -26,13 +26,14 @@ fn creatable_object_numbers_match_the_moana_abi() {
         (ObjectType::Page4K, 9),
         (ObjectType::Page2M, 10),
         (ObjectType::Page1G, 11),
+        (ObjectType::DebugContext, 12),
     ];
     assert_eq!(ObjectType::ALL.len(), expected.len());
     for (object, value) in expected {
         assert_eq!(object.value(), value);
         assert_eq!(ObjectType::try_from(value), Some(object));
     }
-    for value in [12, 255, 1 << 32, (1 << 32) | 9, u64::MAX] {
+    for value in [13, 255, 1 << 32, (1 << 32) | 9, u64::MAX] {
         assert_eq!(ObjectType::try_from(value), None);
     }
 }

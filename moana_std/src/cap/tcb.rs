@@ -1,24 +1,23 @@
-//! TCB 线程配置、调度、寄存器及调试操作，直接按 UAPI 编码并调用 `sys`。
+//! TCB 线程配置、调度及寄存器操作，直接按 UAPI 编码并调用 `sys`。
 //!
 //! MR0–MR3 直接通过寄存器传递，其余参数及附带能力通过 IPC buffer 传递。
 //! 成功结果按各操作的布局提取。
 
 use core::{ptr, slice};
 
-pub use moa_uapi::{
-    Breakpoint, BreakpointAccess, BreakpointType, CopyRegistersFlags, FrameRegisters,
-    IntegerRegisters, Priority, ReadRegistersFlags, Tcb, TcbFlags, UserContext,
-    WriteRegistersFlags,
-};
 use moa_uapi::{
     CNode, Cap, CapData, Endpoint, Frame, IpcBuffer, MessageInfo, Notification, SchedContext,
     TcbOp, VSpace,
 };
+pub use moa_uapi::{
+    CopyRegistersFlags, FrameRegisters, IntegerRegisters, Priority, ReadRegistersFlags, Tcb,
+    TcbFlags, UserContext, WriteRegistersFlags,
+};
 
 use super::error::{Error, Result, decode_status};
 use crate::ipc::{
-    call0_0, call0_1, call1_1, call1_2, call1_4, call2_0, call2_1, call2_2, call2_4, call3_0,
-    call3_1, call4_0, call4_2, ipc_buffer,
+    call0_0, call0_1, call1_1, call1_2, call2_0, call2_1, call2_2, call2_4, call3_0, call3_1,
+    call4_0, ipc_buffer,
 };
 
 /// 线程的地址空间和 IPC buffer 配置。
@@ -457,96 +456,6 @@ pub unsafe fn tcb_set_flags(tcb: Cap<Tcb>, clear: TcbFlags, set: TcbFlags) -> Re
     decode_status!(info => Ok(TcbFlags::from(mr0)))
 }
 
-/// 设置硬件指令断点或数据观察点。
-///
-/// 请求参数、权限及行为见 [`TcbOp::SetBreakpoint`]。
-///
-/// # Errors
-///
-/// 返回携带详情的能力错误。
-///
-/// # Safety
-///
-/// 同 [`tcb_configure`]，调用不得破坏存活的内存与线程上下文。
-#[inline]
-pub unsafe fn tcb_set_breakpoint(
-    tcb: Cap<Tcb>,
-    bp: u64,
-    vaddr: u64,
-    kind: BreakpointType,
-    size: u64,
-    access: BreakpointAccess,
-) -> Result<()> {
-    let ptr = ipc_buffer();
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_mr(4, access.value());
-    }
-    let info = MessageInfo::new(TcbOp::SetBreakpoint.value(), 0, 0, 5);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1) = unsafe { call4_2(tcb.erase(), info, bp, vaddr, kind.value(), size) };
-    decode_status!(info, mr0, mr1)
-}
-
-/// 调用 [`TcbOp::GetBreakpoint`]，验证枚举字段后构造结果。
-///
-/// # Errors
-///
-/// 返回内核错误、短回复或字段编码错误。
-///
-/// # Safety
-///
-/// 同 [`tcb_configure`]。
-#[inline]
-pub unsafe fn tcb_get_breakpoint(tcb: Cap<Tcb>, bp: u64) -> Result<Breakpoint> {
-    let info = MessageInfo::new(TcbOp::GetBreakpoint.value(), 0, 0, 1);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(tcb.erase(), info, bp) };
-    decode_status!(info, mr0, mr1 => {
-        breakpoint_result(info.nr_mrs(), [mr0, mr1, mr2, mr3], || {
-            // SAFETY: 已确认成功回复的 MR4 有效，调用者保证缓冲区可读。
-            unsafe { (*ipc_buffer()).mr(4) != 0 }
-        })
-    })
-}
-
-/// 停用并清除一个硬件断点。
-///
-/// 请求参数、权限及行为见 [`TcbOp::UnsetBreakpoint`]。
-///
-/// # Errors
-///
-/// 返回携带详情的能力错误。
-///
-/// # Safety
-///
-/// `tcb` 须指向有效的 `Tcb` 能力，调用者须维护线程的调试状态。
-#[inline]
-pub unsafe fn tcb_unset_breakpoint(tcb: Cap<Tcb>, bp: u64) -> Result<()> {
-    let info = MessageInfo::new(TcbOp::UnsetBreakpoint.value(), 0, 0, 1);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
-    let (_, info, mr0, mr1) = unsafe { call1_2(tcb.erase(), info, bp) };
-    decode_status!(info, mr0, mr1)
-}
-
-/// 调用 [`TcbOp::ConfigureSingleStep`]，返回是否消耗断点槽。
-///
-/// # Errors
-///
-/// 返回携带详情的能力错误。
-///
-/// # Safety
-///
-/// `tcb` 须指向有效的 `Tcb` 能力，调用者须维护线程的调试状态。
-#[inline]
-pub unsafe fn tcb_configure_single_step(tcb: Cap<Tcb>, bp: u64, n_insns: u64) -> Result<bool> {
-    let info = MessageInfo::new(TcbOp::ConfigureSingleStep.value(), 0, 0, 2);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
-    let (_, info, mr0) = unsafe { call2_1(tcb.erase(), info, bp, n_insns) };
-    decode_status!(info => Ok(mr0 != 0))
-}
-
 /// 只更新实际交付的寄存器前缀，未交付的字段保持原值。
 #[inline]
 fn read_registers_result<'a>(
@@ -575,32 +484,13 @@ fn read_registers_result<'a>(
     Ok(read)
 }
 
-/// 断点结果包含两个 Rust 枚举，转换时保留其有效判别值约束。
-#[inline]
-fn breakpoint_result(
-    count: u64,
-    [vaddr, kind, size, access]: [u64; 4],
-    enabled: impl FnOnce() -> bool,
-) -> Result<Breakpoint> {
-    if count < 5 {
-        return Err(Error::InvalidReply);
-    }
-    Ok(Breakpoint {
-        vaddr,
-        kind: BreakpointType::try_from(kind).ok_or(Error::InvalidReply)?,
-        size,
-        access: BreakpointAccess::try_from(access).ok_or(Error::InvalidReply)?,
-        enabled: enabled(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use core::mem::MaybeUninit;
 
-    use moa_uapi::{Breakpoint, BreakpointAccess, BreakpointType, IpcBuffer, UserContext};
+    use moa_uapi::{IpcBuffer, UserContext};
 
-    use super::{breakpoint_result, read_registers_result};
+    use super::read_registers_result;
     use crate::cap::Error;
 
     #[test]
@@ -652,40 +542,5 @@ mod tests {
             );
             assert_eq!(regs, saved);
         }
-    }
-
-    #[test]
-    fn breakpoint_result_requires_the_fifth_word_and_valid_enums() {
-        let mut storage = MaybeUninit::<IpcBuffer>::uninit();
-        // SAFETY: 局部存储具有正确容量和对齐，且独占访问。
-        let buffer = unsafe { IpcBuffer::init(storage.as_mut_ptr()) };
-        buffer.msg[..4].fill(u64::MAX);
-        buffer.msg[4] = 1;
-        let head = [0x4000, BreakpointType::Data.value(), 8, BreakpointAccess::ReadWrite.value()];
-        assert_eq!(
-            breakpoint_result(4, head, || panic!("reply has no MR4")),
-            Err(Error::InvalidReply)
-        );
-        assert_eq!(
-            breakpoint_result(5, head, || buffer.mr(4) != 0),
-            Ok(Breakpoint {
-                vaddr: 0x4000,
-                kind: BreakpointType::Data,
-                size: 8,
-                access: BreakpointAccess::ReadWrite,
-                enabled: true,
-            })
-        );
-        assert_eq!(
-            breakpoint_result(5, [0x4000, u64::MAX, 8, 0], || panic!("invalid kind")),
-            Err(Error::InvalidReply)
-        );
-        assert_eq!(
-            breakpoint_result(5, [0x4000, 0, 8, u64::MAX], || panic!("invalid access")),
-            Err(Error::InvalidReply)
-        );
-        buffer.msg[4] = 0;
-        assert!(!breakpoint_result(5, head, || buffer.mr(4) != 0).unwrap().enabled);
-        assert!(buffer.msg[..4].iter().all(|&word| word == u64::MAX));
     }
 }

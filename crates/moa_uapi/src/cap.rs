@@ -132,6 +132,8 @@ cap_markers! {
     ///
     /// 接受 [`TcbOp`](crate::TcbOp) 定义的对象方法。
     Tcb,
+    /// 可绑定一个线程的硬件调试上下文，接受 [`DebugContextOp`](crate::DebugContextOp) 方法。
+    DebugContext,
     /// 调度预算与补充状态。
     ///
     /// 接受 [`SchedContextOp`](crate::SchedContextOp) 定义的对象方法。

@@ -38,8 +38,8 @@ mod vmattr;
 pub use badge::Badge;
 pub use boot::{BootMemory, BootMemoryKind, BootTable, InitialCap, PhysRange, RootBootInfo};
 pub use cap::{
-    AnyObject, AsidControl, AsidPool, CNode, Cap, DomainSet, Endpoint, Frame, IpiSignal,
-    IrqControl, IrqHandler, Notification, PageTable, PowerManage, Reply, SchedBindable,
+    AnyObject, AsidControl, AsidPool, CNode, Cap, DebugContext, DomainSet, Endpoint, Frame,
+    IpiSignal, IrqControl, IrqHandler, Notification, PageTable, PowerManage, Reply, SchedBindable,
     SchedContext, SchedControl, Tcb, Untyped, VSpace, Waitable,
 };
 pub use capdata::CapData;
@@ -50,8 +50,8 @@ pub use ipcbuf::IpcBuffer;
 pub use msginfo::MessageInfo;
 pub use object::{
     AsidControlOp, AsidPoolOp, Breakpoint, BreakpointAccess, BreakpointType, CNodeOp,
-    CopyRegistersFlags, CpuState, DomainSetOp, FrameOp, IpiNumber, IrqControlOp, IrqHandlerOp,
-    ObjectType, PageTableOp, PhysAddr, PowerManageOp, Priority, ReadRegistersFlags,
+    CopyRegistersFlags, CpuState, DebugContextOp, DomainSetOp, FrameOp, IpiNumber, IrqControlOp,
+    IrqHandlerOp, ObjectType, PageTableOp, PhysAddr, PowerManageOp, Priority, ReadRegistersFlags,
     SchedContextFlags, SchedContextOp, SchedControlOp, TcbFlags, TcbOp, UntypedOp, VSpaceOp,
     WriteRegistersFlags,
 };

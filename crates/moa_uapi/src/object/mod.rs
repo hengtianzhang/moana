@@ -4,6 +4,7 @@
 mod asid_control;
 mod asid_pool;
 mod cnode;
+mod debug;
 mod domain;
 mod frame;
 mod irq_control;
@@ -20,6 +21,7 @@ mod vspace;
 pub use asid_control::AsidControlOp;
 pub use asid_pool::AsidPoolOp;
 pub use cnode::CNodeOp;
+pub use debug::{Breakpoint, BreakpointAccess, BreakpointType, DebugContextOp};
 pub use domain::DomainSetOp;
 pub use frame::{FrameOp, PhysAddr};
 pub use irq_control::{IpiNumber, IrqControlOp};
@@ -30,8 +32,7 @@ pub use power_manage::{CpuState, PowerManageOp};
 pub use sched_context::SchedContextOp;
 pub use sched_control::{SchedContextFlags, SchedControlOp};
 pub use tcb::{
-    Breakpoint, BreakpointAccess, BreakpointType, CopyRegistersFlags, Priority, ReadRegistersFlags,
-    TcbFlags, TcbOp, WriteRegistersFlags,
+    CopyRegistersFlags, Priority, ReadRegistersFlags, TcbFlags, TcbOp, WriteRegistersFlags,
 };
 pub use untyped::UntypedOp;
 pub use vspace::VSpaceOp;
