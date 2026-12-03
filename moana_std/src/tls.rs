@@ -1,4 +1,4 @@
-//! 静态 TLS 模板布局与原地初始化，不修改线程寄存器或转移执行流程。
+//! 静态 TLS 模板布局、原地初始化及只读线程寄存器访问。
 
 use core::{error, fmt, ptr, result, slice};
 
@@ -9,6 +9,26 @@ use crate::section;
 unsafe extern "C" {
     // 绝对符号的地址数值表示 TLS 对齐要求。
     static __tls_align: u8;
+}
+
+/// 读取当前线程的只读自定义值，对应 `UserContext.integer.tpidrro_el0`。
+#[inline(always)]
+pub fn thread_rodata() -> u64 {
+    core::cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
+            let value: u64;
+            // SAFETY: EL0 可以读取本线程的只读寄存器。
+            unsafe {
+                core::arch::asm!(
+                    "mrs {}, tpidrro_el0",
+                    out(reg) value,
+                    options(nomem, nostack, preserves_flags),
+                );
+            }
+            value
+        }
+        _ => { unreachable!() }
+    }
 }
 
 /// 无效的 TLS 模板布局。
@@ -102,8 +122,7 @@ impl TlsImage {
 
     /// 初始化指定区域并返回 TP，不修改当前线程指针，供创建者准备目标线程的 TLS。
     /// 返回值使用调用者的虚拟地址；跨地址空间传递时，须换成目标线程的映射地址。
-    /// 用 [`UserContext::WORDS`](crate::cap::UserContext::WORDS) 写入目标线程的全部寄存器，
-    /// 才能包含末尾的 `tpidr_el0`；此操作不绑定 IPC buffer 或设置其中的用户指针。
+    /// 创建者将返回的 TP 写入目标线程的 `UserContext.integer.tpidr_el0`。
     ///
     /// # Safety
     ///

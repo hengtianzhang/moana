@@ -49,9 +49,9 @@ impl FrameRegisters {
     pub const WORDS: u64 = 17;
 }
 
-/// `AArch64` 寄存器传输的 integer 组，共 18 个 64 位字。
+/// `AArch64` 寄存器传输的 integer 组，共 19 个 64 位字。
 ///
-/// 包含其余通用寄存器和 TLS 寄存器 `TPIDR_EL0`。
+/// 包含其余通用寄存器、`TPIDR_EL0` 和 `TPIDRRO_EL0`。
 /// [`CopyRegistersFlags::TRANSFER_INTEGER`](crate::CopyRegistersFlags::TRANSFER_INTEGER) 选择整组。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
@@ -92,16 +92,18 @@ pub struct IntegerRegisters {
     pub x28: u64,
     /// 用户态可读写的线程寄存器，Moana 固定用作 TLS 基址。
     pub tpidr_el0: u64,
+    /// 线程在 EL0 可读取的自定义值，初值为零，可通过目标 TCB 的寄存器接口设置。
+    pub tpidrro_el0: u64,
 }
 
 impl IntegerRegisters {
     /// integer 组的消息字数量。
-    pub const WORDS: u64 = 18;
+    pub const WORDS: u64 = 19;
 }
 
-/// `AArch64` 用户寄存器的传输布局，共 35 个 64 位字。
+/// `AArch64` 用户寄存器的传输布局，共 36 个 64 位字。
 ///
-/// [`frame`](Self::frame) 占前 17 个字，紧接着是 [`integer`](Self::integer) 的 18 个字。
+/// [`frame`](Self::frame) 占前 17 个字，紧接着是 [`integer`](Self::integer) 的 19 个字。
 /// 两组按值连续存放，字段顺序是消息 ABI，不是内核异常入口保存现场的内存布局。
 /// `ReadRegisters` 和 `WriteRegisters` 先按 frame 字段顺序，再按 integer 字段顺序传输前缀；
 /// `CopyRegisters` 通过对应标志选择整组。不包含浮点与 SIMD 寄存器。

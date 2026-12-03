@@ -42,21 +42,22 @@ fn register_offsets_follow_the_wire_order_without_padding() {
         offset_of!(UserContext, integer.x27),
         offset_of!(UserContext, integer.x28),
         offset_of!(UserContext, integer.tpidr_el0),
+        offset_of!(UserContext, integer.tpidrro_el0),
     ];
     for (index, offset) in offsets.into_iter().enumerate() {
         assert_eq!(offset, index * 8);
     }
-    assert_eq!(UserContext::WORDS, 35);
-    assert_eq!(size_of::<UserContext>(), 35 * 8);
+    assert_eq!(UserContext::WORDS, 36);
+    assert_eq!(size_of::<UserContext>(), 36 * 8);
     assert_eq!(align_of::<UserContext>(), align_of::<u64>());
 }
 
 #[test]
 fn register_groups_are_contiguous_and_have_fixed_sizes() {
     assert_eq!(FrameRegisters::WORDS, 17);
-    assert_eq!(IntegerRegisters::WORDS, 18);
+    assert_eq!(IntegerRegisters::WORDS, 19);
     assert_eq!(size_of::<FrameRegisters>(), 17 * 8);
-    assert_eq!(size_of::<IntegerRegisters>(), 18 * 8);
+    assert_eq!(size_of::<IntegerRegisters>(), 19 * 8);
     assert_eq!(align_of::<FrameRegisters>(), align_of::<u64>());
     assert_eq!(align_of::<IntegerRegisters>(), align_of::<u64>());
     assert_eq!(offset_of!(UserContext, frame), 0);

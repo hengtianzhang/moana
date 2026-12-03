@@ -252,7 +252,7 @@ pub unsafe fn tcb_set_timeout_endpoint(tcb: Cap<Tcb>, timeout_ep: Cap<Endpoint>)
 ///
 /// # Errors
 ///
-/// 请求超过 35 个字、内核报告错误或回复超过请求范围时返回错误。
+/// 请求超过 [`UserContext::WORDS`] 个字、内核报告错误或回复超过请求范围时返回错误。
 ///
 /// # Safety
 ///
@@ -285,11 +285,11 @@ pub unsafe fn tcb_read_registers(
 /// 请求参数、权限及行为见 [`TcbOp::WriteRegisters`]。
 /// flags、count 占 MR0–MR1，前两个寄存器值通过 MR2–MR3 传递，其余写入缓冲区。
 /// 创建普通线程时，先初始化独占 TLS 并配置目标地址空间中的 PC、SP、TP，
-/// 再以 [`UserContext::WORDS`] 写入完整上下文，使末尾的 `tpidr_el0` 一并生效。
+/// 再以 [`UserContext::WORDS`] 写入完整上下文，包括用户态只读的 `tpidrro_el0`。
 ///
 /// # Errors
 ///
-/// 请求超过 35 个字或内核报告错误时返回错误。
+/// 请求超过 [`UserContext::WORDS`] 个字或内核报告错误时返回错误。
 ///
 /// # Safety
 ///
@@ -611,7 +611,7 @@ mod tests {
         for (i, word) in buffer.msg.iter_mut().enumerate() {
             *word = i as u64 + 100;
         }
-        for count in [0, 1, 3, 4, 5, 17, 18, UserContext::WORDS] {
+        for count in [0, 1, 3, 4, 5, 17, 18, 35, UserContext::WORDS] {
             let mut regs = UserContext::default();
             let result = read_registers_result(
                 count,
@@ -631,7 +631,8 @@ mod tests {
             assert_eq!(regs.frame.x1, if count > 4 { 104 } else { 0 });
             assert_eq!(regs.frame.x30, if count > 16 { 116 } else { 0 });
             assert_eq!(regs.integer.x9, if count > 17 { 117 } else { 0 });
-            assert_eq!(regs.integer.tpidr_el0, if count == UserContext::WORDS { 134 } else { 0 });
+            assert_eq!(regs.integer.tpidr_el0, if count > 34 { 134 } else { 0 });
+            assert_eq!(regs.integer.tpidrro_el0, if count > 35 { 135 } else { 0 });
         }
         assert_eq!(buffer.msg[..4], [100, 101, 102, 103]);
     }

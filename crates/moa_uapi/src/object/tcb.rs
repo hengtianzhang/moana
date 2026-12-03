@@ -55,8 +55,8 @@ bitflags! {
         const RESUME_TARGET = 1 << 1;
         /// 复制 [`UserContext::frame`](crate::UserContext::frame) 的全部 17 个字。
         const TRANSFER_FRAME = 1 << 2;
-        /// 复制 [`UserContext::integer`](crate::UserContext::integer) 的全部 18 个字，
-        /// 包含 TLS 寄存器 `TPIDR_EL0`。
+        /// 复制 [`UserContext::integer`](crate::UserContext::integer) 的全部寄存器，
+        /// 包含 `TPIDR_EL0` 和 `TPIDRRO_EL0`。
         const TRANSFER_INTEGER = 1 << 3;
     }
 }
@@ -209,7 +209,7 @@ repr_enum! {
         /// count: u64, regs: &mut UserContext) -> (ErrorCode, u64);`
         ///
         /// 请求为 `MessageInfo::new(8, 0, 0, 2)`，MR0、MR1 为 `flags`、`count`。
-        /// `count` 为 1–35，越界返回 `RangeError`；读取当前调用线程返回 `IllegalOperation`。
+        /// `count` 为 1–36，越界返回 `RangeError`；读取当前调用线程返回 `IllegalOperation`。
         /// 成功 MR0 起先按 `regs.frame`、再按 `regs.integer` 的字段顺序返回前缀；
         /// 原型第二个返回值 `read` 取回复 `nr_mrs`，调用桩只更新 `regs` 的此前缀。
         /// 没有可写 IPC buffer 时最多返回四个字，不保证返回请求的全部寄存器。
@@ -222,9 +222,9 @@ repr_enum! {
         ///
         /// 请求为 `MessageInfo::new(9, 0, 0, 2 + count)`，MR0、MR1 为 `flags`、`count`；
         /// MR2 起先按 `regs.frame`、再按 `regs.integer` 的字段顺序传输前 `count` 个字；
-        /// 调用桩要求 `count <= 35`。
+        /// 调用桩要求 `count <= UserContext::WORDS`。
         /// 内核先检查消息是否含 `count` 个值，不足返回 `TruncatedMessage`；
-        /// 对直接构造的较长消息，最多写入前 35 个寄存器，忽略多出的值。
+        /// 对直接构造的较长消息，最多写入前 36 个寄存器，忽略多出的值。
         /// count 为零不写寄存器，但仍处理 RESUME_TARGET。
         /// 写入自身返回 `IllegalOperation`；内核清理受限寄存器位，不返回这些位的写入错误。
         WriteRegisters,
