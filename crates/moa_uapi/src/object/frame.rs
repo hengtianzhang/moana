@@ -23,7 +23,8 @@ repr_enum! {
     /// 能力必须记录仍然有效的映射；未映射返回 `IllegalOperation`，
     /// ASID 已失效返回 `FailedLookup`，叶映射与能力记录不符返回 `InvalidCapability`。
     /// 设备映射的缓存维护返回 IllegalOperation。
-    /// 维护按缓存行执行，范围边界可能影响同一缓存行内的相邻字节，耗时随范围增长。
+    /// 本核一次完成整个请求。逐行维护期间，待处理 IRQ 的等待时间随范围增长。
+    /// 范围边界可能影响同一缓存行内的相邻字节。
     pub enum FrameOp: u64, start = 1, step = 1 {
         /// 建立或更新一个物理页映射。
         ///
@@ -91,7 +92,8 @@ repr_enum! {
         /// `pub fn page_unify_instruction(frame: Cap<Frame>, start: u64, end: u64) -> ErrorCode;`
         ///
         /// 请求为 `MessageInfo::new(7, 0, 0, 2)`，MR0、MR1 为 `start`、`end`。
-        /// 保证修改后的指令对本核可见；跨核发布和执行共享代码由应用协调。
+        /// 本核通过此能力记录的用户 VA 同步取指。存在多个执行别名时，应分别同步。
+        /// 跨核发布和执行共享代码由应用协调。
         UnifyInstruction,
     }
 }
