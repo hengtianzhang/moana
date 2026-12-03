@@ -7,7 +7,8 @@
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
 
-/// 不执行同步的值容器。见模块文档。
+/// 与内部值具有相同的内存布局。访问约束见模块文档。
+#[repr(transparent)]
 #[derive(Debug)]
 pub struct FakeLock<T: ?Sized> {
     data: UnsafeCell<T>,
