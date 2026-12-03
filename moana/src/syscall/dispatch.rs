@@ -1,0 +1,630 @@
+// SPDX-License-Identifier: Apache-2.0
+//! 系统调用慢路径；只在需要时读取消息字。
+
+use core::ptr;
+
+use moa_uapi::{CapRights, ErrorCode, FaultLabel, LookupFailure, MessageInfo, Syscall};
+
+use super::ipc::store_word;
+use super::{
+    CapabilityKind, CapabilitySlot, Invocation, InvocationError, KernelEntry, Notification, Reply,
+    Tcb, TcbSlot, ThreadState, lookup_slot,
+};
+use crate::arch::TrapFrame;
+use crate::config::KernelConfig;
+
+impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
+    /// 处理已经保存现场的系统调用，调度出口由目标入口用最新时间完成。
+    ///
+    /// # Safety
+    ///
+    /// 当前线程、能力图和调度链接必须有效且由本核独占；now 为单调硬件时间。
+    pub(crate) unsafe fn handle_syscall(&mut self, now: u64) {
+        // SAFETY: 入口保证完整现场和全部内核对象有效，参数在各操作提交前验证。
+        unsafe {
+            let Some(thread) = self.begin_syscall(now) else { return };
+            let Some(syscall) = Syscall::try_from((*thread).frame.x[8]) else {
+                self.raise_exception(
+                    FaultLabel::UnknownSyscall,
+                    (*thread).frame.elr_el1.wrapping_sub(4),
+                    [0; 3],
+                );
+                return;
+            };
+            let source = (*thread).frame.x[0];
+            match syscall {
+                Syscall::Send | Syscall::TrySend | Syscall::Call => {
+                    self.invoke_send(thread, source, syscall);
+                },
+                Syscall::ReplyRecvCall => {
+                    let reply_address = (*thread).frame.x[6];
+                    if let Ok(slot) =
+                        lookup_slot((*thread).cap(TcbSlot::CSpace), reply_address, 64, false, true)
+                        && (*slot).cap.kind() == CapabilityKind::Reply
+                    {
+                        self.send_reply(thread, (*slot).cap);
+                    }
+                    self.invoke_receive(thread, source, true, true);
+                },
+                Syscall::TrySendRecv | Syscall::TrySendRecvCall => {
+                    self.invoke_send(thread, (*thread).frame.x[7], syscall);
+                    if !self.syscall.preempted {
+                        self.invoke_receive(
+                            thread,
+                            source,
+                            true,
+                            syscall == Syscall::TrySendRecvCall,
+                        );
+                    }
+                },
+                Syscall::Recv | Syscall::TryRecv | Syscall::RecvCall | Syscall::TryRecvCall => {
+                    self.invoke_receive(
+                        thread,
+                        source,
+                        matches!(syscall, Syscall::Recv | Syscall::RecvCall),
+                        matches!(syscall, Syscall::RecvCall | Syscall::TryRecvCall),
+                    );
+                },
+                Syscall::YieldBudget => self.yield_budget(thread),
+            }
+            self.restart_if_preempted(thread);
+        }
+    }
+
+    /// 入口已解析发送或调用的目标槽。记账和超时投递仍先于对象操作。
+    #[inline(always)]
+    pub(crate) unsafe fn handle_invocation(
+        &mut self,
+        slot: *mut CapabilitySlot,
+        op: Syscall,
+        now: u64,
+    ) {
+        // SAFETY: 本核独占当前线程，未超时时原 CSpace 的槽保持有效。
+        unsafe {
+            if let Some(thread) = self.begin_syscall(now) {
+                let cap = (*slot).cap;
+                if op == Syscall::Send
+                    && cap.kind() == CapabilityKind::Endpoint
+                    && cap.rights().contains(CapRights::WRITE)
+                    && MessageInfo::from((*thread).frame.x[1]).extra_caps() == 0
+                {
+                    self.send_ipc(thread, cap, true, false, false);
+                } else {
+                    self.invoke_slot(thread, slot, op);
+                }
+                self.restart_if_preempted(thread);
+            }
+        }
+    }
+
+    #[inline]
+    unsafe fn begin_syscall(&mut self, now: u64) -> Option<*mut Tcb> {
+        unsafe {
+            self.syscall.restore_registers = false;
+            // EL0 入口的当前线程可运行，只有用尽预算才会在此处改变它的运行状态。
+            if self.account(now) {
+                if (*self.current).state != ThreadState::Runnable {
+                    if (*self.current).fault == FaultLabel::Timeout.value() {
+                        (*self.current).fault_pc = (*self.current).frame.elr_el1.wrapping_sub(4);
+                    }
+                    return None;
+                }
+                let sc = (*self.current).sc;
+                if !sc.is_null() && !(*sc).ready(now) {
+                    self.syscall.restore_registers = true;
+                    (*self.current).frame.elr_el1 = (*self.current).frame.fault_ip;
+                    return None;
+                }
+            }
+            self.syscall.operation_steps = 0;
+            self.syscall.preempted = false;
+            Some(self.current)
+        }
+    }
+
+    #[inline]
+    unsafe fn restart_if_preempted(&mut self, thread: *mut Tcb) {
+        unsafe {
+            if self.syscall.preempted && (*thread).state == ThreadState::Runnable {
+                self.syscall.restore_registers = true;
+                (*thread).frame.elr_el1 = (*thread).frame.fault_ip;
+                self.sched.reschedule = true;
+            }
+        }
+    }
+
+    unsafe fn invoke_send(&mut self, thread: *mut Tcb, address: u64, syscall: Syscall) {
+        // SAFETY: thread 为入口当前线程，CSpace 和消息缓冲区由已安装能力保活。
+        unsafe {
+            let slot = match lookup_slot((*thread).cap(TcbSlot::CSpace), address, 64, false, true) {
+                Ok(slot) => slot,
+                Err(error) => {
+                    if matches!(syscall, Syscall::Send | Syscall::Call) {
+                        self.capability_fault(thread, address, false, error);
+                    }
+                    return;
+                },
+            };
+            self.invoke_slot(thread, slot, syscall);
+        }
+    }
+
+    unsafe fn invoke_slot(
+        &mut self,
+        thread: *mut Tcb,
+        slot: *mut CapabilitySlot,
+        syscall: Syscall,
+    ) {
+        let call = syscall == Syscall::Call;
+        let blocking = matches!(syscall, Syscall::Send | Syscall::Call);
+        let combined = matches!(syscall, Syscall::TrySendRecv | Syscall::TrySendRecvCall);
+        let donate = call || combined;
+        // SAFETY: 调用方已验证目标槽，所引用的对象在调用期间保活。
+        unsafe {
+            let cap = (*slot).cap;
+            if cap.kind() == CapabilityKind::Notification && cap.rights().contains(CapRights::WRITE)
+            {
+                self.send_signal(cap.pointer::<Notification>(), cap.data());
+                return;
+            }
+            if cap.kind() == CapabilityKind::IpiSignal {
+                #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+                self.signal_ipi(cap);
+                return;
+            }
+            if combined
+                && matches!(
+                    cap.kind(),
+                    CapabilityKind::Tcb
+                        | CapabilityKind::FpContext
+                        | CapabilityKind::DebugContext
+                        | CapabilityKind::CNode
+                        | CapabilityKind::DomainControl
+                        | CapabilityKind::SchedulingControl
+                        | CapabilityKind::SchedulingContext
+                )
+            {
+                return;
+            }
+            let invocation = match Invocation::decode(thread, slot) {
+                Ok(request) => request,
+                Err((address, error)) => {
+                    if blocking {
+                        self.capability_fault(thread, address, false, error);
+                    }
+                    return;
+                },
+            };
+            self.syscall.result_len = 0;
+            let mut registers = None;
+            let result = match cap.kind() {
+                CapabilityKind::Endpoint if cap.rights().contains(CapRights::WRITE) => {
+                    self.send_ipc(thread, cap, blocking, call, donate);
+                    return;
+                },
+                CapabilityKind::Reply => {
+                    self.send_reply(thread, cap);
+                    return;
+                },
+                CapabilityKind::SharedUntyped | CapabilityKind::Untyped => {
+                    self.invoke_untyped(&invocation)
+                },
+                CapabilityKind::FpContext => self.invoke_fp_context(&invocation),
+                CapabilityKind::DebugContext => self.invoke_debug(&invocation),
+                CapabilityKind::CNode => self.invoke_cnode(&invocation),
+                CapabilityKind::Tcb => self.invoke_tcb(&invocation).map(|reply| registers = reply),
+                CapabilityKind::SchedulingContext
+                | CapabilityKind::SchedulingControl
+                | CapabilityKind::DomainControl => self.invoke_sched(&invocation),
+                CapabilityKind::VSpace
+                | CapabilityKind::PageTable
+                | CapabilityKind::Frame
+                | CapabilityKind::AsidControl
+                | CapabilityKind::AsidPool => self.invoke_vm(&invocation),
+                CapabilityKind::IrqControl | CapabilityKind::IrqHandler => {
+                    self.invoke_irq(&invocation)
+                },
+                CapabilityKind::PowerManage => self.invoke_power_manage(&invocation),
+                _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
+            };
+            if call
+                && !self.syscall.preempted
+                && (*thread).yield_to.is_null()
+                && (*thread).state == ThreadState::Runnable
+            {
+                self.invocation_reply(thread, &result, registers);
+            }
+        }
+    }
+
+    #[inline]
+    unsafe fn invocation_reply(
+        &self,
+        thread: *mut Tcb,
+        result: &Result<(), InvocationError>,
+        registers: Option<(&TrapFrame, usize)>,
+    ) {
+        // 空回复和单字回复只涉及调用者寄存器。
+        if result.is_ok() && registers.is_none() && self.syscall.result_len <= 1 {
+            // SAFETY: 分发入口保活调用线程，只有有效消息字才覆盖相应寄存器。
+            unsafe {
+                let frame = &mut (*thread).frame;
+                frame.x[0] = 0;
+                frame.x[1] = MessageInfo::new(0, 0, 0, self.syscall.result_len as u64).value();
+                if self.syscall.result_len != 0 {
+                    frame.x[2] = self.syscall.result[0];
+                }
+            }
+            return;
+        }
+        // SAFETY: 长回复与错误回复遵循同一接收现场和能力有效性要求。
+        unsafe { self.reply_with_payload(thread, result, registers) }
+    }
+
+    #[inline(never)]
+    unsafe fn reply_with_payload(
+        &self,
+        thread: *mut Tcb,
+        result: &Result<(), InvocationError>,
+        registers: Option<(&TrapFrame, usize)>,
+    ) {
+        // SAFETY: 已确认调用者可接收回复，读取的目标现场由本次调用持有的能力保活。
+        unsafe {
+            match (result, registers) {
+                (Err(error), _) => Self::write_reply(
+                    thread,
+                    error.code,
+                    error.words[..error.length].iter().copied(),
+                ),
+                (Ok(()), Some((frame, length))) => Self::write_reply(
+                    thread,
+                    ErrorCode::NoError,
+                    (0..length).map(|i| *frame.abi_word(i)),
+                ),
+                (Ok(()), None) => Self::write_reply(
+                    thread,
+                    ErrorCode::NoError,
+                    self.syscall.result[..self.syscall.result_len].iter().copied(),
+                ),
+            }
+        }
+    }
+
+    unsafe fn write_reply(
+        thread: *mut Tcb,
+        label: ErrorCode,
+        mut words: impl ExactSizeIterator<Item = u64>,
+    ) {
+        // SAFETY: 调用者仍在运行，回复来源由能力保活，与接收现场分离。
+        unsafe {
+            let length = words.len();
+            let head = length.min(4);
+            let frame = &mut (*thread).frame;
+            for (dest, word) in frame.x[2..6].iter_mut().zip(&mut words) {
+                *dest = word;
+            }
+            let mut delivered = head;
+            if length > head {
+                let buffer = (*thread).ipc_buffer(true);
+                if !buffer.is_null() {
+                    for (index, word) in (head..length).zip(words) {
+                        store_word(&raw mut (*buffer).msg[index], word);
+                    }
+                    delivered = length;
+                }
+            }
+            (*thread).frame.x[0] = 0;
+            (*thread).frame.x[1] = MessageInfo::new(label.value(), 0, 0, delivered as u64).value();
+        }
+    }
+
+    unsafe fn invoke_receive(
+        &mut self,
+        thread: *mut Tcb,
+        address: u64,
+        blocking: bool,
+        with_reply: bool,
+    ) {
+        // SAFETY: thread 和 CSpace 有效；失败在修改接收队列前转为能力故障。
+        unsafe {
+            let Some(slot) = self.receive_slot(thread, address) else {
+                return;
+            };
+            let cap = (*slot).cap;
+            if !cap.rights().contains(CapRights::READ) {
+                self.receive_invalid(thread, address);
+                return;
+            }
+            match cap.kind() {
+                CapabilityKind::Endpoint => {
+                    let reply = if with_reply {
+                        let address = (*thread).frame.x[6];
+                        let Some(slot) = self.receive_slot(thread, address) else {
+                            return;
+                        };
+                        if (*slot).cap.kind() != CapabilityKind::Reply {
+                            self.receive_invalid(thread, address);
+                            return;
+                        }
+                        (*slot).cap.pointer::<Reply>()
+                    } else {
+                        ptr::null_mut()
+                    };
+                    self.receive_ipc(thread, cap, blocking, reply);
+                },
+                CapabilityKind::Notification => {
+                    let notification = cap.pointer::<Notification>();
+                    if !(*notification).bound.is_null() && (*notification).bound != thread {
+                        self.receive_invalid(thread, address);
+                        return;
+                    }
+                    self.receive_signal(thread, notification, blocking);
+                },
+                _ => self.receive_invalid(thread, address),
+            }
+        }
+    }
+
+    unsafe fn receive_slot(
+        &mut self,
+        thread: *mut Tcb,
+        address: u64,
+    ) -> Option<*mut CapabilitySlot> {
+        // SAFETY: thread 持有有效 CSpace，失败通过自身故障能力处理。
+        unsafe {
+            match lookup_slot((*thread).cap(TcbSlot::CSpace), address, 64, false, false) {
+                Ok(slot) => Some(slot),
+                Err(error) => {
+                    self.capability_fault(thread, address, true, error);
+                    None
+                },
+            }
+        }
+    }
+
+    unsafe fn receive_invalid(&mut self, thread: *mut Tcb, address: u64) {
+        // SAFETY: 同 receive_slot；类型和权限错误采用缺失能力故障布局。
+        unsafe {
+            self.capability_fault(
+                thread,
+                address,
+                true,
+                InvocationError::lookup(false, LookupFailure::MissingCapability, 0, 0, 0),
+            );
+        }
+    }
+
+    /// 每 100 个工作单元检查一次真正的抢占条件，避免无事件重启长操作。
+    pub(crate) fn preemption_point(&mut self) -> Result<(), InvocationError> {
+        self.preemption_point_with(Self::check_preemption)
+    }
+
+    fn preemption_point_with(
+        &mut self,
+        check: impl FnOnce(&mut Self) -> Result<(), InvocationError>,
+    ) -> Result<(), InvocationError> {
+        const WORK_UNITS_PER_PREEMPTION: usize = 100;
+
+        self.syscall.operation_steps += 1;
+        if self.syscall.operation_steps < WORK_UNITS_PER_PREEMPTION {
+            return Ok(());
+        }
+        self.syscall.operation_steps = 0;
+        check(self)
+    }
+
+    /// 已完成一个可独立提交的工作段，检查硬件中断和预算是否需要立即交回调度器。
+    pub(super) fn check_preemption(&mut self) -> Result<(), InvocationError> {
+        if !self.sched.reschedule && !crate::arch::preemption_pending(self) {
+            return Ok(());
+        }
+        self.syscall.preempted = true;
+        Err(InvocationError::new(ErrorCode::NoError))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::mem::MaybeUninit;
+    use core::{array, ptr, slice};
+
+    use moa_boot::BootCpu;
+    use moa_uapi::{
+        CapData, CapRights, CpuState, ErrorCode, IpcBuffer, MessageInfo, PhysAddr, PowerManageOp,
+        Syscall,
+    };
+
+    use super::{CapabilityKind, CapabilitySlot, Notification, Tcb, ThreadState};
+    use crate::kernel::KernelGlobal;
+    use crate::syscall::{Capability, Refill, SchedulingContext, TcbSlot};
+
+    #[test]
+    fn resolved_send_waits_for_budget_before_signalling() {
+        let global = &mut KernelGlobal::new();
+        let mut kernel = global.test_entry();
+        let mut thread = Tcb::new();
+        let mut notification = Notification::new();
+        let mut refills = [Refill::EMPTY; 2];
+        // SAFETY: 本核独占线程、有效槽和指针指向的对象，整个测试期间地址稳定。
+        unsafe {
+            let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
+            sc.configure_refills(0, 10, 100, 2, false);
+            kernel.bind_sc(&raw mut sc, &raw mut thread);
+            thread.state = ThreadState::Runnable;
+            thread.frame.fault_ip = 0x1000;
+            thread.frame.elr_el1 = 0x1004;
+            kernel.set_current(&raw mut thread, 0);
+            let mut slot = CapabilitySlot::new(Capability::new(
+                CapabilityKind::Notification,
+                (&raw mut notification) as u64,
+                8,
+                CapRights::ALL,
+                6,
+                false,
+            ));
+            kernel.handle_invocation(&raw mut slot, Syscall::Send, 10);
+            assert!(!notification.pending);
+            assert!(kernel.syscall.restore_registers);
+            assert_eq!(thread.frame.elr_el1, thread.frame.fault_ip);
+            assert!(kernel.finish_schedule(10).is_null());
+            assert_eq!(kernel.tick(100), &raw mut thread);
+            kernel.handle_invocation(&raw mut slot, Syscall::Send, 101);
+            assert!(notification.pending);
+            assert_eq!(notification.badge, 8);
+        }
+    }
+
+    #[test]
+    fn one_way_power_queries_execute_without_writing_a_reply() {
+        const CPU: BootCpu = BootCpu { affinity: 0, resume: PhysAddr::from(0x1000) };
+        let global = &mut KernelGlobal::new();
+        let mut kernel = global.test_entry();
+        kernel.topology.cpus = slice::from_ref(&CPU);
+        let mut thread = Tcb::new();
+        thread.state = ThreadState::Runnable;
+        thread.frame.x[1] = MessageInfo::new(PowerManageOp::CpuState.value(), 0, 0, 1).value();
+        let saved = thread.frame;
+        // SAFETY: 电源能力没有后备对象，能力槽和线程在分发期间由本测试独占。
+        unsafe {
+            let mut slot = CapabilitySlot::new(Capability::new(
+                CapabilityKind::PowerManage,
+                0,
+                0,
+                CapRights::READ,
+                0,
+                false,
+            ));
+            for syscall in
+                [Syscall::Send, Syscall::TrySend, Syscall::TrySendRecv, Syscall::TrySendRecvCall]
+            {
+                kernel.syscall.result[0] = u64::MAX;
+                kernel.invoke_slot(&raw mut thread, &raw mut slot, syscall);
+                assert_eq!(kernel.syscall.result_len, 1);
+                assert_eq!(kernel.syscall.result[0], CpuState::Online.value());
+                assert_eq!(thread.frame, saved);
+            }
+        }
+    }
+
+    #[test]
+    fn register_reply_delivers_only_the_writable_prefix() {
+        #[repr(align(4096))]
+        struct Page(MaybeUninit<IpcBuffer>);
+
+        let mut page = Page(MaybeUninit::uninit());
+        let buffer = page.0.as_mut_ptr();
+        let mut caller = Tcb::new();
+        let mut target = Tcb::new();
+        for i in 0..7 {
+            *target.frame.abi_word_mut(i) = 10 + u64::try_from(i).unwrap();
+        }
+        let global = &mut KernelGlobal::new();
+        let kernel = global.test_entry();
+        // SAFETY: 对齐页和两个独立线程在整个回复期间存活，本测试独占其存储。
+        unsafe {
+            IpcBuffer::init(buffer);
+            caller.buffer_ptr = buffer;
+            for (rights, delivered) in [(CapRights::READ, 4), (CapRights::ALL, 7)] {
+                caller.slots[TcbSlot::IpcBuffer.value()] = CapabilitySlot::new(Capability::new(
+                    CapabilityKind::Frame,
+                    buffer as u64,
+                    0,
+                    rights,
+                    12,
+                    false,
+                ));
+                kernel.invocation_reply(&raw mut caller, &Ok(()), Some((&target.frame, 7)));
+                assert_eq!(MessageInfo::from(caller.frame.x[1]).nr_mrs(), delivered);
+                assert_eq!(caller.frame.x[2..6], [10, 11, 12, 13]);
+                let tail = if delivered == 4 { [0; 3] } else { [14, 15, 16] };
+                assert_eq!((&(*buffer).msg)[..4], [0; 4]);
+                assert_eq!((&(*buffer).msg)[4..7], tail);
+                assert_eq!((*buffer).msg[7], 0);
+            }
+            kernel.invocation_reply(&raw mut caller, &Ok(()), Some((&target.frame, 2)));
+            assert_eq!(MessageInfo::from(caller.frame.x[1]).nr_mrs(), 2);
+            assert_eq!(caller.frame.x[4..6], [12, 13]);
+        }
+    }
+
+    #[test]
+    fn signal_and_poll_only_modify_the_declared_result_register() {
+        let mut notification = Notification::new();
+        let mut thread = Tcb::new();
+        let mut slots: [CapabilitySlot; 2] =
+            array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
+        let global = &mut KernelGlobal::new();
+        let mut kernel = global.test_entry();
+        // SAFETY: CSpace、通知和线程在调用期间独占且地址稳定。
+        unsafe {
+            slots[1] = CapabilitySlot::new(Capability::new(
+                CapabilityKind::Notification,
+                ptr::from_mut(&mut notification) as u64,
+                0x90,
+                CapRights::ALL,
+                6,
+                false,
+            ));
+            thread.slots[TcbSlot::CSpace.value()] = CapabilitySlot::new(Capability::new(
+                CapabilityKind::CNode,
+                slots.as_mut_ptr() as u64,
+                CapData::cnode(0, 63).value(),
+                CapRights::NONE,
+                1,
+                false,
+            ));
+            thread.state = ThreadState::Runnable;
+            thread.frame.x[0] = 1;
+            thread.frame.x[1] = MessageInfo::new(123, 0, 0, 4).value();
+            thread.frame.x[2] = 11;
+            thread.frame.x[3] = 22;
+            thread.frame.x[4] = 33;
+            thread.frame.x[5] = 44;
+            thread.frame.x[6] = 55;
+            thread.frame.x[7] = 66;
+            let saved = thread.frame;
+            let thread_ptr = ptr::from_mut(&mut thread);
+            kernel.invoke_send(thread_ptr, 1, Syscall::Send);
+            assert_eq!(thread.frame, saved);
+            assert!(notification.pending);
+            kernel.invoke_receive(thread_ptr, 1, false, false);
+            assert_eq!(thread.frame.x[0], 0x90);
+            assert_eq!(&thread.frame.x[1..], &saved.x[1..]);
+            kernel.invoke_receive(thread_ptr, 1, false, false);
+            assert_eq!(thread.frame.x[0], 0);
+            assert_eq!(&thread.frame.x[1..], &saved.x[1..]);
+            thread.frame = saved;
+            kernel.invoke_send(thread_ptr, 0, Syscall::Send);
+            assert_eq!(thread.frame, saved);
+            kernel.invoke_send(thread_ptr, 0, Syscall::Call);
+            assert_eq!(
+                MessageInfo::from(thread.frame.x[1]).label(),
+                ErrorCode::IllegalOperation.value()
+            );
+            assert_eq!(thread.frame.x[0], 0);
+            assert_eq!(thread.frame.x[2], 11);
+            assert_eq!(thread.frame.x[7], 66);
+        }
+    }
+
+    #[test]
+    fn preemption_is_checked_every_hundred_units_only_when_requested() {
+        let global = &mut KernelGlobal::new();
+        let mut kernel = global.test_entry();
+        kernel.sched.reschedule = true;
+        for _ in 0..99 {
+            assert!(kernel.preemption_point().is_ok());
+        }
+        assert!(kernel.preemption_point().is_err());
+        assert!(kernel.syscall.preempted);
+        assert_eq!(kernel.syscall.operation_steps, 0);
+
+        kernel.syscall.preempted = false;
+        kernel.sched.reschedule = false;
+        for _ in 0..100 {
+            assert!(kernel.preemption_point_with(|_| Ok(())).is_ok());
+        }
+        assert!(!kernel.syscall.preempted);
+        assert_eq!(kernel.syscall.operation_steps, 0);
+    }
+}

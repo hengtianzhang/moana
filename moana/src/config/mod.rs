@@ -3,10 +3,9 @@
 mod cpucap;
 mod kernel;
 mod psci;
-mod tick;
 
 #[doc(hidden)]
 pub use kernel::__validate;
 pub(crate) use kernel::check_kernel_config;
-pub use kernel::{IrqchipConfig, KernelConfig};
+pub use kernel::{IrqchipConfig, KernelConfig, SuspendState};
 pub use moa_cpucap::CpuCap;

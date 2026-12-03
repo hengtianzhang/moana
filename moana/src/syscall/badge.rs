@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+//! 非零 badge 的等待发送者索引，只占用端点和已阻塞 TCB 的存储。
+
+use core::ptr;
+
+use super::queue::{Badge, Ring};
+use super::{Endpoint, InvocationError, KernelEntry, Tcb, ThreadState};
+use crate::config::KernelConfig;
+
+impl Endpoint {
+    /// 每层消耗 badge 的一位，最多走 64 条边。返回命中节点或插入位置。
+    unsafe fn badge_slot(&mut self, badge: u64) -> *mut *mut Tcb {
+        let mut slot = &raw mut self.badges;
+        let mut bits = badge;
+        // SAFETY: 树中每个代表均为此端点的存活发送者。
+        unsafe {
+            while !(*slot).is_null() && (**slot).send_badge != badge {
+                slot = &raw mut (**slot).badge_children[(bits & 1) as usize];
+                bits >>= 1;
+            }
+        }
+        slot
+    }
+
+    pub(super) unsafe fn index_sender(&mut self, thread: *mut Tcb, before: *mut Tcb) {
+        // SAFETY: 主队列中间插入时，before 指向其后首个同 badge 发送者或为空。
+        unsafe {
+            let slot = self.badge_slot((*thread).send_badge);
+            let head = *slot;
+            if head.is_null() {
+                (*thread).badge_children = [ptr::null_mut(); 2];
+                Badge::singleton(thread);
+                *slot = thread;
+                return;
+            }
+            let next = if before.is_null() { head } else { before };
+            Badge::insert_before(next, thread);
+            // 插到端点队首时，thread 也位于同 badge 的所有发送者之前。
+            if before == head || (*thread).wait_links.previous.is_null() {
+                (*thread).badge_children = (*head).badge_children;
+                *slot = thread;
+            }
+        }
+    }
+
+    pub(super) unsafe fn unindex_sender(&mut self, thread: *mut Tcb) {
+        // SAFETY: thread 正在此端点等待，树和同 badge 的环均由本核独占。
+        unsafe {
+            let slot = self.badge_slot((*thread).send_badge);
+            let next = Badge::remove(thread);
+            if next == thread {
+                Self::remove_badge(slot);
+            } else if *slot == thread {
+                (*next).badge_children = (*thread).badge_children;
+                *slot = next;
+            }
+        }
+    }
+
+    unsafe fn remove_badge(slot: *mut *mut Tcb) {
+        // SAFETY: 从目标子树摘一个叶节点替代组首，子树的公共位前缀仍然有效。
+        unsafe {
+            let head = *slot;
+            let mut leaf = slot;
+            loop {
+                let children = &raw mut (**leaf).badge_children;
+                let branch = usize::from((*children)[0].is_null());
+                let child = &raw mut (*children)[branch];
+                if (*child).is_null() {
+                    break;
+                }
+                leaf = child;
+            }
+            let replacement = *leaf;
+            *leaf = ptr::null_mut();
+            if replacement != head {
+                (*replacement).badge_children = (*head).badge_children;
+                *slot = replacement;
+            }
+        }
+    }
+}
+
+impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
+    pub(super) unsafe fn cancel_badged_sends(
+        &mut self,
+        endpoint: *mut Endpoint,
+        badge: u64,
+    ) -> Result<(), InvocationError> {
+        if badge == 0 {
+            return Ok(());
+        }
+        // SAFETY: 端点能力及本批线程均保活，提交同 badge 的剩余环首后才能让出内核。
+        unsafe {
+            let slot = (*endpoint).badge_slot(badge);
+            let mut first = *slot;
+            if first.is_null() {
+                return Ok(());
+            }
+            let tail = (*first).badge_links.previous;
+            loop {
+                let mut thread = first;
+                for _ in 0..8 {
+                    let next = (*thread).badge_links.next;
+                    Self::unlink_waiter(Endpoint::wait_queue(endpoint), thread);
+                    if (*thread).fault == 0 {
+                        self.make_ready(thread);
+                    } else {
+                        (*thread).state = ThreadState::Inactive;
+                    }
+                    if thread == tail {
+                        Endpoint::remove_badge(slot);
+                        (*endpoint).sending = !(*endpoint).waiters.head.is_null();
+                        return Ok(());
+                    }
+                    thread = next;
+                }
+                (*tail).badge_links.next = thread;
+                (*thread).badge_links.previous = tail;
+                (*thread).badge_children = (*first).badge_children;
+                *slot = thread;
+                self.check_preemption()?;
+                first = thread;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::{array, ptr};
+
+    use super::{Endpoint, Tcb, ThreadState};
+    use crate::kernel::KernelGlobal;
+    use crate::syscall::TestEntry;
+
+    #[test]
+    fn cancellation_resumes_after_queue_changes_in_priority_order() {
+        let global = &mut KernelGlobal::new();
+        let mut kernel = global.test_entry();
+        let mut endpoint = Endpoint::new();
+        let mut threads: [Tcb; 32] = array::from_fn(|_| Tcb::new());
+        // SAFETY: 两条队列及所有线程在本测试内地址稳定，线程没有可捐出的 SC。
+        unsafe {
+            for (i, thread) in threads.iter_mut().enumerate() {
+                thread.send_badge = if i % 2 == 0 { 1 } else { 1 << (i / 2) | 2 };
+                thread.priority = u8::try_from(i).unwrap();
+                thread.state = ThreadState::Sending;
+                kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
+            }
+            kernel.cancel_badged_sends(&raw mut endpoint, u64::MAX).unwrap();
+            kernel.sched.reschedule = true;
+            assert!(kernel.cancel_badged_sends(&raw mut endpoint, 1).is_err());
+            for (i, thread) in threads.iter().enumerate() {
+                assert_eq!(thread.state == ThreadState::Runnable, i % 2 == 0 && i >= 16);
+            }
+            kernel.suspend_thread(&raw mut threads[14]);
+            kernel.set_priority(&raw mut threads[0], 100);
+            threads[2].fault = 1;
+            kernel.cancel_badged_sends(&raw mut endpoint, 1).unwrap();
+            assert_eq!(threads[2].state, ThreadState::Inactive);
+            assert_eq!(threads[14].state, ThreadState::Inactive);
+            for i in (1..32).step_by(2) {
+                let badge = threads[i].send_badge;
+                assert_eq!(*endpoint.badge_slot(badge), &raw mut threads[i]);
+                kernel.cancel_badged_sends(&raw mut endpoint, badge).unwrap();
+                assert!(threads[i].wait_queue.is_null());
+            }
+            assert!(endpoint.badges.is_null());
+            assert!(endpoint.waiters.head.is_null());
+            assert!(!endpoint.sending);
+        }
+    }
+
+    #[test]
+    fn leaf_substitution_preserves_long_common_prefix_and_zero_badge() {
+        let global = &mut KernelGlobal::new();
+        let mut kernel = global.test_entry();
+        let mut endpoint = Endpoint::new();
+        let mut threads: [Tcb; 65] = array::from_fn(|_| Tcb::new());
+        // SAFETY: 相同低位前缀形成深树，逐个摘除内部节点后重新核对所有存活链接。
+        unsafe {
+            for (i, thread) in threads.iter_mut().enumerate() {
+                thread.send_badge = if i == 64 { 0 } else { 1 << i };
+                thread.state = ThreadState::Sending;
+                kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
+            }
+            kernel.cancel_badged_sends(&raw mut endpoint, 0).unwrap();
+            for i in 0..64 {
+                TestEntry::<1_000_000_000>::remove_waiter(&raw mut threads[i]);
+                assert!((*endpoint.badge_slot(1 << i)).is_null());
+                for (j, thread) in threads.iter_mut().enumerate().take(64).skip(i + 1) {
+                    assert_eq!(*endpoint.badge_slot(1 << j), ptr::from_mut(thread));
+                }
+            }
+            assert_eq!(endpoint.waiters.head, &raw mut threads[64]);
+        }
+    }
+}

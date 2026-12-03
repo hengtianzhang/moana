@@ -1,11 +1,15 @@
+use core::{ptr, slice};
+
 use moa_boot::{BootInfo, KERNEL_LINK_BASE, KernelBootStatus};
+use moa_uapi::BootTable;
 
 use super::memory::init_memblock;
+use super::root;
+use crate::arch::{Dfr0, reset_debug};
 use crate::config::{KernelConfig, check_kernel_config};
 use crate::halt;
 use crate::kernel::KERNEL;
 use crate::memblock::Memblock;
-use crate::mmap::init_paging;
 
 /// 本核的 Rust 启动入口，接收加载器通过 `x0` 传入的启动信息。
 #[doc(hidden)]
@@ -16,8 +20,11 @@ pub(crate) extern "Rust" fn start_kernel<C: KernelConfig>(bootinfo: &BootInfo) -
     {
         // SAFETY: 本核独占启动入口，且全局状态尚未借用。
         let mut kernel = unsafe { KERNEL.fake_lock() };
-        kernel.kimage_voffset = KERNEL_LINK_BASE - bootinfo.kernel_phys_base.value();
-        kernel.cpuid = bootinfo.cpuid;
+        kernel.vm.kimage_voffset = KERNEL_LINK_BASE - bootinfo.kernel_phys_base.value();
+        kernel.topology.cpuid = bootinfo.cpuid as usize;
+        kernel.context.debug.dfr0 = Dfr0::read();
+        // SAFETY: 本核仍在 EL1 启动阶段，异常已屏蔽。
+        unsafe { reset_debug(&kernel.context.debug.dfr0) };
     }
 
     let mut memblock = Memblock::new();
@@ -28,7 +35,14 @@ pub(crate) extern "Rust" fn start_kernel<C: KernelConfig>(bootinfo: &BootInfo) -
     };
     bootinfo.report_kernel_status(KernelBootStatus::ACK);
 
-    // SAFETY: 本核独占启动页表，TTBR0 已恒等映射私有 RAM，image 覆盖当前内核和启动信息。
-    unsafe { init_paging::<C>(&mut memblock, image) }.unwrap();
-    halt::halt()
+    // SAFETY: 启动 RAM 中所有在用区间已经登记，当前核独占页表和根任务对象。
+    unsafe { root::start::<C>(&mut memblock, bootinfo, image) }
+}
+
+/// 调用方须保证描述符属于该启动块，且表项在借用期间可按 T 读取。
+#[moa_sec_macros::init]
+pub(super) unsafe fn boot_table<T>(info: &BootInfo, table: BootTable) -> &[T] {
+    let address = ptr::from_ref(info).addr() + table.offset as usize;
+    // SAFETY: 加载器按对应表项的类型对齐并初始化完整尾表。
+    unsafe { slice::from_raw_parts(ptr::with_exposed_provenance(address), table.count as usize) }
 }

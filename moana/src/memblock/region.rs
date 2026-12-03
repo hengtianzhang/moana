@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! memblock 物理区间表。
 
-use moa_boot::PhysRange;
-use moa_uapi::PhysAddr;
+use moa_uapi::{PhysAddr, PhysRange};
 
 use super::error::{MemBlockError, Result};
 

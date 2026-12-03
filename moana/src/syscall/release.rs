@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: Apache-2.0
+//! 同一时刻进入同一就绪队列的线程组成 FIFO 环，到期时整环接到队尾。
+
+use core::ptr;
+
+use super::queue::{Ready, Ring};
+use super::{KernelEntry, Tcb};
+use crate::config::KernelConfig;
+
+impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
+    pub(super) unsafe fn insert_release(&mut self, thread: *mut Tcb, deadline: u64) {
+        // SAFETY: thread 尚未排队。同组只有环首进入按截止点排序的双向链。
+        unsafe {
+            let key = (deadline, (*thread).domain, (*thread).priority);
+            let mut previous = self.sched.release.tail;
+            let mut next = ptr::null_mut();
+            if !previous.is_null() && (*previous).release_key() > key {
+                next = self.sched.release.head;
+                previous = ptr::null_mut();
+                while (*next).release_key() <= key {
+                    previous = next;
+                    next = (*next).release_links.next;
+                }
+            }
+            (*thread).release_at = deadline;
+            (*thread).queued = true;
+            if !previous.is_null() && (*previous).release_key() == key {
+                Ready::insert_before(previous, thread);
+                return;
+            }
+            Ready::singleton(thread);
+            self.sched.release.insert_between(previous, next, thread, thread);
+            (*thread).release_leader = true;
+        }
+    }
+
+    pub(crate) unsafe fn remove_release(&mut self, thread: *mut Tcb) {
+        // SAFETY: 组内使用就绪链接成环，摘除组首时由下一成员接替。
+        unsafe {
+            if (*thread).release_at <= self.sched.released_through {
+                return;
+            }
+            let next = Ready::remove(thread);
+            if (*thread).release_leader {
+                let previous = (*thread).release_links.previous;
+                if next == thread {
+                    self.sched.release.unlink(thread, previous);
+                } else {
+                    self.sched.release.insert_between(
+                        previous,
+                        (*thread).release_links.next,
+                        next,
+                        next,
+                    );
+                    (*next).release_leader = true;
+                }
+                (*thread).release_leader = false;
+            }
+            (*thread).release_at = 0;
+            (*thread).queued = false;
+        }
+    }
+
+    pub(super) unsafe fn release_due(&mut self, now: u64) {
+        // SAFETY: 组内线程的域、优先级和截止点一致。修改它们前须先摘除线程。
+        unsafe {
+            let mut head = self.sched.release.head;
+            loop {
+                let next = (*head).release_links.next;
+                let tail = (*head).ready_links.previous;
+                self.append_ready(head, tail);
+                (*head).release_leader = false;
+                head = next;
+                if head.is_null() || (*head).release_at > now {
+                    break;
+                }
+            }
+            self.sched.release.head = head;
+            if head.is_null() {
+                self.sched.release.tail = head;
+            } else {
+                (*head).release_links.previous = ptr::null_mut();
+            }
+            self.sched.released_through = now;
+        }
+    }
+}
+
+impl Tcb {
+    const fn release_key(&self) -> (u64, u8, u8) {
+        (self.release_at, self.domain, self.priority)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::{array, ptr};
+
+    use super::Tcb;
+    use crate::arch::Tick;
+    use crate::kernel::KernelGlobal;
+    use crate::syscall::{Refill, SchedulingContext, ThreadState};
+
+    #[test]
+    fn simultaneous_refills_append_fifo_and_dispatch_highest_active_priority() {
+        let global = &mut KernelGlobal::new();
+        let mut kernel = global.test_entry();
+        let mut threads: [Tcb; 68] = array::from_fn(|_| Tcb::new());
+        let mut refills = [[Refill::EMPTY; 2]; 68];
+        // SAFETY: 各线程独占自己的 SC，所有队列和预算数据在测试结束前地址稳定。
+        unsafe {
+            let mut sc = refills.each_mut().map(|r| SchedulingContext::new(r.as_mut_ptr(), 2));
+            for i in 0..68 {
+                let deadline = match i {
+                    0 => 0,
+                    67 => 51,
+                    _ => 50,
+                };
+                sc[i].configure_refills(deadline, 10, 100, 2, false);
+                threads[i].domain = u8::from(i == 65);
+                threads[i].priority = if i == 66 { 255 } else { 4 };
+                threads[i].state = ThreadState::Runnable;
+                kernel.bind_sc(&raw mut sc[i], &raw mut threads[i]);
+            }
+            kernel.set_priority(&raw mut threads[2], 5);
+            kernel.cancel_ipc(&raw mut threads[1]);
+            kernel.unbind_sc_thread(&raw mut sc[32]);
+            assert_eq!(kernel.tick(50), &raw mut threads[66]);
+            assert_eq!(kernel.next_deadline(), Some(Tick::from(51)));
+            assert_eq!(kernel.ready.queues[1][4].head, &raw mut threads[65]);
+            assert_eq!(kernel.ready.queues[0][5].head, &raw mut threads[2]);
+            for i in (0..65).filter(|i| ![1, 2, 32].contains(i)) {
+                assert_eq!(kernel.ready.queues[0][4].head, &raw mut threads[i]);
+                kernel.dequeue_ready(&raw mut threads[i]);
+            }
+            assert!(kernel.ready.queues[0][4].tail.is_null());
+            assert_eq!(kernel.tick(51), &raw mut threads[66]);
+            assert_eq!(kernel.sched.release.head, ptr::null_mut());
+            assert_eq!(kernel.ready.queues[0][4].head, &raw mut threads[67]);
+        }
+    }
+}

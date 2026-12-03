@@ -1,63 +1,131 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 内核异常向量调用的占位处理函数。
+//! 向量入口分派到本核的 IPC、异常和调度逻辑。
 
-use moa_uapi::{AnyObject, Cap, MessageInfo, Reply, Waitable};
+use moa_uapi::{AnyObject, Cap, FaultLabel, MessageInfo, Reply, Syscall, Waitable};
 
-use super::{regs, trap};
-use crate::kernel::VmFaultType;
-use crate::{halt, kernel};
+use super::{TrapFrame, debug, dispatch, regs, trap};
+use crate::config::KernelConfig;
+use crate::halt;
+#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+use crate::kernel::KERNEL;
+use crate::syscall::{IpcPath, KernelEntry};
 
-pub(super) extern "C" fn handle_interrupt() -> ! {
-    kernel::update_timestamp();
-    // 即使当前调度上下文预算不足，本核仍须处理 IRQ。
-    let _ = kernel::check_budget();
-    kernel::check_interrupt();
-    kernel::schedule();
-    kernel::activate_thread();
-    // SAFETY: IRQ 入口已屏蔽异常，调度与激活已完成。
-    unsafe { trap::restore_user_context() }
+pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(interrupted: *const TrapFrame) -> ! {
+    unsafe { dispatch::irq::<C>(interrupted) }
 }
 
-pub(super) extern "C" fn handle_data_fault() -> ! {
-    kernel::fastpath_vm_fault(VmFaultType::Data)
+pub(super) extern "C" fn handle_data_fault<C: KernelConfig>() -> ! {
+    unsafe { dispatch::fault::<C>(FaultLabel::Vm, [regs::far_el1(), regs::esr_el1(), 0]) }
 }
 
-pub(super) extern "C" fn handle_instruction_fault() -> ! {
-    kernel::fastpath_vm_fault(VmFaultType::Instruction)
+pub(super) extern "C" fn handle_instruction_fault<C: KernelConfig>() -> ! {
+    unsafe { dispatch::fault::<C>(FaultLabel::Vm, [regs::far_el1(), regs::esr_el1(), 1]) }
 }
 
-pub(super) extern "C" fn handle_syscall_fastpath_call(
-    _cap: Cap<AnyObject>,
+#[moa_sec_macros::trap]
+pub(super) extern "C" fn handle_syscall_fastpath_call<C: KernelConfig>(
+    cap: Cap<AnyObject>,
+    info: MessageInfo,
+) -> ! {
+    unsafe {
+        let mut k = KernelEntry::<C>::new();
+        match k.fast_call(cap.value(), info.value()) {
+            IpcPath::Handoff { badge, info, registers } => {
+                dispatch::handoff(k, badge, info, registers)
+            },
+            IpcPath::Resume => k.resume_current(),
+            IpcPath::Invoke(slot) => {
+                k.handle_invocation(slot, Syscall::Call, regs::cntvct_el0());
+                dispatch::finish_syscall(k)
+            },
+            IpcPath::Slow => slow(k),
+        }
+    }
+}
+
+#[moa_sec_macros::trap]
+pub(super) extern "C" fn handle_syscall_fastpath_signal<C: KernelConfig>(
+    cap: Cap<AnyObject>,
     _info: MessageInfo,
 ) -> ! {
-    halt::halt()
+    unsafe {
+        let mut kernel = KernelEntry::<C>::new();
+        match kernel.fast_signal(cap.value()) {
+            IpcPath::Resume => kernel.resume_current(),
+            IpcPath::Invoke(slot) => {
+                kernel.handle_invocation(slot, Syscall::Send, regs::cntvct_el0());
+                dispatch::finish_syscall(kernel)
+            },
+            IpcPath::Handoff { badge, info, registers } => {
+                dispatch::handoff(kernel, badge, info, registers)
+            },
+            IpcPath::Slow => slow(kernel),
+        }
+    }
 }
 
-pub(super) extern "C" fn handle_syscall_fastpath_signal(
-    _cap: Cap<AnyObject>,
-    _info: MessageInfo,
+#[moa_sec_macros::trap]
+pub(super) extern "C" fn handle_syscall_fastpath_reply_recv_call<C: KernelConfig>(
+    src: Cap<Waitable>,
+    info: MessageInfo,
+    reply: Cap<Reply>,
 ) -> ! {
-    halt::halt()
+    unsafe {
+        let mut k = KernelEntry::<C>::new();
+        if let Some((info, registers)) = k.fast_reply_recv(src.value(), info.value(), reply.value())
+        {
+            dispatch::handoff(k, 0, info, registers)
+        }
+        slow(k)
+    }
 }
 
-pub(super) extern "C" fn handle_syscall_fastpath_reply_recv_call(
-    _src: Cap<Waitable>,
+pub(super) extern "C" fn handle_syscall_slowpath<C: KernelConfig>(
+    cap: Cap<AnyObject>,
     _info: MessageInfo,
-    _reply: Cap<Reply>,
+    number: u64,
 ) -> ! {
-    halt::halt()
+    // SAFETY: 只有用户 SVC 入口会分派到此处，现场和对象均由本核独占。
+    unsafe {
+        let mut kernel = KernelEntry::<C>::new();
+        let handled = match Syscall::try_from(number) {
+            Some(
+                op @ (Syscall::Recv | Syscall::TryRecv | Syscall::RecvCall | Syscall::TryRecvCall),
+            ) => kernel.fast_receive(cap.value(), op),
+            Some(Syscall::TrySend) => kernel.fast_try_send(cap.value()),
+            _ => false,
+        };
+        if handled {
+            kernel.resume_current()
+        }
+        slow(kernel)
+    }
 }
 
-pub(super) extern "C" fn handle_syscall_slowpath(
-    _cap: Cap<AnyObject>,
-    _info: MessageInfo,
-    _number: u64,
-) -> ! {
-    halt::halt()
+unsafe fn slow<C: KernelConfig>(mut k: KernelEntry<'_, C>) -> ! {
+    unsafe {
+        k.handle_syscall(regs::cntvct_el0());
+        dispatch::finish_syscall(k)
+    }
 }
 
-pub(super) extern "C" fn handle_user_exception() -> ! {
-    halt::halt()
+pub(super) extern "C" fn handle_user_exception<C: KernelConfig>() -> ! {
+    let esr = regs::esr_el1();
+    let class = esr >> regs::ESR_EC_SHIFT;
+    // SAFETY: 用户异常入口已保存整数现场，当前 TCB 始终由本核独占。
+    unsafe {
+        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+        if class == 0x07 && KERNEL.fake_lock().context.fp.fault() {
+            trap::restore_user_context()
+        }
+        if matches!(class, 0x30 | 0x32 | 0x34 | 0x3c) {
+            if let Some(details) = debug::exception(class) {
+                dispatch::fault::<C>(FaultLabel::Debug, details);
+            }
+            trap::restore_user_context()
+        }
+    }
+    unsafe { dispatch::fault::<C>(FaultLabel::UserException, [esr, 0, 0]) }
 }
 
 pub(super) extern "C" fn handle_user_serror() -> ! {

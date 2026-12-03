@@ -2,8 +2,7 @@
 //! 从本核私有 RAM 中分配启动内存。
 
 use moa_align::{align_down, align_up};
-use moa_boot::PhysRange;
-use moa_uapi::PhysAddr;
+use moa_uapi::{PhysAddr, PhysRange};
 
 use super::error::{MemBlockError, Result};
 use super::region::MemBlockType;

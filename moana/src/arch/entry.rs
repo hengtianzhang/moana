@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 加载器进入本核内核映像后的高地址汇编入口。
 
+use super::trap::vector;
 use crate::config::KernelConfig;
 use crate::init::start_kernel;
 
@@ -27,10 +28,6 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
             use super::regs;
             use crate::halt;
 
-            unsafe extern "C" {
-                static vector: u8;
-            }
-
             #[moa_sec_macros::init]
             extern "C" fn validate_bootinfo(bootinfo: &BootInfo) -> &BootInfo {
                 if bootinfo.magic != BootInfo::MAGIC {
@@ -47,6 +44,7 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
             }
 
             core::arch::naked_asm!(
+                "msr tpidr_el1, xzr",
                 "mov x29, #0",
                 "mov x30, #0",
 
@@ -83,13 +81,13 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
 
                 IDMAP_PGD = const offset_of!(BootInfo, idmap_pgd),
                 TCR_EPD0 = const regs::TCR_EPD0,
-                vector = sym vector,
+                vector = sym vector::<C>,
                 validate_bootinfo = sym validate_bootinfo,
                 start_kernel = sym start_kernel::<C>,
             )
         }
         _ => {
-            let _ = start_kernel::<C>;
+            let _ = (start_kernel::<C>, vector::<C>);
             unreachable!()
         }
     }

@@ -1,15 +1,10 @@
-//! 内核实例的全局状态、线程调度、时间记账、中断分发与故障处理。
-
-mod fault;
+//! 本核的运行状态。
 mod global;
-mod irq;
-mod sched;
-mod tcb;
-mod time;
+mod scheduler;
 
-pub(crate) use fault::{VmFaultType, fastpath_vm_fault};
-pub(crate) use global::KERNEL;
-pub(crate) use irq::check_interrupt;
-pub(crate) use sched::{activate_thread, schedule};
-pub(crate) use tcb::Tcb;
-pub(crate) use time::{check_budget, update_timestamp};
+#[cfg(test)]
+pub(crate) use global::KernelGlobal;
+pub(crate) use global::{KERNEL, KernelState};
+pub(crate) use scheduler::NUM_DOMAINS;
+
+pub(crate) use crate::syscall::Tcb;

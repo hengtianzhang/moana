@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: Apache-2.0
+//! 对象调用的慢路径描述；消息字仍保留在线程现场中。
+
+use core::ptr;
+
+use moa_uapi::{ErrorCode, MessageInfo};
+
+use super::capability::root_lookup;
+use super::ipc::load_word;
+use super::{Capability, CapabilitySlot, InvocationError, Tcb, TcbSlot, lookup_slot};
+
+#[derive(Debug)]
+pub(crate) struct Invocation {
+    pub(crate) thread: *mut Tcb,
+    pub(crate) slot: *mut CapabilitySlot,
+    pub(crate) label: u64,
+    pub(crate) length: usize,
+    pub(crate) extra: [*mut CapabilitySlot; 3],
+    pub(crate) extra_count: usize,
+}
+
+impl Invocation {
+    #[inline(always)]
+    pub(super) unsafe fn decode(
+        thread: *mut Tcb,
+        slot: *mut CapabilitySlot,
+    ) -> Result<Self, (u64, InvocationError)> {
+        // SAFETY: 分发入口保活调用线程及服务槽，用户消息经可读 Frame 能力访问。
+        unsafe {
+            let info = MessageInfo::from((*thread).frame.x[1]);
+            let requested = info.nr_mrs();
+            let count = usize::try_from(info.extra_caps()).unwrap();
+            let mut request = Self {
+                thread,
+                slot,
+                label: info.label(),
+                length: usize::try_from(requested.min(4)).unwrap(),
+                extra: [ptr::null_mut(); 3],
+                extra_count: 0,
+            };
+            if requested > 4 || count != 0 {
+                let buffer = (*thread).ipc_buffer(false);
+                if !buffer.is_null() {
+                    request.length = usize::try_from(requested.min(MessageInfo::MAX_MRS)).unwrap();
+                    let root = (*thread).cap(TcbSlot::CSpace);
+                    let lookup = root_lookup(root);
+                    for (index, dest) in request.extra[..count].iter_mut().enumerate() {
+                        let address = load_word(&raw mut (*buffer).caps_or_badges[index]);
+                        *dest = match lookup(address) {
+                            Some(slot) => slot,
+                            None => lookup_slot(root, address, 64, false, true)
+                                .map_err(|error| (address, error))?,
+                        };
+                    }
+                    request.extra_count = count;
+                }
+            }
+            Ok(request)
+        }
+    }
+
+    pub(crate) const fn require(&self, words: usize, caps: usize) -> Result<(), InvocationError> {
+        if self.length < words || self.extra_count < caps {
+            Err(InvocationError::new(ErrorCode::TruncatedMessage))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) unsafe fn word(&self, index: usize) -> u64 {
+        // SAFETY: 调用方先用 require 验证消息长度，线程及后备 Frame 由内核保活。
+        unsafe { (*self.thread).message_word(index) }
+    }
+
+    pub(crate) unsafe fn cap(&self, index: usize) -> Capability {
+        // SAFETY: 调用方先用 require 验证能力数量，附带槽已完成 CSpace 查找。
+        unsafe { (*self.extra[index]).cap }
+    }
+}

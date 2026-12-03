@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 通过本核私有 RAM 的 TTBR0 恒等映射建立内核 TTBR1。
 
-use moa_align::align_down;
-use moa_boot::{DESC_TABLE, PhysRange};
+use moa_align::{align_down, align_up};
+use moa_boot::{BootInfo, ImageRegion, SegmentFlags};
 use moa_sizes::Sizes;
-use moa_uapi::PhysAddr;
+use moa_uapi::{CapRights, PhysAddr, PhysRange, VmAttributes};
 
-use super::descriptor::{DEVICE_BLOCK, KERNEL_BLOCK, RAM_BLOCK};
+use super::Descriptor;
 use super::layout::{DEVICE_VIRT_BASE, RAM_VIRT_BASE, phys_to_kernel};
 use crate::arch;
 use crate::config::KernelConfig;
@@ -20,19 +20,54 @@ struct PageTables<'a> {
 }
 
 impl PageTables<'_> {
+    /// 在尚未启用的用户空间中建立一页。data 和 bss 可以共享同一尾页。
+    #[moa_sec_macros::init]
+    fn user_page(&mut self, va: u64, pa: PhysAddr, page: Descriptor) -> Result<()> {
+        let pud = self.child(self.pgd, va, u64::SZ_512G)?;
+        let pmd = self.child(pud, va, u64::SZ_1G)?;
+        let pte = self.child(pmd, va, u64::SZ_2M)?;
+        let slot = (pte.value() as *mut u64).wrapping_add(index(va, u64::SZ_4K));
+        let descriptor = page.with_output(pa.value());
+        // SAFETY: 本核独占建表，恒等映射覆盖整张末级页表。
+        unsafe {
+            let old = slot.read_volatile();
+            if old != 0 && old != descriptor.value() {
+                return Err(MemBlockError::InvalidRange);
+            }
+            slot.write_volatile(descriptor.value());
+        }
+        Ok(())
+    }
+
+    #[moa_sec_macros::init]
+    fn user_segment(&mut self, segment: ImageRegion, page: Descriptor) -> Result<()> {
+        if segment.len == 0 {
+            return Ok(());
+        }
+        let mut va = align_down(segment.vaddr, u64::SZ_4K);
+        let mut pa = align_down(segment.paddr.value(), u64::SZ_4K);
+        let end = segment.vaddr + segment.len;
+        while va < end {
+            self.user_page(va, PhysAddr::from(pa), page)?;
+            va += u64::SZ_4K;
+            pa += u64::SZ_4K;
+        }
+        Ok(())
+    }
+
     /// 返回指定虚拟地址的下一级表，第一次使用该槽位时分配并链接一页。
     #[moa_sec_macros::init]
     fn child(&mut self, parent: PhysAddr, virt: u64, coverage: u64) -> Result<PhysAddr> {
         let slot = (parent.value() as *mut u64).wrapping_add(index(virt, coverage));
         // SAFETY: parent 是本次建表独占的已清零表页，此槽只用于下一级表。
-        let link = unsafe { slot.read_volatile() };
-        if link != 0 {
-            return Ok(PhysAddr::from(link & !DESC_TABLE));
+        let link = Descriptor::from(unsafe { slot.read_volatile() });
+        if link.valid() {
+            return Ok(PhysAddr::from(link.output()));
         }
         // SAFETY: memblock 只分配已恒等映射且可独占写入的私有 RAM。
         let child = unsafe { alloc_table(self.memblock)? };
         // SAFETY: 当前表尚未发布，slot 位于 parent 的 512 个表项内。
-        unsafe { slot.write_volatile(child.value() | DESC_TABLE) };
+        unsafe { slot.write_volatile(Descriptor::table(child.value()).value()) };
         Ok(child)
     }
 
@@ -42,7 +77,7 @@ impl PageTables<'_> {
         &mut self,
         range: PhysRange,
         offset: u64,
-        flags: u64,
+        block: Descriptor,
     ) -> Result<()> {
         let mut phys = align_down(range.start.value(), SIZE);
         while phys < range.end.value() {
@@ -54,7 +89,7 @@ impl PageTables<'_> {
             for i in first..first + usize::try_from(count).unwrap() {
                 let slot = (leaf.value() as *mut u64).wrapping_add(i);
                 // SAFETY: 目标槽位于独占叶表内。同窗口内重合的物理块生成相同的描述符。
-                unsafe { slot.write_volatile(phys | flags) };
+                unsafe { slot.write_volatile(block.with_output(phys).value()) };
                 phys += SIZE;
             }
         }
@@ -62,13 +97,73 @@ impl PageTables<'_> {
     }
 
     #[moa_sec_macros::init]
-    fn map_window(&mut self, mut range: PhysRange, base: u64, flags: u64) -> Result<()> {
+    fn map_window(&mut self, mut range: PhysRange, base: u64, block: Descriptor) -> Result<()> {
         range.end = range.end.min(PhysAddr::from(u64::SZ_64T));
         if range.is_empty() {
             return Ok(());
         }
-        self.map_blocks::<{ u64::SZ_1G }>(range, base, flags)
+        self.map_blocks::<{ u64::SZ_1G }>(range, base, block)
     }
+}
+
+pub(crate) struct RootPages {
+    pub(crate) pgd: PhysAddr,
+    pub(crate) stack_page: PhysAddr,
+    pub(crate) ipc_page: PhysAddr,
+    pub(crate) ipc_address: u64,
+}
+
+/// 建立根任务页表，分别映射用户栈与 IPC buffer 后备页。
+///
+/// # Safety
+/// 私有 RAM 由本核恒等映射并独占，所有镜像和在用页表都已预留。
+#[moa_sec_macros::init]
+pub(crate) unsafe fn init_root_vspace(
+    memblock: &mut Memblock,
+    boot: &BootInfo,
+) -> Result<RootPages> {
+    let root = &boot.root_task;
+    let read_write = CapRights::READ.union(CapRights::WRITE);
+    let text = Descriptor::user(0, 12, CapRights::READ, VmAttributes::DEFAULT).unwrap();
+    let rodata = Descriptor::user(0, 12, CapRights::READ, VmAttributes::UXN).unwrap();
+    let data = Descriptor::user(0, 12, read_write, VmAttributes::UXN).unwrap();
+    let mut segments =
+        [(root.text, text), (root.rodata, rodata), (root.data, data), (root.bss, data)];
+    // SAFETY: 本次启动分配均只使用已恒等映射的空闲物理页。
+    let pgd = unsafe { alloc_table(memblock)? };
+    let mut tables = PageTables { pgd, memblock };
+    // 从零页之后选取第一张空闲虚拟页作为 IPC buffer。
+    let mut ipc_address = u64::SZ_4K;
+    segments.sort_unstable_by_key(|(segment, _)| segment.vaddr);
+    for (segment, page) in segments {
+        tables.user_segment(segment, page)?;
+        if segment.len != 0 && align_down(segment.vaddr, u64::SZ_4K) <= ipc_address {
+            ipc_address = ipc_address.max(align_up(segment.vaddr + segment.len, u64::SZ_4K));
+        }
+    }
+    if ipc_address >= root.stack.base {
+        return Err(MemBlockError::NoMemory);
+    }
+    // SAFETY: IPC 页由本核独占，映射给用户前清零。
+    let ipc_page = unsafe { alloc_table(tables.memblock)? };
+    tables.user_page(ipc_address, ipc_page, data)?;
+    let stack = if root.stack.flags.contains(SegmentFlags::EXECUTE) {
+        Descriptor::user(0, 12, read_write, VmAttributes::DEFAULT).unwrap()
+    } else {
+        data
+    };
+    let mut va = root.stack.base;
+    let last_page = root.stack.top - u64::SZ_4K;
+    while va < last_page {
+        // SAFETY: 新的栈页清零后仅映射给本核根任务。
+        let pa = unsafe { alloc_table(tables.memblock)? };
+        tables.user_page(va, pa, stack)?;
+        va += u64::SZ_4K;
+    }
+    // SAFETY: 最高页来自本核独占分配，启动信息发布前保持清零。
+    let stack_page = unsafe { alloc_table(tables.memblock)? };
+    tables.user_page(last_page, stack_page, data)?;
+    Ok(RootPages { pgd, stack_page, ipc_page, ipc_address })
 }
 
 #[inline]
@@ -106,18 +201,18 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
     let pgd = unsafe { alloc_table(memblock)? };
     let mut tables = PageTables { pgd, memblock };
     let offset = phys_to_kernel(image.start) - image.start.value();
-    tables.map_blocks::<{ u64::SZ_2M }>(image, offset, KERNEL_BLOCK)?;
+    tables.map_blocks::<{ u64::SZ_2M }>(image, offset, Descriptor::KERNEL_BLOCK)?;
 
     for i in 0..tables.memblock.memory().cnt() {
         let range = tables.memblock.memory().regions()[i];
-        tables.map_window(range, RAM_VIRT_BASE, RAM_BLOCK)?;
+        tables.map_window(range, RAM_VIRT_BASE, Descriptor::RAM_BLOCK)?;
     }
     for i in 0..tables.memblock.share().cnt() {
         let range = tables.memblock.share().regions()[i];
-        tables.map_window(range, RAM_VIRT_BASE, RAM_BLOCK)?;
+        tables.map_window(range, RAM_VIRT_BASE, Descriptor::RAM_BLOCK)?;
     }
     for range in C::IRQCHIP.mmio_ranges() {
-        tables.map_window(range, DEVICE_VIRT_BASE, DEVICE_BLOCK)?;
+        tables.map_window(range, DEVICE_VIRT_BASE, Descriptor::DEVICE_BLOCK)?;
     }
 
     // SAFETY: 新表保持镜像内所有在用地址的翻译，且本核仍可通过 TTBR0 执行切换代码。
@@ -129,13 +224,11 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
 mod tests {
     extern crate std;
 
-    use moa_boot::{DESC_TABLE, KERNEL_WINDOW_BASE, PhysRange};
+    use moa_boot::{DESC_TABLE, KERNEL_WINDOW_BASE};
     use moa_sizes::Sizes;
+    use moa_uapi::PhysRange;
 
-    use super::{
-        DEVICE_BLOCK, DEVICE_VIRT_BASE, ENTRIES, KERNEL_BLOCK, PageTables, RAM_BLOCK,
-        RAM_VIRT_BASE, alloc_table,
-    };
+    use super::{DEVICE_VIRT_BASE, Descriptor, ENTRIES, PageTables, RAM_VIRT_BASE, alloc_table};
     use crate::memblock::{MemBlockError, Memblock};
 
     #[derive(Clone)]
@@ -155,28 +248,30 @@ mod tests {
         assert_eq!(pgd.value(), base);
         let mut tables = PageTables { pgd, memblock: &mut memblock };
         let image = PhysRange::new(u64::SZ_1G - 1, u64::SZ_1G + 1);
-        tables.map_blocks::<{ u64::SZ_2M }>(image, KERNEL_WINDOW_BASE, KERNEL_BLOCK).unwrap();
+        tables
+            .map_blocks::<{ u64::SZ_2M }>(image, KERNEL_WINDOW_BASE, Descriptor::KERNEL_BLOCK)
+            .unwrap();
         let ram = PhysRange::new(u64::SZ_512G - 1, u64::SZ_512G + 1);
-        tables.map_window(ram, RAM_VIRT_BASE, RAM_BLOCK).unwrap();
-        tables.map_window(ram, RAM_VIRT_BASE, RAM_BLOCK).unwrap();
+        tables.map_window(ram, RAM_VIRT_BASE, Descriptor::RAM_BLOCK).unwrap();
+        tables.map_window(ram, RAM_VIRT_BASE, Descriptor::RAM_BLOCK).unwrap();
         let device = PhysRange::new(u64::SZ_64T - 1, u64::SZ_64T + 1);
-        tables.map_window(device, DEVICE_VIRT_BASE, DEVICE_BLOCK).unwrap();
+        tables.map_window(device, DEVICE_VIRT_BASE, Descriptor::DEVICE_BLOCK).unwrap();
         assert_eq!(
-            tables.map_window(image, DEVICE_VIRT_BASE, DEVICE_BLOCK),
+            tables.map_window(image, DEVICE_VIRT_BASE, Descriptor::DEVICE_BLOCK),
             Err(MemBlockError::NoMemory)
         );
 
         assert_eq!(pages[0].0[0], addr(2) | DESC_TABLE);
         assert_eq!(pages[1].0, [u64::MAX; ENTRIES]);
         assert_eq!(pages[2].0[..2], [addr(3) | DESC_TABLE, addr(4) | DESC_TABLE]);
-        assert_eq!(pages[3].0[511], (u64::SZ_1G - u64::SZ_2M) | KERNEL_BLOCK);
-        assert_eq!(pages[4].0[0], u64::SZ_1G | KERNEL_BLOCK);
+        assert_eq!(pages[3].0[511], (u64::SZ_1G - u64::SZ_2M) | Descriptor::KERNEL_BLOCK.value());
+        assert_eq!(pages[4].0[0], u64::SZ_1G | Descriptor::KERNEL_BLOCK.value());
         assert_eq!(pages[0].0[256..258], [addr(5) | DESC_TABLE, addr(6) | DESC_TABLE]);
-        assert_eq!(pages[5].0[511], (u64::SZ_512G - u64::SZ_1G) | RAM_BLOCK);
-        assert_eq!(pages[6].0[0], u64::SZ_512G | RAM_BLOCK);
+        assert_eq!(pages[5].0[511], (u64::SZ_512G - u64::SZ_1G) | Descriptor::RAM_BLOCK.value());
+        assert_eq!(pages[6].0[0], u64::SZ_512G | Descriptor::RAM_BLOCK.value());
         assert!(pages[5].0[..511].iter().all(|&entry| entry == 0));
         assert_eq!(pages[0].0[255], addr(7) | DESC_TABLE);
-        assert_eq!(pages[7].0[511], (u64::SZ_64T - u64::SZ_1G) | DEVICE_BLOCK);
+        assert_eq!(pages[7].0[511], (u64::SZ_64T - u64::SZ_1G) | Descriptor::DEVICE_BLOCK.value());
         assert_eq!(pages[0].0[128], 0);
     }
 }

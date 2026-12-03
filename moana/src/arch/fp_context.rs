@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: Apache-2.0
+//! 惰性 FP 所有者切换；内核自身使用 softfloat。
+
+use core::arch::asm;
+use core::ptr;
+
+use crate::kernel::Tcb;
+use crate::syscall::FpContext;
+
+#[derive(Debug)]
+pub(crate) struct FpOwner {
+    owner: *mut FpContext,
+    access: u64,
+}
+
+impl FpOwner {
+    pub(crate) const fn new() -> Self {
+        Self { owner: ptr::null_mut(), access: 0 }
+    }
+
+    /// 启动时只启用 EL1 的 FP 访问，供内核保存和恢复现场。
+    pub(crate) unsafe fn init_fp(&mut self) {
+        // SAFETY: 本核独占初始化，内核使用 softfloat，在 ISB 后才允许访问 Q 寄存器。
+        unsafe {
+            asm!("msr cpacr_el1, {}", "isb", in(reg) 1u64 << 20, options(nostack));
+            self.access = 1;
+        }
+    }
+
+    unsafe fn set_access(&mut self, access: u64) {
+        // SAFETY: 本核 IRQ 关闭，CPACR 只在此处和初始化路径修改。
+        unsafe {
+            if self.access != access {
+                // 两种状态都允许 EL1 访问 FP。EL0 权限变化由 ERET 的上下文同步生效。
+                asm!("msr cpacr_el1, {}", in(reg) access << 20, options(nostack, preserves_flags));
+                self.access = access;
+            }
+        }
+    }
+
+    pub(crate) unsafe fn detach(&mut self, context: *mut FpContext) {
+        // SAFETY: 调用者保活待解绑的上下文，写回后它可以绑定到另一线程。
+        unsafe {
+            if self.owner == context {
+                self.save_owner();
+                self.set_access(1);
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(super) unsafe fn prepare(&mut self) {
+        // SAFETY: IRQ 关闭，线程地址稳定；仅硬件所有者可直接使用 FP。
+        unsafe {
+            let thread = Tcb::current();
+            if (*thread).fp_used {
+                self.acquire((*thread).fp);
+            } else {
+                self.set_access(1);
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(super) unsafe fn fault(&mut self) -> bool {
+        // SAFETY: FP 异常来自当前 EL0 线程，绑定只在本核修改。
+        unsafe {
+            let thread = Tcb::current();
+            let context = (*thread).fp;
+            if context.is_null() {
+                return false;
+            }
+            self.acquire(context);
+            (*thread).fp_used = true;
+            true
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn acquire(&mut self, context: *mut FpContext) {
+        // SAFETY: 目标上下文已绑定，EL1 始终可以访问寄存器。
+        unsafe {
+            self.set_access(3);
+            if self.owner != context {
+                self.switch_owner(context);
+            }
+        }
+    }
+
+    #[inline(never)]
+    unsafe fn switch_owner(&mut self, context: *mut FpContext) {
+        // SAFETY: 内核使用 softfloat，保存旧现场后才覆盖硬件寄存器。
+        unsafe {
+            self.save_owner();
+            asm!(
+                    ".arch armv8-a",
+                    "ldp q0, q1, [{base}, #0]",
+                    "ldp q2, q3, [{base}, #32]",
+                    "ldp q4, q5, [{base}, #64]",
+                    "ldp q6, q7, [{base}, #96]",
+                    "ldp q8, q9, [{base}, #128]",
+                    "ldp q10, q11, [{base}, #160]",
+                    "ldp q12, q13, [{base}, #192]",
+                    "ldp q14, q15, [{base}, #224]",
+                    "ldp q16, q17, [{base}, #256]",
+                    "ldp q18, q19, [{base}, #288]",
+                    "ldp q20, q21, [{base}, #320]",
+                    "ldp q22, q23, [{base}, #352]",
+                    "ldp q24, q25, [{base}, #384]",
+                    "ldp q26, q27, [{base}, #416]",
+                    "ldp q28, q29, [{base}, #448]",
+                    "ldp q30, q31, [{base}, #480]",
+                    "ldr {scratch:w}, [{base}, #512]",
+                    "msr fpsr, {scratch}",
+                    "ldr {scratch:w}, [{base}, #516]",
+                    "msr fpcr, {scratch}",
+                    base = in(reg) context, scratch = out(reg) _, options(nostack),
+            );
+            self.owner = context;
+        }
+    }
+
+    /// 将硬件寄存器写回其所属的 FP 上下文，释放本核硬件所有权。
+    pub(super) unsafe fn save_owner(&mut self) {
+        unsafe {
+            if !self.owner.is_null() {
+                asm!(
+                    ".arch armv8-a",
+                    "stp q0, q1, [{base}, #0]",
+                    "stp q2, q3, [{base}, #32]",
+                    "stp q4, q5, [{base}, #64]",
+                    "stp q6, q7, [{base}, #96]",
+                    "stp q8, q9, [{base}, #128]",
+                    "stp q10, q11, [{base}, #160]",
+                    "stp q12, q13, [{base}, #192]",
+                    "stp q14, q15, [{base}, #224]",
+                    "stp q16, q17, [{base}, #256]",
+                    "stp q18, q19, [{base}, #288]",
+                    "stp q20, q21, [{base}, #320]",
+                    "stp q22, q23, [{base}, #352]",
+                    "stp q24, q25, [{base}, #384]",
+                    "stp q26, q27, [{base}, #416]",
+                    "stp q28, q29, [{base}, #448]",
+                    "stp q30, q31, [{base}, #480]",
+                    "mrs {scratch}, fpsr",
+                    "str {scratch:w}, [{base}, #512]",
+                    "mrs {scratch}, fpcr",
+                    "str {scratch:w}, [{base}, #516]",
+                    base = in(reg) self.owner, scratch = out(reg) _, options(nostack),
+                );
+            }
+            self.owner = ptr::null_mut();
+        }
+    }
+}

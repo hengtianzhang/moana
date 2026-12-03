@@ -1,7 +1,61 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 本核的地址翻译控制。
 
+use core::ptr;
+
+use moa_sizes::Sizes;
 use moa_uapi::PhysAddr;
+
+use crate::config::KernelConfig;
+
+/// 组合根表物理地址与本核的地址空间标识。
+pub(crate) const fn ttbr0_value(pgd: u64, asid: u16) -> u64 {
+    pgd | ((asid as u64) << 48)
+}
+
+/// 启用首个用户空间的低地址翻译，使用本核首个用户 ASID。
+///
+/// # Safety
+/// 调用方须保证当前处于 EL1h，异常屏蔽，低地址翻译已停用并完成失效，
+/// pgd 指向已完整构建、在任务运行期间有效的页表。
+#[moa_sec_macros::init]
+pub(crate) unsafe fn install_root_ttbr0<C: KernelConfig>(pgd: PhysAddr) {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            use super::regs::TCR_EPD0;
+
+            // SAFETY: ASID 1 尚未使用，高地址栈和异常向量由 TTBR1 映射。
+            unsafe {
+                core::arch::asm!(
+                    "dsb ishst",
+                    "msr ttbr0_el1, {base}",
+                    "isb",
+                    "mrs {tmp}, tcr_el1",
+                    "bic {tmp}, {tmp}, #{EPD0}",
+                    ".if {ASID_BITS} == 16",
+                    "orr {tmp}, {tmp}, #(1 << 36)",
+                    ".else",
+                    "bic {tmp}, {tmp}, #(1 << 36)",
+                    ".endif",
+                    "msr tcr_el1, {tmp}",
+                    "mrs {tmp}, cntkctl_el1",
+                    "orr {tmp}, {tmp}, #3",
+                    "msr cntkctl_el1, {tmp}",
+                    "isb",
+                    ASID_BITS = const C::ASID_BITS,
+                    base = in(reg) ttbr0_value(pgd.value(), 1),
+                    tmp = out(reg) _,
+                    EPD0 = const TCR_EPD0,
+                    options(nostack, preserves_flags),
+                );
+            }
+        }
+        _ => {
+            let _ = (pgd, C::ASID_BITS);
+            unreachable!()
+        }
+    }
+}
 
 /// 经 TTBR0 恒等映射切换本核的 TTBR1，回到高地址后停用并清空 TTBR0。
 ///
@@ -61,4 +115,45 @@ pub(crate) unsafe fn install_ttbr1(pgd: PhysAddr, offset: u64) {
             unreachable!()
         }
     }
+}
+
+#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+/// 切换到已登记的 ASID 和根表，随后通过该地址空间翻译用户 VA。
+pub(crate) unsafe fn switch_ttbr0(ttbr: u64) {
+    // SAFETY: 调用方屏蔽异常并保活页表，内核代码和栈始终位于 TTBR1。
+    unsafe { core::arch::asm!("msr ttbr0_el1, {}", "isb", in(reg) ttbr, options(nostack)) };
+}
+
+#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+pub(crate) unsafe fn pte_sync() {
+    // SAFETY: 调用者已经完成本核页表写入。
+    unsafe { core::arch::asm!("dsb ishst", "isb", options(nostack)) };
+}
+
+#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+/// 清零一张由本核独占的 4 KiB 对齐普通内存页。
+pub(crate) unsafe fn clear_page(page: *mut u8) {
+    use core::arch::asm;
+
+    let dczid: u64;
+    // SAFETY: DCZID 报告本核允许的清零块大小，DZP 为一时改用普通写入。
+    unsafe { asm!("mrs {}, dczid_el0", out(reg) dczid, options(nomem, nostack, preserves_flags)) };
+    let step = 4usize << (dczid & 15);
+    if dczid & 16 == 0 && step <= usize::SZ_4K {
+        for offset in (0..usize::SZ_4K).step_by(step) {
+            // SAFETY: 页首按 4 KiB 对齐，每个清零块均完全落在此页内。
+            unsafe {
+                asm!("dc zva, {}", in(reg) page.add(offset), options(nostack, preserves_flags));
+            };
+        }
+    } else {
+        // SAFETY: 调用方保证整页均可写。
+        unsafe { ptr::write_bytes(page, 0, usize::SZ_4K) };
+    }
+}
+
+#[cfg(not(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat")))]
+pub(crate) const unsafe fn clear_page(page: *mut u8) {
+    // SAFETY: 调用方保证整页均可写。
+    unsafe { ptr::write_bytes(page, 0, usize::SZ_4K) };
 }

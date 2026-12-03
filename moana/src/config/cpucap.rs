@@ -26,8 +26,9 @@ pub(super) fn check<C: KernelConfig>() -> bool {
     }
 
     let ctr = Ctr::read();
-    if C::ICACHE_MAINTENANCE_STEP_BYTES > ctr.iline_bytes
-        || C::DCACHE_MAINTENANCE_STEP_BYTES > ctr.dline_bytes
+    if C::ICACHE_LINE_BYTES != ctr.iline_bytes
+        || C::DCACHE_LINE_BYTES != ctr.dline_bytes
+        || C::ICACHE_PIPT != ctr.icache_pipt()
     {
         return false;
     }
@@ -39,5 +40,6 @@ pub(super) fn check<C: KernelConfig>() -> bool {
         return false;
     }
 
-    !C::CPU_CAP.has_cache_idc || ctr.effective_idc()
+    (!C::CPU_CAP.has_cache_idc || ctr.effective_idc())
+        && (!C::CPU_CAP.has_cache_dic || ctr.supports_dic())
 }

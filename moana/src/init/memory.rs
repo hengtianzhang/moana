@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 从加载器交接的信息登记本核内存和启动占用区间。
 
-use core::{ptr, slice};
+use core::ptr;
 
 use moa_align::{align_down, align_up};
-use moa_boot::{BootInfo, BootTable, PhysRange};
+use moa_boot::BootInfo;
 use moa_sizes::Sizes;
+use moa_uapi::PhysRange;
 
+use super::boot::boot_table;
 use crate::config::KernelConfig;
 use crate::memblock::{MemBlockError, MemBlockType, Memblock, Result};
 use crate::mmap::kernel_to_phys;
@@ -20,13 +22,14 @@ pub(super) unsafe fn init_memblock<C: KernelConfig>(
     memblock: &mut Memblock,
     info: &BootInfo,
 ) -> Result<PhysRange> {
-    let ranges = |table: BootTable| -> &[PhysRange] {
-        let addr = ptr::from_ref(info).addr() + table.offset as usize;
-        // SAFETY: 加载器保证表位于启动映射中，按 PhysRange 对齐且表项已初始化。
-        unsafe { slice::from_raw_parts(ptr::with_exposed_provenance(addr), table.count as usize) }
-    };
+    // SAFETY: 加载器将这三张表初始化为 PhysRange 数组，启动期间保持只读。
+    let ranges = |table| unsafe { boot_table::<PhysRange>(info, table) };
     for &range in ranges(info.private_ram) {
-        memblock.add_memory(range)?;
+        // RAM 线性窗口覆盖前 64 TiB，启动对象和用户普通页均从窗口内授予。
+        let end = range.end.value().min(u64::SZ_64T);
+        if range.start.value() < end {
+            memblock.add_memory(PhysRange::new(range.start.value(), end))?;
+        }
     }
     for &range in ranges(info.shared_ram) {
         memblock.add_share(range)?;

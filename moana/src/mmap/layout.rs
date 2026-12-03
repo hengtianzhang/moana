@@ -16,14 +16,14 @@ pub(crate) const RAM_VIRT_BASE: u64 = 0xffff_8000_0000_0000;
 #[inline]
 pub(crate) fn phys_to_kernel(phys: PhysAddr) -> u64 {
     // SAFETY: 本核已初始化偏移并结束对 KERNEL 的独占借用。
-    phys.value() + unsafe { KERNEL.get() }.kimage_voffset
+    phys.value() + unsafe { KERNEL.get().vm.kimage_voffset }
 }
 
 /// 将本核镜像窗口内的虚拟地址还原为物理地址。
 #[inline]
 pub(crate) fn kernel_to_phys(virt: u64) -> PhysAddr {
     // SAFETY: 本核已初始化偏移并结束对 KERNEL 的独占借用。
-    PhysAddr::from(virt - unsafe { KERNEL.get() }.kimage_voffset)
+    PhysAddr::from(virt - unsafe { KERNEL.get().vm.kimage_voffset })
 }
 
 /// 将 RAM 物理地址换算为线性映射虚拟地址。

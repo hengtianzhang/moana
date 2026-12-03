@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: Apache-2.0
+//! SC、调度控制和域控制的对象调用。
+
+use core::mem::size_of;
+use core::ptr;
+
+use moa_uapi::{
+    DomainSetOp, ErrorCode, SchedContextFlags, SchedContextOp, SchedControlOp, Syscall,
+};
+
+use super::{
+    CapabilityKind, DomainEntry, Invocation, InvocationError, KernelEntry, Notification, Refill,
+    SchedulingContext, Tcb, ThreadState,
+};
+use crate::config::KernelConfig;
+use crate::kernel::NUM_DOMAINS;
+
+impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
+    pub(crate) fn nanos_to_ticks(nanos: u64, round_up: bool) -> Option<u64> {
+        if let Some(product) = nanos.checked_mul(C::COUNTER_FREQUENCY_HZ) {
+            return Some(if round_up {
+                product.div_ceil(1_000_000_000)
+            } else {
+                product / 1_000_000_000
+            });
+        }
+        let product = u128::from(nanos) * u128::from(C::COUNTER_FREQUENCY_HZ);
+        let ticks =
+            if round_up { product.div_ceil(1_000_000_000) } else { product / 1_000_000_000 };
+        u64::try_from(ticks).ok().filter(|value| *value <= u64::MAX / 4)
+    }
+
+    pub(crate) unsafe fn invoke_sched(
+        &mut self,
+        request: &Invocation,
+    ) -> Result<(), InvocationError> {
+        // SAFETY: 分发已解析并保活目标能力和附带槽，参数按方法逐项检查。
+        unsafe {
+            match (*request.slot).cap.kind() {
+                CapabilityKind::SchedulingControl => self.configure_sc(request),
+                CapabilityKind::SchedulingContext => self.invoke_sc(request),
+                CapabilityKind::DomainControl => self.invoke_domain(request),
+                _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
+            }
+        }
+    }
+
+    unsafe fn configure_sc(&mut self, request: &Invocation) -> Result<(), InvocationError> {
+        if request.label != SchedControlOp::Configure.value() {
+            return Err(InvocationError::new(ErrorCode::IllegalOperation));
+        }
+        request.require(5, 1)?;
+        // SAFETY: 消息长度和附带能力数已检查。
+        unsafe {
+            let cap = request.cap(0);
+            if cap.kind() != CapabilityKind::SchedulingContext {
+                return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
+            }
+            let budget_ns = request.word(0);
+            let period_ns = request.word(1);
+            let extra = request.word(2);
+            let minimum = 1_000_000_000_u64.div_ceil(C::COUNTER_FREQUENCY_HZ);
+            let maximum = u64::try_from(
+                u128::from(u64::MAX / 4) * 1_000_000_000 / u128::from(C::COUNTER_FREQUENCY_HZ),
+            )
+            .unwrap_or(u64::MAX);
+            let budget = Self::nanos_to_ticks(budget_ns, false)
+                .filter(|ticks| *ticks != 0)
+                .ok_or_else(|| InvocationError::range(minimum, maximum))?;
+            if period_ns < budget_ns {
+                return Err(InvocationError::range(budget_ns, maximum));
+            }
+            let period = if period_ns == budget_ns {
+                0
+            } else {
+                Self::nanos_to_ticks(period_ns, true)
+                    .ok_or_else(|| InvocationError::range(budget_ns, maximum))?
+            };
+            let bytes = 1_usize
+                .checked_shl(u32::try_from(cap.size_bits()).unwrap_or(u32::MAX))
+                .ok_or_else(|| InvocationError::range(0, 0))?;
+            let capacity =
+                bytes.saturating_sub(size_of::<SchedulingContext>()) / size_of::<Refill>();
+            if capacity < 2 || extra > (capacity - 2) as u64 {
+                return Err(InvocationError::range(0, capacity.saturating_sub(2) as u64));
+            }
+            let sc = cap.pointer::<SchedulingContext>();
+            let preserve = (*sc).length != 0
+                && (!(*sc).owner.is_null()
+                    || !(*sc).notification.is_null()
+                    || !(*sc).reply.is_null());
+            let badge = request.word(3);
+            let flags = request.word(4);
+            (*sc).configure_refills(
+                self.sched.now,
+                budget,
+                period,
+                usize::try_from(extra).unwrap() + 2,
+                preserve,
+            );
+            (*sc).badge = badge;
+            (*sc).set_sporadic(flags & SchedContextFlags::SPORADIC.value() != 0);
+            self.refresh_sc(sc);
+            Ok(())
+        }
+    }
+
+    unsafe fn invoke_sc(&mut self, request: &Invocation) -> Result<(), InvocationError> {
+        let operation = SchedContextOp::try_from(request.label)
+            .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
+        // SAFETY: 目标种类由外层分发保证，附带能力在使用前检查。
+        unsafe {
+            let sc = (*request.slot).cap.pointer::<SchedulingContext>();
+            match operation {
+                SchedContextOp::Bind => {
+                    request.require(0, 1)?;
+                    let cap = request.cap(0);
+                    match cap.kind() {
+                        CapabilityKind::Tcb => {
+                            let thread = cap.pointer::<Tcb>();
+                            self.check_sc_bind(sc, thread, false)?;
+                            self.bind_sc(sc, thread);
+                        },
+                        CapabilityKind::Notification => {
+                            let notification = cap.pointer::<Notification>();
+                            if !(*sc).notification.is_null() || !(*notification).sc.is_null() {
+                                return Err(InvocationError::new(ErrorCode::IllegalOperation));
+                            }
+                            (*sc).notification = notification;
+                            (*notification).sc = sc;
+                        },
+                        _ => {
+                            return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
+                        },
+                    }
+                },
+                SchedContextOp::Unbind => {
+                    if (*sc).owner == request.thread {
+                        return Err(InvocationError::new(ErrorCode::IllegalOperation));
+                    }
+                    self.unbind_sc_thread(sc);
+                    if !(*sc).notification.is_null() {
+                        (*(*sc).notification).sc = ptr::null_mut();
+                        (*sc).notification = ptr::null_mut();
+                    }
+                    if !(*sc).reply.is_null() {
+                        (*(*sc).reply).sc = ptr::null_mut();
+                        (*sc).reply = ptr::null_mut();
+                    }
+                },
+                SchedContextOp::UnbindObject => {
+                    request.require(0, 1)?;
+                    let cap = request.cap(0);
+                    match cap.kind() {
+                        CapabilityKind::Tcb => {
+                            let thread = cap.pointer::<Tcb>();
+                            if (*sc).owner != thread || thread == request.thread {
+                                return Err(InvocationError::new(ErrorCode::IllegalOperation));
+                            }
+                            self.unbind_sc_thread(sc);
+                        },
+                        CapabilityKind::Notification => {
+                            let notification = cap.pointer::<Notification>();
+                            if (*sc).notification != notification {
+                                return Err(InvocationError::new(ErrorCode::IllegalOperation));
+                            }
+                            (*notification).sc = ptr::null_mut();
+                            (*sc).notification = ptr::null_mut();
+                        },
+                        _ => {
+                            return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
+                        },
+                    }
+                },
+                SchedContextOp::Consumed => {
+                    self.syscall.result[0] = Self::consumed_ns(sc);
+                    self.syscall.result_len = 1;
+                },
+                SchedContextOp::YieldTo => self.yield_to(request, sc)?,
+            }
+            Ok(())
+        }
+    }
+
+    pub(crate) unsafe fn check_sc_bind(
+        &self,
+        sc: *mut SchedulingContext,
+        thread: *mut Tcb,
+        allow_existing: bool,
+    ) -> Result<(), InvocationError> {
+        // SAFETY: 验证阶段只读两个已解析的对象。
+        unsafe {
+            if allow_existing && (*thread).sc == sc && (*sc).owner == thread {
+                return Ok(());
+            }
+            if !(*sc).owner.is_null()
+                || !(*thread).sc.is_null()
+                || ((*thread).state != ThreadState::Runnable
+                    && (*thread).state != ThreadState::Inactive
+                    && !(*sc).ready(self.sched.now))
+            {
+                return Err(InvocationError::new(ErrorCode::IllegalOperation));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) unsafe fn bind_sc(&mut self, sc: *mut SchedulingContext, thread: *mut Tcb) {
+        // SAFETY: 双方已验证无冲突，不改变显式挂起或 IPC 等待状态。
+        unsafe {
+            (*sc).owner = thread;
+            (*thread).sc = sc;
+            if (*sc).sporadic() && thread != self.current {
+                (*sc).unblock(self.sched.now);
+            }
+            self.refresh_sc(sc);
+        }
+    }
+
+    pub(crate) unsafe fn unbind_sc_thread(&mut self, sc: *mut SchedulingContext) {
+        // SAFETY: 删除队列节点在清除 SC 指针之前完成。
+        unsafe {
+            let thread = (*sc).owner;
+            if !thread.is_null() {
+                self.remove_release(thread);
+                self.dequeue_ready(thread);
+                (*thread).sc = ptr::null_mut();
+                (*sc).owner = ptr::null_mut();
+            }
+        }
+    }
+
+    unsafe fn yield_to(
+        &mut self,
+        request: &Invocation,
+        sc: *mut SchedulingContext,
+    ) -> Result<(), InvocationError> {
+        // SAFETY: 调用者与 SC 均保活，SC 与等待线程互相记录延期引用。
+        unsafe {
+            let target = (*sc).owner;
+            let caller = request.thread;
+            if target.is_null() || target == caller || (*target).priority > (*caller).mcp {
+                return Err(InvocationError::new(ErrorCode::IllegalOperation));
+            }
+            if !(*sc).yield_from.is_null() {
+                self.complete_yield((*sc).yield_from);
+            }
+            self.refresh_sc(sc);
+            if (*target).state == ThreadState::Runnable
+                && (*sc).ready(self.sched.now)
+                && (*target).domain == self.sched.domain
+                && (*target).priority >= (*caller).priority
+            {
+                (*caller).yield_to = sc;
+                (*caller).yield_reply =
+                    Syscall::try_from((*caller).frame.x[8]) == Some(Syscall::Call);
+                (*sc).yield_from = caller;
+                self.sched.pending_yields += 1;
+                self.dequeue_ready(target);
+                self.enqueue_front(target);
+                self.sched.reschedule = true;
+            } else {
+                self.syscall.result[0] = Self::consumed_ns(sc);
+                self.syscall.result_len = 1;
+            }
+            Ok(())
+        }
+    }
+
+    unsafe fn invoke_domain(&mut self, request: &Invocation) -> Result<(), InvocationError> {
+        let operation = DomainSetOp::try_from(request.label)
+            .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
+        // SAFETY: 方法参数和对象种类在状态提交前完整验证。
+        unsafe {
+            match operation {
+                DomainSetOp::Set => {
+                    request.require(1, 1)?;
+                    let domain = request.word(0);
+                    let cap = request.cap(0);
+                    if domain >= NUM_DOMAINS as u64 || cap.kind() != CapabilityKind::Tcb {
+                        return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
+                    }
+                    let thread = cap.pointer::<Tcb>();
+                    let pending = (*thread).release_at > self.sched.released_through;
+                    self.remove_release(thread);
+                    self.dequeue_ready(thread);
+                    (*thread).domain = u8::try_from(domain).unwrap();
+                    if pending || thread != self.current {
+                        self.enqueue_ready(thread);
+                    }
+                },
+                DomainSetOp::ScheduleConfigure => {
+                    request.require(3, 0)?;
+                    let index = request.word(0);
+                    let domain = request.word(1);
+                    let nanos = request.word(2);
+                    if index >= (self.domains.entries.len() - 1) as u64 {
+                        return Err(InvocationError::range(
+                            0,
+                            (self.domains.entries.len() - 2) as u64,
+                        ));
+                    }
+                    if domain >= NUM_DOMAINS as u64 {
+                        return Err(InvocationError::range(0, (NUM_DOMAINS - 1) as u64));
+                    }
+                    if nanos == 0
+                        && (domain != 0 || usize::try_from(index).unwrap() == self.domains.start)
+                    {
+                        return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
+                    }
+                    let duration = Self::nanos_to_ticks(nanos, true)
+                        .ok_or_else(|| InvocationError::argument(ErrorCode::InvalidArgument, 2))?;
+                    self.domains.entries[usize::try_from(index).unwrap()] =
+                        DomainEntry { domain: u8::try_from(domain).unwrap(), duration };
+                },
+                DomainSetOp::ScheduleSetStart => {
+                    request.require(1, 0)?;
+                    let index = request.word(0);
+                    if index >= self.domains.entries.len() as u64 {
+                        return Err(InvocationError::range(
+                            0,
+                            (self.domains.entries.len() - 1) as u64,
+                        ));
+                    }
+                    if self.domains.entries[usize::try_from(index).unwrap()].duration == 0 {
+                        return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
+                    }
+                    self.domains.start = usize::try_from(index).unwrap();
+                    self.switch_domain(usize::try_from(index).unwrap());
+                },
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::{array, ptr};
+
+    use moa_uapi::Syscall;
+
+    use super::{Invocation, Refill, SchedulingContext, Tcb, ThreadState};
+    use crate::kernel::KernelGlobal;
+    use crate::syscall::TestEntry;
+
+    #[test]
+    fn replacing_a_yield_waiter_leaves_other_contexts_pending() {
+        let global = &mut KernelGlobal::new();
+        let mut kernel = global.test_entry();
+        let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::new());
+        let mut refills = [[Refill::EMPTY; 2]; 2];
+        // SAFETY: 两个 SC 和全部调用者在延期读取完成前保持地址稳定。
+        unsafe {
+            let mut contexts =
+                refills.each_mut().map(|r| SchedulingContext::new(r.as_mut_ptr(), 2));
+            for i in 0..2 {
+                contexts[i].configure_refills(0, 10, 0, 2, false);
+                threads[i].state = ThreadState::Runnable;
+                kernel.bind_sc(&raw mut contexts[i], &raw mut threads[i]);
+            }
+            for (caller, target) in [(2, 0), (3, 1), (4, 0)] {
+                threads[caller].frame.x[8] = Syscall::Call.value();
+                let request = Invocation {
+                    thread: &raw mut threads[caller],
+                    slot: ptr::null_mut(),
+                    label: 0,
+                    length: 0,
+                    extra: [ptr::null_mut(); 3],
+                    extra_count: 0,
+                };
+                contexts[target].consumed = 7;
+                kernel.yield_to(&request, &raw mut contexts[target]).unwrap();
+            }
+            assert_eq!(threads[2].frame.x[2], 7);
+            assert!(threads[2].yield_to.is_null());
+            assert_eq!(kernel.sched.pending_yields, 2);
+            kernel.cancel_yield(&raw mut threads[3]);
+            kernel.forget_sc(&raw mut contexts[0]);
+            assert_eq!(kernel.sched.pending_yields, 0);
+            assert!(contexts.iter().all(|sc| sc.yield_from.is_null()));
+        }
+    }
+
+    #[test]
+    fn tick_conversion_rounds_across_both_product_widths() {
+        let narrow = u64::MAX / 62_500_000;
+        for nanos in [0, 1, 16, 17, narrow, narrow + 1, u64::MAX] {
+            assert_eq!(TestEntry::<62_500_000>::nanos_to_ticks(nanos, false), Some(nanos / 16));
+            assert_eq!(
+                TestEntry::<62_500_000>::nanos_to_ticks(nanos, true),
+                Some(nanos.div_ceil(16))
+            );
+        }
+        assert_eq!(
+            TestEntry::<1_000_000_000>::nanos_to_ticks(u64::MAX / 4, true),
+            Some(u64::MAX / 4)
+        );
+        assert_eq!(TestEntry::<1_000_000_000>::nanos_to_ticks(u64::MAX / 4 + 1, false), None);
+    }
+}
