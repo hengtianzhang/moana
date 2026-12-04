@@ -45,25 +45,25 @@ impl MessageInfo {
     pub const NR_MRS_BITS: u32 = 7;
 
     /// 构造无附带能力的消息头。
-    #[inline]
+    #[inline(always)]
     pub const fn new(label: u64, nr_mrs: u64) -> Self {
         Self::pack(label, 0, 0, nr_mrs)
     }
 
     /// 构造发送消息头，`extra_caps` 为准备发送的能力数量。
-    #[inline]
+    #[inline(always)]
     pub const fn with_caps(label: u64, extra_caps: u64, nr_mrs: u64) -> Self {
         Self::pack(label, 0, extra_caps, nr_mrs)
     }
 
     /// 构造交付给接收方的消息头。
     /// `caps_unwrapped` 为解包位图，`processed` 和 `nr_mrs` 记录实际处理的能力和消息字数。
-    #[inline]
+    #[inline(always)]
     pub const fn received(label: u64, caps_unwrapped: u64, processed: u64, nr_mrs: u64) -> Self {
         Self::pack(label, caps_unwrapped, processed, nr_mrs)
     }
 
-    #[inline]
+    #[inline(always)]
     const fn pack(label: u64, caps_unwrapped: u64, extra_caps: u64, nr_mrs: u64) -> Self {
         Self::from(
             (label << Self::LABEL_SHIFT)
