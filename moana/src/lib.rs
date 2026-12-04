@@ -5,7 +5,7 @@
 //! 当前处于骨架搭建阶段。
 
 #![no_std]
-#![feature(const_trait_impl)]
+#![feature(const_convert, const_trait_impl)]
 
 mod arch;
 mod halt;

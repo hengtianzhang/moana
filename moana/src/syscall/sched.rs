@@ -20,7 +20,12 @@ impl DomainEntry {
 }
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    pub(super) const TICK_RATE: TickRate = TickRate::new(C::COUNTER_FREQUENCY_HZ);
+    pub(super) const TICK_RATE: TickRate = {
+        let Ok(hz) = u32::try_from(C::COUNTER_FREQUENCY_HZ) else {
+            panic!("COUNTER_FREQUENCY_HZ must fit the 32-bit CNTFRQ_EL0 frequency");
+        };
+        TickRate::new(hz).expect("COUNTER_FREQUENCY_HZ must be nonzero")
+    };
 
     const MAX_REPLY_TICKS: u128 =
         u64::MAX as u128 * C::COUNTER_FREQUENCY_HZ as u128 / NSEC_PER_SEC as u128;
@@ -195,7 +200,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     /// 将不超过 `MAX_REPLY_TICKS` 的计数换算为一个消息字的纳秒数。
     fn reply_nanos(ticks: u128) -> u64 {
         if let Ok(ticks) = u64::try_from(ticks) {
-            return Self::TICK_RATE.ticks_to_nanos(Tick::from(ticks)).unwrap();
+            return Self::TICK_RATE.ticks_to_nanos_floor(Tick::from(ticks)).unwrap();
         }
         // 仅高于 1 GHz 的计数器可能在一次回复内表示超过 u64::MAX 的 tick。
         u64::try_from(ticks * u128::from(NSEC_PER_SEC) / u128::from(C::COUNTER_FREQUENCY_HZ))

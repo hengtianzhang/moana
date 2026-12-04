@@ -18,18 +18,17 @@ pub struct TickRate {
 }
 
 impl TickRate {
-    /// 从计数器频率（Hz）构造换算比例。
-    ///
-    /// # Panics
-    ///
-    /// 频率为零或超过 32 位计数器频率字段时触发。
-    pub const fn new(hz: u64) -> Self {
-        assert!(hz > 0 && hz <= u32::MAX as u64, "counter frequency must fit a nonzero u32");
+    /// 从计数器频率（Hz）构造换算比例。频率为零时返回 `None`。
+    pub const fn new(hz: u32) -> Option<Self> {
+        if hz == 0 {
+            return None;
+        }
+        let hz = hz as u64;
         let (mut a, mut b) = (hz, NSEC_PER_SEC);
         while b != 0 {
             (a, b) = (b, a % b);
         }
-        Self { ticks: hz / a, nanos: NSEC_PER_SEC / a }
+        Some(Self { ticks: hz / a, nanos: NSEC_PER_SEC / a })
     }
 
     /// 纳秒换算为 tick，向下取整。结果超出计数范围时返回 `None`。
@@ -52,8 +51,14 @@ impl TickRate {
 
     /// tick 换算为纳秒，向下取整。结果超出 64 位时返回 `None`。
     #[inline]
-    pub const fn ticks_to_nanos(self, ticks: Tick) -> Option<u64> {
+    pub const fn ticks_to_nanos_floor(self, ticks: Tick) -> Option<u64> {
         scale(ticks.value(), self.nanos, self.ticks, false)
+    }
+
+    /// tick 换算为纳秒，向上取整。结果超出 64 位时返回 `None`。
+    #[inline]
+    pub const fn ticks_to_nanos_ceil(self, ticks: Tick) -> Option<u64> {
+        scale(ticks.value(), self.nanos, self.ticks, true)
     }
 }
 

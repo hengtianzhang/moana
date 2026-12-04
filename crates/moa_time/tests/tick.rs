@@ -4,9 +4,24 @@
 use moa_time::{NSEC_PER_SEC, Tick, TickRate};
 
 #[test]
+fn rejects_zero_frequency() {
+    assert!(TickRate::new(0).is_none());
+}
+
+#[test]
 fn conversions_match_wide_arithmetic() {
-    for hz in [1, 3, 32_768, 24_000_000, 62_500_000, NSEC_PER_SEC, 2_000_000_000, u32::MAX.into()] {
-        let rate = TickRate::new(hz);
+    for hz in [
+        1,
+        3,
+        32_768,
+        24_000_000,
+        62_500_000,
+        900_000_000,
+        u32::try_from(NSEC_PER_SEC).unwrap(),
+        2_000_000_000,
+        u32::MAX,
+    ] {
+        let rate = TickRate::new(hz).unwrap();
         let hz = u128::from(hz);
         let second = u128::from(NSEC_PER_SEC);
         let max = u128::from(u64::MAX);
@@ -35,22 +50,14 @@ fn conversions_match_wide_arithmetic() {
                     u64::try_from((value * hz).div_ceil(second)).ok()
                 );
                 assert_eq!(
-                    rate.ticks_to_nanos(Tick::from(input)),
+                    rate.ticks_to_nanos_floor(Tick::from(input)),
                     u64::try_from(value * second / hz).ok()
+                );
+                assert_eq!(
+                    rate.ticks_to_nanos_ceil(Tick::from(input)),
+                    u64::try_from((value * second).div_ceil(hz)).ok()
                 );
             }
         }
     }
-}
-
-#[test]
-#[should_panic(expected = "counter frequency")]
-fn rejects_zero_frequency() {
-    let _ = TickRate::new(0);
-}
-
-#[test]
-#[should_panic(expected = "counter frequency")]
-fn rejects_frequency_above_counter_range() {
-    let _ = TickRate::new(u64::from(u32::MAX) + 1);
 }
