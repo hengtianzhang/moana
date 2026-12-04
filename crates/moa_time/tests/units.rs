@@ -3,12 +3,26 @@
 
 #![feature(const_trait_impl)]
 
+use core::mem::{align_of, size_of};
+
 use moa_time::{
     MSEC_PER_SEC, NSEC_PER_MSEC, NSEC_PER_SEC, NSEC_PER_USEC, SEC_PER_DAY, SEC_PER_HOUR,
-    SEC_PER_MINUTE, USEC_PER_MSEC, USEC_PER_SEC, msec_to_nsec, msec_to_sec, msec_to_usec,
+    SEC_PER_MINUTE, TimeNs, USEC_PER_MSEC, USEC_PER_SEC, msec_to_nsec, msec_to_sec, msec_to_usec,
     nsec_to_msec, nsec_to_sec, nsec_to_usec, sec_to_msec, sec_to_nsec, sec_to_usec, usec_to_msec,
     usec_to_nsec, usec_to_sec,
 };
+
+#[test]
+fn time_ns_preserves_a_full_message_word() {
+    const ONE_NANOSECOND: TimeNs = TimeNs::from(1);
+    const SUB_MICROSECOND: TimeNs = TimeNs::from(999);
+
+    assert_eq!(ONE_NANOSECOND.value(), 1);
+    assert_eq!(SUB_MICROSECOND.value(), 999);
+    assert_eq!(TimeNs::from(u64::MAX).value(), u64::MAX);
+    assert_eq!(size_of::<TimeNs>(), size_of::<u64>());
+    assert_eq!(align_of::<TimeNs>(), align_of::<u64>());
+}
 
 #[test]
 fn unit_factors_and_rounding_agree() {

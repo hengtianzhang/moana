@@ -6,7 +6,7 @@ use moa_uapi::{
     AsidControlOp, AsidPoolOp, BreakpointAccess, BreakpointType, CapRights, CopyRegistersFlags,
     CpuState, DebugContextOp, DomainSetOp, FpContextOp, FrameOp, IpiNumber, IrqControlOp,
     IrqHandlerOp, PageTableOp, PhysAddr, PowerManageOp, Priority, ReadRegistersFlags,
-    SchedContextFlags, SchedContextOp, SchedControlOp, TcbOp, TimeNs, VSpaceOp, VmAttributes,
+    SchedContextFlags, SchedContextOp, SchedControlOp, TcbOp, VSpaceOp, VmAttributes,
     WriteRegistersFlags,
 };
 
@@ -185,23 +185,15 @@ fn scheduling_and_memory_flags_have_fixed_wire_bits() {
     assert_eq!(size_of::<SchedContextFlags>(), 8);
 }
 
-const ONE_NANOSECOND: TimeNs = TimeNs::from(1);
-const SUB_MICROSECOND: TimeNs = TimeNs::from(999);
-
 #[test]
-fn time_priority_and_physical_address_preserve_full_message_words() {
-    assert_eq!(ONE_NANOSECOND.value(), 1);
-    assert_eq!(SUB_MICROSECOND.value(), 999);
-    assert_eq!(TimeNs::from(u64::MAX).value(), u64::MAX);
+fn priority_and_physical_address_preserve_full_message_words() {
     assert_eq!(Priority::MIN.value(), 0);
     assert_eq!(Priority::MAX.value(), 255);
     assert_eq!(Priority::from(256).value(), 256);
     assert_eq!(Priority::from(u64::MAX).value(), u64::MAX);
     assert_eq!(PhysAddr::from(u64::MAX).value(), u64::MAX);
-    assert_eq!(size_of::<TimeNs>(), 8);
     assert_eq!(size_of::<Priority>(), 8);
     assert_eq!(size_of::<PhysAddr>(), 8);
-    assert_eq!(align_of::<TimeNs>(), align_of::<u64>());
     assert_eq!(align_of::<Priority>(), align_of::<u64>());
     assert_eq!(align_of::<PhysAddr>(), align_of::<u64>());
 }

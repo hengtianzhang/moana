@@ -9,7 +9,7 @@
 //! | `untyped_retype` | 新游标 `next_offset`（字节），MR0 |
 //! | 配置、映射、删除、绑定等操作 | `()` |
 //! | `page_get_address` | `PhysAddr`，MR0 |
-//! | `sched_context_consumed`、`sched_context_yield_to` | 纳秒单位的 `TimeNs`，MR0 |
+//! | `sched_context_consumed`、`sched_context_yield_to` | 纳秒单位的 [`moa_time::TimeNs`]，MR0 |
 //! | `debug_configure_single_step` | `bool`，MR0 |
 //! | `tcb_read_registers` | 实际字数，并更新 `UserContext` 的对应前缀 |
 //! | `debug_get_breakpoint` | `Breakpoint`，MR0–MR4 |
@@ -68,8 +68,8 @@ pub use power_manage::{
     system_off, system_reset,
 };
 pub use sched_context::{
-    SchedBindable, SchedContext, TimeNs, sched_context_bind, sched_context_consumed,
-    sched_context_unbind, sched_context_unbind_object, sched_context_yield_to,
+    SchedBindable, SchedContext, sched_context_bind, sched_context_consumed, sched_context_unbind,
+    sched_context_unbind_object, sched_context_yield_to,
 };
 pub use sched_control::{SchedContextFlags, SchedControl, SchedParams, sched_control_configure};
 pub use tcb::{

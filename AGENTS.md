@@ -50,8 +50,8 @@ Rust 源码时，运行 `cargo xtask verify --all-files`。仅修改不参与构
 
 - 对齐、对齐判断和对数取整使用 `moa_align`；二进制大小常量使用 `moa_sizes::Sizes`。
 - 整数枚举和 newtype 声明复用 `moa_types`；位标志定义复用 `moa_bitflags`。
-- 能力、消息头、寄存器布局和 `TimeNs` 等 ABI 定义复用 `moa_uapi`。
-- 时间单位常量、单位换算与计数器 tick 换算复用 `moa_time`。
+- 能力、消息头和寄存器布局等 ABI 定义复用 `moa_uapi`。
+- `TimeNs`、时间单位常量、单位换算与计数器 tick 换算复用 `moa_time`。
 
 复用必须保持正确的依赖方向，不得为复用引入上层依赖或不必要的分配、复制。
 现有接口不足时，优先在职责所属的 crate 中补充通用能力，并同步调用点；

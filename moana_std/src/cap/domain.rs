@@ -1,8 +1,9 @@
 //! 调度域及循环调度表的配置，直接按 UAPI 编码并调用 `sys`。
 //! 所有时间参数和结果均以纳秒表示。
 
+use moa_time::TimeNs;
 pub use moa_uapi::DomainSet;
-use moa_uapi::{Cap, DomainSetOp, IpcBuffer, MessageInfo, Tcb, TimeNs};
+use moa_uapi::{Cap, DomainSetOp, IpcBuffer, MessageInfo, Tcb};
 
 use super::error::{Result, decode_status};
 use crate::ipc::{call1_1, call1_2, call3_2, ipc_buffer};

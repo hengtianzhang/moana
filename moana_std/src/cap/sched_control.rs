@@ -1,7 +1,8 @@
 //! 调度预算的配置，直接按 UAPI 编码并调用 `sys`。
 //! 所有时间参数和结果均以纳秒表示。
 
-use moa_uapi::{Badge, Cap, IpcBuffer, MessageInfo, SchedContext, SchedControlOp, TimeNs};
+use moa_time::TimeNs;
+use moa_uapi::{Badge, Cap, IpcBuffer, MessageInfo, SchedContext, SchedControlOp};
 pub use moa_uapi::{SchedContextFlags, SchedControl};
 
 use super::error::{Result, decode_status};

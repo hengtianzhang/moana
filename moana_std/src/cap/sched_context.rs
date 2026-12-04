@@ -1,8 +1,9 @@
 //! 调度上下文的绑定、用量读取与让出，直接按 UAPI 编码并调用 `sys`。
 //! 所有时间参数和结果均以纳秒表示。
 
+use moa_time::TimeNs;
 use moa_uapi::{Cap, IpcBuffer, MessageInfo, SchedContextOp};
-pub use moa_uapi::{SchedBindable, SchedContext, TimeNs};
+pub use moa_uapi::{SchedBindable, SchedContext};
 
 use super::error::{Result, decode_status};
 use crate::ipc::{call0_0, call0_1, ipc_buffer};

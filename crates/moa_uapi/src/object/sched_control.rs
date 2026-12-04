@@ -26,7 +26,7 @@ repr_enum! {
         ///
         /// ```text
         /// pub fn sched_control_configure(ctl: Cap<SchedControl>, sc: Cap<SchedContext>,
-        ///     budget: TimeNs, period: TimeNs, extra_refills: u64, badge: Badge,
+        ///     budget: moa_time::TimeNs, period: moa_time::TimeNs, extra_refills: u64, badge: Badge,
         ///     flags: SchedContextFlags) -> ErrorCode;
         /// ```
         ///

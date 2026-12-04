@@ -25,7 +25,7 @@ repr_enum! {
         ///
         /// ```text
         /// pub fn domain_schedule_configure(ctl: Cap<DomainSet>, index: u64, domain: u64,
-        ///     duration: TimeNs) -> ErrorCode;
+        ///     duration: moa_time::TimeNs) -> ErrorCode;
         /// ```
         ///
         /// 请求为 `MessageInfo::new(2, 0, 0, 3)`，MR0–MR2 为 `index`、`domain`、`duration`。

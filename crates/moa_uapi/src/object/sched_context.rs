@@ -48,7 +48,7 @@ repr_enum! {
         UnbindObject,
         /// 读取并扣除累计消耗的处理器时间。
         ///
-        /// `pub fn sched_context_consumed(sc: Cap<SchedContext>) -> (ErrorCode, TimeNs);`
+        /// `pub fn sched_context_consumed(sc: Cap<SchedContext>) -> (ErrorCode, moa_time::TimeNs);`
         ///
         /// 请求为 `MessageInfo::new(4, 0, 0, 0)`，成功回复 MR0 为 `consumed`，以纳秒计。
         /// 统计针对 SC，包含借用它运行的线程，不表示墙钟经过的时间或剩余预算。
@@ -58,7 +58,7 @@ repr_enum! {
         Consumed,
         /// 请求调度 SC 当前关联的线程，并读取该 SC 的累计消耗。
         ///
-        /// `pub fn sched_context_yield_to(sc: Cap<SchedContext>) -> (ErrorCode, TimeNs);`
+        /// `pub fn sched_context_yield_to(sc: Cap<SchedContext>) -> (ErrorCode, moa_time::TimeNs);`
         ///
         /// 请求为 `MessageInfo::new(5, 0, 0, 0)`，成功回复 MR0 为纳秒单位的 `consumed`。
         /// SC 必须关联其他线程，且该线程的优先级不超过调用者的 MCP，

@@ -16,7 +16,7 @@
 //! 失败时 MR 保存错误详情，不得解释为该方法的成功结果。
 //! [`Endpoint`]、[`Notification`]、[`Reply`] 和 [`IpiSignal`] 不定义方法编号，
 //! 直接使用现有 syscall，各自的发送、接收和权限契约附在标记类型上。
-//! 所有时间参数和结果统一使用纳秒单位的 [`TimeNs`]。
+//! 所有时间参数和结果统一使用纳秒单位的 `moa_time::TimeNs`。
 
 #![no_std]
 
@@ -32,7 +32,6 @@ mod msginfo;
 mod object;
 mod rights;
 mod syscall;
-mod time;
 mod vmattr;
 
 pub use badge::Badge;
@@ -58,5 +57,4 @@ pub use object::{
 };
 pub use rights::CapRights;
 pub use syscall::Syscall;
-pub use time::TimeNs;
 pub use vmattr::VmAttributes;
