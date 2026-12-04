@@ -33,6 +33,7 @@ repr_enum! {
 }
 
 const _: () = {
+    assert!(Signed::COUNT == 3);
     assert!(Signed::Minimum.value() == i8::MIN);
     assert!(matches!(Signed::try_from(-1), Some(Signed::Negative)));
     assert!(matches!(Signed::from(-1), Signed::Negative));
@@ -129,6 +130,7 @@ fn negative_steps_work_with_unsigned_representations() {
 
     const LAST: Option<Decreasing> = Decreasing::try_from(0);
     const FIRST: Decreasing = Decreasing::from(9);
+    assert_eq!(Decreasing::COUNT, 4);
     assert_eq!(LAST, Some(Decreasing::Fourth));
     assert_eq!(FIRST, Decreasing::First);
     for (variant, raw) in Decreasing::ALL.into_iter().zip([9, 6, 3, 0]) {

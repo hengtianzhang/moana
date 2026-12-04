@@ -1,6 +1,6 @@
 //! newtype 包装类型与整数判别值枚举的声明宏。
 //!
-//! [`repr_enum!`] 生成带 `#[repr]` 的枚举，以及 `ALL`、`try_from`、`from` 和 `value`，
+//! [`repr_enum!`] 生成带 `#[repr]` 的枚举，以及 `COUNT`、`ALL`、`try_from`、`from` 和 `value`，
 //! 用于 ABI 编号和操作码等类型，支持逐项赋值或按固定步长自动编号。
 //! 判别值、转换和枚举列表由同一份声明生成。
 //! [`newtype!`] 生成透明包装类型及构造和读取方法，用于为原始值提供语义类型。
@@ -34,6 +34,7 @@ pub macro __with_binding($callback:path, [$($args:tt)*]) {
 ///
 /// - 枚举：附加 `#[repr(repr)]` 和 `Clone`、`Copy`、`Debug`、`PartialEq`、`Eq`、`Hash`，
 ///   调用方可以通过属性追加其他派生。
+/// - `COUNT` 为已声明的变体数量，编号范围由各枚举声明决定。
 /// - `ALL`：按声明顺序列出全部变体。
 /// - `try_from`：解码已声明的判别值，未知值返回 `None`。
 /// - `from`：从判别值构造枚举，未知值触发 panic。
@@ -44,7 +45,6 @@ pub macro __with_binding($callback:path, [$($args:tt)*]) {
 /// 手写判别值、起始值和步长必须是整数字面量，可以带负号，重复值由编译器拒绝。
 /// 至少声明一个变体，每个变体后须带逗号。宏内不支持条件编译属性，
 /// 如需条件编译整个声明，应把条件放在宏调用或外围模块上。
-/// 变体数量由 `ALL.len()` 得到，不把数量解释为判别值上界。
 #[macro_export]
 macro_rules! repr_enum {
     (@count $($variant:ident)+) => {
@@ -133,9 +133,11 @@ macro_rules! repr_enum {
         }
 
         impl $name {
+            /// 已声明的变体数量。
+            $vis const COUNT: usize = $crate::repr_enum!(@count $($variant)+);
+
             /// 按声明顺序列出全部变体。
-            $vis const ALL: [Self; $crate::repr_enum!(@count $($variant)+)] =
-                [$(Self::$variant,)+];
+            $vis const ALL: [Self; Self::COUNT] = [$(Self::$variant,)+];
 
             // 方法名在进入完全卫生的内部宏前捕获，保留调用方可见的名字。
             $crate::__with_binding!($crate::repr_enum,
