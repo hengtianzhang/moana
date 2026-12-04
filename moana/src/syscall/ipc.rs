@@ -31,7 +31,7 @@ impl Tcb {
     pub(crate) unsafe fn message_word(&self, index: usize) -> u64 {
         // SAFETY: 调用方保证有效线程；index 在消息头限制的有效前缀内。
         unsafe {
-            let registers = &self.frame;
+            let registers = &self.frame.user;
             match index {
                 0 => registers.x[2],
                 1 => registers.x[3],
@@ -49,10 +49,10 @@ impl Tcb {
         // SAFETY: 调用方保证有效线程；内存部分只在有效且可写的 IPC buffer 上调用。
         unsafe {
             match index {
-                0 => self.frame.x[2] = word,
-                1 => self.frame.x[3] = word,
-                2 => self.frame.x[4] = word,
-                3 => self.frame.x[5] = word,
+                0 => self.frame.user.x[2] = word,
+                1 => self.frame.user.x[3] = word,
+                2 => self.frame.user.x[4] = word,
+                3 => self.frame.user.x[5] = word,
                 _ => {
                     let buffer = self.ipc_buffer(true);
                     store_word(&raw mut (*buffer).msg[index], word);
@@ -75,7 +75,7 @@ impl Tcb {
     }
 
     pub(crate) fn message_length(&self) -> usize {
-        let length = MessageInfo::from(self.frame.x[1]).nr_mrs();
+        let length = MessageInfo::from(self.frame.user.x[1]).nr_mrs();
         if length <= 4 {
             return usize::try_from(length).unwrap();
         }
@@ -159,7 +159,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 (*endpoint).sending = false;
                 self.append_waiter(Endpoint::wait_queue(endpoint), receiver);
             } else {
-                (*receiver).frame.x[0] = 0;
+                (*receiver).frame.user.x[0] = 0;
             }
         }
     }
@@ -287,7 +287,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 (*reply).thread = ptr::null_mut();
                 (*receiver).reply = ptr::null_mut();
             }
-            (*receiver).frame.x[0] = badge;
+            (*receiver).frame.user.x[0] = badge;
             (*receiver).state = ThreadState::Runnable;
             self.donate_notification_sc(receiver, notification);
             self.enqueue_ready(receiver);
@@ -309,7 +309,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 (*receiver).state = ThreadState::Waiting;
                 self.append_waiter(&raw mut (*notification).waiters, receiver);
             } else {
-                (*receiver).frame.x[0] = 0;
+                (*receiver).frame.user.x[0] = 0;
             }
         }
     }
@@ -321,7 +321,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     ) {
         // SAFETY: 调用方保证通知已有信号，接收者和通知均有效。
         unsafe {
-            (*receiver).frame.x[0] = (*notification).badge;
+            (*receiver).frame.user.x[0] = (*notification).badge;
             (*notification).badge = 0;
             (*notification).pending = false;
             self.donate_notification_sc(receiver, notification);
@@ -487,7 +487,7 @@ mod tests {
             kernel.cancel_ipc(&raw mut threads[0]);
             assert!(threads[0].wait_queue.is_null());
             kernel.send_signal(&raw mut notification, 42);
-            assert_eq!(threads[2].frame.x[0], 42);
+            assert_eq!(threads[2].frame.user.x[0], 42);
             assert_eq!(threads[2].state, ThreadState::Runnable);
             assert_eq!(notification.waiters.head, &raw mut threads[1]);
             kernel.cancel_ipc(&raw mut threads[1]);

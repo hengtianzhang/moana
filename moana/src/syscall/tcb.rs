@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 线程控制、寄存器传输及线程内部能力槽的生命周期。
 
-use core::ptr;
+use core::ops::Range;
+use core::{ptr, slice};
 
 use moa_align::is_aligned;
 use moa_uapi::{
-    CapRights, CopyRegistersFlags, ErrorCode, FrameRegisters, IpcBuffer, ReadRegistersFlags, TcbOp,
-    UserContext, WriteRegistersFlags,
+    CapRights, CopyRegistersFlags, ErrorCode, IpcBuffer, ReadRegistersFlags, TcbOp, UserContext,
+    WriteRegistersFlags,
 };
 
 use super::cnode::update_data;
@@ -35,7 +36,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     pub(crate) unsafe fn invoke_tcb<'r>(
         &mut self,
         request: &'r Invocation,
-    ) -> Result<Option<(&'r TrapFrame, usize)>, InvocationError> {
+    ) -> Result<Option<(&'r TrapFrame, Range<u8>)>, InvocationError> {
         let operation = TcbOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 分发保证目标为存活 TCB，方法在写入前验证输入。
@@ -78,9 +79,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     )?;
                 },
                 TcbOp::ReadRegisters => {
-                    let length = self.read_registers(request, thread)?;
+                    let range = self.read_registers(request, thread)?;
                     // 此请求持有目标能力到回复完成，且目标和调用者为不同线程。
-                    return Ok(Some((&(*thread).frame, length)));
+                    return Ok(Some((&(*thread).frame, range)));
                 },
                 TcbOp::WriteRegisters => self.write_registers(request, thread)?,
                 TcbOp::CopyRegisters => self.copy_registers(request, thread)?,
@@ -306,27 +307,38 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
+    unsafe fn register_range(request: &Invocation) -> Result<Range<u8>, InvocationError> {
+        request.require(3, 0)?;
+        // SAFETY: 消息长度涵盖起点和数量。
+        let (start, count) = unsafe { (request.word(1), request.word(2)) };
+        if start > UserContext::WORDS {
+            return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
+        }
+        if count > UserContext::WORDS - start {
+            return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
+        }
+        Ok(u8::try_from(start).unwrap()..u8::try_from(start + count).unwrap())
+    }
+
     unsafe fn read_registers(
         &mut self,
         request: &Invocation,
         thread: *mut Tcb,
-    ) -> Result<usize, InvocationError> {
-        request.require(2, 0)?;
-        if thread == request.thread {
-            return Err(InvocationError::new(ErrorCode::IllegalOperation));
-        }
-        // SAFETY: 长度检查在读取消息字之前，寄存器视图由 UAPI 提供。
+    ) -> Result<Range<u8>, InvocationError> {
+        // SAFETY: 请求和目标线程由分发入口保活，校验范围时同时验证消息头长度。
         unsafe {
-            let flags = request.word(0);
-            let count = request.word(1);
-            if !(1..=UserContext::WORDS).contains(&count) {
-                return Err(InvocationError::range(1, UserContext::WORDS));
+            let range = Self::register_range(request)?;
+            if thread == request.thread {
+                return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
-            if flags & ReadRegistersFlags::SUSPEND_SOURCE.value() != 0 {
+            if range.is_empty() {
+                return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
+            }
+            if request.word(0) & ReadRegistersFlags::SUSPEND_SOURCE.value() != 0 {
                 self.syscall.restore_registers = true;
                 self.suspend_thread(thread);
             }
-            Ok(usize::try_from(count).unwrap())
+            Ok(range)
         }
     }
 
@@ -335,32 +347,29 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         request: &Invocation,
         thread: *mut Tcb,
     ) -> Result<(), InvocationError> {
-        request.require(2, 0)?;
-        // SAFETY: 验证完整输入长度，即使 count 超过寄存器数量也不提前截断验证。
+        // SAFETY: 先验证范围、消息长度和线程身份，再访问目标现场及请求数据。
         unsafe {
-            let flags = request.word(0);
-            let count = request.word(1);
-            if count > request.length.saturating_sub(2) as u64 {
-                return Err(InvocationError::new(ErrorCode::TruncatedMessage));
-            }
+            let range = Self::register_range(request)?;
+            let count = range.len();
+            request.require(3 + count, 0)?;
             if thread == request.thread {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
-            let length = usize::try_from(count.min(UserContext::WORDS)).unwrap();
-            let head = length.min(2);
-            for index in 0..head {
-                *(*thread).frame.abi_word_mut(index) = (*request.thread).frame.x[4 + index];
-            }
-            if length > 2 {
-                // message_length 只在调用者具有可读 IPC buffer 时接受 MR4 及后续输入。
-                let buffer = (*request.thread).ipc_buffer(false);
-                for index in 2..length {
-                    *(*thread).frame.abi_word_mut(index) =
-                        load_word(&raw mut (*buffer).msg[2 + index]);
+            let words = ptr::from_mut(&mut (*thread).frame.user).cast::<u64>();
+            let words = slice::from_raw_parts_mut(words.add(usize::from(range.start)), count);
+            if let Some((first, tail)) = words.split_first_mut() {
+                *first = request.word(3);
+                if !tail.is_empty() {
+                    let buffer = (*request.thread).ipc_buffer(false);
+                    let mut source = (&raw mut (*buffer).msg).cast::<u64>().add(4);
+                    for word in tail {
+                        *word = load_word(source);
+                        source = source.add(1);
+                    }
                 }
+                sanitize_context(thread);
             }
-            sanitize_context(thread);
-            if flags & WriteRegistersFlags::RESUME_TARGET.value() != 0 {
+            if request.word(0) & WriteRegistersFlags::RESUME_TARGET.value() != 0 {
                 self.syscall.restore_registers = true;
                 self.resume_thread(thread);
             }
@@ -374,30 +383,22 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         thread: *mut Tcb,
     ) -> Result<(), InvocationError> {
         request.require(1, 1)?;
-        // SAFETY: 两个 TCB 均被能力保活，同一对象的赋值也有效。
+        // SAFETY: 两个 TCB 均被能力保活。只有源和目标不同才同时借用现场。
         unsafe {
             let cap = request.cap(0);
             if cap.kind() != CapabilityKind::Tcb {
                 return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
             }
             let source = cap.pointer::<Tcb>();
-            let flags = request.word(0);
-            if flags & CopyRegistersFlags::SUSPEND_SOURCE.value() != 0 {
+            let flags = CopyRegistersFlags::from(request.word(0));
+            if flags.contains(CopyRegistersFlags::SUSPEND_SOURCE) {
                 self.suspend_thread(source);
             }
-            let frame_words = usize::try_from(FrameRegisters::WORDS).unwrap();
-            if flags & CopyRegistersFlags::TRANSFER_FRAME.value() != 0 {
-                for index in 0..frame_words {
-                    *(*thread).frame.abi_word_mut(index) = *(*source).frame.abi_word(index);
-                }
-            }
-            if flags & CopyRegistersFlags::TRANSFER_INTEGER.value() != 0 {
-                for index in frame_words..usize::try_from(UserContext::WORDS).unwrap() {
-                    *(*thread).frame.abi_word_mut(index) = *(*source).frame.abi_word(index);
-                }
+            if source != thread {
+                (*thread).frame.copy_user_registers(&(*source).frame, flags);
             }
             sanitize_context(thread);
-            if flags & CopyRegistersFlags::RESUME_TARGET.value() != 0 {
+            if flags.contains(CopyRegistersFlags::RESUME_TARGET) {
                 self.resume_thread(thread);
             }
             Ok(())
@@ -410,9 +411,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let state = (*thread).state;
             let fault = (*thread).fault;
             if fault != 0 {
-                (*thread).frame.elr_el1 = (*thread).fault_pc;
+                (*thread).frame.user.pc = (*thread).fault_pc;
             } else if state != ThreadState::Inactive && state != ThreadState::Runnable {
-                (*thread).frame.elr_el1 = (*thread).frame.elr_el1.saturating_sub(4);
+                (*thread).frame.user.pc = (*thread).frame.user.pc.saturating_sub(4);
             }
             self.cancel_ipc(thread);
         }
@@ -457,7 +458,7 @@ const fn needs_context_restore(operation: TcbOp, current: bool) -> bool {
 pub(super) unsafe fn sanitize_context(thread: *mut Tcb) {
     // SAFETY: 只允许 EL0 的 NZCV，单步状态由调试控制配置决定。
     unsafe {
-        (*thread).frame.spsr_el1 &= 0xf0000000;
+        (*thread).frame.user.spsr &= 0xf0000000;
         (*thread)
             .frame
             .set_single_step((*thread).debug.as_ref().is_some_and(|d| d.single_step != 0));

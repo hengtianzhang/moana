@@ -105,7 +105,7 @@ pub(super) unsafe fn exception(class: u64) -> Option<[u64; 3]> {
         let tcb = Tcb::current();
         let dfr0 = &KERNEL.get().context.debug.dfr0;
         let state = (*tcb).debug.as_mut();
-        let pc = (*tcb).frame.fault_ip;
+        let pc = (*tcb).frame.fault_ip();
         let breaks = usize::from(dfr0.breakpoint_count);
         let (kind, address, index) = match class {
             0x30 => {

@@ -11,7 +11,7 @@ unsafe extern "C" {
     static __tls_align: u8;
 }
 
-/// 读取当前线程的只读自定义值，对应 `UserContext.integer.tpidrro_el0`。
+/// 读取当前线程的只读自定义值，对应 `UserContext.tpidrro_el0`。
 #[inline(always)]
 pub fn thread_rodata() -> u64 {
     core::cfg_select! {
@@ -100,7 +100,7 @@ impl TlsLayout {
 /// 支持高于 16 字节的 TLS 对齐；每个线程分别复制模板并清零剩余区域。
 /// 同镜像的线程使用 [`current`](Self::current) 取得模板布局。
 /// 创建者用 [`init`](Self::init) 准备存储，再配置目标线程的寄存器。
-/// 目标线程恢复前，将目标地址空间中的 TP 写入其 `UserContext.integer.tpidr_el0`。
+/// 目标线程恢复前，通过 [`tcb_write_registers`](crate::cap::tcb_write_registers) 写入 TP。
 /// TLS 区域、PC、SP 和 TP 全部就绪后才能启动目标线程。
 /// 线程开始使用原生 TLS 后保持 TP 不变，调度切换只保存、恢复该线程的同一个 TP。
 #[derive(Clone, Copy, Debug)]
@@ -122,7 +122,7 @@ impl TlsImage {
 
     /// 初始化指定区域并返回 TP，不修改当前线程指针，供创建者准备目标线程的 TLS。
     /// 返回值使用调用者的虚拟地址；跨地址空间传递时，须换成目标线程的映射地址。
-    /// 创建者将返回的 TP 写入目标线程的 `UserContext.integer.tpidr_el0`。
+    /// 创建者用返回的 TP 配置目标线程的 `TPIDR_EL0`，对应 TCB 现场的槽 35。
     ///
     /// # Safety
     ///

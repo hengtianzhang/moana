@@ -3,18 +3,16 @@
 
 use core::ptr;
 
-use moa_uapi::{ErrorCode, FpContextOp};
+use moa_uapi::{ErrorCode, FpContextOp, UserFpContext};
 
 use super::{CapabilityKind, Invocation, InvocationError, KernelEntry, Tcb};
 use crate::config::KernelConfig;
 
-/// 前缀供 `AArch64` 保存和恢复 Q0 至 Q31、FPSR 和 FPCR。全零表示初始的未绑定对象。
+/// `AArch64` 用户浮点现场和反向 TCB 绑定。全零表示初始的未绑定对象。
 #[derive(Debug)]
 #[repr(C, align(16))]
 pub(crate) struct FpContext {
-    registers: [u128; 32],
-    fpsr: u32,
-    fpcr: u32,
+    pub(crate) user: UserFpContext,
     bound: *mut Tcb,
 }
 
@@ -37,9 +35,9 @@ impl FpContext {
 const _: () = {
     use core::mem::offset_of;
 
-    assert!(offset_of!(FpContext, registers) == 0);
-    assert!(offset_of!(FpContext, fpsr) == 512);
-    assert!(offset_of!(FpContext, fpcr) == 516);
+    assert!(offset_of!(FpContext, user) == 0);
+    assert!(offset_of!(FpContext, bound) == 528);
+    assert!(size_of::<FpContext>() == 544);
 };
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {

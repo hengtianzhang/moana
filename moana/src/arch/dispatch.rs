@@ -206,7 +206,7 @@ fn wait_irq() {
 pub(super) unsafe fn fault<C: KernelConfig>(label: FaultLabel, details: &[u64; 3]) -> ! {
     unsafe {
         let mut k = KernelEntry::<C>::new();
-        let pc = (*k.current()).frame.fault_ip;
+        let pc = (*k.current()).frame.fault_ip();
         k.account(regs::cntvct_el0());
         if (*k.current()).state == ThreadState::Runnable {
             k.raise_exception(label, pc, details);

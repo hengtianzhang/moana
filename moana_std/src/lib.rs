@@ -9,7 +9,7 @@
 //! 这些函数直接传递寄存器消息字，不访问 TLS 或搬运 IPC buffer。
 //! 通过 [`ipc::ipc_buffer`] 获取缓冲区地址，使用 [`ipc::IpcBuffer`] 组装消息。
 //! [`tls::TlsImage`] 提供静态 TLS 模板布局与初始化，运行库不分配内存。
-//! 普通线程由创建者初始化 TLS，并设置 [`cap::UserContext::integer`] 中的 `tpidr_el0`。
+//! 创建者初始化普通线程的 TLS，再通过 [`cap::tcb_write_registers`] 设置线程指针。
 //! 创建者在目标线程的 PC、SP、TP 全部配置完成后启动线程，TP 使用目标地址空间的地址。
 //! TLS 区域由目标线程独占并保持有效；线程开始使用原生 TLS 后不再改变自身 TP。
 //! 调度切换保存、恢复同一线程的 TP，不改变该线程的 TLS 基址。

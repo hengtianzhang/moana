@@ -248,7 +248,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             {
                 (*caller).yield_to = sc;
                 (*caller).yield_reply =
-                    Syscall::try_from((*caller).frame.x[8]) == Some(Syscall::Call);
+                    Syscall::try_from((*caller).frame.user.x[8]) == Some(Syscall::Call);
                 (*sc).yield_from = caller;
                 self.sched.pending_yields += 1;
                 self.dequeue_ready(target);
@@ -357,7 +357,7 @@ mod tests {
                 kernel.bind_sc(&raw mut contexts[i], &raw mut threads[i]);
             }
             for (caller, target) in [(2, 0), (3, 1), (4, 0)] {
-                threads[caller].frame.x[8] = Syscall::Call.value();
+                threads[caller].frame.user.x[8] = Syscall::Call.value();
                 let request = Invocation {
                     thread: &raw mut threads[caller],
                     slot: ptr::null_mut(),
@@ -369,7 +369,7 @@ mod tests {
                 contexts[target].consumed = 7;
                 kernel.yield_to(&request, &raw mut contexts[target]).unwrap();
             }
-            assert_eq!(threads[2].frame.x[2], 7);
+            assert_eq!(threads[2].frame.user.x[2], 7);
             assert!(threads[2].yield_to.is_null());
             assert_eq!(kernel.sched.pending_yields, 2);
             kernel.cancel_yield(&raw mut threads[3]);

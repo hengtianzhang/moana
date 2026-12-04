@@ -27,7 +27,7 @@ impl Invocation {
     ) -> Result<Self, (u64, LookupError)> {
         // SAFETY: 分发入口保活调用线程及服务槽，用户消息经可读 Frame 能力访问。
         unsafe {
-            let info = MessageInfo::from((*thread).frame.x[1]);
+            let info = MessageInfo::from((*thread).frame.user.x[1]);
             let requested = info.nr_mrs();
             let count = usize::try_from(info.extra_caps()).unwrap();
             let mut request = Self {

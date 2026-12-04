@@ -42,7 +42,7 @@ pub use cap::{
     SchedBindable, SchedContext, SchedControl, Tcb, Untyped, VSpace, Waitable,
 };
 pub use capdata::CapData;
-pub use context::{FrameRegisters, IntegerRegisters, UserContext};
+pub use context::{UserContext, UserFpContext};
 pub use error::{ErrorCode, LookupError};
 pub use fault::{Fault, FaultLabel};
 pub use ipcbuf::IpcBuffer;

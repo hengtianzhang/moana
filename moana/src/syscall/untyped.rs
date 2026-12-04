@@ -350,7 +350,7 @@ mod tests {
             thread.buffer_ptr = ipc;
             (*ipc).msg[4] = offset;
             (*ipc).msg[5] = count;
-            thread.frame.x[2] = ty.value();
+            thread.frame.user.x[2] = ty.value();
             let invocation = Invocation {
                 thread: ptr::from_mut(&mut thread),
                 slot: source,

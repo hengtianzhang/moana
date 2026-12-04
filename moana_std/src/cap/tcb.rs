@@ -3,21 +3,17 @@
 //! MR0–MR3 直接通过寄存器传递，其余参数及附带能力通过 IPC buffer 传递。
 //! 成功结果按各操作的布局提取。
 
-use core::{ptr, slice};
-
 use moa_uapi::{
     CNode, Cap, CapData, Endpoint, Frame, IpcBuffer, MessageInfo, Notification, SchedContext,
     TcbOp, VSpace,
 };
 pub use moa_uapi::{
-    CopyRegistersFlags, FrameRegisters, IntegerRegisters, Priority, ReadRegistersFlags, Tcb,
-    UserContext, WriteRegistersFlags,
+    CopyRegistersFlags, Priority, ReadRegistersFlags, Tcb, UserContext, WriteRegistersFlags,
 };
 
 use super::error::{Error, Result, decode_status};
 use crate::ipc::{
-    call0_0, call0_1, call1_1, call1_2, call2_0, call2_1, call2_2, call2_4, call3_0, call3_1,
-    call4_0, ipc_buffer,
+    call0_0, call0_1, call1_1, call1_2, call2_1, call2_2, call3_1, call3_4, call4_1, ipc_buffer,
 };
 
 /// 线程的地址空间和 IPC buffer 配置。
@@ -244,87 +240,76 @@ pub unsafe fn tcb_set_timeout_endpoint(tcb: Cap<Tcb>, timeout_ep: Cap<Endpoint>)
     decode_status!(info, mr0)
 }
 
-/// 读取寄存器前缀，只更新实际返回的字段，返回读取的字数。
+/// 读取指定范围，返回实际字数，结果依次写入 IPC buffer 的 MR0 起。
 ///
 /// 请求参数、权限及行为见 [`TcbOp::ReadRegisters`]。
-/// 前四个结果直接取自回复寄存器，后续结果取自 IPC buffer。
 ///
 /// # Errors
 ///
-/// 请求超过 [`UserContext::WORDS`] 个字、内核报告错误或回复超过请求范围时返回错误。
+/// 内核报告错误或回复超过请求数量时返回错误。
 ///
 /// # Safety
 ///
-/// `tcb` 须指向有效的 `Tcb` 能力。接收超过四个字时，
-/// 调用线程的 TLS 和 IPC buffer 须满足 [`tcb_configure`] 的缓冲区要求，
-/// 且 `regs` 不得与该缓冲区的物理内存重叠。
+/// `tcb` 须指向有效的 `Tcb` 能力，当前线程须独占已初始化的 IPC buffer。
+/// 接收超过四个字时，缓冲区还须具备内核写权限。
 #[inline]
 pub unsafe fn tcb_read_registers(
     tcb: Cap<Tcb>,
     flags: ReadRegistersFlags,
+    start: u64,
     count: u64,
-    regs: &mut UserContext,
 ) -> Result<u64> {
-    if count > UserContext::WORDS {
-        return Err(Error::RegisterCount);
-    }
-    let info = MessageInfo::new(TcbOp::ReadRegisters.value(), 2);
-    // SAFETY: 调用者保证目标能力及接收缓冲区符合 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(tcb.erase(), info, flags.value(), count) };
+    let info = MessageInfo::new(TcbOp::ReadRegisters.value(), 3);
+    // SAFETY: 调用者保证目标能力和 IPC buffer 有效。
+    let (_, info, mr0, mr1, mr2, mr3) =
+        unsafe { call3_4(tcb.erase(), info, flags.value(), start, count) };
     decode_status!(info, mr0, mr1 => {
-        read_registers_result(info.nr_mrs(), count, &[mr0, mr1, mr2, mr3], regs, || {
-            // SAFETY: 长回复所用缓冲区仍有效，且与 regs 不重叠。
-            unsafe { &*ipc_buffer() }
-        })
+        let read = info.nr_mrs();
+        if read > count || read > UserContext::WORDS {
+            return Err(Error::InvalidReply);
+        }
+        let head = read.min(4) as usize;
+        // SAFETY: 系统调用已完成，缓冲区由当前线程独占。
+        let buffer = unsafe { IpcBuffer::from_ptr(ipc_buffer()) };
+        buffer.msg[..head].copy_from_slice(&[mr0, mr1, mr2, mr3][..head]);
+        Ok(read)
     })
 }
 
-/// 写入寄存器前缀，不构造或复制完整的临时 `UserContext`。
+/// 将 IPC buffer 从 MR3 起的 `count` 个字写入目标寄存器。
 ///
 /// 请求参数、权限及行为见 [`TcbOp::WriteRegisters`]。
-/// flags、count 占 MR0–MR1，前两个寄存器值通过 MR2–MR3 传递，其余写入缓冲区。
-/// 创建普通线程时，先初始化独占 TLS 并配置目标地址空间中的 PC、SP、TP，
-/// 再以 [`UserContext::WORDS`] 写入完整上下文，包括用户态只读的 `tpidrro_el0`。
 ///
 /// # Errors
 ///
-/// 请求超过 [`UserContext::WORDS`] 个字或内核报告错误时返回错误。
+/// 数量超过 [`UserContext::WORDS`] 或内核拒绝请求时返回错误。
 ///
 /// # Safety
 ///
-/// `tcb` 须指向有效的 `Tcb` 能力，写入后的上下文须适合恢复执行。
-/// 目标线程开始使用原生 TLS 后，不得改变其 TP。
-/// 写入超过两个寄存器时，
-/// 调用线程的 TLS 和 IPC buffer 须满足 [`tcb_configure`] 的缓冲区要求，
-/// 且 `regs` 不得与该缓冲区重叠。
+/// `tcb` 须指向有效的 `Tcb` 能力，写入后的现场须适合恢复执行。
+/// 目标线程使用原生 TLS 后，调用者须保持其 TP 有效。
+/// 非空请求须独占已初始化的 IPC buffer，超过一个数据字时还须具备内核读权限。
 #[inline]
 pub unsafe fn tcb_write_registers(
     tcb: Cap<Tcb>,
     flags: WriteRegistersFlags,
+    start: u64,
     count: u64,
-    regs: &UserContext,
 ) -> Result<()> {
     if count > UserContext::WORDS {
-        return Err(Error::RegisterCount);
+        return Err(Error::InvalidArgument { index: 2 });
     }
-    if count > 2 {
-        let len = usize::try_from(count).map_err(|_| Error::RegisterCount)?;
-        // SAFETY: UserContext 的 C 布局为连续 u64，前缀不超过其完整大小。
-        let words = unsafe { slice::from_raw_parts(ptr::from_ref(regs).cast::<u64>(), len) };
-        // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-        let buffer = unsafe { IpcBuffer::from_ptr(ipc_buffer()) };
-        buffer.msg[4..2 + len].copy_from_slice(&words[2..]);
-    }
-    let info = MessageInfo::new(TcbOp::WriteRegisters.value(), 2 + count);
-    // SAFETY: 每个分支提供消息头所需的寄存器 MR，长请求已写入缓冲区。
-    let (_, info) = unsafe {
-        match count {
-            0 => call2_0(tcb.erase(), info, flags.value(), count),
-            1 => call3_0(tcb.erase(), info, flags.value(), count, regs.frame.pc),
-            _ => call4_0(tcb.erase(), info, flags.value(), count, regs.frame.pc, regs.frame.sp),
+    let info = MessageInfo::new(TcbOp::WriteRegisters.value(), 3 + count);
+    // SAFETY: 调用者保证目标能力和输入有效，缓冲区的借用在系统调用前结束。
+    let (_, info, mr0) = unsafe {
+        if count == 0 {
+            call3_1(tcb.erase(), info, flags.value(), start, count)
+        } else {
+            let first = IpcBuffer::from_ptr(ipc_buffer()).mr(3);
+            call4_1(tcb.erase(), info, flags.value(), start, count, first)
         }
     };
-    decode_status!(info)
+    decode_status!(info, mr0)
 }
 
 /// 在内核内按组选取并复制两个线程的寄存器。
@@ -436,93 +421,4 @@ pub unsafe fn tcb_unbind_notification(tcb: Cap<Tcb>) -> Result<()> {
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info) = unsafe { call0_0(tcb.erase(), info) };
     decode_status!(info)
-}
-
-/// 只更新实际交付的寄存器前缀，未交付的字段保持原值。
-#[inline]
-fn read_registers_result<'a>(
-    read: u64,
-    requested: u64,
-    head: &[u64; 4],
-    regs: &mut UserContext,
-    read_buffer: impl FnOnce() -> &'a IpcBuffer,
-) -> Result<u64> {
-    if read > requested || read > UserContext::WORDS {
-        return Err(Error::InvalidReply);
-    }
-    let len = usize::try_from(read).map_err(|_| Error::InvalidReply)?;
-    // SAFETY: UserContext 是无填充的连续 u64，所有位模式有效；借用受 regs 约束。
-    let words = unsafe {
-        slice::from_raw_parts_mut(
-            ptr::from_mut(regs).cast::<u64>(),
-            size_of::<UserContext>() / size_of::<u64>(),
-        )
-    };
-    let in_regs = len.min(head.len());
-    words[..in_regs].copy_from_slice(&head[..in_regs]);
-    if len > head.len() {
-        words[4..len].copy_from_slice(&read_buffer().msg[4..len]);
-    }
-    Ok(read)
-}
-
-#[cfg(test)]
-mod tests {
-    use core::mem::MaybeUninit;
-
-    use moa_uapi::{IpcBuffer, UserContext};
-
-    use super::read_registers_result;
-    use crate::cap::Error;
-
-    #[test]
-    fn read_registers_updates_only_the_delivered_prefix() {
-        let mut storage = MaybeUninit::<IpcBuffer>::uninit();
-        // SAFETY: 局部存储具有正确容量和对齐，且独占访问。
-        let buffer = unsafe { IpcBuffer::init(storage.as_mut_ptr()) };
-        for (i, word) in buffer.msg.iter_mut().enumerate() {
-            *word = i as u64 + 100;
-        }
-        for count in [0, 1, 3, 4, 5, 17, 18, 35, UserContext::WORDS] {
-            let mut regs = UserContext::default();
-            let result = read_registers_result(
-                count,
-                UserContext::WORDS,
-                &[11, 22, 33, 44],
-                &mut regs,
-                || {
-                    assert!(count > 4);
-                    buffer
-                },
-            );
-            assert_eq!(result, Ok(count));
-            assert_eq!(regs.frame.pc, if count > 0 { 11 } else { 0 });
-            assert_eq!(regs.frame.sp, if count > 1 { 22 } else { 0 });
-            assert_eq!(regs.frame.spsr, if count > 2 { 33 } else { 0 });
-            assert_eq!(regs.frame.x0, if count > 3 { 44 } else { 0 });
-            assert_eq!(regs.frame.x1, if count > 4 { 104 } else { 0 });
-            assert_eq!(regs.frame.x30, if count > 16 { 116 } else { 0 });
-            assert_eq!(regs.integer.x9, if count > 17 { 117 } else { 0 });
-            assert_eq!(regs.integer.tpidr_el0, if count > 34 { 134 } else { 0 });
-            assert_eq!(regs.integer.tpidrro_el0, if count > 35 { 135 } else { 0 });
-        }
-        assert_eq!(buffer.msg[..4], [100, 101, 102, 103]);
-    }
-
-    #[test]
-    fn oversized_register_reply_does_not_modify_context() {
-        let mut regs = UserContext::default();
-        regs.frame.pc = 0x4000;
-        regs.integer.tpidr_el0 = 0x8000;
-        let saved = regs;
-        for (read, requested) in [(5, 4), (UserContext::WORDS + 1, UserContext::WORDS + 1)] {
-            assert_eq!(
-                read_registers_result(read, requested, &[1, 2, 3, 4], &mut regs, || {
-                    panic!("invalid reply does not use the IPC buffer");
-                }),
-                Err(Error::InvalidReply)
-            );
-            assert_eq!(regs, saved);
-        }
-    }
 }

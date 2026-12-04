@@ -199,9 +199,9 @@ cfg_select! {
                 SYSCALL_CALL = const Syscall::Call.value(),
                 SYSCALL_SEND = const Syscall::Send.value(),
                 SYSCALL_REPLY_RECV_CALL = const Syscall::ReplyRecvCall.value(),
-                FAULT_IP = const offset_of!(TrapFrame, fault_ip),
-                LR = const offset_of!(TrapFrame, x) + 30 * size_of::<u64>(),
-                ELR_EL1 = const offset_of!(TrapFrame, elr_el1),
+                FAULT_IP = const TrapFrame::FAULT_IP,
+                LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
+                ELR_EL1 = const offset_of!(TrapFrame, user.pc),
                 handle_data_fault = sym handlers::handle_data_fault::<C>,
                 handle_instruction_fault = sym handlers::handle_instruction_fault::<C>,
                 handle_user_exception = sym handlers::handle_user_exception::<C>,
@@ -221,9 +221,9 @@ cfg_select! {
                 "mov x0, sp",
                 kernel_stack!(),
                 "b   {handle_interrupt}",
-                FAULT_IP = const offset_of!(TrapFrame, fault_ip),
-                LR = const offset_of!(TrapFrame, x) + 30 * size_of::<u64>(),
-                ELR_EL1 = const offset_of!(TrapFrame, elr_el1),
+                FAULT_IP = const TrapFrame::FAULT_IP,
+                LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
+                ELR_EL1 = const offset_of!(TrapFrame, user.pc),
                 handle_interrupt = sym handlers::handle_interrupt::<C>,
             );
         }
@@ -236,9 +236,9 @@ cfg_select! {
                 "stp x22, x21, [sp, #{FAULT_IP}]",
                 kernel_stack!(),
                 "b   {handle_user_serror}",
-                FAULT_IP = const offset_of!(TrapFrame, fault_ip),
-                LR = const offset_of!(TrapFrame, x) + 30 * size_of::<u64>(),
-                ELR_EL1 = const offset_of!(TrapFrame, elr_el1),
+                FAULT_IP = const TrapFrame::FAULT_IP,
+                LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
+                ELR_EL1 = const offset_of!(TrapFrame, user.pc),
                 handle_user_serror = sym handlers::handle_user_serror,
             );
         }
@@ -280,9 +280,9 @@ cfg_select! {
             .popsection
             "#,
 
-            LR = const offset_of!(TrapFrame, x) + 30 * size_of::<u64>(),
-            ELR_EL1 = const offset_of!(TrapFrame, elr_el1),
-            TPIDR_EL0 = const offset_of!(TrapFrame, tpidr_el0),
+            LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
+            ELR_EL1 = const offset_of!(TrapFrame, user.pc),
+            TPIDR_EL0 = const offset_of!(TrapFrame, user.tpidr_el0),
         );
     }
     _ => {
@@ -383,7 +383,7 @@ impl<C: KernelConfig> KernelEntry<'_, C> {
                         "ldp x2, x3, [sp, #16 * 1]",
                         "eret",
                         frame = in(reg) &raw mut (*thread).frame,
-                        LR = const offset_of!(TrapFrame, x) + 30 * size_of::<u64>(),
+                        LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
                         options(noreturn),
                     )
                 }

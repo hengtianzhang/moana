@@ -15,8 +15,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     pub(super) unsafe fn copy_message_registers(sender: *mut Tcb, receiver: *mut Tcb, length: u64) {
         // SAFETY: 发送方与接收方是不同线程，调用方将长度限制在零至四个字。
         unsafe {
-            let src = ptr::addr_of!((*sender).frame.x[2]);
-            let dst = ptr::addr_of_mut!((*receiver).frame.x[2]);
+            let src = ptr::addr_of!((*sender).frame.user.x[2]);
+            let dst = ptr::addr_of_mut!((*receiver).frame.user.x[2]);
             match length {
                 4 => ptr::copy_nonoverlapping(src, dst, 4),
                 3 => ptr::copy_nonoverlapping(src, dst, 3),
@@ -75,7 +75,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 Self::deliver_fault(sender, receiver, badge);
                 return;
             }
-            let info = MessageInfo::from((*sender).frame.x[1]);
+            let info = MessageInfo::from((*sender).frame.user.x[1]);
             let requested = info.nr_mrs();
             Self::copy_message_registers(sender, receiver, requested.min(4));
             if info.extra_caps() == 0 {
@@ -85,8 +85,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     requested
                 };
                 let delivered = MessageInfo::new(info.label(), length);
-                (*receiver).frame.x[0] = badge;
-                (*receiver).frame.x[1] = delivered.value();
+                (*receiver).frame.user.x[0] = badge;
+                (*receiver).frame.user.x[1] = delivered.value();
                 return;
             }
             let source = (*sender).ipc_buffer(false);
@@ -138,8 +138,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     processed += 1;
                 }
             }
-            (*receiver).frame.x[0] = badge;
-            (*receiver).frame.x[1] =
+            (*receiver).frame.user.x[0] = badge;
+            (*receiver).frame.user.x[1] =
                 MessageInfo::received(info.label(), unwrapped, processed, length).value();
         }
     }

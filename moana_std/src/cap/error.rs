@@ -1,7 +1,7 @@
 //! 能力调用的语义错误，详情按值返回，不借用 IPC buffer。
 //!
 //! 对象调用复用本模块的 [`Result`]，TLS 初始化使用独立的错误类型。
-//! 失败时按错误码解码对应详情；成功结果由各操作直接提取，不写回缓冲区前四槽。
+//! 失败时按错误码解码对应详情；成功结果的位置由各操作定义。
 //! 错误独立于缓冲区，可跨越后续调用保存；查找详情由 [`LookupError`] 表达。
 
 use core::fmt::Display;
@@ -58,8 +58,6 @@ pub enum Error {
     },
     /// 资源当前状态不允许执行该操作，状态改变后可重试。
     ResourceBusy,
-    /// 输入的寄存器数量不符合该操作的要求。
-    RegisterCount,
     /// 回复缺少所需字段，或字段编码不符合该结果类型。
     InvalidReply,
     /// 未定义的错误码，其消息字不作语义解释。
@@ -88,7 +86,6 @@ impl Display for Error {
                 write!(f, "not enough memory: {remaining} bytes remaining")
             },
             Self::ResourceBusy => f.write_str("resource busy"),
-            Self::RegisterCount => f.write_str("invalid register count"),
             Self::InvalidReply => f.write_str("invalid object reply"),
             Self::Unknown { label } => write!(f, "unknown object error {label}"),
         }

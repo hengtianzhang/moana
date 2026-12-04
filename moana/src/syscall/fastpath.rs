@@ -98,7 +98,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 },
                 CapabilityKind::Endpoint => {
                     if matches!(syscall, Syscall::RecvCall | Syscall::TryRecvCall) {
-                        let Some(slot) = lookup((*thread).frame.x[6]).as_ref() else {
+                        let Some(slot) = lookup((*thread).frame.user.x[6]).as_ref() else {
                             return false;
                         };
                         let reply = &slot.cap;
@@ -120,7 +120,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 self.take_signal(thread, notification);
                 true
             } else if poll {
-                (*thread).frame.x[0] = 0;
+                (*thread).frame.user.x[0] = 0;
                 true
             } else {
                 false
@@ -160,22 +160,22 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     && MessageInfo::from(info).label() == moa_uapi::IrqHandlerOp::Ack.value()
                 {
                     self.ack_irq(usize::try_from(target.data()).unwrap());
-                    (*sender).frame.x[0] = 0;
-                    (*sender).frame.x[1] = 0;
+                    (*sender).frame.user.x[0] = 0;
+                    (*sender).frame.user.x[1] = 0;
                     return IpcPath::Resume;
                 }
                 if target.kind() == CapabilityKind::Frame
                     && MessageInfo::from(info).label() == FrameOp::GetAddress.value()
                 {
-                    (*sender).frame.x[0] = 0;
-                    (*sender).frame.x[1] = MessageInfo::new(0, 1).value();
-                    (*sender).frame.x[2] = target.address();
+                    (*sender).frame.user.x[0] = 0;
+                    (*sender).frame.user.x[1] = MessageInfo::new(0, 1).value();
+                    (*sender).frame.user.x[2] = target.address();
                     return IpcPath::Resume;
                 }
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
                 if self.fast_cache_line(sender, slot, target, MessageInfo::from(info)) {
-                    (*sender).frame.x[0] = 0;
-                    (*sender).frame.x[1] = 0;
+                    (*sender).frame.user.x[0] = 0;
+                    (*sender).frame.user.x[1] = 0;
                     return IpcPath::Resume;
                 }
                 return IpcPath::Invoke(slot);
@@ -431,16 +431,16 @@ mod tests {
             server.wait_queue = Endpoint::wait_queue(ptr::from_mut(&mut *endpoint));
             endpoint.waiters.head = ptr::from_mut(&mut *server);
             endpoint.waiters.tail = ptr::from_mut(&mut *server);
-            client.frame.x[2] = 11;
-            client.frame.x[3] = 22;
-            client.frame.x[4] = 33;
-            client.frame.x[5] = 44;
-            server.frame.x[2] = 101;
-            server.frame.x[3] = 102;
-            server.frame.x[4] = 103;
-            server.frame.x[5] = 104;
-            server.frame.x[6] = 106;
-            server.frame.x[8] = 108;
+            client.frame.user.x[2] = 11;
+            client.frame.user.x[3] = 22;
+            client.frame.user.x[4] = 33;
+            client.frame.user.x[5] = 44;
+            server.frame.user.x[2] = 101;
+            server.frame.user.x[3] = 102;
+            server.frame.user.x[4] = 103;
+            server.frame.user.x[5] = 104;
+            server.frame.user.x[6] = 106;
+            server.frame.user.x[8] = 108;
             Self { client, server, endpoint, reply, sc, refills, slots, root }
         }
     }
@@ -457,8 +457,8 @@ mod tests {
         unsafe {
             kernel.set_current(ptr::from_mut(&mut *f.client), 0);
             let info = MessageInfo::new(9, 2);
-            f.server.frame.x[..2].copy_from_slice(&[55, 66]);
-            f.client.frame.x[..2].copy_from_slice(&[11, 22]);
+            f.server.frame.user.x[..2].copy_from_slice(&[55, 66]);
+            f.client.frame.user.x[..2].copy_from_slice(&[11, 22]);
             assert_eq!(kernel.fast_call(1, info.value()), IpcPath::Handoff {
                 badge: 42,
                 info,
@@ -468,24 +468,24 @@ mod tests {
             assert_eq!(f.client.state, ThreadState::Calling);
             assert!(f.client.sc.is_null());
             assert_eq!(f.server.sc, ptr::from_mut(&mut *f.sc));
-            assert_eq!(f.server.frame.x[..2], [55, 66]);
-            assert_eq!(f.server.frame.x[2], 11);
-            assert_eq!(f.server.frame.x[3], 22);
-            assert_eq!(f.server.frame.x[4], 103);
-            assert_eq!(f.server.frame.x[5], 104);
-            assert_eq!(f.server.frame.x[6], 106);
-            assert_eq!(f.server.frame.x[8], 108);
+            assert_eq!(f.server.frame.user.x[..2], [55, 66]);
+            assert_eq!(f.server.frame.user.x[2], 11);
+            assert_eq!(f.server.frame.user.x[3], 22);
+            assert_eq!(f.server.frame.user.x[4], 103);
+            assert_eq!(f.server.frame.user.x[5], 104);
+            assert_eq!(f.server.frame.user.x[6], 106);
+            assert_eq!(f.server.frame.user.x[8], 108);
             assert!(f.endpoint.waiters.head.is_null());
-            f.server.frame.x[2] = 77;
+            f.server.frame.user.x[2] = 77;
             let reply = MessageInfo::new(8, 1);
             assert_eq!(
                 kernel.fast_reply_recv(1, reply.value(), 2),
                 Some((reply, &raw const *f.client))
             );
             assert_eq!(kernel.current(), ptr::from_mut(&mut *f.client));
-            assert_eq!(f.client.frame.x[..2], [11, 22]);
-            assert_eq!(f.client.frame.x[2], 77);
-            assert_eq!(f.client.frame.x[3], 22);
+            assert_eq!(f.client.frame.user.x[..2], [11, 22]);
+            assert_eq!(f.client.frame.user.x[2], 77);
+            assert_eq!(f.client.frame.user.x[3], 22);
             assert_eq!(f.client.sc, ptr::from_mut(&mut *f.sc));
             assert!(f.server.sc.is_null());
             assert_eq!(f.server.state, ThreadState::Receiving);
@@ -525,7 +525,7 @@ mod tests {
                 }
                 &(*registers).frame
             };
-            let delivered = &registers.x[2..6];
+            let delivered = &registers.user.x[2..6];
             for index in 0..4 {
                 let expected = if index < length { (index + 1) * 11 } else { index + 101 };
                 assert_eq!(delivered[usize::try_from(index).unwrap()], expected);
@@ -561,9 +561,9 @@ mod tests {
             );
             assert_eq!(f.client.frame, saved);
             assert_eq!(kernel.fast_call(1, MessageInfo::new(query, 0).value()), IpcPath::Resume);
-            saved.x[0] = 0;
-            saved.x[1] = MessageInfo::new(0, 1).value();
-            saved.x[2] = cap.address();
+            saved.user.x[0] = 0;
+            saved.user.x[1] = MessageInfo::new(0, 1).value();
+            saved.user.x[2] = cap.address();
         }
         assert_eq!(f.client.frame, saved);
         assert_eq!(kernel.current(), caller);

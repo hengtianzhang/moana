@@ -4,7 +4,7 @@
 use core::ptr;
 
 use moa_time::TimeNs;
-use moa_uapi::{BreakpointType, FaultLabel, LookupError, MessageInfo, UserContext};
+use moa_uapi::{BreakpointType, FaultLabel, LookupError, MessageInfo};
 
 use super::error::write_lookup_error;
 use super::tcb::sanitize_context;
@@ -22,7 +22,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         // SAFETY: thread 是当前有效线程，故障元数据由本核独占修改。
         unsafe {
             (*thread).fault = FaultLabel::Capability.value();
-            (*thread).fault_pc = (*thread).frame.elr_el1.wrapping_sub(4);
+            (*thread).fault_pc = (*thread).frame.user.pc.wrapping_sub(4);
             (*thread).fault_address = address;
             (*thread).fault_receive = receive;
             (*thread).lookup_fault = lookup;
@@ -60,7 +60,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         // SAFETY: 调度器在预算耗尽时传入有效线程，不借出已经耗尽的 SC。
         unsafe {
             (*thread).fault = FaultLabel::Timeout.value();
-            (*thread).fault_pc = (*thread).frame.elr_el1;
+            (*thread).fault_pc = (*thread).frame.user.pc;
             (*thread).fault_details = [badge, consumed_ns.value(), 0];
             self.send_fault(thread, true);
         }
@@ -93,7 +93,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let pc = (*sender).fault_pc;
             let [first, second, third] = (*sender).fault_details;
             let limit = if (*receiver).ipc_buffer(true).is_null() { 4 } else { 11 };
-            (*receiver).frame.x[0] = badge;
+            (*receiver).frame.user.x[0] = badge;
             let mut count = 0;
             let mut write = |word| {
                 if count < limit {
@@ -110,16 +110,16 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 },
                 FaultLabel::UnknownSyscall => {
                     let frame = &(*sender).frame;
-                    for &word in &frame.x[..9] {
+                    for &word in &frame.user.x[..9] {
                         write(word);
                     }
                     write(pc);
-                    write(frame.sp_el0);
+                    write(frame.user.sp);
                 },
                 FaultLabel::UserException => {
                     write(pc);
-                    write((*sender).frame.sp_el0);
-                    write((*sender).frame.spsr_el1);
+                    write((*sender).frame.user.sp);
+                    write((*sender).frame.user.spsr);
                     write(first);
                 },
                 FaultLabel::Timeout => {
@@ -141,42 +141,49 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     write(u64::from(third != 0));
                 },
             }
-            (*receiver).frame.x[1] = MessageInfo::new(label.value(), count as u64).value();
+            (*receiver).frame.user.x[1] = MessageInfo::new(label.value(), count as u64).value();
         }
     }
 
     pub(crate) unsafe fn reply_fault(sender: *mut Tcb, receiver: *mut Tcb) {
         // SAFETY: receiver 正等待故障回复，发送长度和后备 Frame 已经过内核验证。
         unsafe {
-            if MessageInfo::from((*sender).frame.x[1]).label() != 0 {
+            if MessageInfo::from((*sender).frame.user.x[1]).label() != 0 {
                 return;
             }
             let Some(label) = FaultLabel::try_from((*receiver).fault) else {
                 return;
             };
-            (*receiver).frame.elr_el1 = (*receiver).fault_pc;
+            (*receiver).frame.user.pc = (*receiver).fault_pc;
             let count = (*sender).message_length();
             let count = match label {
                 FaultLabel::UnknownSyscall => count.min(11),
                 FaultLabel::UserException => count.min(3),
                 FaultLabel::Debug | FaultLabel::Vm => count.min(1),
-                FaultLabel::Timeout => count.min(usize::try_from(UserContext::WORDS).unwrap()),
+                FaultLabel::Timeout => count.min(36),
                 FaultLabel::Capability => 0,
             };
-            for index in 0..count {
-                let value = (*sender).message_word(index);
-                match label {
-                    FaultLabel::UnknownSyscall => match index {
-                        0..=8 => (*receiver).frame.x[index] = value,
-                        9 => (*receiver).frame.elr_el1 = value,
-                        _ => (*receiver).frame.sp_el0 = value,
-                    },
-                    FaultLabel::UserException | FaultLabel::Timeout => {
-                        *(*receiver).frame.abi_word_mut(index) = value;
-                    },
-                    FaultLabel::Debug | FaultLabel::Vm => (*receiver).frame.elr_el1 = value,
-                    FaultLabel::Capability => {},
-                }
+            match label {
+                FaultLabel::UnknownSyscall => {
+                    for index in 0..count {
+                        let value = (*sender).message_word(index);
+                        match index {
+                            0..=8 => (*receiver).frame.user.x[index] = value,
+                            9 => (*receiver).frame.user.pc = value,
+                            _ => (*receiver).frame.user.sp = value,
+                        }
+                    }
+                },
+                FaultLabel::UserException | FaultLabel::Timeout => {
+                    let head = (&(*sender).frame.user.x)[2..].first_chunk().unwrap();
+                    (*receiver)
+                        .frame
+                        .write_fault_prefix(count, head, |index| (*sender).message_word(index));
+                },
+                FaultLabel::Debug | FaultLabel::Vm if count != 0 => {
+                    (*receiver).frame.user.pc = (*sender).message_word(0);
+                },
+                _ => {},
             }
             sanitize_context(receiver);
             (*receiver).fault = 0;

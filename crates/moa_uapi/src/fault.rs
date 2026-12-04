@@ -24,7 +24,8 @@ repr_enum! {
         /// 零 label 回复用 MR0–MR2 更新 PC、SP、SPSR 的有效前缀。
         UserException = 3,
         /// 预算超时：MR0 为 SC 配置的 badge，MR1 为已消耗的纳秒数。
-        /// 零 label 回复可按 UserContext 顺序更新寄存器前缀，不自动补充预算。
+        /// 零 label 回复依次按 PC、SP、SPSR、x0–x30、`TPIDR_EL0`、`TPIDRRO_EL0` 更新前缀，
+        /// 不自动补充预算。
         Timeout = 4,
         /// 调试故障：MR0 为 PC，MR1 为 BreakpointType，MR2 为触发地址，
         /// MR3 为硬件槽编号；零 label 回复恢复执行，MR0 可更新 PC。

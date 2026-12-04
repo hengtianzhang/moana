@@ -2,6 +2,7 @@
 //! 惰性 FP 所有者切换；内核自身使用 softfloat。
 
 use core::arch::asm;
+use core::mem::offset_of;
 use core::ptr;
 
 use crate::kernel::Tcb;
@@ -110,11 +111,14 @@ impl FpOwner {
                     "ldp q26, q27, [{base}, #416]",
                     "ldp q28, q29, [{base}, #448]",
                     "ldp q30, q31, [{base}, #480]",
-                    "ldr {scratch:w}, [{base}, #512]",
+                    "ldr {scratch:w}, [{base}, #{fpsr}]",
                     "msr fpsr, {scratch}",
-                    "ldr {scratch:w}, [{base}, #516]",
+                    "ldr {scratch:w}, [{base}, #{fpcr}]",
                     "msr fpcr, {scratch}",
-                    base = in(reg) context, scratch = out(reg) _, options(nostack),
+                    base = in(reg) context, scratch = out(reg) _,
+                    fpsr = const offset_of!(FpContext, user.fpsr),
+                    fpcr = const offset_of!(FpContext, user.fpcr),
+                    options(nostack),
             );
             self.owner = context;
         }
@@ -143,10 +147,13 @@ impl FpOwner {
                     "stp q28, q29, [{base}, #448]",
                     "stp q30, q31, [{base}, #480]",
                     "mrs {scratch}, fpsr",
-                    "str {scratch:w}, [{base}, #512]",
+                    "str {scratch:w}, [{base}, #{fpsr}]",
                     "mrs {scratch}, fpcr",
-                    "str {scratch:w}, [{base}, #516]",
-                    base = in(reg) self.owner, scratch = out(reg) _, options(nostack),
+                    "str {scratch:w}, [{base}, #{fpcr}]",
+                    base = in(reg) self.owner, scratch = out(reg) _,
+                    fpsr = const offset_of!(FpContext, user.fpsr),
+                    fpcr = const offset_of!(FpContext, user.fpcr),
+                    options(nostack),
                 );
             }
             self.owner = ptr::null_mut();

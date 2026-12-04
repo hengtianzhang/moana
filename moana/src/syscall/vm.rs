@@ -150,8 +150,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
         // SAFETY: 两个消息字来自已保存的现场，小范围请求经过完整的映射校验。
         unsafe {
-            let start = (*thread).frame.x[2];
-            let end = (*thread).frame.x[3];
+            let start = (*thread).frame.user.x[2];
+            let end = (*thread).frame.user.x[3];
             start < end
                 && (start ^ (end - 1)) < u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES).min(u64::SZ_4K)
                 && Invocation::decode(thread, slot)
@@ -673,8 +673,8 @@ mod tests {
         let mut kernel = KernelState::test_entry(&mut global);
         kernel.vm.asid_pools[0] = AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
         let mut thread = Tcb::STOPPED;
-        thread.frame.x[2] = u64::SZ_4K;
-        thread.frame.x[3] = CapRights::ALL.value();
+        thread.frame.user.x[2] = u64::SZ_4K;
+        thread.frame.user.x[3] = CapRights::ALL.value();
         // SAFETY: VSpace 和能力槽的地址稳定，物理地址只用于描述符，不在宿主解引用。
         unsafe {
             let space = Capability::new(
@@ -703,8 +703,8 @@ mod tests {
             assert_eq!(Descriptor::from(third.0[1]).output(), new.address());
             invocation.slot = ptr::from_mut(&mut old_slot);
             invocation.label = FrameOp::CleanData.value();
-            (*invocation.thread).frame.x[2] = 0;
-            (*invocation.thread).frame.x[3] = 64;
+            (*invocation.thread).frame.user.x[2] = 0;
+            (*invocation.thread).frame.user.x[3] = 64;
             assert_eq!(
                 kernel.invoke_vm(&invocation).unwrap_err().code(),
                 ErrorCode::InvalidCapability

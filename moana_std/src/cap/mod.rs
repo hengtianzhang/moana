@@ -11,7 +11,7 @@
 //! | `page_get_address` | `PhysAddr`，MR0 |
 //! | `sched_context_consumed`、`sched_context_yield_to` | 纳秒单位的 [`moa_time::TimeNs`]，MR0 |
 //! | `debug_configure_single_step` | `bool`，MR0 |
-//! | `tcb_read_registers` | 实际字数，并更新 `UserContext` 的对应前缀 |
+//! | `tcb_read_registers` | 实际字数，结果写入 IPC buffer 的 MR0 起 |
 //! | `debug_get_breakpoint` | `Breakpoint`，MR0–MR4 |
 //! | [`cpu_state`] | 目标核的 [`CpuState`]，MR0 |
 //! | [`suspend`]、[`offline`]、[`online`] | `()` |
@@ -74,10 +74,10 @@ pub use sched_context::{
 };
 pub use sched_control::{SchedContextFlags, SchedControl, SchedParams, sched_control_configure};
 pub use tcb::{
-    CopyRegistersFlags, FrameRegisters, IntegerRegisters, Priority, ReadRegistersFlags, Tcb,
-    TcbConfig, UserContext, WriteRegistersFlags, tcb_bind_notification, tcb_configure,
-    tcb_copy_registers, tcb_read_registers, tcb_resume, tcb_set_ipc_buffer, tcb_set_mc_priority,
-    tcb_set_priority, tcb_set_sched_params, tcb_set_space, tcb_set_timeout_endpoint, tcb_suspend,
+    CopyRegistersFlags, Priority, ReadRegistersFlags, Tcb, TcbConfig, UserContext,
+    WriteRegistersFlags, tcb_bind_notification, tcb_configure, tcb_copy_registers,
+    tcb_read_registers, tcb_resume, tcb_set_ipc_buffer, tcb_set_mc_priority, tcb_set_priority,
+    tcb_set_sched_params, tcb_set_space, tcb_set_timeout_endpoint, tcb_suspend,
     tcb_unbind_notification, tcb_write_registers,
 };
 pub use untyped::{ObjectType, Untyped, untyped_retype};
