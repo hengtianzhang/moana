@@ -6,7 +6,7 @@
 use core::mem::offset_of;
 use core::ptr;
 
-use moa_uapi::{BootMemory, BootTable, HwCap, PhysRange, RootBootInfo};
+use moa_uapi::{BootMemory, BootSlots, BootTable, HwCap, PhysRange, RootBootInfo};
 
 #[test]
 fn root_boot_info_packs_cpu_id_and_cnode_radix_into_first_word() {
@@ -15,7 +15,7 @@ fn root_boot_info_packs_cpu_id_and_cnode_radix_into_first_word() {
     assert_eq!(offset_of!(RootBootInfo, cnode_radix), 4);
     assert_eq!(offset_of!(RootBootInfo, first_free_slot), 8);
     assert_eq!(offset_of!(RootBootInfo, ipc_buffer), 16);
-    assert_eq!(size_of::<RootBootInfo>(), 104);
+    assert_eq!(size_of::<RootBootInfo>(), 152);
 }
 
 #[test]
@@ -27,6 +27,14 @@ fn root_boot_info_uses_relative_table_descriptors() {
     assert_eq!(size_of::<BootTable>(), 8);
     assert_eq!(offset_of!(RootBootInfo, memory), 32);
     assert_eq!(offset_of!(RootBootInfo, spi_intids), 40);
+}
+
+#[test]
+fn root_boot_info_reports_the_slot_ranges_for_mapped_objects() {
+    assert_eq!(size_of::<BootSlots>(), 16);
+    assert_eq!(offset_of!(RootBootInfo, image_frames), 104);
+    assert_eq!(offset_of!(RootBootInfo, stack_frames), 120);
+    assert_eq!(offset_of!(RootBootInfo, page_tables), 136);
 }
 
 #[test]
@@ -46,6 +54,7 @@ fn root_boot_info_exposes_dma_cache_alignment() {
 fn root_boot_info_queries_all_three_hwcap_words() {
     assert_eq!(offset_of!(RootBootInfo, hwcap), 80);
     let empty = BootTable { offset: 0, count: 0 };
+    let empty_slots = BootSlots { start: 0, end: 0 };
     let info = RootBootInfo {
         cpuid: 0,
         cnode_radix: 0,
@@ -58,6 +67,9 @@ fn root_boot_info_queries_all_three_hwcap_words() {
         app_package: PhysRange::new(0, 0),
         dma_cache_alignment: 0,
         hwcap: [1 << 7, 1 << 63, 1],
+        image_frames: empty_slots,
+        stack_frames: empty_slots,
+        page_tables: empty_slots,
     };
     assert!(info.has_hwcap(HwCap::Crc32));
     assert!(info.has_hwcap(HwCap::Poe));

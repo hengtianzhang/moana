@@ -4,6 +4,7 @@
 //! 根任务在 EL0 入口收到的 `x0` 和初始 `SP` 均指向 [`RootBootInfo`]。
 //! 启动信息和尾表紧贴栈区上界。IPC buffer 位于单独映射的可读写页，
 //! 用户地址由 [`RootBootInfo::ipc_buffer`] 给出，对应的能力为 [`InitialCap::IpcBufferFrame`]。
+//! 镜像、栈和下级页表的能力直接安装在根 CNode，槽位范围由启动信息给出。
 //!
 //! ## `AArch64` 启动栈布局
 //!
@@ -15,7 +16,7 @@
 //! 0x0000_ffff_ffff_c000  +--------------------------------------+  stack_base
 //!                        | Stack grows toward lower addresses   |
 //!                        +--------------------------------------+  +0x00 (x0 = initial SP)
-//!                        | RootBootInfo header (104 B)          |
+//!                        | RootBootInfo header (152 B)          |
 //!                        |   +0x00 cpuid, +0x04 cnode_radix     |
 //!                        |   +0x08 first_free_slot              |
 //!                        |   +0x10 ipc_buffer                   |
@@ -26,11 +27,14 @@
 //!                        |   +0x38 app_package (start, end)     |
 //!                        |   +0x48 dma_cache_alignment          |
 //!                        |   +0x50 hwcap (3 x u64)              |
-//!                        +--------------------------------------+  +104 (memory.offset)
+//!                        |   +0x68 image_frames (start, end)    |
+//!                        |   +0x78 stack_frames (start, end)    |
+//!                        |   +0x88 page_tables (start, end)     |
+//!                        +--------------------------------------+  +152 (memory.offset)
 //!                        | BootMemory[N] (32 B per entry)       |
-//!                        +--------------------------------------+  +104 + 32*N (spi_intids.offset)
+//!                        +--------------------------------------+  +152 + 32*N (spi_intids.offset)
 //!                        | SPI INTID[M] (u16, 2 B per entry)    |
-//!                        +--------------------------------------+  +104 + 32*N + 2*M
+//!                        +--------------------------------------+  +152 + 32*N + 2*M
 //!                        | Stack-end padding (0-14 B)           |
 //! 0x0001_0000_0000_0000  +--------------------------------------+  exclusive stack end
 //! High addresses
@@ -67,9 +71,9 @@ repr_enum! {
         /// 初始 ASID 池。
         AsidPool,
         /// 调度域控制。
-        DomainSet,
+        DomainControl,
         /// 每个根任务持有四组权限齐全的电源管理能力。
-        PowerManage,
+        PowerControl,
         /// 根任务 IPC buffer 所在的 4 KiB Frame，已映射到根地址空间。
         /// 缓冲区占用页首 1 KiB，其余 3 KiB 由根任务支配。
         IpcBufferFrame,
@@ -86,6 +90,16 @@ pub struct BootTable {
     pub offset: u32,
     /// 表项数。
     pub count: u32,
+}
+
+/// 根 `CNode` 中连续的一段启动能力槽。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct BootSlots {
+    /// 首个能力地址。
+    pub start: u64,
+    /// 排他终点。
+    pub end: u64,
 }
 
 /// 左闭右开的物理地址区间。
@@ -169,6 +183,14 @@ pub struct RootBootInfo {
     /// 本核向 EL0 通告的硬件能力，依次为 `HWCAP`、`HWCAP2` 和 `HWCAP3`。
     /// 线程使用 FP 或 ASIMD 须绑定浮点上下文，根线程在启动时已绑定。
     pub hwcap: [u64; HwCap::WORDS],
+    /// 根任务镜像的已映射 Frame 能力，按虚拟地址排列。
+    pub image_frames: BootSlots,
+    /// 已映射的栈页 Frame 能力，从 `stack_base` 起按虚拟地址排列。
+    /// 最后一槽对应包含此启动信息的栈顶页。
+    pub stack_frames: BootSlots,
+    /// 用户地址空间的下级 `PageTable` 能力。
+    /// 按所覆盖的起始虚拟地址排列，同地址的父表在子表之前。
+    pub page_tables: BootSlots,
 }
 
 impl RootBootInfo {

@@ -2,7 +2,7 @@
 //! 运行期电源管理。跨核操作只接受逻辑核号，由本核私有的启动拓扑提供目标 affinity 和恢复地址。
 
 use moa_boot::PsciFunction;
-use moa_uapi::{CpuState, ErrorCode, PowerManageOp};
+use moa_uapi::{CpuState, ErrorCode, PowerControlOp};
 
 use super::{Invocation, InvocationError, KernelEntry};
 use crate::config::KernelConfig;
@@ -34,28 +34,28 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         u64::try_from(state).ok().and_then(CpuState::try_from).ok_or_else(denied)
     }
 
-    pub(crate) unsafe fn invoke_power_manage(
+    pub(crate) unsafe fn invoke_power_control(
         &mut self,
         request: &Invocation,
     ) -> Result<(), InvocationError> {
-        let op = PowerManageOp::try_from(request.label).ok_or_else(denied)?;
+        let op = PowerControlOp::try_from(request.label).ok_or_else(denied)?;
         let rights = unsafe { (*request.slot).cap.rights() };
         if !rights.contains(op.required_right()) {
             return Err(denied());
         }
-        let args = usize::from(matches!(op, PowerManageOp::CpuState | PowerManageOp::Online));
+        let args = usize::from(matches!(op, PowerControlOp::CpuState | PowerControlOp::Online));
         request.require(args, 0)?;
         if request.length != args || request.extra_count != 0 {
             return Err(denied());
         }
         match op {
-            PowerManageOp::CpuState | PowerManageOp::Online => {
+            PowerControlOp::CpuState | PowerControlOp::Online => {
                 let cpu = usize::try_from(unsafe { request.word(0) })
                     .map_err(|_| InvocationError::argument(ErrorCode::InvalidArgument, 0))?;
                 if cpu >= self.topology.cpus.len() {
                     return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
                 }
-                if op == PowerManageOp::CpuState {
+                if op == PowerControlOp::CpuState {
                     self.syscall.result[0] = self.cpu_state(cpu)?.value();
                     self.syscall.result_len = 1;
                 } else {
@@ -76,8 +76,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 }
                 Ok(())
             },
-            PowerManageOp::SystemOff | PowerManageOp::SystemReset => {
-                let function = if op == PowerManageOp::SystemOff {
+            PowerControlOp::SystemOff | PowerControlOp::SystemReset => {
+                let function = if op == PowerControlOp::SystemOff {
                     PsciFunction::SystemOff
                 } else {
                     PsciFunction::SystemReset
@@ -85,15 +85,17 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 unsafe { C::PSCI_CONDUIT.invoke(function, 0, 0, 0) };
                 Err(denied())
             },
-            PowerManageOp::Offline | PowerManageOp::SuspendDeep | PowerManageOp::SuspendLight => {
-                if op == PowerManageOp::SuspendDeep {
+            PowerControlOp::Offline
+            | PowerControlOp::SuspendDeep
+            | PowerControlOp::SuspendLight => {
+                if op == PowerControlOp::SuspendDeep {
                     for cpu in 0..self.topology.cpus.len() {
                         if cpu != self.topology.cpuid && self.cpu_state(cpu)? != CpuState::Off {
                             return Err(InvocationError::new(ErrorCode::ResourceBusy));
                         }
                     }
                 }
-                if op == PowerManageOp::Offline {
+                if op == PowerControlOp::Offline {
                     // 管理应用负责协调下线顺序。固件中须还能看到另一颗在线的核。
                     let mut online = false;
                     for cpu in 0..self.topology.cpus.len() {

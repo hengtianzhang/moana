@@ -130,7 +130,7 @@ repr_enum! {
         /// | `src_root` | `caps_or_badges[0]` |
         ///
         /// 槽位要求和移动结果同 [`Move`](CNodeOp::Move)，不会改变权限或建立派生关系。
-        /// CNode 可以更新 guard。Endpoint、Notification 和 PowerManage 不允许此操作，
+        /// CNode 可以更新 guard。Endpoint、Notification 和 PowerControl 不允许此操作，
         /// 即使新数据等于旧 badge 也不允许。其他能力按自身规则处理附加数据。
         ///
         /// 除移动的错误外，数据更新不被该类型接受或 CNode guard 无效时返回 `IllegalOperation`。

@@ -30,7 +30,7 @@ mod irq_control;
 mod irq_handler;
 mod notification;
 mod page_table;
-mod power_manage;
+mod power_control;
 mod sched_context;
 mod sched_control;
 mod tcb;
@@ -48,7 +48,7 @@ pub use debug::{
     debug_configure_single_step, debug_get_breakpoint, debug_set_breakpoint, debug_unbind,
     debug_unset_breakpoint,
 };
-pub use domain::{DomainSet, domain_schedule_configure, domain_schedule_set_start, domain_set};
+pub use domain::{DomainControl, domain_schedule_configure, domain_schedule_set_start, domain_set};
 pub use error::{Error, ErrorCode, LookupError, Result};
 pub(crate) use error::{decode_lookup, lookup_words};
 pub use fp_context::{FpContext, fp_context_bind, fp_context_unbind};
@@ -64,8 +64,8 @@ pub use irq_handler::{
 pub use moa_uapi::{AnyObject, Cap};
 pub use notification::{Notification, signal, try_wait, wait};
 pub use page_table::{PageTable, page_table_map, page_table_unmap};
-pub use power_manage::{
-    CpuState, PowerManage, PowerManageOp, SuspendMode, cpu_state, offline, online, suspend,
+pub use power_control::{
+    CpuState, PowerControl, PowerControlOp, SuspendMode, cpu_state, offline, online, suspend,
     system_off, system_reset,
 };
 pub use sched_context::{

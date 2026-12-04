@@ -15,7 +15,7 @@ mod ipc;
 mod irq;
 mod kernel;
 mod objects;
-mod power_manage;
+mod power_control;
 mod queue;
 mod refill;
 mod release;

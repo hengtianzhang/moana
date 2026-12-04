@@ -207,7 +207,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             | CapabilityKind::IrqControl
             | CapabilityKind::IrqHandler
             | CapabilityKind::AsidControl
-            | CapabilityKind::PowerManage => None,
+            | CapabilityKind::PowerControl => None,
             _ => Some((cap.pointer::<u8>() as u64).wrapping_sub(RAM_BASE)),
         }
     }
@@ -242,7 +242,7 @@ pub(crate) const fn update_data(
 
 pub(crate) fn mask_rights(cap: &Capability, rights: CapRights) -> Capability {
     let mask = match cap.kind() {
-        CapabilityKind::Endpoint | CapabilityKind::PowerManage => CapRights::ALL,
+        CapabilityKind::Endpoint | CapabilityKind::PowerControl => CapRights::ALL,
         CapabilityKind::Notification | CapabilityKind::Frame => CapRights::READ | CapRights::WRITE,
         CapabilityKind::Reply => CapRights::GRANT,
         _ => return *cap,
@@ -540,8 +540,9 @@ mod tests {
     #[test]
     fn power_derivations_intersect_rights_and_ignore_cap_data() {
         // SAFETY: 电源能力没有后备对象，构造参数与根任务的初始能力一致。
-        let root =
-            unsafe { Capability::new(CapabilityKind::PowerManage, 0, 0, CapRights::ALL, 0, false) };
+        let root = unsafe {
+            Capability::new(CapabilityKind::PowerControl, 0, 0, CapRights::ALL, 0, false)
+        };
         for source in 0..=CapRights::ALL.value() {
             let cap = mask_rights(&root, CapRights::from(source));
             for request in 0..=CapRights::ALL.value() {

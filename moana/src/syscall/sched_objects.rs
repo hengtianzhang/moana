@@ -6,7 +6,7 @@ use core::ptr;
 
 use moa_time::{NSEC_PER_SEC, Tick, TimeNs};
 use moa_uapi::{
-    DomainSetOp, ErrorCode, SchedContextFlags, SchedContextOp, SchedControlOp, Syscall,
+    DomainControlOp, ErrorCode, SchedContextFlags, SchedContextOp, SchedControlOp, Syscall,
 };
 
 use super::{
@@ -35,7 +35,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             match (*request.slot).cap.kind() {
                 CapabilityKind::SchedulingControl => self.configure_sc(request),
                 CapabilityKind::SchedulingContext => self.invoke_sc(request),
-                CapabilityKind::DomainControl => self.invoke_domain(request),
+                CapabilityKind::DomainControl => self.invoke_domain_control(request),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             }
         }
@@ -262,13 +262,16 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    unsafe fn invoke_domain(&mut self, request: &Invocation) -> Result<(), InvocationError> {
-        let operation = DomainSetOp::try_from(request.label)
+    unsafe fn invoke_domain_control(
+        &mut self,
+        request: &Invocation,
+    ) -> Result<(), InvocationError> {
+        let operation = DomainControlOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 方法参数和对象种类在状态提交前完整验证。
         unsafe {
             match operation {
-                DomainSetOp::Set => {
+                DomainControlOp::Set => {
                     request.require(1, 1)?;
                     let domain = request.word(0);
                     let cap = request.cap(0);
@@ -284,7 +287,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         self.enqueue_ready(thread);
                     }
                 },
-                DomainSetOp::ScheduleConfigure => {
+                DomainControlOp::ScheduleConfigure => {
                     request.require(3, 0)?;
                     let index = request.word(0);
                     let domain = request.word(1);
@@ -308,7 +311,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     self.domains.entries[usize::try_from(index).unwrap()] =
                         DomainEntry { domain: u8::try_from(domain).unwrap(), duration };
                 },
-                DomainSetOp::ScheduleSetStart => {
+                DomainControlOp::ScheduleSetStart => {
                     request.require(1, 0)?;
                     let index = request.word(0);
                     if index >= self.domains.entries.len() as u64 {

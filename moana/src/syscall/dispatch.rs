@@ -227,7 +227,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 CapabilityKind::IrqControl | CapabilityKind::IrqHandler => {
                     self.invoke_irq(&invocation)
                 },
-                CapabilityKind::PowerManage => self.invoke_power_manage(&invocation),
+                CapabilityKind::PowerControl => self.invoke_power_control(&invocation),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             };
             if call
@@ -440,7 +440,7 @@ mod tests {
 
     use moa_boot::BootCpu;
     use moa_uapi::{
-        CapData, CapRights, CpuState, ErrorCode, IpcBuffer, MessageInfo, PhysAddr, PowerManageOp,
+        CapData, CapRights, CpuState, ErrorCode, IpcBuffer, MessageInfo, PhysAddr, PowerControlOp,
         Syscall,
     };
 
@@ -496,12 +496,12 @@ mod tests {
         kernel.topology.cpus = slice::from_ref(&CPU);
         let mut thread = Tcb::STOPPED;
         thread.state = ThreadState::Runnable;
-        thread.frame.user.x[1] = MessageInfo::new(PowerManageOp::CpuState.value(), 1).value();
+        thread.frame.user.x[1] = MessageInfo::new(PowerControlOp::CpuState.value(), 1).value();
         let saved = thread.frame;
         // SAFETY: 电源能力没有后备对象，能力槽和线程在分发期间由本测试独占。
         unsafe {
             let mut slot = CapabilitySlot::new(Capability::new(
-                CapabilityKind::PowerManage,
+                CapabilityKind::PowerControl,
                 0,
                 0,
                 CapRights::READ,

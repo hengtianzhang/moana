@@ -53,7 +53,7 @@ repr_enum! {
         /// 物理页。
         Frame,
         /// 本核和整机电源管理。
-        PowerManage,
+        PowerControl,
         /// 线程的硬件调试上下文。
         DebugContext,
         /// 可绑定线程的浮点和 SIMD 寄存器现场。

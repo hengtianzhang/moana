@@ -2,7 +2,7 @@
 //! 基于能力的本核及整机电源管理。
 
 use moa_uapi::{Cap, MessageInfo};
-pub use moa_uapi::{CpuState, PowerManage, PowerManageOp};
+pub use moa_uapi::{CpuState, PowerControl, PowerControlOp};
 
 use super::error::{Error, Result, decode_status};
 use crate::ipc::{call0_0, call1_1};
@@ -16,7 +16,7 @@ pub enum SuspendMode {
     Deep,
 }
 
-unsafe fn command(cap: Cap<PowerManage>, op: PowerManageOp) -> Result<()> {
+unsafe fn command(cap: Cap<PowerControl>, op: PowerControlOp) -> Result<()> {
     let info = MessageInfo::new(op.value(), 0);
     let (_, reply) = unsafe { call0_0(cap.erase(), info) };
     decode_status!(reply)
@@ -35,10 +35,10 @@ unsafe fn command(cap: Cap<PowerManage>, op: PowerManageOp) -> Result<()> {
 ///
 /// 能力槽须持有相应权限。调用者须准备好唤醒源及设备，
 /// 并在深睡期间协调其他应用保持各核下线。
-pub unsafe fn suspend(cap: Cap<PowerManage>, mode: SuspendMode) -> Result<()> {
+pub unsafe fn suspend(cap: Cap<PowerControl>, mode: SuspendMode) -> Result<()> {
     let op = match mode {
-        SuspendMode::Light => PowerManageOp::SuspendLight,
-        SuspendMode::Deep => PowerManageOp::SuspendDeep,
+        SuspendMode::Light => PowerControlOp::SuspendLight,
+        SuspendMode::Deep => PowerControlOp::SuspendDeep,
     };
     unsafe { command(cap, op) }
 }
@@ -53,8 +53,8 @@ pub unsafe fn suspend(cap: Cap<PowerManage>, mode: SuspendMode) -> Result<()> {
 /// # Safety
 ///
 /// 能力须允许本核下线，调用者须停用本核设备并协调其他核停止发往本核的工作。
-pub unsafe fn offline(cap: Cap<PowerManage>) -> Result<()> {
-    unsafe { command(cap, PowerManageOp::Offline) }
+pub unsafe fn offline(cap: Cap<PowerControl>) -> Result<()> {
+    unsafe { command(cap, PowerControlOp::Offline) }
 }
 
 /// 按逻辑核号读取处理器的 PSCI 电源状态。挂起中的核仍可报告 [`CpuState::Online`]。
@@ -67,8 +67,8 @@ pub unsafe fn offline(cap: Cap<PowerManage>) -> Result<()> {
 /// # Safety
 ///
 /// 能力槽须持有 `READ` 权限。
-pub unsafe fn cpu_state(cap: Cap<PowerManage>, cpu: u64) -> Result<CpuState> {
-    let info = MessageInfo::new(PowerManageOp::CpuState.value(), 1);
+pub unsafe fn cpu_state(cap: Cap<PowerControl>, cpu: u64) -> Result<CpuState> {
+    let info = MessageInfo::new(PowerControlOp::CpuState.value(), 1);
     let (_, reply, state) = unsafe { call1_1(cap.erase(), info, cpu) };
     decode_status!(reply, state => {
         if reply.nr_mrs() != 1 { return Err(Error::InvalidReply); }
@@ -88,8 +88,8 @@ pub unsafe fn cpu_state(cap: Cap<PowerManage>, cpu: u64) -> Result<CpuState> {
 /// # Safety
 ///
 /// 能力槽须持有 `GRANT` 权限，目标核须已完成本轮下线。
-pub unsafe fn online(cap: Cap<PowerManage>, cpu: u64) -> Result<()> {
-    let info = MessageInfo::new(PowerManageOp::Online.value(), 1);
+pub unsafe fn online(cap: Cap<PowerControl>, cpu: u64) -> Result<()> {
+    let info = MessageInfo::new(PowerControlOp::Online.value(), 1);
     let (_, reply, word) = unsafe { call1_1(cap.erase(), info, cpu) };
     decode_status!(reply, word)
 }
@@ -103,8 +103,8 @@ pub unsafe fn online(cap: Cap<PowerManage>, cpu: u64) -> Result<()> {
 /// # Safety
 ///
 /// 能力槽须持有 `GRANT_REPLY` 权限，调用者须已完成所有核和设备的关机准备。
-pub unsafe fn system_off(cap: Cap<PowerManage>) -> Result<()> {
-    unsafe { command(cap, PowerManageOp::SystemOff) }
+pub unsafe fn system_off(cap: Cap<PowerControl>) -> Result<()> {
+    unsafe { command(cap, PowerControlOp::SystemOff) }
 }
 
 /// 请求冷复位整机，成功时不返回。
@@ -116,6 +116,6 @@ pub unsafe fn system_off(cap: Cap<PowerManage>) -> Result<()> {
 /// # Safety
 ///
 /// 能力槽须持有 `GRANT_REPLY` 权限，调用者须已完成所有核和设备的复位准备。
-pub unsafe fn system_reset(cap: Cap<PowerManage>) -> Result<()> {
-    unsafe { command(cap, PowerManageOp::SystemReset) }
+pub unsafe fn system_reset(cap: Cap<PowerControl>) -> Result<()> {
+    unsafe { command(cap, PowerControlOp::SystemReset) }
 }

@@ -192,14 +192,14 @@ cap_markers! {
     Frame,
     /// 配置调度域的控制能力。
     ///
-    /// 接受 [`DomainSetOp`](crate::DomainSetOp) 定义的对象方法。
-    DomainSet,
+    /// 接受 [`DomainControlOp`](crate::DomainControlOp) 定义的对象方法。
+    DomainControl,
     /// 本核和整机电源管理能力。
     ///
-    /// 各核根任务从 [`InitialCap::PowerManage`](crate::InitialCap::PowerManage) 获得完整权限。
+    /// 各核根任务从 [`InitialCap::PowerControl`](crate::InitialCap::PowerControl) 获得完整权限。
     /// Copy 或 Mint 按源权限与请求掩码的交集派生副本。
-    /// 方法分组见 [`PowerManageOp::required_right`](crate::PowerManageOp::required_right)。
-    PowerManage,
+    /// 方法分组见 [`PowerControlOp::required_right`](crate::PowerControlOp::required_right)。
+    PowerControl,
 }
 
 // Rust 接口接受的能力类别，不增加内核对象类型。

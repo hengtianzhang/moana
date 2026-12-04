@@ -4,8 +4,8 @@ use core::mem::{align_of, size_of};
 
 use moa_uapi::{
     AsidControlOp, AsidPoolOp, BreakpointAccess, BreakpointType, CapRights, CopyRegistersFlags,
-    CpuState, DebugContextOp, DomainSetOp, FpContextOp, FrameOp, IpiNumber, IrqControlOp,
-    IrqHandlerOp, PageTableOp, PhysAddr, PowerManageOp, Priority, ReadRegistersFlags,
+    CpuState, DebugContextOp, DomainControlOp, FpContextOp, FrameOp, IpiNumber, IrqControlOp,
+    IrqHandlerOp, PageTableOp, PhysAddr, PowerControlOp, Priority, ReadRegistersFlags,
     SchedContextFlags, SchedContextOp, SchedControlOp, TcbOp, VSpaceOp, VmAttributes,
     WriteRegistersFlags,
 };
@@ -72,7 +72,7 @@ fn scheduler_method_numbers_are_fixed() {
         Consumed = 4,
         YieldTo = 5,
     ]);
-    check_numbers!(DomainSetOp, [Set = 1, ScheduleConfigure = 2, ScheduleSetStart = 3]);
+    check_numbers!(DomainControlOp, [Set = 1, ScheduleConfigure = 2, ScheduleSetStart = 3]);
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn interrupt_and_power_method_numbers_are_fixed() {
     check_numbers!(IrqControlOp, [Get = 1, IssueIpiSignal = 2]);
     check_numbers!(IrqHandlerOp, [SetNotification = 1, Ack = 2, Clear = 3]);
     check_numbers!(CpuState, [Online = 0, Off = 1, Starting = 2]);
-    check_numbers!(PowerManageOp, [
+    check_numbers!(PowerControlOp, [
         SuspendLight = 1,
         SuspendDeep = 2,
         Offline = 3,
@@ -117,13 +117,13 @@ fn interrupt_and_power_method_numbers_are_fixed() {
 #[test]
 fn power_methods_require_one_of_four_independent_rights() {
     for (op, right) in [
-        (PowerManageOp::CpuState, CapRights::READ),
-        (PowerManageOp::SuspendLight, CapRights::WRITE),
-        (PowerManageOp::Offline, CapRights::WRITE),
-        (PowerManageOp::SuspendDeep, CapRights::GRANT),
-        (PowerManageOp::Online, CapRights::GRANT),
-        (PowerManageOp::SystemOff, CapRights::GRANT_REPLY),
-        (PowerManageOp::SystemReset, CapRights::GRANT_REPLY),
+        (PowerControlOp::CpuState, CapRights::READ),
+        (PowerControlOp::SuspendLight, CapRights::WRITE),
+        (PowerControlOp::Offline, CapRights::WRITE),
+        (PowerControlOp::SuspendDeep, CapRights::GRANT),
+        (PowerControlOp::Online, CapRights::GRANT),
+        (PowerControlOp::SystemOff, CapRights::GRANT_REPLY),
+        (PowerControlOp::SystemReset, CapRights::GRANT_REPLY),
     ] {
         assert_eq!(op.required_right(), right);
     }

@@ -9,7 +9,7 @@ bitflags! {
     /// 位 0–3 依次为 Write、Read、Grant、GrantReply，其余位不参与内核的权限判断。
     /// 掩码只限制目标能力原有的权限，不能授予原能力没有的权限；
     /// 各能力类型只解释自身支持的权限位，不提供适用于所有能力的统一访问控制。
-    /// 电源管理能力的方法分组见 [`required_right`](crate::PowerManageOp::required_right)。
+    /// 电源管理能力的方法分组见 [`required_right`](crate::PowerControlOp::required_right)。
     /// `from` 保留完整整数，构造和读取此值都不会修改内核能力。
     /// 使用 `contains` 检查权限位，例如 `rights.contains(CapRights::READ)`。
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

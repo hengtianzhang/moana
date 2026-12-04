@@ -3,7 +3,7 @@
 
 use moa_boot::PsciFunction;
 use moa_time::Tick;
-use moa_uapi::{ErrorCode, PowerManageOp};
+use moa_uapi::{ErrorCode, PowerControlOp};
 
 use super::gic::{Gic, LocalState};
 use super::{dispatch, gic, regs, resume};
@@ -34,16 +34,16 @@ unsafe fn wake_deadline<C: KernelConfig, const RAM_BASE: u64>(
 
 pub(crate) unsafe fn sleep<C: KernelConfig, const RAM_BASE: u64>(
     k: &mut KernelEntry<'_, C, RAM_BASE>,
-    op: PowerManageOp,
+    op: PowerControlOp,
 ) -> Result<(), InvocationError> {
     let denied = InvocationError::new(ErrorCode::IllegalOperation);
     let busy = InvocationError::new(ErrorCode::ResourceBusy);
-    let offline = op == PowerManageOp::Offline;
-    let light = op == PowerManageOp::SuspendLight;
+    let offline = op == PowerControlOp::Offline;
+    let light = op == PowerControlOp::SuspendLight;
     let state = match op {
-        PowerManageOp::SuspendLight => C::LIGHT_SLEEP.as_ref().ok_or(denied)?,
-        PowerManageOp::SuspendDeep => C::DEEP_SLEEP.as_ref().ok_or(denied)?,
-        PowerManageOp::Offline => &SuspendState {
+        PowerControlOp::SuspendLight => C::LIGHT_SLEEP.as_ref().ok_or(denied)?,
+        PowerControlOp::SuspendDeep => C::DEEP_SLEEP.as_ref().ok_or(denied)?,
+        PowerControlOp::Offline => &SuspendState {
             parameter: 0,
             exit_ticks: 0,
             timer_wakes: false,

@@ -35,10 +35,12 @@ mod syscall;
 mod vmattr;
 
 pub use badge::Badge;
-pub use boot::{BootMemory, BootMemoryKind, BootTable, InitialCap, PhysRange, RootBootInfo};
+pub use boot::{
+    BootMemory, BootMemoryKind, BootSlots, BootTable, InitialCap, PhysRange, RootBootInfo,
+};
 pub use cap::{
-    AnyObject, AsidControl, AsidPool, CNode, Cap, DebugContext, DomainSet, Endpoint, FpContext,
-    Frame, IpiSignal, IrqControl, IrqHandler, Notification, PageTable, PowerManage, Reply,
+    AnyObject, AsidControl, AsidPool, CNode, Cap, DebugContext, DomainControl, Endpoint, FpContext,
+    Frame, IpiSignal, IrqControl, IrqHandler, Notification, PageTable, PowerControl, Reply,
     SchedBindable, SchedContext, SchedControl, Tcb, Untyped, VSpace, Waitable,
 };
 pub use capdata::CapData;
@@ -50,8 +52,8 @@ pub use moa_cpucap::HwCap;
 pub use msginfo::MessageInfo;
 pub use object::{
     AsidControlOp, AsidPoolOp, Breakpoint, BreakpointAccess, BreakpointType, CNodeOp,
-    CopyRegistersFlags, CpuState, DebugContextOp, DomainSetOp, FpContextOp, FrameOp, IpiNumber,
-    IrqControlOp, IrqHandlerOp, ObjectType, PageTableOp, PhysAddr, PowerManageOp, Priority,
+    CopyRegistersFlags, CpuState, DebugContextOp, DomainControlOp, FpContextOp, FrameOp, IpiNumber,
+    IrqControlOp, IrqHandlerOp, ObjectType, PageTableOp, PhysAddr, PowerControlOp, Priority,
     ReadRegistersFlags, SchedContextFlags, SchedContextOp, SchedControlOp, TcbOp, UntypedOp,
     VSpaceOp, WriteRegistersFlags,
 };

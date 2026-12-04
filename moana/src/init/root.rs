@@ -7,8 +7,8 @@ use moa_boot::{BootCpu, BootInfo};
 use moa_sizes::Sizes;
 use moa_sync::FakeLock;
 use moa_uapi::{
-    BootMemory, BootMemoryKind, BootTable, CapData, CapRights, InitialCap, IpcBuffer, PhysRange,
-    RootBootInfo,
+    BootMemory, BootMemoryKind, BootSlots, BootTable, CapData, CapRights, InitialCap, IpcBuffer,
+    PhysRange, RootBootInfo,
 };
 
 use super::boot::boot_table;
@@ -49,7 +49,70 @@ fn memory_regions(
     count
 }
 
-const FIRST_UNTYPED: u64 = InitialCap::ALL.last().unwrap().value() + 1;
+const FIRST_DYNAMIC_SLOT: u64 = InitialCap::ALL.last().unwrap().value() + 1;
+const ROOT_ASID: u16 = 1;
+
+struct MappingSlots {
+    image_frames: BootSlots,
+    stack_frames: BootSlots,
+    page_tables: BootSlots,
+}
+
+impl MappingSlots {
+    #[moa_sec_macros::init]
+    unsafe fn new(pages: &RootPages, stack_base: u64) -> Self {
+        let mut image_end = FIRST_DYNAMIC_SLOT;
+        let mut stack_pages = 0;
+        let mut table_pages = 0;
+        // SAFETY: 内核 RAM 窗口已安装，根任务页表尚未启用。
+        unsafe {
+            pages.visit_mappings(|_, address, table| {
+                if table {
+                    table_pages += 1;
+                } else if address >= stack_base {
+                    stack_pages += 1;
+                } else if address != pages.ipc_address {
+                    image_end += 1;
+                }
+            });
+        }
+        let stack_end = image_end + stack_pages;
+        Self {
+            image_frames: BootSlots { start: FIRST_DYNAMIC_SLOT, end: image_end },
+            stack_frames: BootSlots { start: image_end, end: stack_end },
+            page_tables: BootSlots { start: stack_end, end: stack_end + table_pages },
+        }
+    }
+
+    #[moa_sec_macros::init]
+    unsafe fn install(&self, pages: &RootPages, stack_base: u64, cnode: *mut CapabilitySlot) {
+        let mut image = self.image_frames.start;
+        let mut stack = self.stack_frames.start;
+        let mut tables = self.page_tables.start;
+        // SAFETY: 根任务页表未改变，各目标槽均由同一次遍历计数预留。
+        unsafe {
+            pages.visit_mappings(|physical, address, table| {
+                let (slot, kind, object) = if table {
+                    (&mut tables, CapabilityKind::PageTable, phys_to_virt(physical))
+                } else if address == pages.ipc_address {
+                    // IPC buffer 页已经占用固定能力槽。
+                    return;
+                } else if address >= stack_base {
+                    (&mut stack, CapabilityKind::Frame, physical.value())
+                } else {
+                    (&mut image, CapabilityKind::Frame, physical.value())
+                };
+                let mapping = Mapping::new(ROOT_ASID, address);
+                let cap = Capability::new(kind, object, mapping.value(), CapRights::ALL, 12, false);
+                cnode.add(usize::try_from(*slot).unwrap()).write(CapabilitySlot::new(cap));
+                *slot += 1;
+            });
+        }
+        assert_eq!(image, self.image_frames.end);
+        assert_eq!(stack, self.stack_frames.end);
+        assert_eq!(tables, self.page_tables.end);
+    }
+}
 
 /// 为启动对象分配清零且满足其类型对齐的物理存储。
 #[moa_sec_macros::init]
@@ -67,13 +130,14 @@ unsafe fn allocate<T>(memblock: &mut Memblock, bytes: u64, align: u64) -> *mut T
 unsafe fn root_cnode<C: KernelConfig>(
     memblock: &mut Memblock,
     pages: &RootPages,
+    mappings: &MappingSlots,
     tcb: *mut Tcb,
     sc: *mut SchedulingContext,
     pool: *mut AsidPool,
 ) -> (*mut CapabilitySlot, u8) {
     // SAFETY: 传入的对象来自本核独占启动分配，目标槽刚刚清零。
     unsafe {
-        let first_slot = FIRST_UNTYPED;
+        let first_slot = mappings.page_tables.end;
         // 分配根 CNode 和内核区间表各可能分割一个区间，另留用户槽。
         let grants = memory_regions(memblock, |_, _, _| {}) + 2;
         let slots = (usize::try_from(first_slot).unwrap() + grants + 256).next_power_of_two();
@@ -98,7 +162,7 @@ unsafe fn root_cnode<C: KernelConfig>(
                 InitialCap::RootVSpace,
                 CapabilityKind::VSpace,
                 phys_to_virt(pages.pgd),
-                Mapping::new(1, 0).value(),
+                Mapping::new(ROOT_ASID, 0).value(),
                 12,
             ),
             (InitialCap::RootSchedContext, CapabilityKind::SchedulingContext, sc as u64, 0, 8),
@@ -106,13 +170,13 @@ unsafe fn root_cnode<C: KernelConfig>(
             (InitialCap::IrqControl, CapabilityKind::IrqControl, 0, 0, 0),
             (InitialCap::AsidControl, CapabilityKind::AsidControl, 0, 0, 0),
             (InitialCap::AsidPool, CapabilityKind::AsidPool, pool as u64, 0, 12),
-            (InitialCap::DomainSet, CapabilityKind::DomainControl, 0, 0, 0),
-            (InitialCap::PowerManage, CapabilityKind::PowerManage, 0, 0, 0),
+            (InitialCap::DomainControl, CapabilityKind::DomainControl, 0, 0, 0),
+            (InitialCap::PowerControl, CapabilityKind::PowerControl, 0, 0, 0),
             (
                 InitialCap::IpcBufferFrame,
                 CapabilityKind::Frame,
                 pages.ipc_page.value(),
-                Mapping::new(1, pages.ipc_address).value(),
+                Mapping::new(ROOT_ASID, pages.ipc_address).value(),
                 12,
             ),
         ] {
@@ -145,6 +209,7 @@ unsafe fn publish_regions<C: KernelConfig>(
     memblock: &mut Memblock,
     boot: &BootInfo,
     pages: &RootPages,
+    mappings: &MappingSlots,
     cnode: *mut CapabilitySlot,
     radix: u8,
     spis: &[u16],
@@ -168,7 +233,7 @@ unsafe fn publish_regions<C: KernelConfig>(
     unsafe {
         let info = (phys_to_virt(pages.stack_page) + offset) as *mut RootBootInfo;
         let records = info.add(1).cast::<BootMemory>();
-        let mut next = FIRST_UNTYPED;
+        let mut next = mappings.page_tables.end;
         memory_regions(memblock, |index, range, kind| {
             let descriptor = bounds.add(index);
             descriptor.write(UntypedRegion::new(*range));
@@ -209,6 +274,9 @@ unsafe fn publish_regions<C: KernelConfig>(
             app_package: boot.app_package,
             dma_cache_alignment: C::DMA_CACHE_ALIGNMENT,
             hwcap: const { user_hwcap(&C::CPU_CAP) },
+            image_frames: mappings.image_frames,
+            stack_frames: mappings.stack_frames,
+            page_tables: mappings.page_tables,
         });
     }
     info_address
@@ -262,8 +330,8 @@ pub(super) unsafe fn start<C: KernelConfig>(
 
         let pool = allocate::<AsidPool>(memblock, u64::SZ_4K, u64::SZ_4K);
         let pgd = phys_to_virt(pages.pgd) as *mut u64;
-        (*pool).roots[1] = pgd;
-        k.vm.asid_pools[0] = AsidPoolEntry { pool, initialized: 2 };
+        (*pool).roots[usize::from(ROOT_ASID)] = pgd;
+        k.vm.asid_pools[0] = AsidPoolEntry { pool, initialized: usize::from(ROOT_ASID) + 1 };
         let empty = allocate::<u8>(memblock, u64::SZ_4K, u64::SZ_4K);
         k.vm.empty_root = empty as u64 - RAM_VIRT_BASE;
         let tcb = allocate::<Tcb>(memblock, size_of::<Tcb>() as u64, align_of::<Tcb>() as u64);
@@ -281,12 +349,16 @@ pub(super) unsafe fn start<C: KernelConfig>(
         (*tcb).state = ThreadState::Runnable;
         (*tcb).priority = 128;
         (*tcb).mcp = u8::MAX;
-        let (cnode, radix) = root_cnode::<C>(memblock, &pages, tcb, sc, pool);
+        let stack_base = boot.root_task.stack.base;
+        let mappings = MappingSlots::new(&pages, stack_base);
+        let (cnode, radix) = root_cnode::<C>(memblock, &pages, &mappings, tcb, sc, pool);
+        mappings.install(&pages, stack_base, cnode);
         (*tcb).set_buffer_address(pages.ipc_address, RAM_VIRT_BASE);
-        let info_address = publish_regions::<C>(memblock, boot, &pages, cnode, radix, spis);
+        let info_address =
+            publish_regions::<C>(memblock, boot, &pages, &mappings, cnode, radix, spis);
         (*tcb).frame = TrapFrame::root(boot.root_task.entry, info_address);
         arch::install_root_ttbr0::<C>(pages.pgd);
-        k.context.active_ttbr0 = arch::ttbr0_value(pages.pgd.value(), 1);
+        k.context.active_ttbr0 = arch::ttbr0_value(pages.pgd.value(), ROOT_ASID);
         let now = arch::counter();
         (*sc).configure_refills(now, (C::COUNTER_FREQUENCY_HZ / 100).max(1), 0, 4, false);
         FakeLock::fake_unlock(k);

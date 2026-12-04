@@ -4,17 +4,17 @@
 use moa_types::repr_enum;
 
 repr_enum! {
-    /// [`DomainSet`](crate::DomainSet) 能力接受的方法编号。
+    /// [`DomainControl`](crate::DomainControl) 能力接受的方法编号。
     ///
     /// 通过 [`Syscall::Call`](crate::Syscall::Call) 调用，目标能力位于 `x0`。
     /// 原型描述语义参数。回复 label 为 [`ErrorCode`](crate::ErrorCode)，
     /// 成功时 `x0` 为零，回复不含 MR 或能力。
     /// 域数和调度表容量由系统配置决定；域只在自己的时间窗口内参与调度。
     /// 未知 label 返回 `IllegalOperation`，参数不足返回 `TruncatedMessage`。
-    pub enum DomainSetOp: u64, start = 1, step = 1 {
+    pub enum DomainControlOp: u64, start = 1, step = 1 {
         /// 将线程移入指定调度域。
         ///
-        /// `pub fn domain_set(ctl: Cap<DomainSet>, tcb: Cap<Tcb>, domain: u64) -> ErrorCode;`
+        /// `pub fn domain_set(ctl: Cap<DomainControl>, tcb: Cap<Tcb>, domain: u64) -> ErrorCode;`
         ///
         /// 请求为 `MessageInfo::with_caps(1, 1, 1)`，MR0 为 `domain`，附带能力 0 为 `tcb`。
         /// 域编号使用完整消息字检查，必须小于配置的域数。
@@ -24,7 +24,7 @@ repr_enum! {
         /// 修改循环调度表的一项。
         ///
         /// ```text
-        /// pub fn domain_schedule_configure(ctl: Cap<DomainSet>, index: u64, domain: u64,
+        /// pub fn domain_schedule_configure(ctl: Cap<DomainControl>, index: u64, domain: u64,
         ///     duration: moa_time::TimeNs) -> ErrorCode;
         /// ```
         ///
@@ -38,7 +38,7 @@ repr_enum! {
         ScheduleConfigure,
         /// 选择起始项并立即结束当前域窗口。
         ///
-        /// `pub fn domain_schedule_set_start(ctl: Cap<DomainSet>, index: u64) -> ErrorCode;`
+        /// `pub fn domain_schedule_set_start(ctl: Cap<DomainControl>, index: u64) -> ErrorCode;`
         ///
         /// 请求为 `MessageInfo::new(3, 1)`，MR0 为调度表下标 `index`。
         /// 下标越界返回 `RangeError`，目标为结束标记返回 `InvalidArgument`。
