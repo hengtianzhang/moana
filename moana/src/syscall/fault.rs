@@ -3,6 +3,7 @@
 
 use core::ptr;
 
+use moa_time::TimeNs;
 use moa_uapi::{BreakpointType, Fault, FaultLabel, LookupError, MessageInfo, UserContext};
 
 use super::tcb::sanitize_context;
@@ -49,12 +50,17 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    pub(crate) unsafe fn raise_timeout(&mut self, thread: *mut Tcb, badge: u64, consumed_ns: u64) {
+    pub(crate) unsafe fn raise_timeout(
+        &mut self,
+        thread: *mut Tcb,
+        badge: u64,
+        consumed_ns: TimeNs,
+    ) {
         // SAFETY: 调度器在预算耗尽时传入有效线程，不借出已经耗尽的 SC。
         unsafe {
             (*thread).fault = FaultLabel::Timeout.value();
             (*thread).fault_pc = (*thread).frame.elr_el1;
-            (*thread).fault_details = [badge, consumed_ns, 0];
+            (*thread).fault_details = [badge, consumed_ns.value(), 0];
             self.send_fault(thread, true);
         }
     }
@@ -121,7 +127,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     spsr: (*sender).frame.spsr_el1,
                     esr: first,
                 },
-                FaultLabel::Timeout => Fault::Timeout { badge: first, consumed_ns: second },
+                FaultLabel::Timeout => {
+                    Fault::Timeout { badge: first, consumed_ns: TimeNs::from(second) }
+                },
                 FaultLabel::Debug => Fault::Debug {
                     pc,
                     kind: BreakpointType::try_from(first).expect("invalid kernel breakpoint type"),

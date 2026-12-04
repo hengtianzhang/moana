@@ -347,6 +347,7 @@ dependencies = [
  "moa_bitflags",
  "moa_cpucap",
  "moa_sizes",
+ "moa_time",
  "moa_types",
 ]
 

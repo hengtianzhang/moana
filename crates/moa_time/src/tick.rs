@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 计数器与纳秒之间的整数换算。
+//! 计数器 tick、纳秒时长及其整数换算。
 
 use moa_types::newtype;
 
@@ -10,11 +10,20 @@ newtype! {
     pub struct Tick(u64);
 }
 
+newtype! {
+    /// 以纳秒为单位的时长，占一个 64 位消息字。
+    ///
+    /// 调度预算、周期、已消耗时间和调度域时长统一使用此单位。
+    /// 构造时保留完整数值，范围和最小可用时长由相应接口检查。
+    /// 纳秒是接口单位，实际计时与调度精度仍受硬件计时器频率限制。
+    pub struct TimeNs(u64);
+}
+
 /// 约分后的 tick 与纳秒之比。固定频率的调用者可以在编译期构造。
 #[derive(Clone, Copy, Debug)]
 pub struct TickRate {
-    ticks: u64,
-    nanos: u64,
+    ticks: Tick,
+    nanos: TimeNs,
 }
 
 impl TickRate {
@@ -28,13 +37,13 @@ impl TickRate {
         while b != 0 {
             (a, b) = (b, a % b);
         }
-        Some(Self { ticks: hz / a, nanos: NSEC_PER_SEC / a })
+        Some(Self { ticks: Tick::from(hz / a), nanos: TimeNs::from(NSEC_PER_SEC / a) })
     }
 
     /// 纳秒换算为 tick，向下取整。结果超出计数范围时返回 `None`。
     #[inline]
-    pub const fn nanos_to_ticks_floor(&self, nanos: u64) -> Option<Tick> {
-        match scale(nanos, self.ticks, self.nanos, false) {
+    pub const fn nanos_to_ticks_floor(&self, nanos: TimeNs) -> Option<Tick> {
+        match scale(nanos.value(), self.ticks.value(), self.nanos.value(), false) {
             Some(ticks) => Some(Tick::from(ticks)),
             None => None,
         }
@@ -42,8 +51,8 @@ impl TickRate {
 
     /// 纳秒换算为 tick，向上取整。结果超出计数范围时返回 `None`。
     #[inline]
-    pub const fn nanos_to_ticks_ceil(&self, nanos: u64) -> Option<Tick> {
-        match scale(nanos, self.ticks, self.nanos, true) {
+    pub const fn nanos_to_ticks_ceil(&self, nanos: TimeNs) -> Option<Tick> {
+        match scale(nanos.value(), self.ticks.value(), self.nanos.value(), true) {
             Some(ticks) => Some(Tick::from(ticks)),
             None => None,
         }
@@ -51,14 +60,20 @@ impl TickRate {
 
     /// tick 换算为纳秒，向下取整。结果超出 64 位时返回 `None`。
     #[inline]
-    pub const fn ticks_to_nanos_floor(&self, ticks: Tick) -> Option<u64> {
-        scale(ticks.value(), self.nanos, self.ticks, false)
+    pub const fn ticks_to_nanos_floor(&self, ticks: Tick) -> Option<TimeNs> {
+        match scale(ticks.value(), self.nanos.value(), self.ticks.value(), false) {
+            Some(nanos) => Some(TimeNs::from(nanos)),
+            None => None,
+        }
     }
 
     /// tick 换算为纳秒，向上取整。结果超出 64 位时返回 `None`。
     #[inline]
-    pub const fn ticks_to_nanos_ceil(&self, ticks: Tick) -> Option<u64> {
-        scale(ticks.value(), self.nanos, self.ticks, true)
+    pub const fn ticks_to_nanos_ceil(&self, ticks: Tick) -> Option<TimeNs> {
+        match scale(ticks.value(), self.nanos.value(), self.ticks.value(), true) {
+            Some(nanos) => Some(TimeNs::from(nanos)),
+            None => None,
+        }
     }
 }
 

@@ -3,6 +3,7 @@
 
 use core::array;
 
+use moa_time::TimeNs;
 use moa_types::repr_enum;
 
 use crate::{BreakpointType, LookupError, MessageInfo};
@@ -93,7 +94,7 @@ pub enum Fault {
         /// 调度上下文配置的 badge。
         badge: u64,
         /// 已消耗的纳秒数。
-        consumed_ns: u64,
+        consumed_ns: TimeNs,
     },
     /// 调试故障。
     Debug {
@@ -176,7 +177,7 @@ impl Fault {
                 encode_words(FaultLabel::UserException, [pc, sp, spsr, esr], limit, write)
             },
             Self::Timeout { badge, consumed_ns } => {
-                encode_words(FaultLabel::Timeout, [badge, consumed_ns], limit, write)
+                encode_words(FaultLabel::Timeout, [badge, consumed_ns.value()], limit, write)
             },
             Self::Debug { pc, kind, address, slot } => {
                 encode_words(FaultLabel::Debug, [pc, kind.value(), address, slot], limit, write)
@@ -265,7 +266,7 @@ impl Fault {
             },
             FaultLabel::Timeout => {
                 require(2)?;
-                Ok(Self::Timeout { badge: read(0), consumed_ns: read(1) })
+                Ok(Self::Timeout { badge: read(0), consumed_ns: TimeNs::from(read(1)) })
             },
             FaultLabel::Debug => {
                 require(4)?;

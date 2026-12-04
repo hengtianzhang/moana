@@ -1,17 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 时间单位常量与 ns/us/ms/s 换算
 
-use moa_types::newtype;
-
-newtype! {
-    /// 以纳秒为单位的时长，占一个 64 位消息字。
-    ///
-    /// 调度预算、周期、已消耗时间和调度域时长统一使用此单位。
-    /// 构造时保留完整数值，范围和最小可用时长由相应接口检查。
-    /// 纳秒是接口单位，实际计时与调度精度仍受硬件计时器频率限制。
-    pub struct TimeNs(u64);
-}
-
 /// 一秒包含的毫秒数
 pub const MSEC_PER_SEC: u64 = 1_000;
 /// 一毫秒包含的微秒数

@@ -1,5 +1,6 @@
 //! 通过公开接口核对故障类型和消息字布局。
 
+use moa_time::TimeNs;
 use moa_uapi::{BreakpointType, Fault, FaultDecodeError, FaultLabel, LookupError, MessageInfo};
 
 #[test]
@@ -64,7 +65,11 @@ fn fault_wire_words_round_trip() {
             FaultLabel::UserException,
             &[21, 22, 23, 24][..],
         ),
-        (Fault::Timeout { badge: 25, consumed_ns: 26 }, FaultLabel::Timeout, &[25, 26][..]),
+        (
+            Fault::Timeout { badge: 25, consumed_ns: TimeNs::from(26) },
+            FaultLabel::Timeout,
+            &[25, 26][..],
+        ),
         (
             Fault::Debug { pc: 27, kind: BreakpointType::Data, address: 28, slot: 29 },
             FaultLabel::Debug,

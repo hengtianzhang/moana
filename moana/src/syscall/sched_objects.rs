@@ -4,7 +4,7 @@
 use core::mem::size_of;
 use core::ptr;
 
-use moa_time::{NSEC_PER_SEC, Tick};
+use moa_time::{NSEC_PER_SEC, Tick, TimeNs};
 use moa_uapi::{
     DomainSetOp, ErrorCode, SchedContextFlags, SchedContextOp, SchedControlOp, Syscall,
 };
@@ -17,7 +17,7 @@ use crate::config::KernelConfig;
 use crate::kernel::NUM_DOMAINS;
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    fn nanos_to_ticks(nanos: u64, round_up: bool) -> Option<u64> {
+    fn nanos_to_ticks(nanos: TimeNs, round_up: bool) -> Option<u64> {
         let ticks = if round_up {
             Self::TICK_RATE.nanos_to_ticks_ceil(nanos)
         } else {
@@ -52,23 +52,24 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if cap.kind() != CapabilityKind::SchedulingContext {
                 return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
             }
-            let budget_ns = request.word(0);
-            let period_ns = request.word(1);
+            let budget_ns = TimeNs::from(request.word(0));
+            let period_ns = TimeNs::from(request.word(1));
             let extra = request.word(2);
-            let minimum = NSEC_PER_SEC.div_ceil(C::COUNTER_FREQUENCY_HZ);
-            let maximum =
-                Self::TICK_RATE.ticks_to_nanos_floor(Tick::from(u64::MAX / 4)).unwrap_or(u64::MAX);
+            let minimum = TimeNs::from(NSEC_PER_SEC.div_ceil(C::COUNTER_FREQUENCY_HZ));
+            let maximum = Self::TICK_RATE
+                .ticks_to_nanos_floor(Tick::from(u64::MAX / 4))
+                .unwrap_or(TimeNs::from(u64::MAX));
             let budget = Self::nanos_to_ticks(budget_ns, false)
                 .filter(|ticks| *ticks != 0)
-                .ok_or_else(|| InvocationError::range(minimum, maximum))?;
+                .ok_or_else(|| InvocationError::range(minimum.value(), maximum.value()))?;
             if period_ns < budget_ns {
-                return Err(InvocationError::range(budget_ns, maximum));
+                return Err(InvocationError::range(budget_ns.value(), maximum.value()));
             }
             let period = if period_ns == budget_ns {
                 0
             } else {
                 Self::nanos_to_ticks(period_ns, true)
-                    .ok_or_else(|| InvocationError::range(budget_ns, maximum))?
+                    .ok_or_else(|| InvocationError::range(budget_ns.value(), maximum.value()))?
             };
             let bytes = 1_usize
                 .checked_shl(u32::try_from(cap.size_bits()).unwrap_or(u32::MAX))
@@ -167,7 +168,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     }
                 },
                 SchedContextOp::Consumed => {
-                    self.syscall.result[0] = Self::consumed_ns(sc);
+                    self.syscall.result[0] = Self::consumed_ns(sc).value();
                     self.syscall.result_len = 1;
                 },
                 SchedContextOp::YieldTo => self.yield_to(request, sc)?,
@@ -254,7 +255,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 self.enqueue_front(target);
                 self.sched.reschedule = true;
             } else {
-                self.syscall.result[0] = Self::consumed_ns(sc);
+                self.syscall.result[0] = Self::consumed_ns(sc).value();
                 self.syscall.result_len = 1;
             }
             Ok(())
@@ -287,7 +288,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     request.require(3, 0)?;
                     let index = request.word(0);
                     let domain = request.word(1);
-                    let nanos = request.word(2);
+                    let nanos = TimeNs::from(request.word(2));
                     if index >= (self.domains.entries.len() - 1) as u64 {
                         return Err(InvocationError::range(
                             0,
@@ -297,7 +298,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     if domain >= NUM_DOMAINS as u64 {
                         return Err(InvocationError::range(0, (NUM_DOMAINS - 1) as u64));
                     }
-                    if nanos == 0
+                    if nanos.value() == 0
                         && (domain != 0 || usize::try_from(index).unwrap() == self.domains.start)
                     {
                         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
@@ -332,6 +333,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
 mod tests {
     use core::{array, ptr};
 
+    use moa_time::TimeNs;
     use moa_uapi::Syscall;
 
     use super::{Invocation, Refill, SchedulingContext, Tcb, ThreadState};
@@ -381,7 +383,7 @@ mod tests {
     fn sched_durations_round_to_ticks_and_respect_the_refill_limit() {
         fn nanos_to_ticks<C: KernelConfig>(
             _kernel: &KernelEntry<'_, C, 0>,
-            nanos: u64,
+            nanos: TimeNs,
             round_up: bool,
         ) -> Option<u64> {
             KernelEntry::<C, 0>::nanos_to_ticks(nanos, round_up)
@@ -392,12 +394,15 @@ mod tests {
             let kernel = KernelState::test_entry_at::<62_500_000>(&mut global);
             let narrow = u64::MAX / 62_500_000;
             for nanos in [0, 1, 16, 17, narrow, narrow + 1, u64::MAX] {
-                assert_eq!(nanos_to_ticks(&kernel, nanos, false), Some(nanos / 16));
-                assert_eq!(nanos_to_ticks(&kernel, nanos, true), Some(nanos.div_ceil(16)));
+                assert_eq!(nanos_to_ticks(&kernel, TimeNs::from(nanos), false), Some(nanos / 16));
+                assert_eq!(
+                    nanos_to_ticks(&kernel, TimeNs::from(nanos), true),
+                    Some(nanos.div_ceil(16))
+                );
             }
         }
         let kernel = KernelState::test_entry(&mut global);
-        assert_eq!(nanos_to_ticks(&kernel, u64::MAX / 4, true), Some(u64::MAX / 4));
-        assert_eq!(nanos_to_ticks(&kernel, u64::MAX / 4 + 1, false), None);
+        assert_eq!(nanos_to_ticks(&kernel, TimeNs::from(u64::MAX / 4), true), Some(u64::MAX / 4));
+        assert_eq!(nanos_to_ticks(&kernel, TimeNs::from(u64::MAX / 4 + 1), false), None);
     }
 }

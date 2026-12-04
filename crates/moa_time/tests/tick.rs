@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 按精确整数比例验证 tick 换算的全宽边界。
 
-use moa_time::{NSEC_PER_SEC, Tick, TickRate};
+use moa_time::{NSEC_PER_SEC, Tick, TickRate, TimeNs};
 
 #[test]
 fn rejects_zero_frequency() {
@@ -42,20 +42,20 @@ fn conversions_match_wide_arithmetic() {
             for value in [boundary.saturating_sub(1), boundary, boundary + 1] {
                 let Ok(input) = u64::try_from(value) else { continue };
                 assert_eq!(
-                    rate.nanos_to_ticks_floor(input).map(Tick::value),
+                    rate.nanos_to_ticks_floor(TimeNs::from(input)).map(Tick::value),
                     u64::try_from(value * hz / second).ok()
                 );
                 assert_eq!(
-                    rate.nanos_to_ticks_ceil(input).map(Tick::value),
+                    rate.nanos_to_ticks_ceil(TimeNs::from(input)).map(Tick::value),
                     u64::try_from((value * hz).div_ceil(second)).ok()
                 );
                 assert_eq!(
                     rate.ticks_to_nanos_floor(Tick::from(input)),
-                    u64::try_from(value * second / hz).ok()
+                    u64::try_from(value * second / hz).ok().map(TimeNs::from)
                 );
                 assert_eq!(
                     rate.ticks_to_nanos_ceil(Tick::from(input)),
-                    u64::try_from((value * second).div_ceil(hz)).ok()
+                    u64::try_from((value * second).div_ceil(hz)).ok().map(TimeNs::from)
                 );
             }
         }

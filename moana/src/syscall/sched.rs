@@ -3,7 +3,7 @@
 
 use core::ptr;
 
-use moa_time::{NSEC_PER_SEC, Tick, TickRate};
+use moa_time::{NSEC_PER_SEC, Tick, TickRate, TimeNs};
 use moa_uapi::MessageInfo;
 
 use super::{KernelEntry, SchedulingContext, Tcb, TcbSlot, ThreadState};
@@ -67,7 +67,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 {
                     let ticks = &(*sc).consumed;
                     let nanos = if *ticks > Self::MAX_REPLY_TICKS {
-                        u64::MAX
+                        TimeNs::from(u64::MAX)
                     } else {
                         Self::reply_nanos(ticks)
                     };
@@ -199,16 +199,18 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     }
 
     /// 将不超过 `MAX_REPLY_TICKS` 的计数换算为一个消息字的纳秒数。
-    fn reply_nanos(ticks: &u128) -> u64 {
+    fn reply_nanos(ticks: &u128) -> TimeNs {
         if let Ok(ticks) = u64::try_from(*ticks) {
             return Self::TICK_RATE.ticks_to_nanos_floor(Tick::from(ticks)).unwrap();
         }
         // 仅高于 1 GHz 的计数器可能在一次回复内表示超过 u64::MAX 的 tick。
-        u64::try_from(ticks * u128::from(NSEC_PER_SEC) / u128::from(C::COUNTER_FREQUENCY_HZ))
-            .unwrap()
+        let nanos =
+            u64::try_from(ticks * u128::from(NSEC_PER_SEC) / u128::from(C::COUNTER_FREQUENCY_HZ))
+                .unwrap();
+        TimeNs::from(nanos)
     }
 
-    pub(crate) unsafe fn consumed_ns(sc: *mut SchedulingContext) -> u64 {
+    pub(crate) unsafe fn consumed_ns(sc: *mut SchedulingContext) -> TimeNs {
         // SAFETY: SC 有效并由本核独占；分段读取保留超出返回值的计数。
         unsafe {
             let ticks = (*sc).consumed.min(Self::MAX_REPLY_TICKS);
@@ -241,7 +243,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if (*thread).yield_reply {
                 (*thread).frame.x[0] = 0;
                 (*thread).frame.x[1] = MessageInfo::new(0, 0, 0, 1).value();
-                (*thread).frame.x[2] = consumed;
+                (*thread).frame.x[2] = consumed.value();
             }
             self.cancel_yield(thread);
         }
@@ -270,7 +272,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
 mod tests {
     use core::{array, ptr};
 
-    use moa_time::Tick;
+    use moa_time::{Tick, TimeNs};
     use moa_uapi::{CapRights, FaultLabel};
 
     use super::{DomainEntry, SchedulingContext, Tcb, ThreadState};
@@ -295,11 +297,11 @@ mod tests {
                     sc.consumed = u128::from(ticks);
                     assert_eq!(
                         KernelEntry::<C, 0>::consumed_ns(&raw mut sc),
-                        ticks.min(maximum) * 16
+                        TimeNs::from(ticks.min(maximum) * 16)
                     );
                     assert_eq!(
                         KernelEntry::<C, 0>::consumed_ns(&raw mut sc),
-                        ticks.saturating_sub(maximum) * 16
+                        TimeNs::from(ticks.saturating_sub(maximum) * 16)
                     );
                     assert_eq!(sc.consumed, 0);
                 }
@@ -321,7 +323,10 @@ mod tests {
                 for ticks in [max + 1, 2 * max - 1, 2 * max, 2 * max + 1, u128::MAX] {
                     let expected = u64::try_from(ticks / 2).unwrap_or(u64::MAX);
                     sc.consumed = ticks;
-                    assert_eq!(KernelEntry::<C, 0>::consumed_ns(&raw mut sc), expected);
+                    assert_eq!(
+                        KernelEntry::<C, 0>::consumed_ns(&raw mut sc),
+                        TimeNs::from(expected)
+                    );
                     assert_eq!(sc.consumed, ticks.saturating_sub(2 * max));
                 }
             }
