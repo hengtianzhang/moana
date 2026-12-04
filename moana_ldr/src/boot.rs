@@ -57,7 +57,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     enable_exceptions();
 
     println!("Shared memory layout:");
-    phys_ranges("Shared RAM", C::SHARED_RAM.iter().copied());
+    phys_ranges("Shared RAM", C::SHARED_RAM);
 
     let packages = BootPackages::from_linker();
     assert!(!packages.kernel.is_empty(), "missing embedded kernel.pkg");
@@ -67,9 +67,10 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
         packages.app.len(),
     );
 
+    let loader = loader_range();
     let tables = PhysRange::new(C::LOADER_ALLOC_RAM.start.value().max(PAGE_SIZE), allocated_end);
     // SAFETY: 主核独占应用包和本核尾表的目标范围，并在全部从核之后交接。
-    let packages = unsafe { packages.prepare::<C>(cpuid, loader_range(), tables) };
+    let packages = unsafe { packages.prepare::<C>(cpuid, &loader, &tables) };
 
     let boot_timeout = const { C::COUNTER_FREQUENCY_HZ * KERNEL_BOOT_TIMEOUT_SECS };
     for secondary in (0..C::CPU_MAP.len()).filter(|&secondary| secondary != cpuid) {
@@ -109,7 +110,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     C::late_init();
     println!("Jumping to kernel on boot CPU{cpuid}");
     // SAFETY: 本核的内核映像、入口页表和 BootInfo 已装载完成。
-    unsafe { enter_kernel(launch) }
+    unsafe { enter_kernel(&launch) }
 }
 
 /// 加载器从核的 Rust 入口。
@@ -138,5 +139,5 @@ pub(crate) unsafe extern "Rust" fn secondary<C: LoaderConfig>(cpuid: usize) -> !
         pgd: PhysAddr::from(LAUNCH.pgd.load(Ordering::Relaxed)),
     };
     // SAFETY: Acquire 已同步目标映像、BootInfo 和页表。主核等待本核 ACK 后才重用交接槽。
-    unsafe { enter_kernel(launch) }
+    unsafe { enter_kernel(&launch) }
 }

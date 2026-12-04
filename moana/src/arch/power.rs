@@ -13,7 +13,7 @@ use crate::syscall::{InvocationError, KernelEntry};
 /// 在进入固件前按板级退出时延为释放队列和域切换预留时间。
 unsafe fn wake_deadline<C: KernelConfig, const RAM_BASE: u64>(
     k: &KernelEntry<'_, C, RAM_BASE>,
-    state: SuspendState,
+    state: &SuspendState,
 ) -> Result<Option<Tick>, InvocationError> {
     unsafe {
         // 执行预算只在运行时消耗。释放队列和域窗口须由能唤醒本核的计时器保证。
@@ -41,9 +41,9 @@ pub(crate) unsafe fn sleep<C: KernelConfig, const RAM_BASE: u64>(
     let offline = op == PowerManageOp::Offline;
     let light = op == PowerManageOp::SuspendLight;
     let state = match op {
-        PowerManageOp::SuspendLight => C::LIGHT_SLEEP.ok_or(denied)?,
-        PowerManageOp::SuspendDeep => C::DEEP_SLEEP.ok_or(denied)?,
-        PowerManageOp::Offline => SuspendState {
+        PowerManageOp::SuspendLight => C::LIGHT_SLEEP.as_ref().ok_or(denied)?,
+        PowerManageOp::SuspendDeep => C::DEEP_SLEEP.as_ref().ok_or(denied)?,
+        PowerManageOp::Offline => &SuspendState {
             parameter: 0,
             exit_ticks: 0,
             timer_wakes: false,
@@ -61,7 +61,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig, const RAM_BASE: u64>(
         if (!wake.is_null() && (*wake).pending) || Gic::pending::<C>() {
             return if offline { Err(busy) } else { Ok(()) };
         }
-        dispatch::update_timer(alarm);
+        dispatch::update_timer(alarm.as_ref());
         // 只屏蔽路由给本核且原本打开的 SPI。其余核继续独立处理自己的中断。
         let mut masked = [0u32; 32];
         if offline {
@@ -114,7 +114,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig, const RAM_BASE: u64>(
         {
             local.restore::<C>(&k.irq.gic);
         }
-        for (bank, bits) in (0u32..).zip(masked).filter(|(_, bits)| *bits != 0) {
+        for (bank, bits) in (0u32..).zip(masked.iter().copied()).filter(|(_, bits)| *bits != 0) {
             let mut bits = bits;
             while bits != 0 {
                 k.irq.gic.mask_irq::<C>(bank * 32 + bits.trailing_zeros(), false);
@@ -123,7 +123,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig, const RAM_BASE: u64>(
         }
         k.sched.now = k.sched.now.saturating_add(paused);
         k.account(regs::cntvct_el0());
-        dispatch::update_timer(k.next_deadline());
+        dispatch::update_timer(k.next_deadline().as_ref());
         k.syscall.restore_registers = true;
         k.sched.reschedule = true;
         result.map(|_| ())

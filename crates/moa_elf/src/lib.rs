@@ -216,9 +216,8 @@ impl<'a> Elf64<'a> {
         let table = bytes.get(phoff..table_end).ok_or(ElfError::Truncated)?;
         let (headers, _) = table.as_chunks();
         let entry = u64::from_le_bytes(field(header, 24));
-        let elf = Self { bytes, entry, headers };
-        elf.validate_segments()?;
-        Ok(elf)
+        Self::validate_segments(bytes, headers, entry)?;
+        Ok(Self { bytes, entry, headers })
     }
 
     /// 映像的虚拟入口地址。
@@ -239,13 +238,18 @@ impl<'a> Elf64<'a> {
         self.program_headers().filter(|header| header.kind() == PT_LOAD && header.memsz() != 0)
     }
 
-    fn validate_segments(&self) -> Result<(), ElfError> {
+    fn validate_segments(
+        bytes: &[u8],
+        headers: &[[u8; PROGRAM_HEADER_SIZE]],
+        entry: u64,
+    ) -> Result<(), ElfError> {
         let mut has_entry = false;
-        for header in self.program_headers() {
+        for raw in headers {
+            let header = ProgramHeader { bytes, header: raw };
             match header.kind() {
                 PT_LOAD => {
                     header.validate_load()?;
-                    has_entry |= header.contains_instruction(self.entry);
+                    has_entry |= header.contains_instruction(entry);
                 },
                 PT_DYNAMIC | PT_INTERP => return Err(ElfError::DynamicLinking),
                 _ => {},

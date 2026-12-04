@@ -24,7 +24,7 @@ use crate::ipc::{call2_4, ipc_buffer};
 pub unsafe fn asid_control_make_pool(
     ctl: Cap<AsidControl>,
     untyped: Cap<Untyped>,
-    dest: CapPath,
+    dest: &CapPath,
 ) -> Result<()> {
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。

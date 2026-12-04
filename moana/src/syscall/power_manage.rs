@@ -62,7 +62,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     if cpu == self.topology.cpuid {
                         return Err(InvocationError::new(ErrorCode::ResourceBusy));
                     }
-                    let target = self.topology.cpus[cpu];
+                    let target = &self.topology.cpus[cpu];
                     // SAFETY: 目标和常驻入口来自同一条启动记录，恢复现场由目标核自行取得。
                     let status = unsafe {
                         C::PSCI_CONDUIT.invoke(

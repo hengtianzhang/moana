@@ -2,7 +2,7 @@
 
 use core::mem::{align_of, size_of};
 
-use moa_uapi::{ErrorCode, LookupFailure, ObjectType, UntypedOp};
+use moa_uapi::{ErrorCode, LookupError, ObjectType, UntypedOp};
 
 const _: () = {
     assert!(UntypedOp::Retype.value() == 1);
@@ -67,21 +67,21 @@ fn object_result_numbers_are_fixed() {
 
 #[test]
 fn lookup_failure_numbers_match_sel4_error_details() {
-    let expected = [
-        (LookupFailure::InvalidRoot, 1),
-        (LookupFailure::MissingCapability, 2),
-        (LookupFailure::DepthMismatch, 3),
-        (LookupFailure::GuardMismatch, 4),
-    ];
-    assert_eq!(LookupFailure::ALL.len(), expected.len());
-    for (kind, value) in expected {
-        assert_eq!(kind.value(), value);
-        assert_eq!(LookupFailure::try_from(value), Some(kind));
+    for (reason, words, count) in [
+        (LookupError::InvalidRoot, [1, 0, 0, 0], 1),
+        (LookupError::MissingCapability { bits_left: 7 }, [2, 7, 0, 0], 2),
+        (LookupError::DepthMismatch { bits_left: 7, required_bits: 9 }, [3, 7, 9, 0], 3),
+        (LookupError::GuardMismatch { bits_left: 7, guard_bits: 9, guard: 2 }, [4, 7, 2, 9], 4),
+    ] {
+        let mut encoded = Vec::new();
+        reason.encode(|word| encoded.push(word));
+        assert_eq!(encoded, words[..count]);
+        let [tag, left, detail, guard_bits] = words;
+        assert_eq!(LookupError::decode(count, tag, left, detail, || guard_bits), Some(reason));
     }
-    for value in [0, 5, (1 << 32) | 1, u64::MAX] {
-        assert_eq!(LookupFailure::try_from(value), None);
+    for tag in [0, 5, (1 << 32) | 1, u64::MAX] {
+        assert_eq!(LookupError::decode(4, tag, 0, 0, || 0), None);
     }
-    assert_eq!(size_of::<LookupFailure>(), size_of::<u64>());
 }
 
 #[test]

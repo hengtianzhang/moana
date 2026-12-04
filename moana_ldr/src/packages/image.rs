@@ -14,7 +14,7 @@ const READ: u32 = SegmentFlags::READ.value();
 const READ_EXECUTE: u32 = SegmentFlags::READ.union(SegmentFlags::EXECUTE).value();
 const READ_WRITE: u32 = SegmentFlags::READ.union(SegmentFlags::WRITE).value();
 
-pub(super) fn kernel_end(elf: Elf64<'_>) -> u64 {
+pub(super) fn kernel_end(elf: &Elf64<'_>) -> u64 {
     let mut end = KERNEL_LINK_BASE;
     for segment in elf.load_segments() {
         assert!(segment.vaddr() >= end, "kernel PT_LOAD ranges overlap or precede the link base");
@@ -24,7 +24,7 @@ pub(super) fn kernel_end(elf: Elf64<'_>) -> u64 {
 }
 
 /// 从冷启动段读取链接偏移，恢复入口必须位于后续常驻可执行段的文件数据中。
-pub(super) fn resume_offset(elf: Elf64<'_>) -> u64 {
+pub(super) fn resume_offset(elf: &Elf64<'_>) -> u64 {
     let mut segments = elf.load_segments();
     let head = segments.next().expect("missing kernel entry segment");
     assert_eq!(head.vaddr(), KERNEL_LINK_BASE, "invalid kernel header address");
@@ -42,7 +42,7 @@ pub(super) fn resume_offset(elf: Elf64<'_>) -> u64 {
     offset
 }
 
-fn root_stack(elf: Elf64<'_>, limit: u64) -> RootTaskStack {
+fn root_stack(elf: &Elf64<'_>, limit: u64) -> RootTaskStack {
     let mut headers = elf.program_headers().filter(|header| header.kind() == PT_GNU_STACK);
     let header = headers.next().expect("missing root task PT_GNU_STACK");
     assert!(headers.next().is_none(), "duplicate root task PT_GNU_STACK");
@@ -59,13 +59,13 @@ fn root_stack(elf: Elf64<'_>, limit: u64) -> RootTaskStack {
 }
 
 /// 返回需要装载的页范围，以及由内核提供物理页的用户栈。
-pub(super) fn root_layout(elf: Elf64<'_>, limit: u64) -> (Range<u64>, RootTaskStack) {
+pub(super) fn root_layout(elf: &Elf64<'_>, limit: u64) -> (Range<u64>, RootTaskStack) {
     let stack = root_stack(elf, limit);
     let mut start = u64::MAX;
     let mut end = 0;
     let mut permissions = 0;
     for segment in elf.load_segments() {
-        let region = root_pages(segment);
+        let region = root_pages(&segment);
         assert!(region.start >= end, "root task PT_LOAD pages overlap or are unordered");
         start = start.min(region.start);
         end = region.end;
@@ -82,27 +82,17 @@ pub(super) fn root_layout(elf: Elf64<'_>, limit: u64) -> (Range<u64>, RootTaskSt
     (start..end, stack)
 }
 
-const EMPTY_REGION: ImageRegion = ImageRegion { paddr: PhysAddr::from(0), vaddr: 0, len: 0 };
-
-/// 将首个用户任务的各段装入已经验证的物理区间。
+/// 将首个用户任务的各段装入物理区间，直接填写交接页内的段记录。
 /// # Safety
-/// 调用方须保证目标范围恒等映射、可写、独占，并与源映像分开。
+/// 调用方须保证目标范围恒等映射、可写、独占，并与源映像及交接页分开。
 pub(super) unsafe fn load_root(
-    elf: Elf64<'_>,
+    elf: &Elf64<'_>,
     virtual_base: u64,
     physical_base: u64,
-    stack: RootTaskStack,
-) -> RootTaskImage {
-    let mut image = RootTaskImage {
-        entry: elf.entry(),
-        text: EMPTY_REGION,
-        rodata: EMPTY_REGION,
-        data: EMPTY_REGION,
-        bss: EMPTY_REGION,
-        stack,
-    };
+    image: &mut RootTaskImage,
+) {
     for segment in elf.load_segments() {
-        let pages = root_pages(segment);
+        let pages = root_pages(&segment);
         let paddr = physical_base + (segment.vaddr() - virtual_base);
         let before = segment.vaddr() - pages.start;
         let after = pages.end - (segment.vaddr() + segment.memsz());
@@ -111,7 +101,7 @@ pub(super) unsafe fn load_root(
         // SAFETY: 调用方保证完整的页范围可写且不与任何其他映像重叠。
         unsafe {
             ptr::write_bytes((paddr - before) as *mut u8, 0, leading);
-            load_segment(segment, paddr);
+            load_segment(&segment, paddr);
             ptr::write_bytes((paddr + segment.memsz()) as *mut u8, 0, trailing);
         }
         let region = ImageRegion {
@@ -134,13 +124,12 @@ pub(super) unsafe fn load_root(
             _ => unreachable!("root task segment has been validated"),
         }
     }
-    image
 }
 
 /// 复制已校验的装载段，并清零文件内容之后的内存。
 /// # Safety
 /// 段在 `paddr` 起始的整个内存范围须可写，且不与段文件数据重叠。
-pub(super) unsafe fn load_segment(segment: ProgramHeader<'_>, paddr: u64) {
+pub(super) unsafe fn load_segment(segment: &ProgramHeader<'_>, paddr: u64) {
     let bytes = segment.file_data().expect("validated PT_LOAD data");
     let zero_len =
         usize::try_from(segment.memsz() - segment.filesz()).expect("PT_LOAD zero fill length");
@@ -152,7 +141,7 @@ pub(super) unsafe fn load_segment(segment: ProgramHeader<'_>, paddr: u64) {
     }
 }
 
-fn root_pages(segment: ProgramHeader<'_>) -> Range<u64> {
+fn root_pages(segment: &ProgramHeader<'_>) -> Range<u64> {
     let start = align_down(segment.vaddr(), PAGE_SIZE);
     let end = segment.vaddr() + segment.memsz();
     assert!(end <= u64::MAX - (PAGE_SIZE - 1), "root task PT_LOAD page range wraps");

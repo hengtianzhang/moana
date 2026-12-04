@@ -36,7 +36,7 @@ pub(crate) extern "Rust" fn start_kernel<C: KernelConfig>(bootinfo: &BootInfo) -
     bootinfo.report_kernel_status(KernelBootStatus::ACK);
 
     // SAFETY: 启动 RAM 中所有在用区间已经登记，当前核独占页表和根任务对象。
-    unsafe { root::start::<C>(&mut memblock, bootinfo, image) }
+    unsafe { root::start::<C>(&mut memblock, bootinfo, &image) }
 }
 
 /// 调用方须保证描述符属于该启动块，且表项在借用期间可按 T 读取。

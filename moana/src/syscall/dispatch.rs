@@ -3,8 +3,9 @@
 
 use core::ptr;
 
-use moa_uapi::{CapRights, ErrorCode, FaultLabel, LookupFailure, MessageInfo, Syscall};
+use moa_uapi::{CapRights, ErrorCode, FaultLabel, LookupError, MessageInfo, Syscall};
 
+use super::capability::lookup_address;
 use super::ipc::store_word;
 use super::{
     CapabilityKind, CapabilitySlot, Invocation, InvocationError, KernelEntry, Notification, Reply,
@@ -27,7 +28,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 self.raise_exception(
                     FaultLabel::UnknownSyscall,
                     (*thread).frame.elr_el1.wrapping_sub(4),
-                    [0; 3],
+                    &[0; 3],
                 );
                 return;
             };
@@ -42,7 +43,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         lookup_slot((*thread).cap(TcbSlot::CSpace), reply_address, 64, false, true)
                         && (*slot).cap.kind() == CapabilityKind::Reply
                     {
-                        self.send_reply(thread, (*slot).cap);
+                        let cap = &(*slot).cap;
+                        self.send_reply(thread, cap.pointer(), cap.rights());
                     }
                     self.invoke_receive(thread, source, true, true);
                 },
@@ -82,13 +84,13 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         // SAFETY: 本核独占当前线程，未超时时原 CSpace 的槽保持有效。
         unsafe {
             if let Some(thread) = self.begin_syscall(now) {
-                let cap = (*slot).cap;
+                let cap = &(*slot).cap;
                 if op == Syscall::Send
                     && cap.kind() == CapabilityKind::Endpoint
                     && cap.rights().contains(CapRights::WRITE)
                     && MessageInfo::from((*thread).frame.x[1]).extra_caps() == 0
                 {
-                    self.send_ipc(thread, cap, true, false, false);
+                    self.send_ipc(thread, *cap, true, false, false);
                 } else {
                     self.invoke_slot(thread, slot, op);
                 }
@@ -136,7 +138,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     unsafe fn invoke_send(&mut self, thread: *mut Tcb, address: u64, syscall: Syscall) {
         // SAFETY: thread 为入口当前线程，CSpace 和消息缓冲区由已安装能力保活。
         unsafe {
-            let slot = match lookup_slot((*thread).cap(TcbSlot::CSpace), address, 64, false, true) {
+            let slot = match lookup_address((*thread).cap(TcbSlot::CSpace), address, false) {
                 Ok(slot) => slot,
                 Err(error) => {
                     if matches!(syscall, Syscall::Send | Syscall::Call) {
@@ -161,7 +163,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         let donate = call || combined;
         // SAFETY: 调用方已验证目标槽，所引用的对象在调用期间保活。
         unsafe {
-            let cap = (*slot).cap;
+            let cap = &(*slot).cap;
             if cap.kind() == CapabilityKind::Notification && cap.rights().contains(CapRights::WRITE)
             {
                 self.send_signal(cap.pointer::<Notification>(), cap.data());
@@ -199,11 +201,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let mut registers = None;
             let result = match cap.kind() {
                 CapabilityKind::Endpoint if cap.rights().contains(CapRights::WRITE) => {
-                    self.send_ipc(thread, cap, blocking, call, donate);
+                    self.send_ipc(thread, *cap, blocking, call, donate);
                     return;
                 },
                 CapabilityKind::Reply => {
-                    self.send_reply(thread, cap);
+                    self.send_reply(thread, cap.pointer(), cap.rights());
                     return;
                 },
                 CapabilityKind::SharedUntyped | CapabilityKind::Untyped => {
@@ -232,7 +234,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 && (*thread).yield_to.is_null()
                 && (*thread).state == ThreadState::Runnable
             {
-                self.invocation_reply(thread, &result, registers);
+                self.invocation_reply(thread, &result, registers.as_ref());
             }
         }
     }
@@ -242,7 +244,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         &self,
         thread: *mut Tcb,
         result: &Result<(), InvocationError>,
-        registers: Option<(&TrapFrame, usize)>,
+        registers: Option<&(&TrapFrame, usize)>,
     ) {
         // 空回复和单字回复只涉及调用者寄存器。
         if result.is_ok() && registers.is_none() && self.syscall.result_len <= 1 {
@@ -266,20 +268,27 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         &self,
         thread: *mut Tcb,
         result: &Result<(), InvocationError>,
-        registers: Option<(&TrapFrame, usize)>,
+        registers: Option<&(&TrapFrame, usize)>,
     ) {
         // SAFETY: 已确认调用者可接收回复，读取的目标现场由本次调用持有的能力保活。
         unsafe {
             match (result, registers) {
-                (Err(error), _) => Self::write_reply(
-                    thread,
-                    error.code,
-                    error.words[..error.length].iter().copied(),
-                ),
+                (Err(error), _) => {
+                    let mut count = 0;
+                    error.encode(|word| {
+                        if count < 4 || !(*thread).ipc_buffer(true).is_null() {
+                            (*thread).write_message_word(count, word);
+                            count += 1;
+                        }
+                    });
+                    (*thread).frame.x[0] = 0;
+                    (*thread).frame.x[1] =
+                        MessageInfo::new(error.code().value(), 0, 0, count as u64).value();
+                },
                 (Ok(()), Some((frame, length))) => Self::write_reply(
                     thread,
                     ErrorCode::NoError,
-                    (0..length).map(|i| *frame.abi_word(i)),
+                    (0..*length).map(|i| *frame.abi_word(i)),
                 ),
                 (Ok(()), None) => Self::write_reply(
                     thread,
@@ -330,7 +339,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let Some(slot) = self.receive_slot(thread, address) else {
                 return;
             };
-            let cap = (*slot).cap;
+            let cap = &(*slot).cap;
             if !cap.rights().contains(CapRights::READ) {
                 self.receive_invalid(thread, address);
                 return;
@@ -350,7 +359,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     } else {
                         ptr::null_mut()
                     };
-                    self.receive_ipc(thread, cap, blocking, reply);
+                    self.receive_ipc(thread, cap.pointer(), blocking, reply);
                 },
                 CapabilityKind::Notification => {
                     let notification = cap.pointer::<Notification>();
@@ -372,7 +381,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     ) -> Option<*mut CapabilitySlot> {
         // SAFETY: thread 持有有效 CSpace，失败通过自身故障能力处理。
         unsafe {
-            match lookup_slot((*thread).cap(TcbSlot::CSpace), address, 64, false, false) {
+            match lookup_address((*thread).cap(TcbSlot::CSpace), address, false) {
                 Ok(slot) => Some(slot),
                 Err(error) => {
                     self.capability_fault(thread, address, true, error);
@@ -385,12 +394,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     unsafe fn receive_invalid(&mut self, thread: *mut Tcb, address: u64) {
         // SAFETY: 同 receive_slot；类型和权限错误采用缺失能力故障布局。
         unsafe {
-            self.capability_fault(
-                thread,
-                address,
-                true,
-                InvocationError::lookup(false, LookupFailure::MissingCapability, 0, 0, 0),
-            );
+            self.capability_fault(thread, address, true, LookupError::MissingCapability {
+                bits_left: 0,
+            });
         }
     }
 
@@ -442,7 +448,7 @@ mod tests {
     fn resolved_send_waits_for_budget_before_signalling() {
         let mut global = KernelState::test_storage();
         let mut kernel = KernelState::test_entry(&mut global);
-        let mut thread = Tcb::new();
+        let mut thread = Tcb::STOPPED;
         let mut notification = Notification::new();
         let mut refills = [Refill::EMPTY; 2];
         // SAFETY: 本核独占线程、有效槽和指针指向的对象，整个测试期间地址稳定。
@@ -480,7 +486,7 @@ mod tests {
         let mut global = KernelState::test_storage();
         let mut kernel = KernelState::test_entry(&mut global);
         kernel.topology.cpus = slice::from_ref(&CPU);
-        let mut thread = Tcb::new();
+        let mut thread = Tcb::STOPPED;
         thread.state = ThreadState::Runnable;
         thread.frame.x[1] = MessageInfo::new(PowerManageOp::CpuState.value(), 0, 0, 1).value();
         let saved = thread.frame;
@@ -513,8 +519,8 @@ mod tests {
 
         let mut page = Page(MaybeUninit::uninit());
         let buffer = page.0.as_mut_ptr();
-        let mut caller = Tcb::new();
-        let mut target = Tcb::new();
+        let mut caller = Tcb::STOPPED;
+        let mut target = Tcb::STOPPED;
         for i in 0..7 {
             *target.frame.abi_word_mut(i) = 10 + u64::try_from(i).unwrap();
         }
@@ -533,7 +539,7 @@ mod tests {
                     12,
                     false,
                 ));
-                kernel.invocation_reply(&raw mut caller, &Ok(()), Some((&target.frame, 7)));
+                kernel.invocation_reply(&raw mut caller, &Ok(()), Some(&(&target.frame, 7)));
                 assert_eq!(MessageInfo::from(caller.frame.x[1]).nr_mrs(), delivered);
                 assert_eq!(caller.frame.x[2..6], [10, 11, 12, 13]);
                 let tail = if delivered == 4 { [0; 3] } else { [14, 15, 16] };
@@ -541,7 +547,7 @@ mod tests {
                 assert_eq!((&(*buffer).msg)[4..7], tail);
                 assert_eq!((*buffer).msg[7], 0);
             }
-            kernel.invocation_reply(&raw mut caller, &Ok(()), Some((&target.frame, 2)));
+            kernel.invocation_reply(&raw mut caller, &Ok(()), Some(&(&target.frame, 2)));
             assert_eq!(MessageInfo::from(caller.frame.x[1]).nr_mrs(), 2);
             assert_eq!(caller.frame.x[4..6], [12, 13]);
         }
@@ -550,7 +556,7 @@ mod tests {
     #[test]
     fn signal_and_poll_only_modify_the_declared_result_register() {
         let mut notification = Notification::new();
-        let mut thread = Tcb::new();
+        let mut thread = Tcb::STOPPED;
         let mut slots: [CapabilitySlot; 2] =
             array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
         let mut global = KernelState::test_storage();

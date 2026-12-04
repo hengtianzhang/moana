@@ -343,7 +343,7 @@ mod tests {
     fn replacing_a_yield_waiter_leaves_other_contexts_pending() {
         let mut global = KernelState::test_storage();
         let mut kernel = KernelState::test_entry(&mut global);
-        let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::new());
+        let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::STOPPED);
         let mut refills = [[Refill::EMPTY; 2]; 2];
         // SAFETY: 两个 SC 和全部调用者在延期读取完成前保持地址稳定。
         unsafe {

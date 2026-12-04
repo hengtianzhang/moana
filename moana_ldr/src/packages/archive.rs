@@ -5,17 +5,20 @@ use moa_cpio::{CpioArchive, CpioEntry};
 const KERNEL_BINDING: &[u8] = b"kernel/cpu";
 const ROOT_BINDING: &[u8] = b"root_task/cpu";
 
-pub(super) fn images(archive: CpioArchive<'_>, cpuid: usize) -> (&[u8], &[u8]) {
+pub(super) fn images<'a>(archive: &CpioArchive<'a>, cpuid: usize) -> (&'a [u8], &'a [u8]) {
     let mut kernel = None;
     let mut root = None;
     for entry in archive.entries() {
         let entry = entry.expect("invalid kernel.pkg archive");
         if matches_cpu(entry.name, KERNEL_BINDING, cpuid) {
-            assert!(kernel.replace(target(entry)).is_none(), "duplicate kernel/cpu{cpuid} binding");
+            assert!(
+                kernel.replace(target(&entry)).is_none(),
+                "duplicate kernel/cpu{cpuid} binding"
+            );
         }
         if matches_cpu(entry.name, ROOT_BINDING, cpuid) {
             assert!(
-                root.replace(target(entry)).is_none(),
+                root.replace(target(&entry)).is_none(),
                 "duplicate root_task/cpu{cpuid} binding"
             );
         }
@@ -63,7 +66,7 @@ fn matches_cpu(path: &[u8], prefix: &[u8], cpuid: usize) -> bool {
     id == Some(cpuid)
 }
 
-fn target(entry: CpioEntry<'_>) -> &[u8] {
+fn target<'a>(entry: &CpioEntry<'a>) -> &'a [u8] {
     let destination = entry.symlink_target().expect("CPU binding must be a symlink");
     let name = destination.strip_prefix(b"../elf/").expect("CPU binding must point into elf/");
     assert!(

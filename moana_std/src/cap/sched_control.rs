@@ -40,7 +40,7 @@ pub struct SchedParams {
 pub unsafe fn sched_control_configure(
     ctl: Cap<SchedControl>,
     sc: Cap<SchedContext>,
-    params: SchedParams,
+    params: &SchedParams,
 ) -> Result<()> {
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。

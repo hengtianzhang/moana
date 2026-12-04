@@ -196,7 +196,7 @@ impl Irqchip for GicV3 {
         };
         let version = arch >> GIC_PIDR2_ARCH_SHIFT;
         println!("GICv{version}: GICD={:#018x}, SPIs={}", distributor.value(), irqs - FIRST_SPI);
-        phys_ranges("GICR", config.redistributors.iter().copied());
+        phys_ranges("GICR", config.redistributors);
     }
 
     /// 唤醒本核重分发器，配置本地中断和系统寄存器接口。
@@ -226,7 +226,7 @@ impl Irqchip for GicV3 {
         }
         print!("SPI routes:");
         // SAFETY: 全局初始化已发布分发器基址和中断范围。
-        let Distributor { base, irqs } = unsafe { self.dist.get() };
+        let &Distributor { base, irqs } = unsafe { self.dist.get_ref() };
         for route in C::SPI_ROUTES {
             let intid = route.intid as usize;
             assert!(intid < irqs, "GICv3 does not implement SPI {intid}");

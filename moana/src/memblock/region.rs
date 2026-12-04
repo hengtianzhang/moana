@@ -47,7 +47,7 @@ impl MemBlockType {
         let mut hi = self.cnt;
         while lo < hi {
             let mid = usize::midpoint(lo, hi);
-            let range = self.regions[mid];
+            let range = &self.regions[mid];
             if addr < range.start.value() {
                 hi = mid;
             } else if addr >= range.end.value() {
@@ -60,7 +60,7 @@ impl MemBlockType {
     }
 
     /// 判断给定物理区间是否与已登记区间相交。空区间和仅端点相接的区间返回 `false`。
-    pub fn overlaps(&self, range: PhysRange) -> bool {
+    pub fn overlaps(&self, range: &PhysRange) -> bool {
         if range.is_empty() {
             return false;
         }
@@ -74,7 +74,7 @@ impl MemBlockType {
     /// # Errors
     /// 区间为空或需要新增表项且表已满时返回错误。
     #[moa_sec_macros::init]
-    pub fn add_range(&mut self, mut range: PhysRange) -> Result<()> {
+    pub fn add_range(&mut self, range: &PhysRange) -> Result<()> {
         if range.is_empty() {
             return Err(MemBlockError::InvalidRange);
         }
@@ -82,6 +82,7 @@ impl MemBlockType {
         let regions = self.regions();
         let first = regions.partition_point(|r| r.end < range.start);
         let mut next = first;
+        let mut range = *range;
         let mut merged_bytes = 0;
         for old in &regions[first..] {
             if old.start > range.end {
@@ -111,7 +112,7 @@ impl MemBlockType {
     /// # Errors
     /// 区间为空，或表已满且需要把一个区间拆成两段时返回错误。
     #[moa_sec_macros::init]
-    pub fn remove_range(&mut self, range: PhysRange) -> Result<()> {
+    pub fn remove_range(&mut self, range: &PhysRange) -> Result<()> {
         if range.is_empty() {
             return Err(MemBlockError::InvalidRange);
         }

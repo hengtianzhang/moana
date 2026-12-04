@@ -65,8 +65,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     && !(*sc).ready(now)
                     && endpoint.can_call_endpoint()
                 {
-                    let ticks = (*sc).consumed;
-                    let nanos = if ticks > Self::MAX_REPLY_TICKS {
+                    let ticks = &(*sc).consumed;
+                    let nanos = if *ticks > Self::MAX_REPLY_TICKS {
                         u64::MAX
                     } else {
                         Self::reply_nanos(ticks)
@@ -143,7 +143,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if !self.current.is_null() {
                 let sc = (*self.current).sc;
                 if !sc.is_null() && (*sc).length != 0 {
-                    let head = *(*sc).refills.add((*sc).head);
+                    let head = &*(*sc).refills.add((*sc).head);
                     deadline = deadline.min(self.sched.now.saturating_add(head.amount));
                 }
             }
@@ -179,10 +179,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     }
 
     pub(crate) fn switch_domain(&mut self, index: usize) {
-        let entry = self.domains.entries[index];
-        self.sched.domain = entry.domain;
+        let domain = self.domains.entries[index].domain;
+        let duration = self.domains.entries[index].duration;
+        self.sched.domain = domain;
         self.domains.index = index;
-        self.sched.domain_deadline = self.sched.now.saturating_add(entry.duration);
+        self.sched.domain_deadline = self.sched.now.saturating_add(duration);
         self.sched.reschedule = true;
     }
 
@@ -198,8 +199,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     }
 
     /// 将不超过 `MAX_REPLY_TICKS` 的计数换算为一个消息字的纳秒数。
-    fn reply_nanos(ticks: u128) -> u64 {
-        if let Ok(ticks) = u64::try_from(ticks) {
+    fn reply_nanos(ticks: &u128) -> u64 {
+        if let Ok(ticks) = u64::try_from(*ticks) {
             return Self::TICK_RATE.ticks_to_nanos_floor(Tick::from(ticks)).unwrap();
         }
         // 仅高于 1 GHz 的计数器可能在一次回复内表示超过 u64::MAX 的 tick。
@@ -212,7 +213,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         unsafe {
             let ticks = (*sc).consumed.min(Self::MAX_REPLY_TICKS);
             (*sc).consumed -= ticks;
-            Self::reply_nanos(ticks)
+            Self::reply_nanos(&ticks)
         }
     }
 
@@ -332,8 +333,8 @@ mod tests {
 
     #[test]
     fn current_keeps_equal_priority_cpu_until_slice_expiry() {
-        let mut first = Tcb::new();
-        let mut second = Tcb::new();
+        let mut first = Tcb::STOPPED;
+        let mut second = Tcb::STOPPED;
         let mut first_refills = [Refill::EMPTY; 2];
         let mut second_refills = [Refill::EMPTY; 2];
         let mut global = KernelState::test_storage();
@@ -360,7 +361,7 @@ mod tests {
     fn release_queue_preserves_equal_deadlines_when_reordered_or_cancelled() {
         let mut global = KernelState::test_storage();
         let mut kernel = KernelState::test_entry(&mut global);
-        let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::new());
+        let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::STOPPED);
         let mut refills = [[Refill::EMPTY; 2]; 5];
         // SAFETY: 线程、SC 与补充数组在队列排空前保持地址稳定。
         unsafe {
@@ -391,7 +392,7 @@ mod tests {
 
     #[test]
     fn exhausted_budget_releases_and_yield_does_not_count_as_execution() {
-        let mut thread = Tcb::new();
+        let mut thread = Tcb::STOPPED;
         let mut refills = [Refill::EMPTY; 2];
         let mut global = KernelState::test_storage();
         let mut kernel = KernelState::test_entry(&mut global);
@@ -415,7 +416,7 @@ mod tests {
     #[test]
     fn timeout_waits_for_handler_without_donating_exhausted_sc() {
         for (prior, expected_ns) in [(0, 10), (u128::from(u64::MAX), u64::MAX)] {
-            let mut thread = Tcb::new();
+            let mut thread = Tcb::STOPPED;
             let mut endpoint = Endpoint::new();
             let mut refills = [Refill::EMPTY; 2];
             let mut global = KernelState::test_storage();
@@ -452,8 +453,8 @@ mod tests {
 
     #[test]
     fn domain_windows_keep_independent_ready_queues() {
-        let mut first = Tcb::new();
-        let mut second = Tcb::new();
+        let mut first = Tcb::STOPPED;
+        let mut second = Tcb::STOPPED;
         second.domain = 1;
         let mut first_refills = [Refill::EMPTY; 2];
         let mut second_refills = [Refill::EMPTY; 2];
@@ -484,8 +485,8 @@ mod tests {
 
     #[test]
     fn deleting_sc_clears_bindings_and_completes_pending_consumption() {
-        let mut owner = Tcb::new();
-        let mut waiter = Tcb::new();
+        let mut owner = Tcb::STOPPED;
+        let mut waiter = Tcb::STOPPED;
         let mut notification = Notification::new();
         let mut reply = Reply::new();
         let mut refills = [Refill::EMPTY; 2];

@@ -6,7 +6,7 @@ use core::ptr;
 
 use moa_sizes::Sizes;
 use moa_types::{newtype, repr_enum};
-use moa_uapi::{CapData, CapRights, ErrorCode, LookupFailure, PhysRange};
+use moa_uapi::{CapData, CapRights, ErrorCode, LookupError, PhysRange};
 
 use super::InvocationError;
 use crate::mmap;
@@ -120,15 +120,15 @@ impl Capability {
     const RIGHTS_SHIFT: u32 = 53;
     const SIZE_SHIFT: u32 = 57;
 
-    pub(crate) const fn is_untyped(self) -> bool {
+    pub(crate) const fn is_untyped(&self) -> bool {
         matches!(self.kind(), CapabilityKind::Untyped | CapabilityKind::SharedUntyped)
     }
 
     /// Untyped 的物理起点和字节数。初始能力以零大小位标记内核私有的精确范围。
-    pub(super) fn untyped_bounds(self) -> (u64, u64) {
+    pub(super) fn untyped_bounds(&self) -> (u64, u64) {
         if self.size_bits() == 0 {
             // SAFETY: 初始能力的区间边界在启动时写定，子 Untyped 的大小位至少为四。
-            let range = unsafe { (*self.pointer::<UntypedRegion>()).range };
+            let range = unsafe { &(*self.pointer::<UntypedRegion>()).range };
             (range.start.value(), range.end.value() - range.start.value())
         } else {
             (self.address(), 1 << self.size_bits())
@@ -166,7 +166,7 @@ impl Capability {
 
     /// 返回能力的实际种类。
     #[inline(always)]
-    pub(crate) const fn kind(self) -> CapabilityKind {
+    pub(crate) const fn kind(&self) -> CapabilityKind {
         match CapabilityKind::try_from((self.meta & Self::KIND_MASK) >> Self::KIND_SHIFT) {
             Some(kind) => kind,
             None => CapabilityKind::Null,
@@ -175,7 +175,7 @@ impl Capability {
 
     /// 同时匹配能力类型的编码和所需的全部权限位。
     #[inline(always)]
-    pub(super) const fn permits(self, kind: CapabilityKind, rights: CapRights) -> bool {
+    pub(super) const fn permits(&self, kind: CapabilityKind, rights: CapRights) -> bool {
         let required = rights.value() << Self::RIGHTS_SHIFT;
         let mask = Self::KIND_MASK | required;
         self.meta & mask == (kind.value() << Self::KIND_SHIFT) | required
@@ -183,52 +183,52 @@ impl Capability {
 
     /// 端点允许发送消息并建立 Reply 调用链。
     #[inline(always)]
-    pub(super) const fn can_call_endpoint(self) -> bool {
+    pub(super) const fn can_call_endpoint(&self) -> bool {
         self.permits(CapabilityKind::Endpoint, CapRights::WRITE) && can_reply(self.rights())
     }
 
     /// 读取该种类解释的权限位。
     #[inline(always)]
-    pub(crate) const fn rights(self) -> CapRights {
+    pub(crate) const fn rights(&self) -> CapRights {
         CapRights::from((self.meta >> Self::RIGHTS_SHIFT) & CapRights::ALL.value())
     }
 
     /// 读取完整的 badge 或其他类型专用数据。
     #[inline(always)]
-    pub(crate) const fn data(self) -> u64 {
+    pub(crate) const fn data(&self) -> u64 {
         self.data
     }
 
-    pub(crate) const fn mapping(self) -> Mapping {
+    pub(crate) const fn mapping(&self) -> Mapping {
         Mapping::from(self.data)
     }
 
     /// 调用方须使映射记录与能力对应的页表操作一致。
     #[must_use]
-    pub(super) const unsafe fn with_mapping(self, mapping: Mapping) -> Self {
+    pub(super) const unsafe fn with_mapping(&self, mapping: Mapping) -> Self {
         // SAFETY: 调用方负责维护映射记录。
         unsafe { self.with_data(mapping.value()) }
     }
 
     /// 读取对象大小参数。
     #[inline(always)]
-    pub(crate) const fn size_bits(self) -> u64 {
+    pub(crate) const fn size_bits(&self) -> u64 {
         (self.meta >> Self::SIZE_SHIFT) & 63
     }
 
     /// 返回设备内存标志。
-    pub(crate) const fn device(self) -> bool {
+    pub(crate) const fn device(&self) -> bool {
         self.meta & Self::DEVICE_BIT != 0
     }
 
     /// 返回未作符号扩展的物理地址或对象地址低 48 位。
-    pub(crate) const fn address(self) -> u64 {
+    pub(crate) const fn address(&self) -> u64 {
         self.meta & Self::ADDRESS_MASK
     }
 
     /// 还原内核对象地址，目标侧使用高地址直映。
     #[inline(always)]
-    pub(crate) const fn pointer<T>(self) -> *mut T {
+    pub(crate) const fn pointer<T>(&self) -> *mut T {
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
         {
             (Self::DIRECT_MAP + self.address()) as *mut T
@@ -246,9 +246,8 @@ impl Capability {
     ///
     /// 新数据必须满足该能力种类的不变量，并保持已有映射和派生关系有效。
     #[must_use]
-    pub(crate) const unsafe fn with_data(mut self, data: u64) -> Self {
-        self.data = data;
-        self
+    pub(crate) const unsafe fn with_data(&self, data: u64) -> Self {
+        Self { data, meta: self.meta }
     }
 }
 
@@ -276,30 +275,33 @@ impl CapabilitySlot {
 
 /// 预解码根节点。每个地址仍须通过 guard 校验才能取得其槽。
 #[inline(always)]
-pub(super) unsafe fn root_lookup(root: Capability) -> impl Fn(u64) -> Option<*mut CapabilitySlot> {
+pub(super) unsafe fn root_lookup(
+    root: &Capability,
+) -> impl Fn(u64) -> Option<*mut CapabilitySlot> + use<> {
     let radix = root.size_bits();
     let data = CapData::from(root.data());
     let full = root.kind() == CapabilityKind::CNode && radix + data.guard_size() == 64;
     let guard = data.guard();
+    let base = root.pointer::<CapabilitySlot>();
     move |address| {
         if !full || address >> radix != guard {
             return None;
         }
         let index = address - (guard << radix);
         // SAFETY: 调用方保活根节点。去掉已验证的前缀后，下标落在槽表内。
-        Some(unsafe { root.pointer::<CapabilitySlot>().add(usize::try_from(index).unwrap()) })
+        Some(unsafe { base.add(usize::try_from(index).unwrap()) })
     }
 }
 
 #[inline(always)]
 unsafe fn root_slots<const N: usize>(
-    root: Capability,
-    addresses: [u64; N],
+    root: &Capability,
+    addresses: &[u64; N],
 ) -> Option<[*mut CapabilitySlot; N]> {
     // SAFETY: 调用者保活本次查找经过的所有节点。
     let lookup = unsafe { root_lookup(root) };
     let mut slots = [ptr::null_mut(); N];
-    for (slot, address) in slots.iter_mut().zip(addresses) {
+    for (slot, &address) in slots.iter_mut().zip(addresses) {
         *slot = lookup(address)?;
     }
     Some(slots)
@@ -308,52 +310,41 @@ unsafe fn root_slots<const N: usize>(
 /// 从同一 `CSpace` 解析端点和回复能力。一级 `CNode` 共用 radix、guard 和槽表基址。
 #[inline(always)]
 pub(super) unsafe fn lookup_ipc_pair(
-    root: Capability,
+    root: &Capability,
     endpoint: u64,
     reply: u64,
-) -> Option<(Capability, Capability)> {
-    // SAFETY: 调用者保活本核的 CSpace，两个槽可相同，此处仅复制能力。
+) -> Option<(&Capability, &Capability)> {
+    // SAFETY: 调用者保活本核的 CSpace，返回的共享引用存续期间，已解析的能力槽须保持有效且不被改写。
     unsafe {
-        let [endpoint_slot, reply_slot] = if let Some(slots) = root_slots(root, [endpoint, reply]) {
+        let [endpoint_slot, reply_slot] = if let Some(slots) = root_slots(root, &[endpoint, reply])
+        {
             slots
         } else {
             [lookup_nested(root, endpoint), lookup_nested(root, reply)]
         };
-        Some((endpoint_slot.as_ref()?.cap, reply_slot.as_ref()?.cap))
+        Some((&endpoint_slot.as_ref()?.cap, &reply_slot.as_ref()?.cap))
     }
 }
 
-/// 快速路径的 `CSpace` 查找，不构造错误消息。
-///
-/// 失败返回空能力，调用者随后从未修改的现场进入慢路径产生详细故障。
+/// 同一 `CSpace` 中的快速查找共用根节点解码，失败时返回空指针并交给慢路径。
 ///
 /// # Safety
 ///
-/// root 及其可达 `CNode` 必须满足 `Capability::new` 的对象有效性要求。
+/// 查找期间，调用方须保活根节点和可达的能力槽，并保持节点布局不变。
 #[inline(always)]
-pub(crate) unsafe fn lookup_fast(root: Capability, address: u64) -> Capability {
-    // SAFETY: 已解析的槽在本次调用期间由 CSpace 保活。
-    unsafe {
-        let slot = lookup_fast_slot(root, address);
-        if slot.is_null() { Capability::NULL } else { (*slot).cap }
+pub(super) unsafe fn slot_lookup(root: &Capability) -> impl Fn(u64) -> *mut CapabilitySlot {
+    // SAFETY: 调用方保证根节点和后备槽有效。
+    let lookup = unsafe { root_lookup(root) };
+    move |address| {
+        // SAFETY: 非一级地址按相同的有效性约束逐层解析。
+        lookup(address).unwrap_or_else(|| unsafe { lookup_nested(root, address) })
     }
-}
-
-/// 查找当前调用使用的能力槽，失败时由慢路径生成详细的寻址错误。
-#[inline(always)]
-pub(super) unsafe fn lookup_fast_slot(root: Capability, address: u64) -> *mut CapabilitySlot {
-    // SAFETY: 调用方保证根节点及其后备槽有效。
-    if let Some([slot]) = unsafe { root_slots(root, [address]) } {
-        return slot;
-    }
-    // SAFETY: 其余路径使用相同的节点有效性约束，查找失败交给慢路径处理。
-    unsafe { lookup_nested(root, address) }
 }
 
 #[inline(never)]
-unsafe fn lookup_nested(root: Capability, address: u64) -> *mut CapabilitySlot {
+unsafe fn lookup_nested(root: &Capability, address: u64) -> *mut CapabilitySlot {
     // SAFETY: 调用方保活所有可达节点，成功时返回已验证的槽。
-    unsafe { walk_cspace(root, address, 64, false, false).unwrap_or(ptr::null_mut()) }
+    unsafe { walk_cspace(root, address, 64, false).unwrap_or(ptr::null_mut()) }
 }
 
 /// 慢路径的 `CSpace` 寻址，支持 `CNode` 方法要求的精确深度。
@@ -367,23 +358,7 @@ unsafe fn lookup_nested(root: Capability, address: u64) -> *mut CapabilitySlot {
 /// root 及其可达 `CNode` 必须满足 `Capability::new` 的对象有效性要求。
 #[inline(always)]
 pub(crate) unsafe fn lookup_slot(
-    root: Capability,
-    address: u64,
-    depth: u64,
-    exact: bool,
-    source: bool,
-) -> Result<*mut CapabilitySlot, InvocationError> {
-    // SAFETY: 与通用路径使用同一个根能力，失败时继续取得完整错误详情。
-    if depth == 64
-        && let Some([slot]) = unsafe { root_slots(root, [address]) }
-    {
-        return Ok(slot);
-    }
-    unsafe { walk_cspace(root, address, depth, exact, source) }
-}
-
-unsafe fn walk_cspace(
-    mut root: Capability,
+    root: &Capability,
     address: u64,
     depth: u64,
     exact: bool,
@@ -392,8 +367,40 @@ unsafe fn walk_cspace(
     if !(1..=64).contains(&depth) {
         return Err(InvocationError::range(1, 64));
     }
+    // SAFETY: 根和可达槽由调用方保活，深度已经校验。
+    let result = unsafe {
+        if depth == 64 {
+            lookup_address(root, address, exact)
+        } else {
+            walk_cspace(root, address, depth, exact)
+        }
+    };
+    result.map_err(|reason| InvocationError::Lookup { source, reason })
+}
+
+/// 解析完整的能力地址。根及其可达槽须在查找期间保持有效。
+pub(super) unsafe fn lookup_address(
+    root: &Capability,
+    address: u64,
+    exact: bool,
+) -> Result<*mut CapabilitySlot, LookupError> {
+    // SAFETY: 一级查找和嵌套查找使用同一个有效根。
+    unsafe {
+        if let Some([slot]) = root_slots(root, &[address]) {
+            return Ok(slot);
+        }
+        walk_cspace(root, address, 64, exact)
+    }
+}
+
+unsafe fn walk_cspace(
+    mut root: &Capability,
+    address: u64,
+    depth: u64,
+    exact: bool,
+) -> Result<*mut CapabilitySlot, LookupError> {
     if root.kind() != CapabilityKind::CNode {
-        return Err(InvocationError::lookup(source, LookupFailure::InvalidRoot, depth, 0, 0));
+        return Err(LookupError::InvalidRoot);
     }
     let mut remaining = depth;
     loop {
@@ -404,27 +411,23 @@ unsafe fn walk_cspace(
             || (guard_bits != 0
                 && (address >> (remaining - guard_bits)) & mask(guard_bits) != data.guard())
         {
-            return Err(InvocationError::lookup(
-                source,
-                LookupFailure::GuardMismatch,
-                remaining,
-                data.guard(),
-                guard_bits,
-            ));
+            return Err(LookupError::GuardMismatch {
+                bits_left: u8::try_from(remaining).unwrap(),
+                guard_bits: u8::try_from(guard_bits).unwrap(),
+                guard: data.guard(),
+            });
         }
         if radix == 0 || guard_bits + radix > remaining {
-            return Err(InvocationError::lookup(
-                source,
-                LookupFailure::DepthMismatch,
-                remaining,
-                guard_bits + radix,
-                0,
-            ));
+            return Err(LookupError::DepthMismatch {
+                bits_left: u8::try_from(remaining).unwrap(),
+                required_bits: u8::try_from(guard_bits + radix).unwrap(),
+            });
         }
         remaining -= guard_bits + radix;
         let index = (address >> remaining) & mask(radix);
-        let index = usize::try_from(index).map_err(|_| {
-            InvocationError::lookup(source, LookupFailure::DepthMismatch, remaining, radix, 0)
+        let index = usize::try_from(index).map_err(|_| LookupError::DepthMismatch {
+            bits_left: u8::try_from(remaining).unwrap(),
+            required_bits: u8::try_from(radix).unwrap(),
         })?;
         // SAFETY: radix 限制槽下标，CNode 存储的有效性由调用方保证。
         let slot = unsafe { root.pointer::<CapabilitySlot>().add(index) };
@@ -432,16 +435,13 @@ unsafe fn walk_cspace(
             return Ok(slot);
         }
         // SAFETY: slot 指向上一行已经检查范围的有效能力槽。
-        root = unsafe { (*slot).cap };
+        root = unsafe { &(*slot).cap };
         if root.kind() != CapabilityKind::CNode {
             if exact {
-                return Err(InvocationError::lookup(
-                    source,
-                    LookupFailure::DepthMismatch,
-                    remaining,
-                    0,
-                    0,
-                ));
+                return Err(LookupError::DepthMismatch {
+                    bits_left: u8::try_from(remaining).unwrap(),
+                    required_bits: 0,
+                });
             }
             return Ok(slot);
         }
@@ -465,7 +465,7 @@ pub(super) const fn can_reply(rights: CapRights) -> bool {
 
 /// 查找用于创建能力的空目标槽。调用方须保活根 `CNode` 及其可达槽。
 pub(super) unsafe fn lookup_empty_slot(
-    root: Capability,
+    root: &Capability,
     address: u64,
     depth: u64,
 ) -> Result<*mut CapabilitySlot, InvocationError> {
@@ -523,13 +523,13 @@ mod tests {
                 )
             };
             let flat = cnode(slots.as_mut_ptr(), 2, 9, 62);
-            assert_eq!(lookup_ipc_pair(flat, 37, 38), Some((ep, rp)));
-            assert_eq!(lookup_ipc_pair(flat, 33, 38), None);
-            assert_eq!(lookup_ipc_pair(flat, 37, 34), None);
+            assert_eq!(lookup_ipc_pair(&flat, 37, 38), Some((&ep, &rp)));
+            assert_eq!(lookup_ipc_pair(&flat, 33, 38), None);
+            assert_eq!(lookup_ipc_pair(&flat, 37, 34), None);
             roots[0].cap = cnode(slots.as_mut_ptr(), 2, 0, 0);
             let nested = cnode(roots.as_mut_ptr(), 1, 9, 61);
-            assert_eq!(lookup_ipc_pair(nested, 73, 74), Some((ep, rp)));
-            assert_eq!(lookup_ipc_pair(nested, 73, 66), None);
+            assert_eq!(lookup_ipc_pair(&nested, 73, 74), Some((&ep, &rp)));
+            assert_eq!(lookup_ipc_pair(&nested, 73, 66), None);
         }
     }
 }

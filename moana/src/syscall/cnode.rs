@@ -3,7 +3,7 @@
 
 use core::ptr;
 
-use moa_uapi::{CNodeOp, CapData, CapRights, ErrorCode, LookupFailure};
+use moa_uapi::{CNodeOp, CapData, CapRights, ErrorCode, LookupError};
 
 use super::queue::WaitQueue;
 use super::{
@@ -25,7 +25,7 @@ impl CapabilitySlot {
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     pub(crate) unsafe fn derive_cap(
         slot: *mut CapabilitySlot,
-        cap: Capability,
+        cap: &Capability,
     ) -> Result<Capability, InvocationError> {
         // SAFETY: slot 及其 MDB 链接由本核维护，cap 是 slot 的能力或其减权结果。
         unsafe {
@@ -42,7 +42,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     Err(InvocationError::new(ErrorCode::IllegalOperation))
                 },
                 CapabilityKind::Frame => Ok(cap.with_mapping(Mapping::NONE)),
-                _ => Ok(cap),
+                _ => Ok(*cap),
             }
         }
     }
@@ -54,12 +54,19 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     ) {
         // SAFETY: dest 是有效空槽且不同于 source，MDB 链由本核独占。
         unsafe {
-            let old = (*source).cap;
+            let old = &(*source).cap;
             let revocable = old.is_untyped()
                 || (old.kind() == CapabilityKind::IrqControl
                     && cap.kind() == CapabilityKind::IrqHandler)
                 || (matches!(old.kind(), CapabilityKind::Endpoint | CapabilityKind::Notification)
                     && old.data() != cap.data());
+            let exhaust = old.is_untyped()
+                && cap.kind() == old.kind()
+                && old.address() == cap.address()
+                && old.size_bits() == cap.size_bits();
+            if exhaust {
+                (*source).cap = old.with_data(old.untyped_bounds().1);
+            }
             let next = (*source).next();
             (*dest).cap = cap;
             (*dest).previous = source;
@@ -67,13 +74,6 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             (*source).set_next(dest);
             if !next.is_null() {
                 (*next).previous = dest;
-            }
-            if old.is_untyped()
-                && cap.kind() == old.kind()
-                && old.address() == cap.address()
-                && old.size_bits() == cap.size_bits()
-            {
-                (*source).cap = old.with_data(old.untyped_bounds().1);
             }
         }
     }
@@ -143,8 +143,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if (*parent).next_flags & 2 == 0 {
                 return false;
             }
-            let a = (*parent).cap;
-            let b = (*child).cap;
+            let a = &(*parent).cap;
+            let b = &(*child).cap;
             if a.is_untyped() {
                 let (start, bytes) = a.untyped_bounds();
                 return Self::object_physical_address(b)
@@ -168,7 +168,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     pub(crate) unsafe fn final_cap(slot: *mut CapabilitySlot) -> bool {
         // SAFETY: 能力副本在 MDB 中保持相邻，前后链接均有效。
         unsafe {
-            let cap = (*slot).cap;
+            let cap = &(*slot).cap;
             for neighbour in [(*slot).previous, (*slot).next()] {
                 if !neighbour.is_null()
                     && (*neighbour).cap.kind() == cap.kind()
@@ -197,7 +197,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    fn object_physical_address(cap: Capability) -> Option<u64> {
+    fn object_physical_address(cap: &Capability) -> Option<u64> {
         match cap.kind() {
             CapabilityKind::Untyped | CapabilityKind::SharedUntyped => Some(cap.untyped_bounds().0),
             CapabilityKind::Frame => Some(cap.address()),
@@ -214,7 +214,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
 }
 
 pub(crate) const fn update_data(
-    cap: Capability,
+    cap: &Capability,
     data: u64,
     preserve: bool,
 ) -> Result<Capability, InvocationError> {
@@ -240,12 +240,12 @@ pub(crate) const fn update_data(
     Ok(unsafe { cap.with_data(value) })
 }
 
-pub(crate) fn mask_rights(cap: Capability, rights: CapRights) -> Capability {
+pub(crate) fn mask_rights(cap: &Capability, rights: CapRights) -> Capability {
     let mask = match cap.kind() {
         CapabilityKind::Endpoint | CapabilityKind::PowerManage => CapRights::ALL,
         CapabilityKind::Notification | CapabilityKind::Frame => CapRights::READ | CapRights::WRITE,
         CapabilityKind::Reply => CapRights::GRANT,
-        _ => return cap,
+        _ => return *cap,
     };
     let reduced = CapRights::from(cap.rights().value() & (rights.value() | !mask.value()));
     // SAFETY: 只减少该能力类型支持的权限，地址、大小和类型专用数据均不改变。
@@ -272,7 +272,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
             invocation.require(2, 0)?;
             let dest = lookup_slot(
-                (*invocation.slot).cap,
+                &(*invocation.slot).cap,
                 invocation.word(0),
                 invocation.word(1),
                 true,
@@ -288,7 +288,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     return Ok(());
                 },
                 CNodeOp::CancelBadgedSends => {
-                    let cap = (*dest).cap;
+                    let cap = &(*dest).cap;
                     if cap.kind() != CapabilityKind::Endpoint || cap.rights() != CapRights::ALL {
                         return Err(InvocationError::new(ErrorCode::IllegalOperation));
                     }
@@ -312,15 +312,15 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             require_source(source)?;
             let mut cap = (*source).cap;
             if matches!(op, CNodeOp::Copy | CNodeOp::Mint) {
-                cap = mask_rights(cap, CapRights::from(invocation.word(4)));
+                cap = mask_rights(&cap, CapRights::from(invocation.word(4)));
                 if op == CNodeOp::Mint {
-                    cap = update_data(cap, invocation.word(5), false)?;
+                    cap = update_data(&cap, invocation.word(5), false)?;
                 }
-                cap = Self::derive_cap(source, cap)?;
+                cap = Self::derive_cap(source, &cap)?;
                 Self::insert_cap(source, dest, cap);
             } else {
                 if op == CNodeOp::Mutate {
-                    cap = update_data(cap, invocation.word(4), true)?;
+                    cap = update_data(&cap, invocation.word(4), true)?;
                 }
                 Self::move_cap(source, dest, cap);
             }
@@ -347,8 +347,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if dest != source && (*dest).cap.kind() != CapabilityKind::Null {
                 return Err(InvocationError::new(ErrorCode::DeleteFirst));
             }
-            let pivot_cap = update_data((*pivot).cap, invocation.word(2), true)?;
-            let source_cap = update_data((*source).cap, invocation.word(5), true)?;
+            let pivot_cap = update_data(&(*pivot).cap, invocation.word(2), true)?;
+            let source_cap = update_data(&(*source).cap, invocation.word(5), true)?;
             if source == dest {
                 Self::swap_caps(pivot, source);
                 (*dest).cap = pivot_cap;
@@ -383,13 +383,14 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 }
                 if cap.kind() != CapabilityKind::Zombie {
                     let final_cap = Self::final_cap(slot);
-                    let remainder = self.finalise_cap(slot, cap, final_cap)?;
+                    let remainder = self.finalise_cap(slot, &cap, final_cap)?;
                     if remainder.kind() == CapabilityKind::Null {
                         Self::empty_slot(slot);
                         return Ok(());
                     }
                     (*slot).cap = remainder;
                 }
+                // 递归删除可能改写同一槽，返回后须与旧能力比较。
                 let zombie = (*slot).cap;
                 let base = zombie.pointer::<CapabilitySlot>();
                 let count = zombie.data();
@@ -417,7 +418,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     unsafe fn finalise_cap(
         &mut self,
         slot: *mut CapabilitySlot,
-        cap: Capability,
+        cap: &Capability,
         final_cap: bool,
     ) -> Result<Capability, InvocationError> {
         // SAFETY: slot 的能力有效，仅最后一份能力销毁对象和它持有的链接。
@@ -516,7 +517,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
 unsafe fn require_source(slot: *mut CapabilitySlot) -> Result<(), InvocationError> {
     // SAFETY: 调用方已完成槽寻址，这里只读取能力类型。
     if unsafe { (*slot).cap.kind() } == CapabilityKind::Null {
-        Err(InvocationError::lookup(true, LookupFailure::MissingCapability, 0, 0, 0))
+        Err(InvocationError::Lookup {
+            source: true,
+            reason: LookupError::MissingCapability { bits_left: 0 },
+        })
     } else {
         Ok(())
     }
@@ -539,11 +543,11 @@ mod tests {
         let root =
             unsafe { Capability::new(CapabilityKind::PowerManage, 0, 0, CapRights::ALL, 0, false) };
         for source in 0..=CapRights::ALL.value() {
-            let cap = mask_rights(root, CapRights::from(source));
+            let cap = mask_rights(&root, CapRights::from(source));
             for request in 0..=CapRights::ALL.value() {
-                let copy = mask_rights(cap, CapRights::from(request));
+                let copy = mask_rights(&cap, CapRights::from(request));
                 assert_eq!(copy.rights().value(), source & request);
-                assert_eq!(update_data(copy, u64::MAX, false).unwrap(), copy);
+                assert_eq!(update_data(&copy, u64::MAX, false).unwrap(), copy);
             }
         }
     }
@@ -575,9 +579,9 @@ mod tests {
                 assert!(!KernelEntry::<C, 0>::has_children(base.add(1)));
                 assert!(KernelEntry::<C, 0>::has_children(base));
                 assert_eq!((*base.add(3)).cap.data(), 22);
-                assert_eq!(KernelEntry::<C, 0>::derive_cap(base, cap).unwrap(), cap);
+                assert_eq!(KernelEntry::<C, 0>::derive_cap(base, &cap).unwrap(), cap);
                 assert_eq!(
-                    KernelEntry::<C, 0>::derive_cap(base, Capability::NULL).unwrap_err().code,
+                    KernelEntry::<C, 0>::derive_cap(base, &Capability::NULL).unwrap_err().code(),
                     ErrorCode::IllegalOperation
                 );
             }
@@ -591,7 +595,7 @@ mod tests {
     fn deleting_last_tcb_unlinks_both_endpoint_slots() {
         fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
             let mut endpoint = Endpoint::new();
-            let mut thread = Tcb::new();
+            let mut thread = Tcb::STOPPED;
             // SAFETY: 线程和端点在整个删除过程中地址稳定，外部槽保活端点。
             unsafe {
                 let endpoint_cap = Capability::new(

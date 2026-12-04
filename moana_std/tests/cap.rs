@@ -33,11 +33,11 @@ fn ipi_issue_rejects_mask_lengths_outside_the_message_limit() {
     // SAFETY: 两个掩码均在访问 IPC buffer 前被拒绝。
     unsafe {
         assert_eq!(
-            irq_control_issue_ipi_signal(ctl, untyped, number, &[], dest),
+            irq_control_issue_ipi_signal(ctl, untyped, number, &[], &dest),
             Err(Error::TruncatedMessage)
         );
         assert_eq!(
-            irq_control_issue_ipi_signal(ctl, untyped, number, &oversized, dest),
+            irq_control_issue_ipi_signal(ctl, untyped, number, &oversized, &dest),
             Err(Error::InvalidArgument { index: 3 })
         );
     }

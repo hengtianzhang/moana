@@ -5,10 +5,10 @@ use core::ptr;
 
 use moa_uapi::{CapRights, FrameOp, MessageInfo, Syscall};
 
-use super::capability::{lookup_fast_slot, lookup_ipc_pair};
+use super::capability::{lookup_ipc_pair, slot_lookup};
 use super::{
     Capability, CapabilityKind, CapabilitySlot, Endpoint, KernelEntry, Notification, Reply,
-    SchedulingContext, Tcb, TcbSlot, ThreadState, lookup_fast,
+    SchedulingContext, Tcb, TcbSlot, ThreadState,
 };
 use crate::config::KernelConfig;
 
@@ -26,11 +26,12 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     pub(crate) unsafe fn fast_signal(&mut self, address: u64) -> IpcPath {
         // SAFETY: 异常入口独占本核，当前线程的 CSpace 保活通知及其绑定。
         unsafe {
-            let slot = lookup_fast_slot((*self.current).cap(TcbSlot::CSpace), address);
+            let lookup = slot_lookup((*self.current).cap(TcbSlot::CSpace));
+            let slot = lookup(address);
             if slot.is_null() {
                 return IpcPath::Slow;
             }
-            let cap = (*slot).cap;
+            let cap = &(*slot).cap;
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             if cap.kind() == CapabilityKind::IpiSignal && self.topology.cpus.len() <= 64 {
                 let mask = cap.pointer::<u64>().read();
@@ -62,7 +63,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     pub(crate) unsafe fn fast_try_send(&self, address: u64) -> bool {
         // SAFETY: 本核独占已验证的端点，无接收者时没有消息传递或队列更新。
         unsafe {
-            let cap = lookup_fast((*self.current).cap(TcbSlot::CSpace), address);
+            let lookup = slot_lookup((*self.current).cap(TcbSlot::CSpace));
+            let Some(slot) = lookup(address).as_ref() else { return false };
+            let cap = &slot.cap;
             if cap.kind() != CapabilityKind::Endpoint || !cap.rights().contains(CapRights::WRITE) {
                 return false;
             }
@@ -78,8 +81,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         // SAFETY: 当前运行线程独占寄存器现场。修改前核对能力与等待对象状态。
         unsafe {
             let thread = self.current;
-            let cspace = (*thread).cap(TcbSlot::CSpace);
-            let cap = lookup_fast(cspace, address);
+            let lookup = slot_lookup((*thread).cap(TcbSlot::CSpace));
+            let Some(slot) = lookup(address).as_ref() else { return false };
+            let cap = &slot.cap;
             if !cap.rights().contains(CapRights::READ) {
                 return false;
             }
@@ -94,7 +98,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 },
                 CapabilityKind::Endpoint => {
                     if matches!(syscall, Syscall::RecvCall | Syscall::TryRecvCall) {
-                        let reply = lookup_fast(cspace, (*thread).frame.x[6]);
+                        let Some(slot) = lookup((*thread).frame.x[6]).as_ref() else {
+                            return false;
+                        };
+                        let reply = &slot.cap;
                         if reply.kind() != CapabilityKind::Reply
                             || !(*reply.pointer::<Reply>()).thread.is_null()
                         {
@@ -138,11 +145,12 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if (*sender).fault != 0 {
                 return IpcPath::Slow;
             }
-            let slot = lookup_fast_slot((*sender).cap(TcbSlot::CSpace), cap);
+            let lookup = slot_lookup((*sender).cap(TcbSlot::CSpace));
+            let slot = lookup(cap);
             if slot.is_null() {
                 return IpcPath::Slow;
             }
-            let target = (*slot).cap;
+            let target = &(*slot).cap;
             if MessageInfo::from(info).extra_caps() != 0 {
                 return IpcPath::Invoke(slot);
             }
@@ -172,6 +180,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 }
                 return IpcPath::Invoke(slot);
             }
+            let badge = target.data();
             let endpoint = target.pointer::<Endpoint>();
             let receiver = (*endpoint).waiters.head;
             if (*endpoint).sending || receiver.is_null() {
@@ -205,7 +214,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 Self::handoff_message(sender, receiver, MessageInfo::from(info));
             (*receiver).state = ThreadState::Runnable;
             self.current = receiver;
-            IpcPath::Handoff { badge: target.data(), info, registers }
+            IpcPath::Handoff { badge, info, registers }
         }
     }
 
@@ -323,7 +332,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     }
 
     #[inline(always)]
-    pub(crate) fn valid_vspace(&self, cap: Capability) -> bool {
+    pub(crate) fn valid_vspace(&self, cap: &Capability) -> bool {
         if cap.kind() != CapabilityKind::VSpace {
             return false;
         }
@@ -366,8 +375,8 @@ mod tests {
             // SAFETY: 数组由 Box 保持地址稳定，fixture 在所有 SC 使用结束后才释放它。
             let mut sc = Box::new(unsafe { SchedulingContext::new(refills.as_mut_ptr(), 2) });
             sc.length = 1;
-            let mut client = Box::new(Tcb::new());
-            let mut server = Box::new(Tcb::new());
+            let mut client = Box::new(Tcb::STOPPED);
+            let mut server = Box::new(Tcb::STOPPED);
             let mut endpoint = Box::new(Endpoint::new());
             let mut reply = Box::new(Reply::new());
             let root = Box::new([0; 512]);

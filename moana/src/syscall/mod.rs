@@ -28,7 +28,7 @@ mod vm;
 mod vm_objects;
 
 pub(crate) use capability::{
-    Capability, CapabilityKind, CapabilitySlot, Mapping, UntypedRegion, lookup_fast, lookup_slot,
+    Capability, CapabilityKind, CapabilitySlot, Mapping, UntypedRegion, lookup_slot,
 };
 pub(crate) use debug::DebugContext;
 pub(crate) use error::InvocationError;

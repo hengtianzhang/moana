@@ -1,7 +1,5 @@
 //! 内核镜像的配置及其静态和逐核校验。
 
-use core::iter;
-
 use moa_boot::{
     BootConfig, BootInfo, KernelBootStatus, validate_boot_config, validate_counter_frequency,
 };
@@ -36,24 +34,26 @@ pub enum IrqchipConfig {
 }
 
 impl IrqchipConfig {
-    pub(crate) const fn irq_count(self) -> u32 {
+    pub(crate) const fn irq_count(&self) -> u32 {
         match self {
-            Self::GicV2 { irq_count, .. } | Self::GicV3 { irq_count, .. } => irq_count,
+            Self::GicV2 { irq_count, .. } | Self::GicV3 { irq_count, .. } => *irq_count,
         }
     }
 
-    pub(crate) fn mmio_ranges(self) -> impl Iterator<Item = PhysRange> {
-        let (dist, cpu, redistributors) = match self {
-            Self::GicV2 { distributor, cpu_interface, .. } => (
-                PhysRange::from(distributor, u64::SZ_4K),
-                Some(PhysRange::from(cpu_interface, u64::SZ_8K)),
-                [].as_slice(),
-            ),
-            Self::GicV3 { distributor, redistributors, .. } => {
-                (PhysRange::from(distributor, u64::SZ_64K), None, redistributors)
+    pub(crate) fn try_for_each_mmio_range<E>(
+        &self,
+        mut visit: impl FnMut(&PhysRange) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match self {
+            Self::GicV2 { distributor, cpu_interface, .. } => {
+                visit(&PhysRange::from(*distributor, u64::SZ_4K))?;
+                visit(&PhysRange::from(*cpu_interface, u64::SZ_8K))
             },
-        };
-        iter::once(dist).chain(cpu).chain(redistributors.iter().copied())
+            Self::GicV3 { distributor, redistributors, .. } => {
+                visit(&PhysRange::from(*distributor, u64::SZ_64K))?;
+                redistributors.iter().try_for_each(visit)
+            },
+        }
     }
 }
 

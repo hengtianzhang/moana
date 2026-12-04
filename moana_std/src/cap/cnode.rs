@@ -32,7 +32,7 @@ pub struct CapPath {
 /// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
 /// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
 #[inline]
-pub unsafe fn cnode_copy(dest: CapPath, src: CapPath, rights: CapRights) -> Result<()> {
+pub unsafe fn cnode_copy(dest: &CapPath, src: &CapPath, rights: CapRights) -> Result<()> {
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
@@ -59,8 +59,8 @@ pub unsafe fn cnode_copy(dest: CapPath, src: CapPath, rights: CapRights) -> Resu
 /// 同 [`cnode_copy`]。
 #[inline]
 pub unsafe fn cnode_mint(
-    dest: CapPath,
-    src: CapPath,
+    dest: &CapPath,
+    src: &CapPath,
     rights: CapRights,
     data: CapData,
 ) -> Result<()> {
@@ -90,7 +90,7 @@ pub unsafe fn cnode_mint(
 ///
 /// 同 [`cnode_copy`]。
 #[inline]
-pub unsafe fn cnode_move(dest: CapPath, src: CapPath) -> Result<()> {
+pub unsafe fn cnode_move(dest: &CapPath, src: &CapPath) -> Result<()> {
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe { IpcBuffer::from_ptr(ptr) }.set_cap(0, src.root);
@@ -112,7 +112,7 @@ pub unsafe fn cnode_move(dest: CapPath, src: CapPath) -> Result<()> {
 ///
 /// 同 [`cnode_copy`]。
 #[inline]
-pub unsafe fn cnode_mutate(dest: CapPath, src: CapPath, data: CapData) -> Result<()> {
+pub unsafe fn cnode_mutate(dest: &CapPath, src: &CapPath, data: CapData) -> Result<()> {
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
@@ -139,10 +139,10 @@ pub unsafe fn cnode_mutate(dest: CapPath, src: CapPath, data: CapData) -> Result
 /// 同 [`cnode_copy`]。
 #[inline]
 pub unsafe fn cnode_rotate(
-    dest: CapPath,
-    pivot: CapPath,
+    dest: &CapPath,
+    pivot: &CapPath,
     pivot_data: CapData,
-    src: CapPath,
+    src: &CapPath,
     src_data: CapData,
 ) -> Result<()> {
     let ptr = ipc_buffer();
@@ -175,7 +175,7 @@ pub unsafe fn cnode_rotate(
 ///
 /// 同 [`cnode_copy`]。
 #[inline]
-pub unsafe fn cnode_delete(slot: CapPath) -> Result<()> {
+pub unsafe fn cnode_delete(slot: &CapPath) -> Result<()> {
     let info = MessageInfo::new(CNodeOp::Delete.value(), 0, 0, 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
@@ -194,7 +194,7 @@ pub unsafe fn cnode_delete(slot: CapPath) -> Result<()> {
 ///
 /// 同 [`cnode_copy`]。
 #[inline]
-pub unsafe fn cnode_revoke(slot: CapPath) -> Result<()> {
+pub unsafe fn cnode_revoke(slot: &CapPath) -> Result<()> {
     let info = MessageInfo::new(CNodeOp::Revoke.value(), 0, 0, 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
@@ -213,7 +213,7 @@ pub unsafe fn cnode_revoke(slot: CapPath) -> Result<()> {
 ///
 /// 同 [`cnode_copy`]。
 #[inline]
-pub unsafe fn cnode_cancel_badged_sends(slot: CapPath) -> Result<()> {
+pub unsafe fn cnode_cancel_badged_sends(slot: &CapPath) -> Result<()> {
     let info = MessageInfo::new(CNodeOp::CancelBadgedSends.value(), 0, 0, 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =

@@ -6,7 +6,8 @@ use core::{ptr, slice};
 
 use moa_align::{align_down, align_up};
 use moa_boot::{
-    BootCpu, BootInfo, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus, RootTaskStack,
+    BootCpu, BootInfo, ImageRegion, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus,
+    RootTaskImage, RootTaskStack,
 };
 use moa_cpio::CpioArchive;
 use moa_elf::{Elf64, SegmentFlags};
@@ -19,6 +20,8 @@ use crate::drivers::irqchip;
 use crate::mmap::{
     PAGE_SIZE, PMD_BLOCK_SIZE, Ttbr1Tables, phys_ranges, write_kernel_ttbr0, write_kernel_ttbr1,
 };
+
+const EMPTY_REGION: ImageRegion = ImageRegion { paddr: PhysAddr::from(0), vaddr: 0, len: 0 };
 
 const INFO_HEADER_SIZE: usize = align_up(size_of::<BootInfo>(), align_of::<PhysRange>());
 
@@ -49,7 +52,7 @@ impl Layout {
         let mapped_start = kernel_start.checked_sub(KERNEL_OFFSET)?;
         let mapped_end = align_up(kernel_end, PMD_BLOCK_SIZE);
         let mapped = PhysRange::new(mapped_start, mapped_end);
-        let ttbr1_pages = Ttbr1Tables::new(mapped).pages() as u64;
+        let ttbr1_pages = Ttbr1Tables::new(&mapped).pages() as u64;
         let ttbr1_start = kernel_start.checked_sub(ttbr1_pages * PAGE_SIZE)?;
         let ttbr0_start = ttbr1_start.checked_sub(ttbr0_pages * PAGE_SIZE)?;
         let info_start =
@@ -83,8 +86,8 @@ struct CpuImages<'a> {
 pub(crate) struct PreparedPackages<'a> {
     kernel: CpioArchive<'a>,
     app_range: PhysRange,
-    loader: PhysRange,
-    loader_tables: PhysRange,
+    loader: &'a PhysRange,
+    loader_tables: &'a PhysRange,
     cpus: &'a [BootCpu],
 }
 
@@ -95,8 +98,8 @@ impl<'a> PreparedPackages<'a> {
         primary: usize,
         kernel: &'a [u8],
         app_range: PhysRange,
-        loader: PhysRange,
-        loader_tables: PhysRange,
+        loader: &'a PhysRange,
+        loader_tables: &'a PhysRange,
     ) -> Self {
         let mut packages =
             Self { kernel: CpioArchive::new(kernel), app_range, loader, loader_tables, cpus: &[] };
@@ -107,7 +110,7 @@ impl<'a> PreparedPackages<'a> {
         for (cpuid, cpu) in C::CPU_MAP.iter().enumerate() {
             let images =
                 if cpuid == primary { &primary_images } else { &packages.plan_cpu::<C>(cpuid) };
-            let offset = image::resume_offset(images.kernel);
+            let offset = image::resume_offset(&images.kernel);
             let entry = BootCpu {
                 affinity: cpu.mpidr_affinity(),
                 resume: PhysAddr::from(images.layout.kernel.start.value() + offset),
@@ -129,33 +132,22 @@ impl<'a> PreparedPackages<'a> {
         cpuid: usize,
     ) -> (KernelLaunch, PhysAddr) {
         let images = self.plan_cpu::<C>(cpuid);
-        let kernel = images.kernel;
-        let layout = images.layout;
+        let kernel = &images.kernel;
+        let layout = &images.layout;
         let cpu = &C::CPU_MAP[cpuid];
 
-        // SAFETY: 布局已验证所有目标范围可独占写入，且与加载器和其他核的 RAM 分开。
-        let root_task = unsafe {
-            image::load_root(
-                images.root,
-                images.root_link_base,
-                layout.root.start.value(),
-                images.root_stack,
-            )
-        };
-        let root_text = root_task.text.paddr.value();
-        clean_kernel_code::<C>(PhysRange::new(root_text, root_text + root_task.text.len));
         for segment in kernel.load_segments() {
             let paddr = layout.kernel.start.value() + (segment.vaddr() - KERNEL_LINK_BASE);
             // SAFETY: 各段的物理区间均在当前 CPU 的装载范围内，且段之间不重叠。
-            unsafe { image::load_segment(segment, paddr) };
+            unsafe { image::load_segment(&segment, paddr) };
             if segment.flags().contains(SegmentFlags::EXECUTE) {
-                clean_kernel_code::<C>(PhysRange::new(paddr, paddr + segment.memsz()));
+                clean_kernel_code::<C>(&PhysRange::new(paddr, paddr + segment.memsz()));
             }
         }
         // SAFETY: 布局按本核 RAM 预留了两套独占页表，已校验容量、对齐及可写范围。
         unsafe {
             write_kernel_ttbr0(layout.ttbr0.start, cpu.rams());
-            write_kernel_ttbr1(layout.ttbr1.start, layout.mapped);
+            write_kernel_ttbr1(layout.ttbr1.start, &layout.mapped);
         }
 
         let info = layout.bootinfo.start.value();
@@ -183,14 +175,22 @@ impl<'a> PreparedPackages<'a> {
                 &mut table_offset,
                 irqchip::init_boot_data::<C>().iter().copied(),
             );
-            (info as *mut BootInfo).write(BootInfo {
+            let header = info as *mut BootInfo;
+            header.write(BootInfo {
                 magic: BootInfo::MAGIC,
                 byte_len,
                 cpuid: u32::try_from(cpuid).expect("BootInfo CPU ID"),
                 idmap_pgd: layout.ttbr0.start,
                 kernel_phys_base: layout.kernel.start,
                 kernel_status: AtomicU32::new(KernelBootStatus::PENDING.value()),
-                root_task,
+                root_task: RootTaskImage {
+                    entry: images.root.entry(),
+                    stack: images.root_stack,
+                    text: EMPTY_REGION,
+                    rodata: EMPTY_REGION,
+                    data: EMPTY_REGION,
+                    bss: EMPTY_REGION,
+                },
                 app_package: self.app_range,
                 cpus,
                 private_ram,
@@ -199,17 +199,26 @@ impl<'a> PreparedPackages<'a> {
                 spi_intids,
                 irqchip_data,
             });
+            let root_task = &mut (*header).root_task;
+            image::load_root(
+                &images.root,
+                images.root_link_base,
+                layout.root.start.value(),
+                root_task,
+            );
+            let text = &root_task.text;
+            clean_kernel_code::<C>(&PhysRange::from(text.paddr, text.len));
         }
 
         println!("CPU{cpuid}: Boot layout");
-        phys_ranges("Private RAM", cpu.rams().iter().copied());
-        phys_ranges("Device MMIO", cpu.devices().iter().copied());
+        phys_ranges("Private RAM", cpu.rams());
+        phys_ranges("Device MMIO", cpu.devices());
         for (label, range) in [
-            ("BootInfo", layout.bootinfo),
-            ("TTBR0 tables", layout.ttbr0),
-            ("TTBR1 tables", layout.ttbr1),
-            ("Kernel image", layout.kernel),
-            ("Root task", layout.root),
+            ("BootInfo", &layout.bootinfo),
+            ("TTBR0 tables", &layout.ttbr0),
+            ("TTBR1 tables", &layout.ttbr1),
+            ("Kernel image", &layout.kernel),
+            ("Root task", &layout.root),
         ] {
             phys_ranges(label, [range]);
         }
@@ -221,13 +230,13 @@ impl<'a> PreparedPackages<'a> {
     fn plan_cpu<C: LoaderConfig>(&self, cpuid: usize) -> CpuImages<'a> {
         let cpu = &C::CPU_MAP[cpuid];
         let rams = cpu.rams();
-        let (kernel, root) = archive::images(self.kernel, cpuid);
+        let (kernel, root) = archive::images(&self.kernel, cpuid);
         let kernel =
             Elf64::parse(kernel).unwrap_or_else(|error| panic!("CPU{cpuid} kernel ELF: {error:?}"));
         let root = Elf64::parse(root)
             .unwrap_or_else(|error| panic!("CPU{cpuid} root task ELF: {error:?}"));
-        let kernel_len = image::kernel_end(kernel) - KERNEL_LINK_BASE;
-        let (root_span, root_stack) = image::root_layout(root, 1 << C::VA_BITS);
+        let kernel_len = image::kernel_end(&kernel) - KERNEL_LINK_BASE;
+        let (root_span, root_stack) = image::root_layout(&root, 1 << C::VA_BITS);
 
         let range_count = rams.len() + C::SHARED_RAM.len() + cpu.devices().len();
         let spi_count = config::spi_intids::<C>(cpu.mpidr_affinity()).count();

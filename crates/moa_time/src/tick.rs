@@ -33,7 +33,7 @@ impl TickRate {
 
     /// 纳秒换算为 tick，向下取整。结果超出计数范围时返回 `None`。
     #[inline]
-    pub const fn nanos_to_ticks_floor(self, nanos: u64) -> Option<Tick> {
+    pub const fn nanos_to_ticks_floor(&self, nanos: u64) -> Option<Tick> {
         match scale(nanos, self.ticks, self.nanos, false) {
             Some(ticks) => Some(Tick::from(ticks)),
             None => None,
@@ -42,7 +42,7 @@ impl TickRate {
 
     /// 纳秒换算为 tick，向上取整。结果超出计数范围时返回 `None`。
     #[inline]
-    pub const fn nanos_to_ticks_ceil(self, nanos: u64) -> Option<Tick> {
+    pub const fn nanos_to_ticks_ceil(&self, nanos: u64) -> Option<Tick> {
         match scale(nanos, self.ticks, self.nanos, true) {
             Some(ticks) => Some(Tick::from(ticks)),
             None => None,
@@ -51,13 +51,13 @@ impl TickRate {
 
     /// tick 换算为纳秒，向下取整。结果超出 64 位时返回 `None`。
     #[inline]
-    pub const fn ticks_to_nanos_floor(self, ticks: Tick) -> Option<u64> {
+    pub const fn ticks_to_nanos_floor(&self, ticks: Tick) -> Option<u64> {
         scale(ticks.value(), self.nanos, self.ticks, false)
     }
 
     /// tick 换算为纳秒，向上取整。结果超出 64 位时返回 `None`。
     #[inline]
-    pub const fn ticks_to_nanos_ceil(self, ticks: Tick) -> Option<u64> {
+    pub const fn ticks_to_nanos_ceil(&self, ticks: Tick) -> Option<u64> {
         scale(ticks.value(), self.nanos, self.ticks, true)
     }
 }

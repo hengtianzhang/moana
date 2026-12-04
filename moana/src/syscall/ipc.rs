@@ -85,6 +85,7 @@ impl Tcb {
 }
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
+    /// 投递附带能力时可能更新发送能力所在槽的派生链，进入队列操作前保存能力。
     pub(crate) unsafe fn send_ipc(
         &mut self,
         sender: *mut Tcb,
@@ -118,7 +119,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     pub(crate) unsafe fn receive_ipc(
         &mut self,
         receiver: *mut Tcb,
-        cap: Capability,
+        endpoint: *mut Endpoint,
         blocking: bool,
         reply: *mut Reply,
     ) {
@@ -135,7 +136,6 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if blocking {
                 self.return_notification_sc(receiver);
             }
-            let endpoint = cap.pointer::<Endpoint>();
             if (*endpoint).sending && !(*endpoint).waiters.head.is_null() {
                 let sender = (*endpoint).waiters.head;
                 let rights = CapRights::from((*sender).send_rights);
@@ -202,16 +202,20 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    pub(crate) unsafe fn send_reply(&mut self, sender: *mut Tcb, cap: Capability) {
+    pub(crate) unsafe fn send_reply(
+        &mut self,
+        sender: *mut Tcb,
+        reply: *mut Reply,
+        rights: CapRights,
+    ) {
         // SAFETY: cap 已被检查为有效 Reply 能力，其调用链由本核独占维护。
         unsafe {
-            let reply = cap.pointer::<Reply>();
             let receiver = (*reply).thread;
             if receiver.is_null() || (*receiver).state != ThreadState::Calling {
                 return;
             }
             if (*receiver).fault == 0 {
-                Self::deliver(sender, receiver, ptr::null_mut(), 0, cap.rights());
+                Self::deliver(sender, receiver, ptr::null_mut(), 0, rights);
             } else {
                 Self::reply_fault(sender, receiver);
             }
@@ -440,7 +444,7 @@ mod tests {
         fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
             for state in [ThreadState::Receiving, ThreadState::Sending] {
                 let mut endpoint = Endpoint::new();
-                let mut threads: [Tcb; 7] = array::from_fn(|_| Tcb::new());
+                let mut threads: [Tcb; 7] = array::from_fn(|_| Tcb::STOPPED);
                 let entries = [(100, 2), (40, 1), (130, 1), (130, 1), (115, 2), (10, 1), (130, 2)];
                 // SAFETY: 端点和线程均由本测试独占，队列清空前地址稳定。
                 unsafe {
@@ -472,7 +476,7 @@ mod tests {
         let mut global = KernelState::test_storage();
         let mut kernel = KernelState::test_entry(&mut global);
         let mut notification = Notification::new();
-        let mut threads: [Tcb; 3] = array::from_fn(|_| Tcb::new());
+        let mut threads: [Tcb; 3] = array::from_fn(|_| Tcb::STOPPED);
         // SAFETY: 本测试独占通知和等待线程，直至最后一个等待者出队。
         unsafe {
             for thread in &mut threads {
@@ -497,9 +501,9 @@ mod tests {
 
     #[test]
     fn nested_reply_returns_sc_in_order_and_cancellation_breaks_older_chain() {
-        let mut first = Tcb::new();
-        let mut middle = Tcb::new();
-        let mut last = Tcb::new();
+        let mut first = Tcb::STOPPED;
+        let mut middle = Tcb::STOPPED;
+        let mut last = Tcb::STOPPED;
         let mut outer = Reply::new();
         let mut inner = Reply::new();
         let mut refills = [Refill::EMPTY; 2];

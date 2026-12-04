@@ -40,7 +40,7 @@ impl PageTables<'_> {
     }
 
     #[moa_sec_macros::init]
-    fn user_segment(&mut self, segment: ImageRegion, page: Descriptor) -> Result<()> {
+    fn user_segment(&mut self, segment: &ImageRegion, page: Descriptor) -> Result<()> {
         if segment.len == 0 {
             return Ok(());
         }
@@ -75,7 +75,7 @@ impl PageTables<'_> {
     #[moa_sec_macros::init]
     fn map_blocks<const SIZE: u64>(
         &mut self,
-        range: PhysRange,
+        range: &PhysRange,
         offset: u64,
         block: Descriptor,
     ) -> Result<()> {
@@ -97,12 +97,13 @@ impl PageTables<'_> {
     }
 
     #[moa_sec_macros::init]
-    fn map_window(&mut self, mut range: PhysRange, base: u64, block: Descriptor) -> Result<()> {
-        range.end = range.end.min(PhysAddr::from(u64::SZ_64T));
-        if range.is_empty() {
+    fn map_window(&mut self, range: &PhysRange, base: u64, block: Descriptor) -> Result<()> {
+        let window =
+            PhysRange { start: range.start, end: range.end.min(PhysAddr::from(u64::SZ_64T)) };
+        if window.is_empty() {
             return Ok(());
         }
-        self.map_blocks::<{ u64::SZ_1G }>(range, base, block)
+        self.map_blocks::<{ u64::SZ_1G }>(&window, base, block)
     }
 }
 
@@ -128,7 +129,7 @@ pub(crate) unsafe fn init_root_vspace(
     let rodata = Descriptor::user(0, 12, CapRights::READ, VmAttributes::UXN).unwrap();
     let data = Descriptor::user(0, 12, read_write, VmAttributes::UXN).unwrap();
     let mut segments =
-        [(root.text, text), (root.rodata, rodata), (root.data, data), (root.bss, data)];
+        [(&root.text, text), (&root.rodata, rodata), (&root.data, data), (&root.bss, data)];
     // SAFETY: 本次启动分配均只使用已恒等映射的空闲物理页。
     let pgd = unsafe { alloc_table(memblock)? };
     let mut tables = PageTables { pgd, memblock };
@@ -192,7 +193,7 @@ unsafe fn alloc_table(memblock: &mut Memblock) -> Result<PhysAddr> {
 #[moa_sec_macros::init]
 pub(crate) unsafe fn init_paging<C: KernelConfig>(
     memblock: &mut Memblock,
-    image: PhysRange,
+    image: &PhysRange,
 ) -> Result<()> {
     if phys_to_kernel(image.end) > DEVICE_VIRT_BASE {
         return Err(MemBlockError::InvalidRange);
@@ -203,17 +204,18 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
     let offset = phys_to_kernel(image.start) - image.start.value();
     tables.map_blocks::<{ u64::SZ_2M }>(image, offset, Descriptor::KERNEL_BLOCK)?;
 
+    // 建表会再次可变借用 memblock 分配页表页，先保存本次窗口的两个边界。
     for i in 0..tables.memblock.memory().cnt() {
         let range = tables.memblock.memory().regions()[i];
-        tables.map_window(range, RAM_VIRT_BASE, Descriptor::RAM_BLOCK)?;
+        tables.map_window(&range, RAM_VIRT_BASE, Descriptor::RAM_BLOCK)?;
     }
     for i in 0..tables.memblock.share().cnt() {
         let range = tables.memblock.share().regions()[i];
-        tables.map_window(range, RAM_VIRT_BASE, Descriptor::RAM_BLOCK)?;
+        tables.map_window(&range, RAM_VIRT_BASE, Descriptor::RAM_BLOCK)?;
     }
-    for range in C::IRQCHIP.mmio_ranges() {
-        tables.map_window(range, DEVICE_VIRT_BASE, Descriptor::DEVICE_BLOCK)?;
-    }
+    C::IRQCHIP.try_for_each_mmio_range(|range| {
+        tables.map_window(range, DEVICE_VIRT_BASE, Descriptor::DEVICE_BLOCK)
+    })?;
 
     // SAFETY: 新表保持镜像内所有在用地址的翻译，且本核仍可通过 TTBR0 执行切换代码。
     unsafe { arch::install_ttbr1(pgd, offset) };
@@ -241,23 +243,23 @@ mod tests {
         let base = pages.as_mut_ptr() as u64;
         let addr = |n: u64| base + n * u64::SZ_4K;
         let mut memblock = Memblock::new();
-        memblock.add_memory(PhysRange::new(base, addr(8))).unwrap();
-        memblock.reserve(PhysRange::new(addr(1), addr(2))).unwrap();
+        memblock.add_memory(&PhysRange::new(base, addr(8))).unwrap();
+        memblock.reserve(&PhysRange::new(addr(1), addr(2))).unwrap();
         // SAFETY: 分配区对应上述存活、页对齐的缓冲区，读回前由建表代码独占。
         let pgd = unsafe { alloc_table(&mut memblock).unwrap() };
         assert_eq!(pgd.value(), base);
         let mut tables = PageTables { pgd, memblock: &mut memblock };
         let image = PhysRange::new(u64::SZ_1G - 1, u64::SZ_1G + 1);
         tables
-            .map_blocks::<{ u64::SZ_2M }>(image, KERNEL_WINDOW_BASE, Descriptor::KERNEL_BLOCK)
+            .map_blocks::<{ u64::SZ_2M }>(&image, KERNEL_WINDOW_BASE, Descriptor::KERNEL_BLOCK)
             .unwrap();
         let ram = PhysRange::new(u64::SZ_512G - 1, u64::SZ_512G + 1);
-        tables.map_window(ram, RAM_VIRT_BASE, Descriptor::RAM_BLOCK).unwrap();
-        tables.map_window(ram, RAM_VIRT_BASE, Descriptor::RAM_BLOCK).unwrap();
+        tables.map_window(&ram, RAM_VIRT_BASE, Descriptor::RAM_BLOCK).unwrap();
+        tables.map_window(&ram, RAM_VIRT_BASE, Descriptor::RAM_BLOCK).unwrap();
         let device = PhysRange::new(u64::SZ_64T - 1, u64::SZ_64T + 1);
-        tables.map_window(device, DEVICE_VIRT_BASE, Descriptor::DEVICE_BLOCK).unwrap();
+        tables.map_window(&device, DEVICE_VIRT_BASE, Descriptor::DEVICE_BLOCK).unwrap();
         assert_eq!(
-            tables.map_window(image, DEVICE_VIRT_BASE, Descriptor::DEVICE_BLOCK),
+            tables.map_window(&image, DEVICE_VIRT_BASE, Descriptor::DEVICE_BLOCK),
             Err(MemBlockError::NoMemory)
         );
 

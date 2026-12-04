@@ -62,12 +62,12 @@ impl BootPackages {
     /// 静态配置须如实描述本次启动可写的物理内存及其恒等映射。
     /// 源包须位于 `loader` 区间内，调用期间须独占应用包的目标区间。
     /// 主核的启动信息由加载器独占至所有从核交接完成。
-    pub(crate) unsafe fn prepare<C: LoaderConfig>(
-        &self,
+    pub(crate) unsafe fn prepare<'a, C: LoaderConfig>(
+        &'a self,
         primary: usize,
-        loader: PhysRange,
-        tables: PhysRange,
-    ) -> PreparedPackages<'_> {
+        loader: &'a PhysRange,
+        tables: &'a PhysRange,
+    ) -> PreparedPackages<'a> {
         let app_range = memory::app_range::<C>(self.app.len() as u64, loader, PAGE_SIZE);
         // SAFETY: 主核在交接任何内核之前独占各核已配置的私有 RAM。
         let packages =
@@ -81,7 +81,7 @@ impl BootPackages {
                     self.app.len(),
                 );
             }
-            phys_ranges("Loaded app.pkg", [app_range]);
+            phys_ranges("Loaded app.pkg", [&app_range]);
         }
         packages
     }

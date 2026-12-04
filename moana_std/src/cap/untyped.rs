@@ -29,7 +29,7 @@ pub unsafe fn untyped_retype(
     untyped: Cap<Untyped>,
     ty: ObjectType,
     log2_size: u64,
-    dest: CapPath,
+    dest: &CapPath,
     offset: u64,
     count: u64,
 ) -> Result<u64> {

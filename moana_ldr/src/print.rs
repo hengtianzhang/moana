@@ -13,7 +13,7 @@ unsafe extern "Rust" {
     /// # Safety
     /// 须在主核完成串口初始化后调用，且串口的 Device 映射须保持有效。
     #[doc(hidden)]
-    pub fn __print(args: fmt::Arguments<'_>);
+    pub fn __print(args: &fmt::Arguments<'_>);
 }
 
 struct SerialWriter<C>(PhantomData<C>);
@@ -34,7 +34,7 @@ pub(crate) static PRINT_LOCK: Spinlock<()> = Spinlock::new(());
 /// `C` 须为此镜像的板型。串口须已初始化并保持 Device 映射有效，
 /// 后续访问须经同一控制台锁串行化。
 #[doc(hidden)]
-pub unsafe fn __print_for<C: LoaderConfig>(args: fmt::Arguments<'_>) {
+pub unsafe fn __print_for<C: LoaderConfig>(args: &fmt::Arguments<'_>) {
     let _guard = PRINT_LOCK.lock();
     // SAFETY: 调用方保证串口就绪，当前核持有控制台锁。
     unsafe { print_unlocked::<C>(args) };
@@ -45,8 +45,8 @@ pub unsafe fn __print_for<C: LoaderConfig>(args: fmt::Arguments<'_>) {
 /// # Safety
 /// `C` 须为此镜像的板型，串口须已初始化并保持 Device 映射有效。
 /// 调用期间须持有 [`PRINT_LOCK`]。
-pub(crate) unsafe fn print_unlocked<C: LoaderConfig>(args: fmt::Arguments<'_>) {
-    let _ = SerialWriter::<C>(PhantomData).write_fmt(args);
+pub(crate) unsafe fn print_unlocked<C: LoaderConfig>(args: &fmt::Arguments<'_>) {
+    let _ = SerialWriter::<C>(PhantomData).write_fmt(*args);
 }
 
 /// 向板级早期串口输出格式化文本。
@@ -57,7 +57,7 @@ macro_rules! print {
     ($($arg:tt)*) => {{
         let args = ::core::format_args!($($arg)*);
         // SAFETY: 启动主核先初始化串口，之后才执行打印。
-        unsafe { $crate::__print(args) }
+        unsafe { $crate::__print(&args) }
     }};
 }
 
@@ -72,6 +72,6 @@ macro_rules! println {
     ($($arg:tt)*) => {{
         let args = ::core::format_args_nl!($($arg)*);
         // SAFETY: 启动主核先初始化串口，之后才执行打印。
-        unsafe { $crate::__print(args) }
+        unsafe { $crate::__print(&args) }
     }};
 }

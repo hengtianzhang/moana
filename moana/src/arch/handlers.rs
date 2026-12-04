@@ -13,11 +13,11 @@ pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(interrupted: *const T
 }
 
 pub(super) extern "C" fn handle_data_fault<C: KernelConfig>() -> ! {
-    unsafe { dispatch::fault::<C>(FaultLabel::Vm, [regs::far_el1(), regs::esr_el1(), 0]) }
+    unsafe { dispatch::fault::<C>(FaultLabel::Vm, &[regs::far_el1(), regs::esr_el1(), 0]) }
 }
 
 pub(super) extern "C" fn handle_instruction_fault<C: KernelConfig>() -> ! {
-    unsafe { dispatch::fault::<C>(FaultLabel::Vm, [regs::far_el1(), regs::esr_el1(), 1]) }
+    unsafe { dispatch::fault::<C>(FaultLabel::Vm, &[regs::far_el1(), regs::esr_el1(), 1]) }
 }
 
 #[moa_sec_macros::trap]
@@ -118,12 +118,12 @@ pub(super) extern "C" fn handle_user_exception<C: KernelConfig>() -> ! {
         }
         if matches!(class, 0x30 | 0x32 | 0x34 | 0x3c) {
             if let Some(details) = debug::exception(class) {
-                dispatch::fault::<C>(FaultLabel::Debug, details);
+                dispatch::fault::<C>(FaultLabel::Debug, &details);
             }
             trap::restore_user_context()
         }
     }
-    unsafe { dispatch::fault::<C>(FaultLabel::UserException, [esr, 0, 0]) }
+    unsafe { dispatch::fault::<C>(FaultLabel::UserException, &[esr, 0, 0]) }
 }
 
 pub(super) extern "C" fn handle_user_serror() -> ! {

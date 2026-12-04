@@ -68,8 +68,8 @@ impl Uart16550Config {
     /// 首个寄存器地址溢出、波特率为零、分频超出范围或线路格式不受支持时触发。
     pub const fn new(
         phys: PhysAddr,
-        registers: Uart16550Registers,
-        config: SerialLineConfig,
+        registers: &Uart16550Registers,
+        config: &SerialLineConfig,
     ) -> Self {
         Self {
             phys: PhysAddr::from(phys.value().strict_add(registers.offset as u64)),
@@ -165,7 +165,7 @@ impl Serial for Uart16550Config {
     unsafe fn write_bytes(&self, bytes: &[u8]) {
         // SAFETY: 调用方持有有效设备映射，成功初始化后基址有效且 DLAB 已清零。
         unsafe {
-            let base = BASE.get();
+            let base = *BASE.get_ref();
             for &byte in bytes {
                 if config::wait_tx_ready(|| self.read_reg(base, UART_LSR) & LSR_THRE != 0) {
                     self.write_reg(base, UART_THR, byte);
@@ -175,7 +175,7 @@ impl Serial for Uart16550Config {
     }
 }
 
-const fn line_control(config: SerialLineConfig) -> u8 {
+const fn line_control(config: &SerialLineConfig) -> u8 {
     let five_bits = matches!(config.data_bits, SerialDataBits::Five);
     let stop = match config.stop_bits {
         SerialStopBits::One => 0,
@@ -198,7 +198,7 @@ const fn line_control(config: SerialLineConfig) -> u8 {
     config.data_bits.word_length() | stop | parity
 }
 
-const fn divisor(config: SerialLineConfig) -> u16 {
+const fn divisor(config: &SerialLineConfig) -> u16 {
     let baudrate = config.baudrate.hz() as u64;
     assert!(baudrate != 0, "16550 baudrate must be nonzero");
     let divisor = (config.clock_hz as u64) / (16 * baudrate);
@@ -226,7 +226,7 @@ mod tests {
             stop_bits: SerialStopBits::One,
         };
         let registers = Uart16550Registers { offset: 0x1000, shift, width };
-        let uart = Uart16550Config::new(PhysAddr::from(0x1000), registers, line);
+        let uart = Uart16550Config::new(PhysAddr::from(0x1000), &registers, &line);
         let [range] = Uart16550Config::mmio_ranges(&uart) else {
             panic!("expected one UART register window");
         };

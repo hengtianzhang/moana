@@ -54,7 +54,7 @@ pub struct TcbConfig {
 /// 配置不得破坏存活的 Rust 内存、引用和线程上下文；返回后上述缓冲区仍须有效。
 /// 配置当前线程时须保持回复缓冲区与用户指针一致。
 #[inline]
-pub unsafe fn tcb_configure(tcb: Cap<Tcb>, config: TcbConfig) -> Result<()> {
+pub unsafe fn tcb_configure(tcb: Cap<Tcb>, config: &TcbConfig) -> Result<()> {
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
@@ -272,7 +272,7 @@ pub unsafe fn tcb_read_registers(
     // SAFETY: 调用者保证目标能力及接收缓冲区符合 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(tcb.erase(), info, flags.value(), count) };
     decode_status!(info, mr0, mr1 => {
-        read_registers_result(info.nr_mrs(), count, [mr0, mr1, mr2, mr3], regs, || {
+        read_registers_result(info.nr_mrs(), count, &[mr0, mr1, mr2, mr3], regs, || {
             // SAFETY: 长回复所用缓冲区仍有效，且与 regs 不重叠。
             unsafe { &*ipc_buffer() }
         })
@@ -443,7 +443,7 @@ pub unsafe fn tcb_unbind_notification(tcb: Cap<Tcb>) -> Result<()> {
 fn read_registers_result<'a>(
     read: u64,
     requested: u64,
-    head: [u64; 4],
+    head: &[u64; 4],
     regs: &mut UserContext,
     read_buffer: impl FnOnce() -> &'a IpcBuffer,
 ) -> Result<u64> {
@@ -488,7 +488,7 @@ mod tests {
             let result = read_registers_result(
                 count,
                 UserContext::WORDS,
-                [11, 22, 33, 44],
+                &[11, 22, 33, 44],
                 &mut regs,
                 || {
                     assert!(count > 4);
@@ -517,7 +517,7 @@ mod tests {
         let saved = regs;
         for (read, requested) in [(5, 4), (UserContext::WORDS + 1, UserContext::WORDS + 1)] {
             assert_eq!(
-                read_registers_result(read, requested, [1, 2, 3, 4], &mut regs, || {
+                read_registers_result(read, requested, &[1, 2, 3, 4], &mut regs, || {
                     panic!("invalid reply does not use the IPC buffer");
                 }),
                 Err(Error::InvalidReply)

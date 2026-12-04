@@ -20,7 +20,7 @@ pub(crate) fn loader_range() -> PhysRange {
 }
 
 /// 将新写入的可执行内存清理到一致点，供其他核取指。
-pub(crate) fn clean_kernel_code<C: LoaderConfig>(range: PhysRange) {
+pub(crate) fn clean_kernel_code<C: LoaderConfig>(range: &PhysRange) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::arch::asm;
@@ -49,7 +49,7 @@ pub(crate) fn clean_kernel_code<C: LoaderConfig>(range: PhysRange) {
 /// # Safety
 /// 须在裸机 `EL1` 调用。目标页表、映像和 `BootInfo` 须已准备和发布。
 /// 内核入口接管栈、异常向量及页表，并最终停止使用加载器资源。
-pub(crate) unsafe fn enter_kernel(launch: KernelLaunch) -> ! {
+pub(crate) unsafe fn enter_kernel(launch: &KernelLaunch) -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::arch::asm;

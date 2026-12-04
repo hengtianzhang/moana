@@ -3,29 +3,118 @@
 
 use moa_types::repr_enum;
 
-repr_enum! {
-    /// [`ErrorCode::FailedLookup`] 回复中 MR1 表示的查找失败原因。
-    ///
-    /// MR0 为源／目标标记；下表的字数包含 MR0 和 MR1。
-    /// 所有位数均在 0–64 之间，仍按完整的 64 位消息字传输。
-    ///
-    /// | 种类 | 总字数 | MR2 | MR3 | MR4 |
-    /// | --- | ---: | --- | --- | --- |
-    /// | `InvalidRoot` | 2 | — | — | — |
-    /// | `MissingCapability` | 3 | 剩余位数 | — | — |
-    /// | `DepthMismatch` | 4 | 剩余位数 | 当前层的位数 | — |
-    /// | `GuardMismatch` | 5 | 剩余位数 | 能力的 guard 值 | guard 位数 |
-    ///
-    /// MR4 通过 IPC buffer 交付；没有可写缓冲区时，回复可能不足完整的五个字。
-    pub enum LookupFailure: u64, start = 1, step = 1 {
-        /// 查找根不是有效的 `CNode`。
-        InvalidRoot,
-        /// 查找路径中的能力缺失。
-        MissingCapability,
-        /// 当前层需要的位数与指定的查找深度不匹配。
-        DepthMismatch,
-        /// 地址中的 guard 与能力的 guard 不匹配。
-        GuardMismatch,
+/// 能力查找失败的具体原因。
+///
+/// 在 `FailedLookup` 回复中，源／目标标记之后依次传输原因编号和详情。
+/// 故障消息使用同一组编号和详情，位数按完整的 64 位消息字传输。
+///
+/// | 种类 | 编号 | 消息字数 | 详情 |
+/// | --- | ---: | ---: | --- |
+/// | `InvalidRoot` | 1 | 1 | — |
+/// | `MissingCapability` | 2 | 2 | 剩余位数 |
+/// | `DepthMismatch` | 3 | 3 | 剩余位数、当前层需要的位数 |
+/// | `GuardMismatch` | 4 | 4 | 剩余位数、guard 值、guard 位数 |
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LookupError {
+    /// 查找根不是有效的 `CNode`。
+    InvalidRoot,
+    /// 查找路径中的能力缺失。
+    MissingCapability {
+        /// 尚未解析的位数。
+        bits_left: u8,
+    },
+    /// 当前层需要的位数与指定的查找深度不匹配。
+    DepthMismatch {
+        /// 尚未解析的位数。
+        bits_left: u8,
+        /// 当前层需要的位数。提前遇到非 `CNode` 时为零。
+        required_bits: u8,
+    },
+    /// 地址中的 guard 与能力的 guard 不匹配。
+    GuardMismatch {
+        /// 尚未解析的位数。
+        bits_left: u8,
+        /// 能力中的 guard 位数。
+        guard_bits: u8,
+        /// 能力中的 guard 值。
+        guard: u64,
+    },
+}
+
+impl LookupError {
+    const INVALID_ROOT: u64 = 1;
+    const MISSING_CAPABILITY: u64 = 2;
+    const DEPTH_MISMATCH: u64 = 3;
+    const GUARD_MISMATCH: u64 = 4;
+
+    pub(crate) const fn message_words(tag: u64) -> Option<usize> {
+        match tag {
+            Self::INVALID_ROOT => Some(1),
+            Self::MISSING_CAPABILITY => Some(2),
+            Self::DEPTH_MISMATCH => Some(3),
+            Self::GUARD_MISMATCH => Some(4),
+            _ => None,
+        }
+    }
+
+    /// 解码编号和详情。`count` 包含编号和详情字，源／目标标记由调用方处理。
+    /// 仅消息字数足够且剩余位数有效的 guard 不匹配消息会调用 `guard_bits`。
+    /// 编号、长度或使用的位数无效时返回 `None`。
+    pub fn decode(
+        count: usize,
+        tag: u64,
+        bits_left: u64,
+        detail: u64,
+        guard_bits: impl FnOnce() -> u64,
+    ) -> Option<Self> {
+        fn bits(value: u64) -> Option<u8> {
+            match u8::try_from(value) {
+                Ok(bits @ 0..=64) => Some(bits),
+                _ => None,
+            }
+        }
+
+        if count < Self::message_words(tag)? {
+            return None;
+        }
+        match tag {
+            Self::INVALID_ROOT => Some(Self::InvalidRoot),
+            Self::MISSING_CAPABILITY => {
+                Some(Self::MissingCapability { bits_left: bits(bits_left)? })
+            },
+            Self::DEPTH_MISMATCH => Some(Self::DepthMismatch {
+                bits_left: bits(bits_left)?,
+                required_bits: bits(detail)?,
+            }),
+            Self::GUARD_MISMATCH => Some(Self::GuardMismatch {
+                bits_left: bits(bits_left)?,
+                guard_bits: bits(guard_bits())?,
+                guard: detail,
+            }),
+            _ => None,
+        }
+    }
+
+    /// 按 ABI 顺序将编号和详情直接写入接收方。
+    pub fn encode(&self, mut write: impl FnMut(u64)) {
+        match *self {
+            Self::InvalidRoot => write(Self::INVALID_ROOT),
+            Self::MissingCapability { bits_left } => {
+                write(Self::MISSING_CAPABILITY);
+                write(u64::from(bits_left));
+            },
+            Self::DepthMismatch { bits_left, required_bits } => {
+                write(Self::DEPTH_MISMATCH);
+                write(u64::from(bits_left));
+                write(u64::from(required_bits));
+            },
+            Self::GuardMismatch { bits_left, guard_bits, guard } => {
+                write(Self::GUARD_MISMATCH);
+                write(u64::from(bits_left));
+                write(guard);
+                write(u64::from(guard_bits));
+            },
+        }
     }
 }
 
@@ -49,7 +138,7 @@ repr_enum! {
         AlignmentError,
         /// 对象方法内部的能力查找失败。
         ///
-        /// MR0 为 1 表示查找源，0 表示查找目标；MR1 起按 [`LookupFailure`] 编码。
+        /// MR0 为 1 表示查找源，0 表示查找目标；MR1 起按 [`LookupError`] 编码。
         /// 调用目标或附带能力地址在进入对象方法前查找失败时，
         /// 按系统调用的故障规则处理，不产生本错误回复。
         FailedLookup,

@@ -155,7 +155,7 @@ impl Irqchip for GicV2 {
     unsafe fn init_cpu<C: LoaderConfig>(&self, _: &Self::Config, mpidr_affinity: u64) {
         // SAFETY: 全局初始化已发布基址，本核访问银行化的分发器和 CPU 接口寄存器。
         unsafe {
-            let Registers { dist, cpu, .. } = self.regs.get();
+            let &Registers { dist, cpu, .. } = self.regs.get_ref();
 
             // ITARGETSR0–7 在各核读取的是本核的目标位。按位号登记 MPIDR affinity，
             // 将板型用的 affinity 转为 SPI 路由需要的硬件掩码。
@@ -201,7 +201,7 @@ impl Irqchip for GicV2 {
         }
         print!("SPI routes:");
         // SAFETY: 全局初始化已发布寄存器基址和中断范围。
-        let Registers { dist, irqs, .. } = unsafe { self.regs.get() };
+        let &Registers { dist, irqs, .. } = unsafe { self.regs.get_ref() };
         for route in C::SPI_ROUTES {
             let intid = route.intid as usize;
             assert!(intid < irqs, "GICv2 does not implement SPI {intid}");

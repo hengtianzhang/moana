@@ -59,7 +59,7 @@ impl Memblock {
     /// # Errors
     /// 区间为空、与设备或共享 RAM 重叠，或区间表容量不足时返回错误。
     #[moa_sec_macros::init]
-    pub fn add_memory(&mut self, range: PhysRange) -> Result<()> {
+    pub fn add_memory(&mut self, range: &PhysRange) -> Result<()> {
         if self.device.overlaps(range) || self.share.overlaps(range) {
             return Err(MemBlockError::InvalidRange);
         }
@@ -71,7 +71,7 @@ impl Memblock {
     /// # Errors
     /// 区间为空、与私有或共享 RAM 重叠，或区间表容量不足时返回错误。
     #[moa_sec_macros::init]
-    pub fn add_device(&mut self, range: PhysRange) -> Result<()> {
+    pub fn add_device(&mut self, range: &PhysRange) -> Result<()> {
         if self.memory.overlaps(range) || self.share.overlaps(range) {
             return Err(MemBlockError::InvalidRange);
         }
@@ -83,7 +83,7 @@ impl Memblock {
     /// # Errors
     /// 区间为空、与私有 RAM 或设备重叠，或区间表容量不足时返回错误。
     #[moa_sec_macros::init]
-    pub fn add_share(&mut self, range: PhysRange) -> Result<()> {
+    pub fn add_share(&mut self, range: &PhysRange) -> Result<()> {
         if self.memory.overlaps(range) || self.device.overlaps(range) {
             return Err(MemBlockError::InvalidRange);
         }
@@ -95,7 +95,7 @@ impl Memblock {
     /// # Errors
     /// 区间为空或保留表容量不足时返回错误。
     #[moa_sec_macros::init]
-    pub fn reserve(&mut self, range: PhysRange) -> Result<()> {
+    pub fn reserve(&mut self, range: &PhysRange) -> Result<()> {
         self.reserved.add_range(range)
     }
 
@@ -104,7 +104,7 @@ impl Memblock {
     /// # Errors
     /// 区间为空，或保留表已满且需要把一段拆成两段时返回错误。
     #[moa_sec_macros::init]
-    pub fn free(&mut self, range: PhysRange) -> Result<()> {
+    pub fn free(&mut self, range: &PhysRange) -> Result<()> {
         self.reserved.remove_range(range)
     }
 
@@ -125,7 +125,7 @@ impl Memblock {
             return Err(MemBlockError::InvalidRange);
         }
         let addr = self.find_free(size, align)?;
-        self.reserve(PhysRange::from(addr, size))?;
+        self.reserve(&PhysRange::from(addr, size))?;
         Ok(addr)
     }
 

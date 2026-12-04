@@ -25,7 +25,7 @@ pub(crate) const fn contiguous_end(ranges: &[PhysRange], start: PhysAddr) -> Phy
 }
 
 /// 输出启动布局中的左闭右开物理区间和大小。
-pub(crate) fn phys_ranges(label: &str, ranges: impl IntoIterator<Item = PhysRange>) {
+pub(crate) fn phys_ranges<'a>(label: &str, ranges: impl IntoIterator<Item = &'a PhysRange>) {
     const LABEL_WIDTH: usize = 18;
 
     let mut ranges = ranges.into_iter().peekable();
@@ -35,18 +35,18 @@ pub(crate) fn phys_ranges(label: &str, ranges: impl IntoIterator<Item = PhysRang
     };
     let padding = LABEL_WIDTH.saturating_sub(label.chars().count());
     if ranges.peek().is_none() {
-        print_phys_range(format_args!("{label}"), padding, first);
+        print_phys_range(&format_args!("{label}"), padding, first);
         return;
     }
 
     for (index, range) in iter::once(first).chain(ranges).enumerate() {
         let digits = index.checked_ilog10().unwrap_or(0) as usize + 1;
         let padding = padding.saturating_sub(digits + 1);
-        print_phys_range(format_args!("{label} {index}"), padding, range);
+        print_phys_range(&format_args!("{label} {index}"), padding, range);
     }
 }
 
-fn print_phys_range(label: fmt::Arguments<'_>, padding: usize, range: PhysRange) {
+fn print_phys_range(label: &fmt::Arguments<'_>, padding: usize, range: &PhysRange) {
     let start = range.start.value();
     let end = range.end.value();
     let size = end.saturating_sub(start);

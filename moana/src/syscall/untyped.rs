@@ -6,7 +6,7 @@ use core::ptr;
 
 use moa_align::{align_up, floor_log2};
 use moa_sizes::Sizes;
-use moa_uapi::{CapRights, ErrorCode, LookupFailure, ObjectType, UntypedOp};
+use moa_uapi::{CapRights, ErrorCode, LookupError, ObjectType, UntypedOp};
 
 use super::{
     Capability, CapabilityKind, CapabilitySlot, DebugContext, Endpoint, FpContext, Invocation,
@@ -91,7 +91,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if Self::has_children(request.extra[0]) {
                 return Err(InvocationError::new(ErrorCode::RevokeFirst));
             }
-            Ok((cap, start))
+            Ok((*cap, start))
         }
     }
 
@@ -112,6 +112,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 return Err(InvocationError::range(0, 63));
             }
             let layout = ObjectLayout::new(ty, requested, self.context.debug.dfr0.slot_count())?;
+            // 清零和派生均可推进源槽游标，整批对象使用进入调用时的父能力。
             let cap = (*invocation.slot).cap;
             if (cap.device() || cap.kind() == CapabilityKind::SharedUntyped)
                 && !matches!(
@@ -131,16 +132,13 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let root = if depth == 0 {
                 invocation.cap(0)
             } else {
-                (*lookup_slot(invocation.cap(0), invocation.word(2), depth, true, false)?).cap
+                &(*lookup_slot(invocation.cap(0), invocation.word(2), depth, true, false)?).cap
             };
             if root.kind() != CapabilityKind::CNode {
-                return Err(InvocationError::lookup(
-                    false,
-                    LookupFailure::InvalidRoot,
-                    depth,
-                    0,
-                    0,
-                ));
+                return Err(InvocationError::Lookup {
+                    source: false,
+                    reason: LookupError::InvalidRoot,
+                });
             }
             let offset = invocation.word(4);
             let count = invocation.word(5);
@@ -175,11 +173,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             }
             let next = start + bytes;
             if !cap.device() && cap.kind() == CapabilityKind::Untyped {
-                self.clear_untyped(invocation.slot, cap, base, reset, next)?;
+                self.clear_untyped(invocation.slot, &cap, base, reset, next)?;
             }
             for index in 0..count {
                 let physical = base + start + index * layout.size;
-                let created = Self::create_object(ty, physical, &layout, cap);
+                let created = Self::create_object(ty, physical, &layout, &cap);
                 let dest =
                     root.pointer::<CapabilitySlot>().add(usize::try_from(offset + index).unwrap());
                 Self::insert_cap(invocation.slot, dest, created);
@@ -194,7 +192,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     unsafe fn clear_untyped(
         &mut self,
         slot: *mut CapabilitySlot,
-        cap: Capability,
+        cap: &Capability,
         base: u64,
         reset: bool,
         next: u64,
@@ -239,7 +237,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         ty: ObjectType,
         physical: u64,
         layout: &ObjectLayout,
-        parent: Capability,
+        parent: &Capability,
     ) -> Capability {
         // SAFETY: 物理范围已经对齐、清零并检查为独占，尚无能力指向此新对象。
         unsafe {
@@ -247,7 +245,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let kind = match ty {
                 ObjectType::Untyped => parent.kind(),
                 ObjectType::Tcb => {
-                    ptr::write(address as *mut Tcb, Tcb::new());
+                    ptr::write(address as *mut Tcb, Tcb::STOPPED);
                     CapabilityKind::Tcb
                 },
                 ObjectType::Endpoint => {
@@ -328,7 +326,7 @@ mod tests {
         count: u64,
     ) -> Result<u64, InvocationError> {
         let mut buffer = Page([0; usize::SZ_4K]);
-        let mut thread = Tcb::new();
+        let mut thread = Tcb::STOPPED;
         // SAFETY: 根节点、调用线程和 IPC 页在此次调用期间有效，目标槽在整个测试中保活。
         unsafe {
             let root = Capability::new(
@@ -459,7 +457,7 @@ mod tests {
                     kernel.delete_slot(slot).unwrap();
                 }
                 let mut copy = CapabilitySlot::new(Capability::NULL);
-                let derived = KernelEntry::<C, 0>::derive_cap(src, source.cap).unwrap();
+                let derived = KernelEntry::<C, 0>::derive_cap(src, &source.cap).unwrap();
                 KernelEntry::<C, 0>::insert_cap(src, &raw mut copy, derived);
                 assert!(KernelEntry::<C, 0>::has_children(src));
                 assert_eq!(source.cap.data(), 3 * u64::SZ_4K);

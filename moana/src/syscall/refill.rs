@@ -67,7 +67,7 @@ impl SchedulingContext {
         // SAFETY: 调用方已校验预算与容量，并已结算旧 SC。
         unsafe {
             let initial = if preserve && self.length != 0 {
-                let head = *self.refills.add(self.head);
+                let head = &*self.refills.add(self.head);
                 Refill { ready: head.ready.max(now), amount: head.amount.min(budget) }
             } else {
                 Refill { ready: now, amount: budget }
@@ -123,13 +123,14 @@ impl SchedulingContext {
         unsafe {
             let exhausted = usage >= (*self.refills.add(self.head)).amount;
             while usage != 0 {
-                let head = *self.refills.add(self.head);
+                let head = &*self.refills.add(self.head);
                 // 单项环可整批推进，避免迟到的中断产生逐周期循环。
                 if self.length == 1 && usage >= head.amount {
-                    let periods = usage / head.amount;
+                    let amount = head.amount;
+                    let periods = usage / amount;
                     (*self.refills.add(self.head)).ready =
                         head.ready.saturating_add(self.period.saturating_mul(periods));
-                    usage %= head.amount;
+                    usage %= amount;
                     continue;
                 }
                 let used = usage.min(head.amount);
@@ -160,8 +161,8 @@ impl SchedulingContext {
             }
             (*self.refills.add(self.head)).ready = now;
             while self.length > 1 {
-                let head = *self.refills.add(self.head);
-                let next = *self.refills.add(self.next_refill(self.head));
+                let head = &*self.refills.add(self.head);
+                let next = &*self.refills.add(self.next_refill(self.head));
                 if next.ready > head.ready.saturating_add(head.amount) {
                     break;
                 }

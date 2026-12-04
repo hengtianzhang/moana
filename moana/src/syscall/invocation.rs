@@ -3,11 +3,11 @@
 
 use core::ptr;
 
-use moa_uapi::{ErrorCode, MessageInfo};
+use moa_uapi::{ErrorCode, LookupError, MessageInfo};
 
-use super::capability::root_lookup;
+use super::capability::{lookup_address, root_lookup};
 use super::ipc::load_word;
-use super::{Capability, CapabilitySlot, InvocationError, Tcb, TcbSlot, lookup_slot};
+use super::{Capability, CapabilitySlot, InvocationError, Tcb, TcbSlot};
 
 #[derive(Debug)]
 pub(crate) struct Invocation {
@@ -24,7 +24,7 @@ impl Invocation {
     pub(super) unsafe fn decode(
         thread: *mut Tcb,
         slot: *mut CapabilitySlot,
-    ) -> Result<Self, (u64, InvocationError)> {
+    ) -> Result<Self, (u64, LookupError)> {
         // SAFETY: 分发入口保活调用线程及服务槽，用户消息经可读 Frame 能力访问。
         unsafe {
             let info = MessageInfo::from((*thread).frame.x[1]);
@@ -48,7 +48,7 @@ impl Invocation {
                         let address = load_word(&raw mut (*buffer).caps_or_badges[index]);
                         *dest = match lookup(address) {
                             Some(slot) => slot,
-                            None => lookup_slot(root, address, 64, false, true)
+                            None => lookup_address(root, address, false)
                                 .map_err(|error| (address, error))?,
                         };
                     }
@@ -72,8 +72,8 @@ impl Invocation {
         unsafe { (*self.thread).message_word(index) }
     }
 
-    pub(crate) unsafe fn cap(&self, index: usize) -> Capability {
+    pub(crate) unsafe fn cap(&self, index: usize) -> &Capability {
         // SAFETY: 调用方先用 require 验证能力数量，附带槽已完成 CSpace 查找。
-        unsafe { (*self.extra[index]).cap }
+        unsafe { &(*self.extra[index]).cap }
     }
 }

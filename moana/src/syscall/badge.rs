@@ -140,7 +140,7 @@ mod tests {
         let mut global = KernelState::test_storage();
         let mut kernel = KernelState::test_entry(&mut global);
         let mut endpoint = Endpoint::new();
-        let mut threads: [Tcb; 32] = array::from_fn(|_| Tcb::new());
+        let mut threads: [Tcb; 32] = array::from_fn(|_| Tcb::STOPPED);
         // SAFETY: 两条队列及所有线程在本测试内地址稳定，线程没有可捐出的 SC。
         unsafe {
             for (i, thread) in threads.iter_mut().enumerate() {
@@ -177,7 +177,7 @@ mod tests {
     fn leaf_substitution_preserves_long_common_prefix_and_zero_badge() {
         fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
             let mut endpoint = Endpoint::new();
-            let mut threads: [Tcb; 65] = array::from_fn(|_| Tcb::new());
+            let mut threads: [Tcb; 65] = array::from_fn(|_| Tcb::STOPPED);
             // SAFETY: 相同低位前缀形成深树，逐个摘除内部节点后重新核对所有存活链接。
             unsafe {
                 for (i, thread) in threads.iter_mut().enumerate() {

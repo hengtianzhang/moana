@@ -73,7 +73,7 @@ impl TlsLayout {
         Self::new(memory_size, align)
     }
 
-    const fn template_len(self, start: usize, end: usize) -> Result<usize> {
+    const fn template_len(&self, start: usize, end: usize) -> Result<usize> {
         match end.checked_sub(start) {
             Some(len) if len <= self.size - self.align => Ok(len),
             _ => Err(TlsError),
@@ -82,7 +82,7 @@ impl TlsLayout {
 
     /// area 须满足该布局的容量和对齐要求，且独占可写，与模板分离。
     /// 模板长度不得超过该布局的 TLS 数据区大小。
-    const unsafe fn init(self, data: &[u8], area: *mut u8) -> *mut u8 {
+    const unsafe fn init(&self, data: &[u8], area: *mut u8) -> *mut u8 {
         // SAFETY: 调用者保证存储与模板有效、互不重叠且满足布局边界。
         unsafe {
             ptr::write_bytes(area, 0, self.align);
@@ -111,12 +111,12 @@ pub struct TlsImage {
 
 impl TlsImage {
     /// 整块区域的字节数，包含 ABI 头部和对齐间隙。
-    pub const fn size(self) -> usize {
+    pub const fn size(&self) -> usize {
         self.layout.size
     }
 
     /// 区域首地址和 TP 的对齐要求。
-    pub const fn align(self) -> usize {
+    pub const fn align(&self) -> usize {
         self.layout.align
     }
 
@@ -130,7 +130,7 @@ impl TlsImage {
     /// 且不与模板重叠；初始化完成后区域由目标线程独占。
     /// 目标线程停止访问 TLS 前，该区域须保持有效，不能借用创建者随后会退出的栈帧。
     /// 初始化写入须在目标线程开始使用 TLS 前对其可见。
-    pub const unsafe fn init(self, area: *mut u8) -> *mut u8 {
+    pub const unsafe fn init(&self, area: *mut u8) -> *mut u8 {
         // SAFETY: 调用者保证区域有效且与模板分离，构造时已验证模板长度。
         unsafe { self.layout.init(self.data, area) }
     }

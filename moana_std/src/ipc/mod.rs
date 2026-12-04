@@ -1,10 +1,14 @@
 //! IPC buffer 访问与消息传输。
 
 mod buffer;
+mod fault;
 mod transfer;
 
 pub use buffer::{IpcBuffer, ipc_buffer, set_ipc_buffer};
-pub use moa_uapi::{Badge, Endpoint, MessageInfo, Reply, Waitable};
+pub use fault::recv_fault;
+pub use moa_uapi::{
+    Badge, Endpoint, Fault, FaultDecodeError, FaultLabel, MessageInfo, Reply, Waitable,
+};
 pub use transfer::{
     call0_0, call0_1, call0_2, call0_3, call0_4, call1_0, call1_1, call1_2, call1_3, call1_4,
     call2_0, call2_1, call2_2, call2_3, call2_4, call3_0, call3_1, call3_2, call3_3, call3_4,

@@ -64,7 +64,7 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
             use ::core::fmt::Arguments;
 
             #[unsafe(no_mangle)]
-            unsafe extern "Rust" fn __print(args: Arguments<'_>) {
+            unsafe extern "Rust" fn __print(args: &Arguments<'_>) {
                 // SAFETY: 此入口与启动入口绑定同一板型，调用方保证串口初始化及映射。
                 unsafe { #runtime::__print_for::<#ident>(args) };
             }

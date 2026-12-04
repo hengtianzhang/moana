@@ -3,10 +3,10 @@
 
 use core::ptr;
 
-use moa_uapi::{FaultLabel, MessageInfo, UserContext};
+use moa_uapi::{BreakpointType, Fault, FaultLabel, LookupError, MessageInfo, UserContext};
 
 use super::tcb::sanitize_context;
-use super::{InvocationError, KernelEntry, Tcb, TcbSlot, ThreadState};
+use super::{KernelEntry, Tcb, TcbSlot, ThreadState};
 use crate::config::KernelConfig;
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
@@ -15,7 +15,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         thread: *mut Tcb,
         address: u64,
         receive: bool,
-        lookup: InvocationError,
+        lookup: LookupError,
     ) {
         // SAFETY: thread 是当前有效线程，故障元数据由本核独占修改。
         unsafe {
@@ -33,13 +33,18 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     /// # Safety
     ///
     /// 当前线程和全部内核对象必须有效且独占，现场须已保存。
-    pub(crate) unsafe fn raise_exception(&mut self, label: FaultLabel, pc: u64, details: [u64; 3]) {
+    pub(crate) unsafe fn raise_exception(
+        &mut self,
+        label: FaultLabel,
+        pc: u64,
+        details: &[u64; 3],
+    ) {
         // SAFETY: 调用方保证当前线程有效，故障发送只使用已安装并保活的能力。
         unsafe {
             let thread = self.current;
             (*thread).fault = label.value();
             (*thread).fault_pc = pc;
-            (*thread).fault_details = details;
+            (*thread).fault_details = *details;
             self.send_fault(thread, false);
         }
     }
@@ -67,7 +72,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 self.dequeue_ready(thread);
                 return;
             }
-            self.send_ipc(thread, cap, true, true, !timeout);
+            self.send_ipc(thread, *cap, true, true, !timeout);
             self.sched.reschedule = true;
         }
     }
@@ -78,45 +83,56 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let Some(label) = FaultLabel::try_from((*sender).fault) else {
                 return;
             };
-            let count = match label {
-                FaultLabel::Capability => 2 + (*sender).lookup_fault.length,
-                FaultLabel::UnknownSyscall => 11,
-                FaultLabel::UserException | FaultLabel::Debug | FaultLabel::Vm => 4,
-                FaultLabel::Timeout => 2,
-            };
-            let count = count.min(if (*receiver).ipc_buffer(true).is_null() { 4 } else { 122 });
-            for index in 0..count {
-                let word = match label {
-                    FaultLabel::Capability => match index {
-                        0 => (*sender).fault_pc,
-                        1 => (*sender).fault_address,
-                        2 => u64::from((*sender).fault_receive),
-                        _ => (*sender).lookup_fault.words[index - 2],
-                    },
-                    FaultLabel::UnknownSyscall => match index {
-                        0..=8 => (*sender).frame.x[index],
-                        9 => (*sender).fault_pc,
-                        _ => (*sender).frame.sp_el0,
-                    },
-                    FaultLabel::UserException => match index {
-                        0 => (*sender).fault_pc,
-                        1 => (*sender).frame.sp_el0,
-                        2 => (*sender).frame.spsr_el1,
-                        _ => (*sender).fault_details[0],
-                    },
-                    FaultLabel::Debug | FaultLabel::Vm => {
-                        if index == 0 {
-                            (*sender).fault_pc
-                        } else {
-                            (*sender).fault_details[index - 1]
-                        }
-                    },
-                    FaultLabel::Timeout => (*sender).fault_details[index],
-                };
-                (*receiver).write_message_word(index, word);
-            }
+            let pc = (*sender).fault_pc;
+            let [first, second, third] = (*sender).fault_details;
+            let limit = if (*receiver).ipc_buffer(true).is_null() { 4 } else { Fault::MAX_MRS };
             (*receiver).frame.x[0] = badge;
-            (*receiver).frame.x[1] = MessageInfo::new(label.value(), 0, 0, count as u64).value();
+            let write = |index, word| (*receiver).write_message_word(index, word);
+            let fault = match label {
+                FaultLabel::Capability => {
+                    let reason = &(*sender).lookup_fault;
+                    let info = Fault::encode_capability(
+                        pc,
+                        (*sender).fault_address,
+                        (*sender).fault_receive,
+                        reason,
+                        limit,
+                        write,
+                    );
+                    (*receiver).frame.x[1] = info.value();
+                    return;
+                },
+                FaultLabel::UnknownSyscall => {
+                    let frame = &(*sender).frame;
+                    let info = Fault::encode_unknown_syscall(
+                        frame.x.first_chunk().unwrap(),
+                        frame.x[8],
+                        pc,
+                        frame.sp_el0,
+                        limit,
+                        write,
+                    );
+                    (*receiver).frame.x[1] = info.value();
+                    return;
+                },
+                FaultLabel::UserException => Fault::UserException {
+                    pc,
+                    sp: (*sender).frame.sp_el0,
+                    spsr: (*sender).frame.spsr_el1,
+                    esr: first,
+                },
+                FaultLabel::Timeout => Fault::Timeout { badge: first, consumed_ns: second },
+                FaultLabel::Debug => Fault::Debug {
+                    pc,
+                    kind: BreakpointType::try_from(first).expect("invalid kernel breakpoint type"),
+                    address: second,
+                    slot: third,
+                },
+                FaultLabel::Vm => {
+                    Fault::Vm { pc, address: first, esr: second, instruction: third != 0 }
+                },
+            };
+            (*receiver).frame.x[1] = fault.encode(limit, write).value();
         }
     }
 

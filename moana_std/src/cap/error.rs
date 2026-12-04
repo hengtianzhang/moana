@@ -7,40 +7,10 @@
 use core::fmt::Display;
 use core::{error, fmt, result};
 
-pub use moa_uapi::ErrorCode;
-use moa_uapi::{LookupFailure, MessageInfo};
+use moa_uapi::MessageInfo;
+pub use moa_uapi::{ErrorCode, LookupError};
 
 use crate::ipc::ipc_buffer;
-
-/// 能力查找失败的具体原因，编码见 [`LookupFailure`]。
-///
-/// 位数在解码时检查为 0–64，以紧凑类型保存；guard 保留完整的 64 位值。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LookupError {
-    /// 查找根不是有效的 `CNode`。
-    InvalidRoot,
-    /// 查找路径中的能力缺失。
-    MissingCapability {
-        /// 尚未解析的位数。
-        bits_left: u8,
-    },
-    /// 当前层的位数与指定的查找深度不匹配。
-    DepthMismatch {
-        /// 尚未解析的位数。
-        bits_left: u8,
-        /// 当前层需要的位数。
-        bits_found: u8,
-    },
-    /// 地址中的 guard 与能力的 guard 不匹配。
-    GuardMismatch {
-        /// 尚未解析的位数。
-        bits_left: u8,
-        /// 能力中的 guard 位数。
-        bits_found: u8,
-        /// 能力中的 guard 值。
-        guard: u64,
-    },
-}
 
 /// 能力调用失败，携带该错误对应的完整语义详情。
 ///
@@ -258,42 +228,20 @@ const fn error_with_two_mrs(code: ErrorCode, count: u64, mr0: u64, mr1: u64) -> 
 #[inline(always)]
 fn decode_lookup(
     count: u64,
-    kind: u64,
+    tag: u64,
     bits_left: u64,
     detail: u64,
     mr4: impl FnOnce() -> u64,
 ) -> Option<LookupError> {
-    match LookupFailure::try_from(kind) {
-        Some(LookupFailure::InvalidRoot) => Some(LookupError::InvalidRoot),
-        Some(LookupFailure::MissingCapability) if count >= 3 => {
-            Some(LookupError::MissingCapability { bits_left: lookup_bits(bits_left)? })
-        },
-        Some(LookupFailure::DepthMismatch) if count >= 4 => Some(LookupError::DepthMismatch {
-            bits_left: lookup_bits(bits_left)?,
-            bits_found: lookup_bits(detail)?,
-        }),
-        Some(LookupFailure::GuardMismatch) if count >= 5 => {
-            let bits_left = lookup_bits(bits_left)?;
-            let bits_found = lookup_bits(mr4())?;
-            Some(LookupError::GuardMismatch { bits_left, bits_found, guard: detail })
-        },
-        _ => None,
-    }
-}
-
-#[inline(always)]
-fn lookup_bits(value: u64) -> Option<u8> {
-    match u8::try_from(value) {
-        Ok(bits @ 0..=64) => Some(bits),
-        _ => None,
-    }
+    let words = usize::try_from(count.checked_sub(1)?).ok()?;
+    LookupError::decode(words, tag, bits_left, detail, mr4)
 }
 
 #[cfg(test)]
 mod tests {
     use core::mem::MaybeUninit;
 
-    use moa_uapi::{ErrorCode, IpcBuffer, LookupFailure, MessageInfo};
+    use moa_uapi::{ErrorCode, IpcBuffer, MessageInfo};
 
     use super::{Error, LookupError, decode_error4, decode_lookup};
 
@@ -350,14 +298,14 @@ mod tests {
         assert_eq!(decode_status!(truncated_range, 1, 64), Err(Error::InvalidReply));
 
         let failed_lookup = MessageInfo::new(ErrorCode::FailedLookup.value(), 0, 0, 4);
-        let kind = LookupFailure::DepthMismatch.value();
+        let kind = 3;
         assert_eq!(decode_status!(failed_lookup, 0, kind), Err(Error::InvalidReply));
         // SAFETY: 深度不匹配的回复只使用寄存器中的四个字。
         assert_eq!(
             unsafe { decode_status!(failed_lookup, 0, kind, 3, 9) },
             Err(Error::FailedLookup {
                 is_source: false,
-                reason: LookupError::DepthMismatch { bits_left: 3, bits_found: 9 },
+                reason: LookupError::DepthMismatch { bits_left: 3, required_bits: 9 },
             })
         );
     }
@@ -365,21 +313,15 @@ mod tests {
     #[test]
     fn lookup_reasons_use_only_their_declared_registers() {
         for (kind, count, mr2, mr3, reason) in [
-            (LookupFailure::InvalidRoot, 2, 91, 92, LookupError::InvalidRoot),
-            (LookupFailure::MissingCapability, 3, 64, 92, LookupError::MissingCapability {
-                bits_left: 64,
-            }),
-            (LookupFailure::DepthMismatch, 4, 3, 9, LookupError::DepthMismatch {
-                bits_left: 3,
-                bits_found: 9,
-            }),
+            (1, 2, 91, 92, LookupError::InvalidRoot),
+            (2, 3, 64, 92, LookupError::MissingCapability { bits_left: 64 }),
+            (3, 4, 3, 9, LookupError::DepthMismatch { bits_left: 3, required_bits: 9 }),
         ] {
             for is_source in [false, true] {
                 let info = MessageInfo::new(ErrorCode::FailedLookup.value(), 0, 0, count);
                 // SAFETY: 这些查找错误只用寄存器消息字。
-                let result = unsafe {
-                    decode_error4::<()>(info, u64::from(is_source), kind.value(), mr2, mr3)
-                };
+                let result =
+                    unsafe { decode_error4::<()>(info, u64::from(is_source), kind, mr2, mr3) };
                 assert_eq!(result, Err(Error::FailedLookup { is_source, reason }));
             }
         }
@@ -393,18 +335,18 @@ mod tests {
         buffer.msg.fill(73);
         buffer.set_mr(4, 64);
         let before = buffer.msg;
-        let kind = LookupFailure::GuardMismatch.value();
+        let kind = 4;
         let reason = decode_lookup(5, kind, 64, u64::MAX, || buffer.mr(4));
         assert_eq!(buffer.msg, before);
         buffer.msg.fill(0);
         assert_eq!(
             reason,
-            Some(LookupError::GuardMismatch { bits_left: 64, bits_found: 64, guard: u64::MAX })
+            Some(LookupError::GuardMismatch { bits_left: 64, guard_bits: 64, guard: u64::MAX })
         );
-        for bits_found in [65, 256, u64::MAX] {
-            buffer.set_mr(4, bits_found);
+        for guard_bits in [65, 256, u64::MAX] {
+            buffer.set_mr(4, guard_bits);
             assert_eq!(decode_lookup(5, kind, 64, 0, || buffer.mr(4)), None);
-            assert_eq!(buffer.mr(4), bits_found);
+            assert_eq!(buffer.mr(4), guard_bits);
         }
     }
 
@@ -416,13 +358,13 @@ mod tests {
             (ErrorCode::InvalidCapability, 0, 91, 92, 93, 94),
             (ErrorCode::RangeError, 1, 91, 92, 93, 94),
             (ErrorCode::NotEnoughMemory, 0, 91, 92, 93, 94),
-            (ErrorCode::FailedLookup, 1, 0, LookupFailure::InvalidRoot.value(), 0, 0),
-            (ErrorCode::FailedLookup, 2, 0, LookupFailure::MissingCapability.value(), 0, 0),
-            (ErrorCode::FailedLookup, 3, 0, LookupFailure::DepthMismatch.value(), 0, 0),
-            (ErrorCode::FailedLookup, 4, 0, LookupFailure::GuardMismatch.value(), 0, 0),
-            (ErrorCode::FailedLookup, 3, 0, LookupFailure::MissingCapability.value(), 65, 0),
-            (ErrorCode::FailedLookup, 3, 0, LookupFailure::MissingCapability.value(), 256, 0),
-            (ErrorCode::FailedLookup, 4, 0, LookupFailure::DepthMismatch.value(), 0, u64::MAX),
+            (ErrorCode::FailedLookup, 1, 0, 1, 0, 0),
+            (ErrorCode::FailedLookup, 2, 0, 2, 0, 0),
+            (ErrorCode::FailedLookup, 3, 0, 3, 0, 0),
+            (ErrorCode::FailedLookup, 4, 0, 4, 0, 0),
+            (ErrorCode::FailedLookup, 3, 0, 2, 65, 0),
+            (ErrorCode::FailedLookup, 3, 0, 2, 256, 0),
+            (ErrorCode::FailedLookup, 4, 0, 3, 0, u64::MAX),
             (ErrorCode::FailedLookup, 2, 0, 777, 0, 0),
         ] {
             let info = MessageInfo::new(code.value(), 0, 0, count);

@@ -24,34 +24,34 @@ pub(super) unsafe fn init_memblock<C: KernelConfig>(
 ) -> Result<PhysRange> {
     // SAFETY: 加载器将这三张表初始化为 PhysRange 数组，启动期间保持只读。
     let ranges = |table| unsafe { boot_table::<PhysRange>(info, table) };
-    for &range in ranges(info.private_ram) {
+    for range in ranges(info.private_ram) {
         // RAM 线性窗口覆盖前 64 TiB，启动对象和用户普通页均从窗口内授予。
         let end = range.end.value().min(u64::SZ_64T);
         if range.start.value() < end {
-            memblock.add_memory(PhysRange::new(range.start.value(), end))?;
+            memblock.add_memory(&PhysRange::new(range.start.value(), end))?;
         }
     }
-    for &range in ranges(info.shared_ram) {
+    for range in ranges(info.shared_ram) {
         memblock.add_share(range)?;
     }
-    let app = info.app_package;
+    let app = &info.app_package;
     if app.start != app.end && !contains(memblock.share(), app) {
         return Err(MemBlockError::InvalidRange);
     }
-    for &range in ranges(info.devices) {
+    for range in ranges(info.devices) {
         memblock.add_device(range)?;
     }
     let devices = memblock.device();
-    if C::IRQCHIP.mmio_ranges().any(|range| devices.overlaps(range)) {
-        return Err(MemBlockError::InvalidRange);
-    }
+    C::IRQCHIP.try_for_each_mmio_range(|range| {
+        if devices.overlaps(range) { Err(MemBlockError::InvalidRange) } else { Ok(()) }
+    })?;
 
     // BootInfo 和两套仍在使用的页表紧接内核映像之前。
     let bootinfo_phys = kernel_to_phys(ptr::from_ref(info).addr() as u64);
     let kernel_end = kernel_to_phys(kernel_end_virt());
     reserve_pages(memblock, bootinfo_phys.value(), kernel_end.value())?;
     let root = &info.root_task;
-    for segment in [root.text, root.rodata, root.data, root.bss] {
+    for segment in [&root.text, &root.rodata, &root.data, &root.bss] {
         if segment.len != 0 {
             let start = segment.paddr.value();
             let end = start.checked_add(segment.len).ok_or(MemBlockError::InvalidRange)?;
@@ -61,7 +61,7 @@ pub(super) unsafe fn init_memblock<C: KernelConfig>(
     Ok(PhysRange { start: bootinfo_phys, end: kernel_end })
 }
 
-fn contains(table: &MemBlockType, range: PhysRange) -> bool {
+fn contains(table: &MemBlockType, range: &PhysRange) -> bool {
     !range.is_empty()
         && table.find(range.start).is_some_and(|i| range.end <= table.regions()[i].end)
 }
@@ -71,10 +71,10 @@ fn reserve_pages(memblock: &mut Memblock, start: u64, end: u64) -> Result<()> {
         return Err(MemBlockError::InvalidRange);
     }
     let pages = PhysRange::new(align_down(start, u64::SZ_4K), align_up(end, u64::SZ_4K));
-    if !contains(memblock.memory(), pages) {
+    if !contains(memblock.memory(), &pages) {
         return Err(MemBlockError::InvalidRange);
     }
-    memblock.reserve(pages)
+    memblock.reserve(&pages)
 }
 
 fn kernel_end_virt() -> u64 {

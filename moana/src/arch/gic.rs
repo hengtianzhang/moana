@@ -159,10 +159,10 @@ impl Gic {
     }
 
     /// 确认中断，分别返回 EOI 所需的原值和供内核分发的 INTID。
-    pub(super) unsafe fn acknowledge(config: IrqchipConfig) -> (u32, u32) {
+    pub(super) unsafe fn acknowledge(config: &IrqchipConfig) -> (u32, u32) {
         // SAFETY: 本核 IRQ 已屏蔽，只有此入口读取 IAR。
         unsafe {
-            match config {
+            match *config {
                 IrqchipConfig::GicV2 { cpu_interface, .. } => {
                     let base = usize::try_from(phys_to_device(cpu_interface)).unwrap();
                     let ack = readl_relaxed(base + 0xc);

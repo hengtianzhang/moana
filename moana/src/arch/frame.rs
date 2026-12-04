@@ -23,6 +23,16 @@ pub(crate) struct TrapFrame {
 }
 
 impl TrapFrame {
+    pub(crate) const EMPTY: Self = Self {
+        x: [0; 31],
+        sp_el0: 0,
+        elr_el1: 0,
+        spsr_el1: 0,
+        fault_ip: 0,
+        tpidr_el0: 0,
+        tpidrro_el0: 0,
+    };
+
     // 每项是一个 u64 字段从现场起点算起的字下标，顺序与 UserContext 的 ABI 相同。
     const ABI_WORDS: [usize; size_of::<UserContext>() / size_of::<u64>()] = {
         let word = size_of::<u64>();

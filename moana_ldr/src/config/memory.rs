@@ -70,7 +70,7 @@ const fn checked_bounds(
             !range.is_empty() && range.end.value() <= limit,
             "invalid loader RAM or device physical range"
         );
-        assert!(!overlaps_any(*range, excluded_ram), "device MMIO overlaps LOADER_RAM");
+        assert!(!overlaps_any(range, excluded_ram), "device MMIO overlaps LOADER_RAM");
         if range.start.value() < first {
             first = range.start.value();
         }
@@ -97,11 +97,11 @@ const fn validate_assignments<C: LoaderConfig>() -> usize {
         validate_ram(rams, board_ram);
         let mut ranges = rams;
         while let Some((range, rest)) = ranges.split_first() {
-            assert!(!overlaps_any(*range, shared_ram), "private and shared RAM ranges overlap");
+            assert!(!overlaps_any(range, shared_ram), "private and shared RAM ranges overlap");
             let mut previous = 0;
             while previous < cpuid {
                 assert!(
-                    !overlaps_any(*range, C::CPU_MAP[previous].rams()),
+                    !overlaps_any(range, C::CPU_MAP[previous].rams()),
                     "private RAM ranges of different CPUs overlap"
                 );
                 previous += 1;
@@ -124,12 +124,12 @@ const fn validate_ram(mut ranges: &[PhysRange], board_ram: &[PhysRange]) {
             contiguous_end(board_ram, range.start).value() >= range.end.value(),
             "private or shared RAM range must be fully covered by LOADER_RAM"
         );
-        assert!(!overlaps_any(*range, rest), "private or shared RAM ranges overlap");
+        assert!(!overlaps_any(range, rest), "private or shared RAM ranges overlap");
         ranges = rest;
     }
 }
 
-const fn overlaps_any(range: PhysRange, mut others: &[PhysRange]) -> bool {
+const fn overlaps_any(range: &PhysRange, mut others: &[PhysRange]) -> bool {
     while let Some((other, rest)) = others.split_first() {
         if range.start.value() < other.end.value() && other.start.value() < range.end.value() {
             return true;

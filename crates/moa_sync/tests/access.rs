@@ -73,7 +73,7 @@ fn published_values_support_concurrent_readers() {
                 // SAFETY: 创建线程发布先前写入，join 前不再修改或析构。
                 assert_eq!(unsafe { text.get_ref() }, "published");
                 // SAFETY: 同上。
-                assert_eq!(unsafe { number.get() }, 42);
+                assert_eq!(unsafe { *number.get_ref() }, 42);
             });
         }
     });

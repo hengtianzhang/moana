@@ -30,18 +30,18 @@ pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb, spis: &[u16]) -> !
             kernel.context.fp.init_fp();
             kernel.irq.gic.mask_irq::<C>(u32::from(C::TIMER_INTID), false);
         }
-        update_timer(kernel.next_deadline());
+        update_timer(kernel.next_deadline().as_ref());
         restore(kernel, thread)
     }
 }
 
 /// # Safety
 /// 调用方须屏蔽异常并独占本核虚拟定时器。
-pub(super) unsafe fn update_timer(deadline: Option<Tick>) {
+pub(super) unsafe fn update_timer(deadline: Option<&Tick>) {
     // SAFETY: 两种操作均只访问调用方独占的本核定时器。
     unsafe {
         match deadline {
-            Some(deadline) => program_timer(deadline),
+            Some(deadline) => program_timer(*deadline),
             None => disable_timer(),
         }
     }
@@ -61,7 +61,7 @@ pub(crate) fn preemption_pending<C: KernelConfig, const RAM_BASE: u64>(
     }
 }
 
-fn acknowledge(config: IrqchipConfig) -> (u32, u32) {
+fn acknowledge(config: &IrqchipConfig) -> (u32, u32) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 异常入口已屏蔽 IRQ，或 idle 正在屏蔽 IRQ 的状态下轮询。
@@ -72,7 +72,7 @@ fn acknowledge(config: IrqchipConfig) -> (u32, u32) {
 }
 
 unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelEntry<'_, C>) -> *mut Tcb {
-    let (ack, irq) = acknowledge(C::IRQCHIP);
+    let (ack, irq) = acknowledge(&C::IRQCHIP);
     if irq >= 1020 {
         return kernel.current();
     }
@@ -86,7 +86,7 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelEntry<'_, C>) -> *mut Tc
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
         Gic::end::<C>(ack);
         let _ = ack;
-        update_timer(kernel.next_deadline());
+        update_timer(kernel.next_deadline().as_ref());
         next
     }
 }
@@ -121,7 +121,7 @@ pub(super) unsafe fn finish_syscall<C: KernelConfig>(kernel: KernelEntry<'_, C>)
         {
             let deadline = kernel.next_deadline();
             if deadline.is_none_or(|d| d > Tick::from(kernel.sched.now)) {
-                update_timer(deadline);
+                update_timer(deadline.as_ref());
                 if !kernel.syscall.restore_registers {
                     kernel.resume_current()
                 }
@@ -135,7 +135,7 @@ pub(super) unsafe fn finish_syscall<C: KernelConfig>(kernel: KernelEntry<'_, C>)
 pub(super) unsafe fn finish<C: KernelConfig>(mut kernel: KernelEntry<'_, C>) -> ! {
     unsafe {
         let next = kernel.finish_schedule(regs::cntvct_el0());
-        update_timer(kernel.next_deadline());
+        update_timer(kernel.next_deadline().as_ref());
         restore(kernel, next)
     }
 }
@@ -203,7 +203,7 @@ fn wait_irq() {
     }
 }
 
-pub(super) unsafe fn fault<C: KernelConfig>(label: FaultLabel, details: [u64; 3]) -> ! {
+pub(super) unsafe fn fault<C: KernelConfig>(label: FaultLabel, details: &[u64; 3]) -> ! {
     unsafe {
         let mut k = KernelEntry::<C>::new();
         let pc = (*k.current()).frame.fault_ip;

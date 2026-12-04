@@ -20,17 +20,19 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     ) -> Result<(), InvocationError> {
         // SAFETY: dispatch 保证目标槽有效，后续操作分别验证消息与能力。
         unsafe {
-            let cap = (*request.slot).cap;
+            let cap = &(*request.slot).cap;
             match cap.kind() {
                 CapabilityKind::IrqControl => self.issue_irq(request),
-                CapabilityKind::IrqHandler => self.invoke_irq_handler(request, cap),
+                CapabilityKind::IrqHandler => {
+                    self.invoke_irq_handler(request, usize::try_from(cap.data()).unwrap())
+                },
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             }
         }
     }
 
     #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-    pub(super) unsafe fn signal_ipi(&self, cap: Capability) {
+    pub(super) unsafe fn signal_ipi(&self, cap: &Capability) {
         // SAFETY: 能力持有发放时验证的非空掩码，尾字的有效位均对应已配置的核。
         unsafe {
             for word in 0..self.topology.cpus.len().div_ceil(64) {
@@ -45,7 +47,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     }
 
     #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-    pub(super) unsafe fn send_ipi_to(&self, cap: Capability, cpu: usize) {
+    pub(super) unsafe fn send_ipi_to(&self, cap: &Capability, cpu: usize) {
         // SAFETY: 调用方从能力的已验证掩码取得目标核编号。
         unsafe {
             self.irq.gic.send_ipi::<C>(
@@ -140,11 +142,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     unsafe fn invoke_irq_handler(
         &mut self,
         request: &Invocation,
-        cap: Capability,
+        irq: usize,
     ) -> Result<(), InvocationError> {
         let operation = IrqHandlerOp::try_from(request.label)
             .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
-        let irq = usize::try_from(cap.data()).unwrap();
         // SAFETY: handler 只能通过本核的唯一归属表创建，内部槽地址始终稳定。
         unsafe {
             let destination = ptr::from_mut(&mut self.irq.lines[irq].notification);
@@ -195,7 +196,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     pub(crate) unsafe fn finalise_irq(
         &mut self,
         _slot: *mut CapabilitySlot,
-        cap: Capability,
+        cap: &Capability,
         final_cap: bool,
     ) -> Result<(), InvocationError> {
         if !final_cap {
@@ -234,12 +235,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     && let Some(state) = self.irq.lines.get_mut(index)
                 {
                     state.enabled_by_ack = false;
-                    let notification = state.notification.cap;
+                    let notification = &state.notification.cap;
                     if state.claimed && notification.kind() == CapabilityKind::Notification {
-                        self.send_signal(
-                            notification.pointer::<Notification>(),
-                            notification.data(),
-                        );
+                        let target = notification.pointer::<Notification>();
+                        let badge = notification.data();
+                        self.send_signal(target, badge);
                     }
                 }
             }

@@ -99,8 +99,8 @@ mod tests {
     fn only_one_context_can_own_a_binding_and_detach_rearms_first_use() {
         let mut global = KernelState::test_storage();
         let mut kernel = KernelState::test_entry(&mut global);
-        let mut first = Tcb::new();
-        let mut second = Tcb::new();
+        let mut first = Tcb::STOPPED;
+        let mut second = Tcb::STOPPED;
         // SAFETY: 全零是 Untyped 创建的有效 FP 上下文。两个对象均由测试独占。
         let mut contexts: [FpContext; 2] = unsafe { mem::zeroed() };
         let fp = &raw mut contexts[0];

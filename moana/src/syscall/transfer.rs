@@ -103,7 +103,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     else {
                         break;
                     };
-                    let cap = (*slot).cap;
+                    let cap = &(*slot).cap;
                     if !endpoint.is_null()
                         && cap.kind() == CapabilityKind::Endpoint
                         && cap.pointer::<Endpoint>() == endpoint
@@ -122,7 +122,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         else {
                             break;
                         };
-                        let Ok(dest) = lookup_slot((*root_slot).cap, index, depth, true, false)
+                        let Ok(dest) = lookup_slot(&(*root_slot).cap, index, depth, true, false)
                         else {
                             break;
                         };

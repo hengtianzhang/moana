@@ -86,7 +86,7 @@ pub unsafe fn debug_get_breakpoint(debug: Cap<DebugContext>, bp: u64) -> Result<
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(debug.erase(), info, bp) };
     decode_status!(info, mr0, mr1 => {
-        breakpoint_result(info.nr_mrs(), [mr0, mr1, mr2, mr3], || {
+        breakpoint_result(info.nr_mrs(), &[mr0, mr1, mr2, mr3], || {
             // SAFETY: 已确认成功回复的 MR4 有效，调用者保证缓冲区可读。
             unsafe { (*ipc_buffer()).mr(4) != 0 }
         })
@@ -137,17 +137,17 @@ pub unsafe fn debug_configure_single_step(
 #[inline]
 fn breakpoint_result(
     count: u64,
-    [vaddr, kind, size, access]: [u64; 4],
+    [vaddr, kind, size, access]: &[u64; 4],
     enabled: impl FnOnce() -> bool,
 ) -> Result<Breakpoint> {
     if count < 5 {
         return Err(Error::InvalidReply);
     }
     Ok(Breakpoint {
-        vaddr,
-        kind: BreakpointType::try_from(kind).ok_or(Error::InvalidReply)?,
-        size,
-        access: BreakpointAccess::try_from(access).ok_or(Error::InvalidReply)?,
+        vaddr: *vaddr,
+        kind: BreakpointType::try_from(*kind).ok_or(Error::InvalidReply)?,
+        size: *size,
+        access: BreakpointAccess::try_from(*access).ok_or(Error::InvalidReply)?,
         enabled: enabled(),
     })
 }
@@ -170,11 +170,11 @@ mod tests {
         buffer.msg[4] = 1;
         let head = [0x4000, BreakpointType::Data.value(), 8, BreakpointAccess::ReadWrite.value()];
         assert_eq!(
-            breakpoint_result(4, head, || panic!("reply has no MR4")),
+            breakpoint_result(4, &head, || panic!("reply has no MR4")),
             Err(Error::InvalidReply)
         );
         assert_eq!(
-            breakpoint_result(5, head, || buffer.mr(4) != 0),
+            breakpoint_result(5, &head, || buffer.mr(4) != 0),
             Ok(Breakpoint {
                 vaddr: 0x4000,
                 kind: BreakpointType::Data,
@@ -184,15 +184,15 @@ mod tests {
             })
         );
         assert_eq!(
-            breakpoint_result(5, [0x4000, u64::MAX, 8, 0], || panic!("invalid kind")),
+            breakpoint_result(5, &[0x4000, u64::MAX, 8, 0], || panic!("invalid kind")),
             Err(Error::InvalidReply)
         );
         assert_eq!(
-            breakpoint_result(5, [0x4000, 0, 8, u64::MAX], || panic!("invalid access")),
+            breakpoint_result(5, &[0x4000, 0, 8, u64::MAX], || panic!("invalid access")),
             Err(Error::InvalidReply)
         );
         buffer.msg[4] = 0;
-        assert!(!breakpoint_result(5, head, || buffer.mr(4) != 0).unwrap().enabled);
+        assert!(!breakpoint_result(5, &head, || buffer.mr(4) != 0).unwrap().enabled);
         assert!(buffer.msg[..4].iter().all(|&word| word == u64::MAX));
     }
 }

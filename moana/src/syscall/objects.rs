@@ -4,10 +4,10 @@
 use core::ptr;
 
 use moa_types::repr_enum;
-use moa_uapi::{ErrorCode, IpcBuffer};
+use moa_uapi::{IpcBuffer, LookupError};
 
 use super::queue::{ThreadLinks, WaitQueue};
-use super::{Capability, CapabilitySlot, DebugContext, FpContext, InvocationError};
+use super::{Capability, CapabilitySlot, DebugContext, FpContext};
 use crate::arch::TrapFrame;
 
 repr_enum! {
@@ -256,7 +256,7 @@ pub(crate) struct Tcb {
     pub(crate) fault_receive: bool,
     pub(crate) fault_pc: u64,
     pub(crate) fault_details: [u64; 3],
-    pub(crate) lookup_fault: InvocationError,
+    pub(crate) lookup_fault: LookupError,
     pub(crate) send_badge: u64,
     // 同一 badge 的发送者按端点顺序成环，环首同时是按 badge 位查找的树节点。
     pub(super) badge_links: ThreadLinks,
@@ -268,48 +268,46 @@ pub(crate) struct Tcb {
 
 impl Tcb {
     /// 构造停止的线程，不授予能力、预算或地址空间。
-    pub(crate) fn new() -> Self {
-        Self {
-            frame: TrapFrame::default(),
-            state: ThreadState::Inactive,
-            priority: 0,
-            mcp: 0,
-            domain: 0,
-            sc: ptr::null_mut(),
-            notification: ptr::null_mut(),
-            reply: ptr::null_mut(),
-            wait_queue: ptr::null_mut(),
-            wait_links: ThreadLinks::EMPTY,
-            fault: 0,
-            fp: ptr::null_mut(),
-            fp_used: false,
-            slots: [const { CapabilitySlot::new(Capability::NULL) }; TcbSlot::ALL.len()],
-            buffer_ptr: ptr::null_mut(),
-            ready_links: ThreadLinks::EMPTY,
-            queued: false,
-            release_leader: false,
-            release_links: ThreadLinks::EMPTY,
-            release_at: 0,
-            yield_to: ptr::null_mut(),
-            yield_reply: false,
-            debug: ptr::null_mut(),
-            fault_address: 0,
-            fault_receive: false,
-            fault_pc: 0,
-            fault_details: [0; 3],
-            lookup_fault: InvocationError::new(ErrorCode::NoError),
-            send_badge: 0,
-            badge_links: ThreadLinks::EMPTY,
-            badge_children: [ptr::null_mut(); 2],
-            send_rights: 0,
-            send_call: false,
-            send_donate: false,
-        }
-    }
+    pub(crate) const STOPPED: Self = Self {
+        frame: TrapFrame::EMPTY,
+        state: ThreadState::Inactive,
+        priority: 0,
+        mcp: 0,
+        domain: 0,
+        sc: ptr::null_mut(),
+        notification: ptr::null_mut(),
+        reply: ptr::null_mut(),
+        wait_queue: ptr::null_mut(),
+        wait_links: ThreadLinks::EMPTY,
+        fault: 0,
+        fp: ptr::null_mut(),
+        fp_used: false,
+        slots: [const { CapabilitySlot::new(Capability::NULL) }; TcbSlot::ALL.len()],
+        buffer_ptr: ptr::null_mut(),
+        ready_links: ThreadLinks::EMPTY,
+        queued: false,
+        release_leader: false,
+        release_links: ThreadLinks::EMPTY,
+        release_at: 0,
+        yield_to: ptr::null_mut(),
+        yield_reply: false,
+        debug: ptr::null_mut(),
+        fault_address: 0,
+        fault_receive: false,
+        fault_pc: 0,
+        fault_details: [0; 3],
+        lookup_fault: LookupError::InvalidRoot,
+        send_badge: 0,
+        badge_links: ThreadLinks::EMPTY,
+        badge_children: [ptr::null_mut(); 2],
+        send_rights: 0,
+        send_call: false,
+        send_donate: false,
+    };
 
     #[inline(always)]
-    pub(crate) const fn cap(&self, slot: TcbSlot) -> Capability {
-        self.slots[slot.value()].cap
+    pub(crate) const fn cap(&self, slot: TcbSlot) -> &Capability {
+        &self.slots[slot.value()].cap
     }
 
     /// 读取本核当前 TCB 的指针，空指针表示尚未选中线程。

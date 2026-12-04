@@ -18,7 +18,7 @@ pub unsafe fn __panic<C: LoaderConfig>(info: &PanicInfo<'_>) -> ! {
     let _guard = PRINT_LOCK.lock();
     // SAFETY: 调用方保证板型和串口有效，当前核持有控制台锁。
     unsafe {
-        print_unlocked::<C>(format_args!(
+        print_unlocked::<C>(&format_args!(
             "\n========== MOANA LOADER PANIC ==========\n\
              {info}\n\
              ========================================\n"

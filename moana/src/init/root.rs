@@ -23,16 +23,30 @@ use crate::syscall::{
 };
 
 #[moa_sec_macros::init]
-fn memory_regions(memblock: &Memblock) -> impl Iterator<Item = BootMemory> {
-    let private = memblock.free_ranges().map(|r| (r, BootMemoryKind::Private));
-    let shared = memblock.share().regions().iter().map(|&r| (r, BootMemoryKind::Shared));
-    let devices = memblock.device().regions().iter().map(|&r| (r, BootMemoryKind::Device));
-    private.chain(shared).chain(devices).filter_map(|(r, kind)| {
-        let start = align_up(r.start.value(), u64::SZ_4K);
+fn memory_regions(
+    memblock: &Memblock,
+    mut visit: impl FnMut(usize, &PhysRange, BootMemoryKind),
+) -> usize {
+    let mut count = 0;
+    let mut region = |range: &PhysRange, kind| {
+        let start = align_up(range.start.value(), u64::SZ_4K);
         let limit = if kind == BootMemoryKind::Device { 1 << 48 } else { u64::SZ_64T };
-        let end = align_down(r.end.value().min(limit), u64::SZ_4K);
-        (start < end).then_some(BootMemory { range: PhysRange::new(start, end), slot: 0, kind })
-    })
+        let end = align_down(range.end.value().min(limit), u64::SZ_4K);
+        if start < end {
+            visit(count, &PhysRange::new(start, end), kind);
+            count += 1;
+        }
+    };
+    for range in memblock.free_ranges() {
+        region(&range, BootMemoryKind::Private);
+    }
+    for range in memblock.share().regions() {
+        region(range, BootMemoryKind::Shared);
+    }
+    for range in memblock.device().regions() {
+        region(range, BootMemoryKind::Device);
+    }
+    count
 }
 
 const FIRST_UNTYPED: u64 = InitialCap::ALL.last().unwrap().value() + 1;
@@ -61,7 +75,7 @@ unsafe fn root_cnode<C: KernelConfig>(
     unsafe {
         let first_slot = FIRST_UNTYPED;
         // 分配根 CNode 和内核区间表各可能分割一个区间，另留用户槽。
-        let grants = memory_regions(memblock).count() + 2;
+        let grants = memory_regions(memblock, |_, _, _| {}) + 2;
         let slots = (usize::try_from(first_slot).unwrap() + grants + 256).next_power_of_two();
         let bytes = (slots * size_of::<CapabilitySlot>()) as u64;
         let cnode = allocate::<CapabilitySlot>(memblock, bytes, bytes);
@@ -112,7 +126,7 @@ unsafe fn root_cnode<C: KernelConfig>(
             (InitialCap::IpcBufferFrame, &raw mut (*tcb).slots[TcbSlot::IpcBuffer.value()]),
         ] {
             let source = cnode.add(usize::try_from(slot.value()).unwrap());
-            let cap = KernelEntry::<C>::derive_cap(source, (*source).cap).unwrap();
+            let cap = KernelEntry::<C>::derive_cap(source, &(*source).cap).unwrap();
             KernelEntry::<C>::insert_cap(source, dest, cap);
         }
 
@@ -136,7 +150,7 @@ unsafe fn publish_regions<C: KernelConfig>(
     spis: &[u16],
 ) -> u64 {
     // 内核独占区间表，用户可写的启动信息只持有副本。分配此表最多新分割一个区间。
-    let capacity = memory_regions(memblock).count() + 1;
+    let capacity = memory_regions(memblock, |_, _, _| {}) + 1;
     // SAFETY: 该表常驻本核私有 RAM，交接给用户的每段内存占一项。
     let bounds = unsafe {
         allocate::<UntypedRegion>(
@@ -145,7 +159,7 @@ unsafe fn publish_regions<C: KernelConfig>(
             align_of::<UntypedRegion>() as u64,
         )
     };
-    let regions = memory_regions(memblock).count();
+    let regions = memory_regions(memblock, |_, _, _| {});
     let bytes = size_of::<RootBootInfo>() + regions * size_of::<BootMemory>() + size_of_val(spis);
     let offset = bootinfo_offset(bytes).unwrap() as u64;
     let info_address = boot.root_task.stack.top - u64::SZ_4K + offset;
@@ -155,27 +169,26 @@ unsafe fn publish_regions<C: KernelConfig>(
         let info = (phys_to_virt(pages.stack_page) + offset) as *mut RootBootInfo;
         let records = info.add(1).cast::<BootMemory>();
         let mut next = FIRST_UNTYPED;
-        for (index, mut region) in memory_regions(memblock).enumerate() {
-            region.slot = next;
+        memory_regions(memblock, |index, range, kind| {
             let descriptor = bounds.add(index);
-            descriptor.write(UntypedRegion::new(region.range));
-            records.add(index).write(region);
-            let kind = if region.kind == BootMemoryKind::Shared {
+            descriptor.write(UntypedRegion::new(*range));
+            records.add(index).write(BootMemory { range: *range, slot: next, kind });
+            let capability_kind = if kind == BootMemoryKind::Shared {
                 CapabilityKind::SharedUntyped
             } else {
                 CapabilityKind::Untyped
             };
             assert!(next < 1 << radix);
             cnode.add(usize::try_from(next).unwrap()).write(CapabilitySlot::new(Capability::new(
-                kind,
+                capability_kind,
                 descriptor as u64,
                 0,
                 CapRights::ALL,
                 0,
-                region.kind == BootMemoryKind::Device,
+                kind == BootMemoryKind::Device,
             )));
             next += 1;
-        }
+        });
         let spi = records.add(regions).cast::<u16>();
         spi.copy_from_nonoverlapping(spis.as_ptr(), spis.len());
         info.write(RootBootInfo {
@@ -207,7 +220,7 @@ unsafe fn publish_regions<C: KernelConfig>(
 pub(super) unsafe fn start<C: KernelConfig>(
     memblock: &mut Memblock,
     boot: &BootInfo,
-    image: PhysRange,
+    image: &PhysRange,
 ) -> ! {
     let cpus = unsafe { boot_table::<BootCpu>(boot, boot.cpus) };
     let spis = unsafe { boot_table::<u16>(boot, boot.spi_intids) };
@@ -254,7 +267,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         let empty = allocate::<u8>(memblock, u64::SZ_4K, u64::SZ_4K);
         k.vm.empty_root = empty as u64 - RAM_VIRT_BASE;
         let tcb = allocate::<Tcb>(memblock, size_of::<Tcb>() as u64, align_of::<Tcb>() as u64);
-        tcb.write(Tcb::new());
+        tcb.write(Tcb::STOPPED);
         let fp = allocate::<FpContext>(
             memblock,
             size_of::<FpContext>() as u64,

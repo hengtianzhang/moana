@@ -107,7 +107,7 @@ impl Serial for Pl011Config {
     unsafe fn write_bytes(&self, bytes: &[u8]) {
         // SAFETY: 调用方保证初始化已完成且 Device 映射有效，FR 和 DR 支持 32 位访问。
         unsafe {
-            let base = BASE.get();
+            let base = *BASE.get_ref();
             for &byte in bytes {
                 if config::wait_tx_ready(|| readl(base + UART_FR) & FR_TXFF == 0) {
                     writel(base + UART_DR, u32::from(byte));

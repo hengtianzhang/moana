@@ -9,7 +9,7 @@ use crate::mmap::contiguous_end;
 pub(super) fn available<'a>(
     ranges: &'a [PhysRange],
     mapped: &'a [PhysRange],
-    loader: PhysRange,
+    loader: &'a PhysRange,
 ) -> impl Iterator<Item = PhysRange> + 'a {
     mapped_ranges(ranges, mapped)
         .flat_map(move |range| {
@@ -36,7 +36,7 @@ pub(super) fn mapped_ranges<'a>(
     })
 }
 
-pub(super) fn app_range<C: LoaderConfig>(len: u64, loader: PhysRange, page: u64) -> PhysRange {
+pub(super) fn app_range<C: LoaderConfig>(len: u64, loader: &PhysRange, page: u64) -> PhysRange {
     if len == 0 {
         return PhysRange::new(0, 0);
     }

@@ -22,7 +22,7 @@ use crate::ipc::{call3_4, call4_4, ipc_buffer};
 /// 调用者还须维护设备协议和中断处理所需的同步。
 /// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
 #[inline]
-pub unsafe fn irq_control_get(ctl: Cap<IrqControl>, irq: u64, dest: CapPath) -> Result<()> {
+pub unsafe fn irq_control_get(ctl: Cap<IrqControl>, irq: u64, dest: &CapPath) -> Result<()> {
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
@@ -56,7 +56,7 @@ pub unsafe fn irq_control_issue_ipi_signal(
     untyped: Cap<Untyped>,
     number: IpiNumber,
     cpumask: &[u64],
-    dest: CapPath,
+    dest: &CapPath,
 ) -> Result<()> {
     let Some((&first, tail)) = cpumask.split_first() else {
         return Err(Error::TruncatedMessage);

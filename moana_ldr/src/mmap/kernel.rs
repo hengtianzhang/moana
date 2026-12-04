@@ -39,7 +39,7 @@ pub(crate) struct Ttbr1Tables {
 }
 
 impl Ttbr1Tables {
-    pub(crate) fn new(mapped: PhysRange) -> Self {
+    pub(crate) fn new(mapped: &PhysRange) -> Self {
         let len = mapped.end.value() - mapped.start.value();
         let pmd = usize::try_from(len.div_ceil(PUD_BLOCK_SIZE)).expect("TTBR1 PMD count");
         Self { pud: pmd.div_ceil(ENTRIES), pmd }
@@ -57,7 +57,7 @@ impl Ttbr1Tables {
 /// `tables` 须按页对齐，能容纳 [`Ttbr1Tables::pages`] 给出的全部页表，
 /// 这些页须连续、独占、可写、恒等映射且未启用。
 /// `mapped` 须非空、按 2 MiB 对齐，并能完整映射到 48 位高地址空间。
-pub(crate) unsafe fn write_kernel_ttbr1(tables: PhysAddr, mapped: PhysRange) {
+pub(crate) unsafe fn write_kernel_ttbr1(tables: PhysAddr, mapped: &PhysRange) {
     let counts = Ttbr1Tables::new(mapped);
     let entries = counts.pages() * ENTRIES;
     // SAFETY: 调用者已按相同的页数预留整段独占存储，各项在下面逐一初始化。
@@ -126,7 +126,7 @@ mod tests {
         let mut tables = std::vec![Page([u64::MAX; ENTRIES]); table_pages + 1];
         let base = tables.as_mut_ptr() as u64;
         // SAFETY: 全部表页对齐、连续且独占，末尾多留一页检查写入边界。
-        unsafe { write_kernel_ttbr1(PhysAddr::from(base), mapped) };
+        unsafe { write_kernel_ttbr1(PhysAddr::from(base), &mapped) };
 
         let link = |page: usize| (base + page as u64 * PAGE_SIZE) | DESC_TABLE;
         assert_eq!(tables[0].0[..2], [link(1), link(2)]);

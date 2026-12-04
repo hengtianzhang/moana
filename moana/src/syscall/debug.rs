@@ -88,8 +88,8 @@ impl DebugContext {
         Ok(())
     }
 
-    fn get(&self, bp: usize, instruction_count: usize) -> [u64; 5] {
-        if bp < instruction_count {
+    fn write_breakpoint(&self, bp: usize, instruction_count: usize, words: &mut [u64; 5]) {
+        *words = if bp < instruction_count {
             [
                 self.slots[bp].value,
                 BreakpointType::Instruction.value(),
@@ -108,7 +108,7 @@ impl DebugContext {
                 ((control >> 3) & 3).saturating_sub(1),
                 control & 1,
             ]
-        }
+        };
     }
 }
 
@@ -183,7 +183,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                             request.word(4),
                         )?,
                         DebugContextOp::GetBreakpoint => {
-                            self.syscall.result[..5].copy_from_slice(&state.get(bp, breaks));
+                            state.write_breakpoint(bp, breaks, &mut self.syscall.result);
                             self.syscall.result_len = 5;
                             return Ok(());
                         },

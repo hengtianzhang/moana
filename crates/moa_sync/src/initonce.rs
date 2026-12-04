@@ -46,19 +46,6 @@ impl<T> InitOnce<T> {
         }
     }
 
-    /// 读取值；不检查状态，不提供同步。
-    ///
-    /// # Safety
-    /// 值必须已经初始化，先前写入 happens-before 本次读取，且读取期间没有写入。
-    #[inline(always)]
-    pub unsafe fn get(&self) -> T
-    where
-        T: Copy,
-    {
-        // SAFETY: 调用方保证值有效且读取无竞争。
-        unsafe { *self.get_ref() }
-    }
-
     /// 取得只读引用；不检查状态，不提供同步。
     ///
     /// # Safety
