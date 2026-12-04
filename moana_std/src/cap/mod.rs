@@ -50,6 +50,7 @@ pub use debug::{
 };
 pub use domain::{DomainSet, domain_schedule_configure, domain_schedule_set_start, domain_set};
 pub use error::{Error, ErrorCode, LookupError, Result};
+pub(crate) use error::{decode_lookup, lookup_words};
 pub use fp_context::{FpContext, fp_context_bind, fp_context_unbind};
 pub use frame::{
     Frame, PhysAddr, VmAttributes, page_clean_data, page_clean_invalidate_data, page_get_address,

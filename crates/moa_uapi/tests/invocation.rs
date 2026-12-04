@@ -2,7 +2,7 @@
 
 use core::mem::{align_of, size_of};
 
-use moa_uapi::{ErrorCode, LookupError, ObjectType, UntypedOp};
+use moa_uapi::{ErrorCode, ObjectType, UntypedOp};
 
 const _: () = {
     assert!(UntypedOp::Retype.value() == 1);
@@ -62,25 +62,6 @@ fn object_result_numbers_are_fixed() {
     }
     for value in [12, 255, 1 << 32, (1 << 32) | 0xa, u64::MAX] {
         assert_eq!(ErrorCode::try_from(value), None);
-    }
-}
-
-#[test]
-fn lookup_failure_numbers_match_sel4_error_details() {
-    for (reason, words, count) in [
-        (LookupError::InvalidRoot, [1, 0, 0, 0], 1),
-        (LookupError::MissingCapability { bits_left: 7 }, [2, 7, 0, 0], 2),
-        (LookupError::DepthMismatch { bits_left: 7, required_bits: 9 }, [3, 7, 9, 0], 3),
-        (LookupError::GuardMismatch { bits_left: 7, guard_bits: 9, guard: 2 }, [4, 7, 2, 9], 4),
-    ] {
-        let mut encoded = Vec::new();
-        reason.encode(|word| encoded.push(word));
-        assert_eq!(encoded, words[..count]);
-        let [tag, left, detail, guard_bits] = words;
-        assert_eq!(LookupError::decode(count, tag, left, detail, || guard_bits), Some(reason));
-    }
-    for tag in [0, 5, (1 << 32) | 1, u64::MAX] {
-        assert_eq!(LookupError::decode(4, tag, 0, 0, || 0), None);
     }
 }
 

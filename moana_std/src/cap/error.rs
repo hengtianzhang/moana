@@ -172,7 +172,8 @@ pub(super) unsafe fn decode_error4<T>(
         let count = info.nr_mrs();
         match code {
             ErrorCode::FailedLookup if count >= 2 => {
-                let reason = decode_lookup(count, mr1, mr2, mr3, || {
+                let words = usize::try_from(count - 1).unwrap();
+                let reason = decode_lookup(words, mr1, mr2, mr3, || {
                     // SAFETY: 仅五字 guard 回复读取 MR4，调用者保证缓冲区有效。
                     unsafe { (*ipc_buffer()).mr(4) }
                 });
@@ -225,16 +226,47 @@ const fn error_with_two_mrs(code: ErrorCode, count: u64, mr0: u64, mr1: u64) -> 
     }
 }
 
-#[inline(always)]
-fn decode_lookup(
-    count: u64,
+pub(crate) const fn lookup_words(tag: u64) -> Option<usize> {
+    match tag {
+        1 => Some(1),
+        2 => Some(2),
+        3 => Some(3),
+        4 => Some(4),
+        _ => None,
+    }
+}
+
+pub(crate) fn decode_lookup(
+    words: usize,
     tag: u64,
     bits_left: u64,
     detail: u64,
-    mr4: impl FnOnce() -> u64,
+    guard_bits: impl FnOnce() -> u64,
 ) -> Option<LookupError> {
-    let words = usize::try_from(count.checked_sub(1)?).ok()?;
-    LookupError::decode(words, tag, bits_left, detail, mr4)
+    fn bits(value: u64) -> Option<u8> {
+        match u8::try_from(value) {
+            Ok(bits @ 0..=64) => Some(bits),
+            _ => None,
+        }
+    }
+
+    if words < lookup_words(tag)? {
+        return None;
+    }
+    match tag {
+        1 => Some(LookupError::InvalidRoot),
+        2 => Some(LookupError::MissingCapability { bits_left: bits(bits_left)? }),
+        3 => Some(LookupError::DepthMismatch {
+            bits_left: bits(bits_left)?,
+            required_bits: bits(detail)?,
+        }),
+        4 => Some(LookupError::GuardMismatch {
+            bits_left: bits(bits_left)?,
+            guard_bits: bits(guard_bits())?,
+            guard: detail,
+        }),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -336,7 +368,7 @@ mod tests {
         buffer.set_mr(4, 64);
         let before = buffer.msg;
         let kind = 4;
-        let reason = decode_lookup(5, kind, 64, u64::MAX, || buffer.mr(4));
+        let reason = decode_lookup(4, kind, 64, u64::MAX, || buffer.mr(4));
         assert_eq!(buffer.msg, before);
         buffer.msg.fill(0);
         assert_eq!(
@@ -345,7 +377,7 @@ mod tests {
         );
         for guard_bits in [65, 256, u64::MAX] {
             buffer.set_mr(4, guard_bits);
-            assert_eq!(decode_lookup(5, kind, 64, 0, || buffer.mr(4)), None);
+            assert_eq!(decode_lookup(4, kind, 64, 0, || buffer.mr(4)), None);
             assert_eq!(buffer.mr(4), guard_bits);
         }
     }

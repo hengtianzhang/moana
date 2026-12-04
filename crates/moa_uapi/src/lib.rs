@@ -44,7 +44,7 @@ pub use cap::{
 pub use capdata::CapData;
 pub use context::{FrameRegisters, IntegerRegisters, UserContext};
 pub use error::{ErrorCode, LookupError};
-pub use fault::{Fault, FaultDecodeError, FaultLabel};
+pub use fault::{Fault, FaultLabel};
 pub use ipcbuf::IpcBuffer;
 pub use moa_cpucap::HwCap;
 pub use msginfo::MessageInfo;

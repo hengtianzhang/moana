@@ -4,8 +4,9 @@
 use core::ptr;
 
 use moa_time::TimeNs;
-use moa_uapi::{BreakpointType, Fault, FaultLabel, LookupError, MessageInfo, UserContext};
+use moa_uapi::{BreakpointType, FaultLabel, LookupError, MessageInfo, UserContext};
 
+use super::error::write_lookup_error;
 use super::tcb::sanitize_context;
 use super::{KernelEntry, Tcb, TcbSlot, ThreadState};
 use crate::config::KernelConfig;
@@ -91,56 +92,56 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             };
             let pc = (*sender).fault_pc;
             let [first, second, third] = (*sender).fault_details;
-            let limit = if (*receiver).ipc_buffer(true).is_null() { 4 } else { Fault::MAX_MRS };
+            let limit = if (*receiver).ipc_buffer(true).is_null() { 4 } else { 11 };
             (*receiver).frame.x[0] = badge;
-            let write = |index, word| (*receiver).write_message_word(index, word);
-            let fault = match label {
+            let mut count = 0;
+            let mut write = |word| {
+                if count < limit {
+                    (*receiver).write_message_word(count, word);
+                    count += 1;
+                }
+            };
+            match label {
                 FaultLabel::Capability => {
-                    let reason = &(*sender).lookup_fault;
-                    let info = Fault::encode_capability(
-                        pc,
-                        (*sender).fault_address,
-                        (*sender).fault_receive,
-                        reason,
-                        limit,
-                        write,
-                    );
-                    (*receiver).frame.x[1] = info.value();
-                    return;
+                    write(pc);
+                    write((*sender).fault_address);
+                    write(u64::from((*sender).fault_receive));
+                    write_lookup_error(&(*sender).lookup_fault, write);
                 },
                 FaultLabel::UnknownSyscall => {
                     let frame = &(*sender).frame;
-                    let info = Fault::encode_unknown_syscall(
-                        frame.x.first_chunk().unwrap(),
-                        frame.x[8],
-                        pc,
-                        frame.sp_el0,
-                        limit,
-                        write,
-                    );
-                    (*receiver).frame.x[1] = info.value();
-                    return;
+                    for &word in &frame.x[..9] {
+                        write(word);
+                    }
+                    write(pc);
+                    write(frame.sp_el0);
                 },
-                FaultLabel::UserException => Fault::UserException {
-                    pc,
-                    sp: (*sender).frame.sp_el0,
-                    spsr: (*sender).frame.spsr_el1,
-                    esr: first,
+                FaultLabel::UserException => {
+                    write(pc);
+                    write((*sender).frame.sp_el0);
+                    write((*sender).frame.spsr_el1);
+                    write(first);
                 },
                 FaultLabel::Timeout => {
-                    Fault::Timeout { badge: first, consumed_ns: TimeNs::from(second) }
+                    write(first);
+                    write(second);
                 },
-                FaultLabel::Debug => Fault::Debug {
-                    pc,
-                    kind: BreakpointType::try_from(first).expect("invalid kernel breakpoint type"),
-                    address: second,
-                    slot: third,
+                FaultLabel::Debug => {
+                    let kind =
+                        BreakpointType::try_from(first).expect("invalid kernel breakpoint type");
+                    write(pc);
+                    write(kind.value());
+                    write(second);
+                    write(third);
                 },
                 FaultLabel::Vm => {
-                    Fault::Vm { pc, address: first, esr: second, instruction: third != 0 }
+                    write(pc);
+                    write(first);
+                    write(second);
+                    write(u64::from(third != 0));
                 },
-            };
-            (*receiver).frame.x[1] = fault.encode(limit, write).value();
+            }
+            (*receiver).frame.x[1] = MessageInfo::new(label.value(), 0, 0, count as u64).value();
         }
     }
 

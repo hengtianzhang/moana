@@ -43,8 +43,29 @@ impl InvocationError {
             },
             Self::Lookup { source, reason } => {
                 write(u64::from(*source));
-                reason.encode(write);
+                write_lookup_error(reason, write);
             },
         }
+    }
+}
+
+pub(super) fn write_lookup_error(reason: &LookupError, mut write: impl FnMut(u64)) {
+    match *reason {
+        LookupError::InvalidRoot => write(1),
+        LookupError::MissingCapability { bits_left } => {
+            write(2);
+            write(u64::from(bits_left));
+        },
+        LookupError::DepthMismatch { bits_left, required_bits } => {
+            write(3);
+            write(u64::from(bits_left));
+            write(u64::from(required_bits));
+        },
+        LookupError::GuardMismatch { bits_left, guard_bits, guard } => {
+            write(4);
+            write(u64::from(bits_left));
+            write(guard);
+            write(u64::from(guard_bits));
+        },
     }
 }
