@@ -50,7 +50,7 @@ pub unsafe fn sched_control_configure(
         buffer.set_mr(4, params.flags.value());
         buffer.set_cap(0, sc);
     }
-    let info = MessageInfo::new(SchedControlOp::Configure.value(), 0, 1, 5);
+    let info = MessageInfo::with_caps(SchedControlOp::Configure.value(), 1, 5);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1) = unsafe {
         call4_2(

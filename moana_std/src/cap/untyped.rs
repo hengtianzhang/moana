@@ -41,7 +41,7 @@ pub unsafe fn untyped_retype(
         buffer.set_mr(5, count);
         buffer.set_cap(0, dest.root);
     }
-    let info = MessageInfo::new(UntypedOp::Retype.value(), 0, 1, 6);
+    let info = MessageInfo::with_caps(UntypedOp::Retype.value(), 1, 6);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(untyped.erase(), info, ty.value(), log2_size, dest.index, dest.depth) };

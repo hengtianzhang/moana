@@ -50,7 +50,7 @@ repr_enum! {
         ///     rights: CapRights) -> ErrorCode;
         /// ```
         ///
-        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::new(1, 0, 1, 5)`。
+        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::with_caps(1, 1, 5)`。
         ///
         /// | 参数 | 传递位置 |
         /// | --- | --- |
@@ -75,7 +75,7 @@ repr_enum! {
         ///     data: CapData) -> ErrorCode;
         /// ```
         ///
-        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::new(2, 0, 1, 6)`。
+        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::with_caps(2, 1, 6)`。
         ///
         /// | 参数 | 传递位置 |
         /// | --- | --- |
@@ -99,7 +99,7 @@ repr_enum! {
         ///     src_root: Cap<CNode>, src_index: u64, src_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::new(3, 0, 1, 4)`。
+        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::with_caps(3, 1, 4)`。
         ///
         /// | 参数 | 传递位置 |
         /// | --- | --- |
@@ -120,7 +120,7 @@ repr_enum! {
         ///     src_root: Cap<CNode>, src_index: u64, src_depth: u64, data: CapData) -> ErrorCode;
         /// ```
         ///
-        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::new(4, 0, 1, 5)`。
+        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::with_caps(4, 1, 5)`。
         ///
         /// | 参数 | 传递位置 |
         /// | --- | --- |
@@ -144,7 +144,7 @@ repr_enum! {
         ///     src_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::new(5, 0, 2, 8)`。
+        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::with_caps(5, 2, 8)`。
         ///
         /// | 参数 | 传递位置 |
         /// | --- | --- |
@@ -175,7 +175,7 @@ repr_enum! {
         ///     slot_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// `slot_root` 为调用目标，请求消息头为 `MessageInfo::new(6, 0, 0, 2)`。
+        /// `slot_root` 为调用目标，请求消息头为 `MessageInfo::new(6, 2)`。
         /// `slot_index`、`slot_depth` 分别位于 MR0、MR1，不传附带能力。
         ///
         /// 可寻址的空槽也成功。删除的是这一份能力，不按派生关系撤销其他副本。
@@ -195,7 +195,7 @@ repr_enum! {
         ///     slot_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// `slot_root` 为调用目标，请求消息头为 `MessageInfo::new(7, 0, 0, 2)`。
+        /// `slot_root` 为调用目标，请求消息头为 `MessageInfo::new(7, 2)`。
         /// `slot_index`、`slot_depth` 分别位于 MR0、MR1，不传附带能力。
         ///
         /// 按内核记录的派生关系删除后代，保留目标能力本身；空槽或没有后代时也成功。
@@ -214,7 +214,7 @@ repr_enum! {
         ///     slot_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// `slot_root` 为调用目标，请求消息头为 `MessageInfo::new(8, 0, 0, 2)`。
+        /// `slot_root` 为调用目标，请求消息头为 `MessageInfo::new(8, 2)`。
         /// `slot_index`、`slot_depth` 分别位于 MR0、MR1，不传附带能力。
         ///
         /// 指定槽必须持有 Endpoint 能力，且同时具备 Read、Write、Grant 和 GrantReply。

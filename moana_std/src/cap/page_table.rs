@@ -32,7 +32,7 @@ pub unsafe fn page_table_map(
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe { IpcBuffer::from_ptr(ptr) }.set_cap(0, vspace);
-    let info = MessageInfo::new(PageTableOp::Map.value(), 0, 1, 2);
+    let info = MessageInfo::with_caps(PageTableOp::Map.value(), 1, 2);
     // SAFETY: 调用者保证页表操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(pt.erase(), info, vaddr, attr.value()) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
@@ -51,7 +51,7 @@ pub unsafe fn page_table_map(
 /// 不得移除当前代码、栈、TLS、IPC buffer 或存活引用所依赖的映射。
 #[inline]
 pub unsafe fn page_table_unmap(pt: Cap<PageTable>) -> Result<()> {
-    let info = MessageInfo::new(PageTableOp::Unmap.value(), 0, 0, 0);
+    let info = MessageInfo::new(PageTableOp::Unmap.value(), 0);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info) = unsafe { call0_0(pt.erase(), info) };
     decode_status!(info)

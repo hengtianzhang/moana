@@ -63,7 +63,7 @@ pub unsafe fn tcb_configure(tcb: Cap<Tcb>, config: &TcbConfig) -> Result<()> {
         buffer.set_cap(1, config.vspace);
         buffer.set_cap(2, config.buffer_frame);
     }
-    let info = MessageInfo::new(TcbOp::Configure.value(), 0, 3, 3);
+    let info = MessageInfo::with_caps(TcbOp::Configure.value(), 3, 3);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe {
         call3_1(tcb.erase(), info, config.cspace_data.value(), config.vspace_data, config.buffer)
@@ -99,7 +99,7 @@ pub unsafe fn tcb_set_space(
         buffer.set_cap(1, cspace_root);
         buffer.set_cap(2, vspace_root);
     }
-    let info = MessageInfo::new(TcbOp::SetSpace.value(), 0, 3, 2);
+    let info = MessageInfo::with_caps(TcbOp::SetSpace.value(), 3, 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call2_1(tcb.erase(), info, cspace_data.value(), vspace_data) };
     decode_status!(info, mr0)
@@ -129,7 +129,7 @@ pub unsafe fn tcb_set_ipc_buffer(
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_cap(0, buffer_frame);
     }
-    let info = MessageInfo::new(TcbOp::SetIpcBuffer.value(), 0, 1, 1);
+    let info = MessageInfo::with_caps(TcbOp::SetIpcBuffer.value(), 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call1_1(tcb.erase(), info, buffer) };
     decode_status!(info, mr0)
@@ -154,7 +154,7 @@ pub unsafe fn tcb_set_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>, prio: Priorit
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_cap(0, authority);
     }
-    let info = MessageInfo::new(TcbOp::SetPriority.value(), 0, 1, 1);
+    let info = MessageInfo::with_caps(TcbOp::SetPriority.value(), 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1) = unsafe { call1_2(tcb.erase(), info, prio.value()) };
     decode_status!(info, mr0, mr1)
@@ -179,7 +179,7 @@ pub unsafe fn tcb_set_mc_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>, mcp: Prior
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_cap(0, authority);
     }
-    let info = MessageInfo::new(TcbOp::SetMcPriority.value(), 0, 1, 1);
+    let info = MessageInfo::with_caps(TcbOp::SetMcPriority.value(), 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1) = unsafe { call1_2(tcb.erase(), info, mcp.value()) };
     decode_status!(info, mr0, mr1)
@@ -213,7 +213,7 @@ pub unsafe fn tcb_set_sched_params(
         buffer.set_cap(1, sc);
         buffer.set_cap(2, fault_ep);
     }
-    let info = MessageInfo::new(TcbOp::SetSchedParams.value(), 0, 3, 2);
+    let info = MessageInfo::with_caps(TcbOp::SetSchedParams.value(), 3, 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1) = unsafe { call2_2(tcb.erase(), info, mcp.value(), prio.value()) };
     decode_status!(info, mr0, mr1)
@@ -238,7 +238,7 @@ pub unsafe fn tcb_set_timeout_endpoint(tcb: Cap<Tcb>, timeout_ep: Cap<Endpoint>)
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_cap(0, timeout_ep);
     }
-    let info = MessageInfo::new(TcbOp::SetTimeoutEndpoint.value(), 0, 1, 0);
+    let info = MessageInfo::with_caps(TcbOp::SetTimeoutEndpoint.value(), 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call0_1(tcb.erase(), info) };
     decode_status!(info, mr0)
@@ -268,7 +268,7 @@ pub unsafe fn tcb_read_registers(
     if count > UserContext::WORDS {
         return Err(Error::RegisterCount);
     }
-    let info = MessageInfo::new(TcbOp::ReadRegisters.value(), 0, 0, 2);
+    let info = MessageInfo::new(TcbOp::ReadRegisters.value(), 2);
     // SAFETY: 调用者保证目标能力及接收缓冲区符合 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(tcb.erase(), info, flags.value(), count) };
     decode_status!(info, mr0, mr1 => {
@@ -315,7 +315,7 @@ pub unsafe fn tcb_write_registers(
         let buffer = unsafe { IpcBuffer::from_ptr(ipc_buffer()) };
         buffer.msg[4..2 + len].copy_from_slice(&words[2..]);
     }
-    let info = MessageInfo::new(TcbOp::WriteRegisters.value(), 0, 0, 2 + count);
+    let info = MessageInfo::new(TcbOp::WriteRegisters.value(), 2 + count);
     // SAFETY: 每个分支提供消息头所需的寄存器 MR，长请求已写入缓冲区。
     let (_, info) = unsafe {
         match count {
@@ -350,7 +350,7 @@ pub unsafe fn tcb_copy_registers(
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_cap(0, source);
     }
-    let info = MessageInfo::new(TcbOp::CopyRegisters.value(), 0, 1, 1);
+    let info = MessageInfo::with_caps(TcbOp::CopyRegisters.value(), 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call1_1(tcb.erase(), info, flags.value()) };
     decode_status!(info, mr0)
@@ -369,7 +369,7 @@ pub unsafe fn tcb_copy_registers(
 /// `tcb` 须指向有效的 `Tcb` 能力，挂起操作不得破坏存活的内存与线程上下文。
 #[inline]
 pub unsafe fn tcb_suspend(tcb: Cap<Tcb>) -> Result<()> {
-    let info = MessageInfo::new(TcbOp::Suspend.value(), 0, 0, 0);
+    let info = MessageInfo::new(TcbOp::Suspend.value(), 0);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info) = unsafe { call0_0(tcb.erase(), info) };
     decode_status!(info)
@@ -388,7 +388,7 @@ pub unsafe fn tcb_suspend(tcb: Cap<Tcb>) -> Result<()> {
 /// `tcb` 须指向有效的 `Tcb` 能力，被恢复线程的上下文须适合继续执行。
 #[inline]
 pub unsafe fn tcb_resume(tcb: Cap<Tcb>) -> Result<()> {
-    let info = MessageInfo::new(TcbOp::Resume.value(), 0, 0, 0);
+    let info = MessageInfo::new(TcbOp::Resume.value(), 0);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info) = unsafe { call0_0(tcb.erase(), info) };
     decode_status!(info)
@@ -413,7 +413,7 @@ pub unsafe fn tcb_bind_notification(tcb: Cap<Tcb>, ntfn: Cap<Notification>) -> R
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_cap(0, ntfn);
     }
-    let info = MessageInfo::new(TcbOp::BindNotification.value(), 0, 1, 0);
+    let info = MessageInfo::with_caps(TcbOp::BindNotification.value(), 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call0_1(tcb.erase(), info) };
     decode_status!(info, mr0)
@@ -432,7 +432,7 @@ pub unsafe fn tcb_bind_notification(tcb: Cap<Tcb>, ntfn: Cap<Notification>) -> R
 /// `tcb` 须指向有效的 `Tcb` 能力，调用者须维护线程与通知对象的同步。
 #[inline]
 pub unsafe fn tcb_unbind_notification(tcb: Cap<Tcb>) -> Result<()> {
-    let info = MessageInfo::new(TcbOp::UnbindNotification.value(), 0, 0, 0);
+    let info = MessageInfo::new(TcbOp::UnbindNotification.value(), 0);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info) = unsafe { call0_0(tcb.erase(), info) };
     decode_status!(info)

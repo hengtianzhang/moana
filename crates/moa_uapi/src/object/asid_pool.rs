@@ -15,7 +15,7 @@ repr_enum! {
         ///
         /// `pub fn asid_pool_assign(pool: Cap<AsidPool>, vspace: Cap<VSpace>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(1, 0, 1, 0)`，附带能力 0 为 `vspace`。
+        /// 请求为 `MessageInfo::with_caps(1, 1, 0)`，附带能力 0 为 `vspace`。
         /// 成功时修改该 VSpace 能力的 ASID 元数据并登记根页表；不返回 ASID 数字。
         /// 此后才可复制根页表能力、安装到 TCB、挂接子页表和映射 Frame。
         ///

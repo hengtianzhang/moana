@@ -141,7 +141,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     write(u64::from(third != 0));
                 },
             }
-            (*receiver).frame.x[1] = MessageInfo::new(label.value(), 0, 0, count as u64).value();
+            (*receiver).frame.x[1] = MessageInfo::new(label.value(), count as u64).value();
         }
     }
 

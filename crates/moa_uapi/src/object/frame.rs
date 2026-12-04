@@ -33,7 +33,7 @@ repr_enum! {
         ///     attr: VmAttributes) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(1, 0, 1, 3)`。
+        /// 请求为 `MessageInfo::with_caps(1, 1, 3)`。
         /// MR0–MR2 为 `vaddr`、`rights`、`attr`，附带能力 0 为 `vspace`。
         /// 地址须按 Frame 大小对齐，整个页处于用户地址区域，且路径已有所需页表。
         /// 权限受 Frame 能力自身读写权限限制，Grant 和 GrantReply 不参与页权限计算。
@@ -57,7 +57,7 @@ repr_enum! {
         ///
         /// `pub fn page_unmap(frame: Cap<Frame>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(2, 0, 0, 0)`。
+        /// 请求为 `MessageInfo::new(2, 0)`。
         /// 未映射也成功；若页表项仍对应本物理页，则移除该映射并维护 TLB。
         /// 总是清除本能力的映射记录，不撤销其他副本建立的映射，不释放物理页。
         Unmap,
@@ -65,20 +65,20 @@ repr_enum! {
         ///
         /// `pub fn page_get_address(frame: Cap<Frame>) -> (ErrorCode, PhysAddr);`
         ///
-        /// 请求为 `MessageInfo::new(3, 0, 0, 0)`，成功回复 MR0 为 `paddr`。
+        /// 请求为 `MessageInfo::new(3, 0)`，成功回复 MR0 为 `paddr`。
         /// 不要求已映射；物理地址不等于设备的 DMA 总线地址，也不完成 DMA 配置。
         GetAddress,
         /// 将指定页内范围的脏数据写回到一致性点。
         ///
         /// `pub fn page_clean_data(frame: Cap<Frame>, start: u64, end: u64) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(4, 0, 0, 2)`，MR0、MR1 为 `start`、`end`。
+        /// 请求为 `MessageInfo::new(4, 2)`，MR0、MR1 为 `start`、`end`。
         CleanData,
         /// 使指定页内范围的数据缓存失效。
         ///
         /// `pub fn page_invalidate_data(frame: Cap<Frame>, start: u64, end: u64) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(5, 0, 0, 2)`，MR0、MR1 为 `start`、`end`。
+        /// 请求为 `MessageInfo::new(5, 2)`，MR0、MR1 为 `start`、`end`。
         /// AArch64 EL1 要求实际叶映射可写，否则返回 `IllegalOperation`。
         /// 区间内部脏数据可能丢失，调用者须与其他 CPU 或设备协调访问。
         InvalidateData,
@@ -88,13 +88,13 @@ repr_enum! {
         /// pub fn page_clean_invalidate_data(frame: Cap<Frame>, start: u64, end: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(6, 0, 0, 2)`，MR0、MR1 为 `start`、`end`。
+        /// 请求为 `MessageInfo::new(6, 2)`，MR0、MR1 为 `start`、`end`。
         CleanInvalidateData,
         /// 将数据写到统一点并使对应指令缓存失效。
         ///
         /// `pub fn page_unify_instruction(frame: Cap<Frame>, start: u64, end: u64) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(7, 0, 0, 2)`，MR0、MR1 为 `start`、`end`。
+        /// 请求为 `MessageInfo::new(7, 2)`，MR0、MR1 为 `start`、`end`。
         /// 本核通过此能力记录的用户 VA 同步取指。存在多个执行别名时，应分别同步。
         /// 跨核发布和执行共享代码由应用协调。
         UnifyInstruction,

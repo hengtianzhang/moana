@@ -64,7 +64,7 @@ repr_enum! {
         ///     kind: BreakpointType, size: u64, access: BreakpointAccess) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(3, 0, 0, 5)`。
+        /// 请求为 `MessageInfo::new(3, 5)`。
         /// MR0–MR4 为 `bp`、`vaddr`、`kind`、`size`、`access`。
         /// 编号先排列指令断点，再排列数据观察点，各组数量取运行 CPU 的能力。
         /// 指令断点使用 Instruction、size 为零、access 为 Read；
@@ -79,7 +79,7 @@ repr_enum! {
         ///     bp: u64) -> (ErrorCode, Breakpoint);
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(4, 0, 0, 1)`，MR0 为 `bp`。
+        /// 请求为 `MessageInfo::new(4, 1)`，MR0 为 `bp`。
         /// 成功回复 MR0–MR4 为 `vaddr`、`kind`、`size`、`access`、`enabled`；
         /// enabled 编码为 0 或 1，须有可写 IPC buffer 才能取得 MR4。
         /// 回复数量不足五个字时不能构造完整 Breakpoint 结果。
@@ -89,7 +89,7 @@ repr_enum! {
         ///
         /// `pub fn debug_unset_breakpoint(debug: Cap<DebugContext>, bp: u64) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(5, 0, 0, 1)`，MR0 为 `bp`。
+        /// 请求为 `MessageInfo::new(5, 1)`，MR0 为 `bp`。
         /// 编号越界返回 `RangeError`，不支持硬件调试返回 `IllegalOperation`。
         UnsetBreakpoint,
         /// 设置单步执行的指令数量。
@@ -99,7 +99,7 @@ repr_enum! {
         ///     n_insns: u64) -> (ErrorCode, bool);
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(6, 0, 0, 2)`，MR0、MR1 为 `bp`、`n_insns`。
+        /// 请求为 `MessageInfo::new(6, 2)`，MR0、MR1 为 `bp`、`n_insns`。
         /// n_insns 为零停用单步，否则在相应指令数量后产生调试故障；此操作不恢复线程。
         /// AArch64 使用独立单步机制，忽略 bp，调用者填零。
         /// 成功回复 MR0 为 `bp_was_consumed`，AArch64 固定为零，表示不消耗断点槽。

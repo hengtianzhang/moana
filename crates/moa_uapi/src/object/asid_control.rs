@@ -19,7 +19,7 @@ repr_enum! {
         ///     dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(1, 0, 2, 2)`。
+        /// 请求为 `MessageInfo::with_caps(1, 2, 2)`。
         /// MR0、MR1 为 `dest_index`、`dest_depth`；附带能力 0、1 为 `untyped`、`dest_root`。
         /// 深度为 1–64，按 [`CNodeOp`](crate::CNodeOp) 的规则精确寻址目标槽。
         /// Untyped 必须恰为 [`POOL_SIZE`](Self::POOL_SIZE) 字节，无派生后代且不是设备内存。

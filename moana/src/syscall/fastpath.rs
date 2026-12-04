@@ -168,7 +168,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     && MessageInfo::from(info).label() == FrameOp::GetAddress.value()
                 {
                     (*sender).frame.x[0] = 0;
-                    (*sender).frame.x[1] = MessageInfo::new(0, 0, 0, 1).value();
+                    (*sender).frame.x[1] = MessageInfo::new(0, 1).value();
                     (*sender).frame.x[2] = target.address();
                     return IpcPath::Resume;
                 }
@@ -315,11 +315,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         let requested = info.nr_mrs();
         unsafe {
             if requested == 0 {
-                return (MessageInfo::new(info.label(), 0, 0, 0), receiver);
+                return (MessageInfo::new(info.label(), 0), receiver);
             }
             if requested > 4 {
                 let length = Self::transfer_buffered(sender, receiver, requested);
-                return (MessageInfo::new(info.label(), 0, 0, length), sender);
+                return (MessageInfo::new(info.label(), length), sender);
             }
             let registers = if requested == 4 {
                 sender
@@ -327,7 +327,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 Self::copy_message_registers(sender, receiver, requested);
                 receiver
             };
-            (MessageInfo::new(info.label(), 0, 0, requested), registers)
+            (MessageInfo::new(info.label(), requested), registers)
         }
     }
 
@@ -456,7 +456,7 @@ mod tests {
         // SAFETY: fixture 提供完整有效的队列、能力和 SC，当前线程有足够预算。
         unsafe {
             kernel.set_current(ptr::from_mut(&mut *f.client), 0);
-            let info = MessageInfo::new(9, 0, 0, 2);
+            let info = MessageInfo::new(9, 2);
             f.server.frame.x[..2].copy_from_slice(&[55, 66]);
             f.client.frame.x[..2].copy_from_slice(&[11, 22]);
             assert_eq!(kernel.fast_call(1, info.value()), IpcPath::Handoff {
@@ -477,7 +477,7 @@ mod tests {
             assert_eq!(f.server.frame.x[8], 108);
             assert!(f.endpoint.waiters.head.is_null());
             f.server.frame.x[2] = 77;
-            let reply = MessageInfo::new(8, 0, 0, 1);
+            let reply = MessageInfo::new(8, 1);
             assert_eq!(
                 kernel.fast_reply_recv(1, reply.value(), 2),
                 Some((reply, &raw const *f.client))
@@ -512,14 +512,14 @@ mod tests {
             // SAFETY: fixture 保持完整有效的本核对象关系，源和目标为不同线程。
             let registers = unsafe {
                 kernel.set_current(ptr::from_mut(&mut *f.client), 0);
-                let request = MessageInfo::new(9, 7, 0, length);
+                let request = MessageInfo::received(9, 7, 0, length);
                 let IpcPath::Handoff { badge, info, registers } =
                     kernel.fast_call(1, request.value())
                 else {
                     panic!();
                 };
                 assert_eq!(badge, 42);
-                assert_eq!(info, MessageInfo::new(9, 0, 0, length));
+                assert_eq!(info, MessageInfo::new(9, length));
                 if length == 4 {
                     assert_eq!(f.server.frame, receiver);
                 }
@@ -556,16 +556,13 @@ mod tests {
             kernel.set_current(caller, 0);
             let query = FrameOp::GetAddress.value();
             assert_eq!(
-                kernel.fast_call(1, MessageInfo::new(query, 0, 1, 0).value()),
+                kernel.fast_call(1, MessageInfo::with_caps(query, 1, 0).value()),
                 IpcPath::Invoke(&raw mut f.slots[1])
             );
             assert_eq!(f.client.frame, saved);
-            assert_eq!(
-                kernel.fast_call(1, MessageInfo::new(query, 0, 0, 0).value()),
-                IpcPath::Resume
-            );
+            assert_eq!(kernel.fast_call(1, MessageInfo::new(query, 0).value()), IpcPath::Resume);
             saved.x[0] = 0;
-            saved.x[1] = MessageInfo::new(0, 0, 0, 1).value();
+            saved.x[1] = MessageInfo::new(0, 1).value();
             saved.x[2] = cap.address();
         }
         assert_eq!(f.client.frame, saved);
@@ -611,7 +608,7 @@ mod tests {
             let mut kernel = KernelState::test_entry(&mut global);
             kernel.vm.asid_pools[0] =
                 AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
-            let info = MessageInfo::new(7, 0, u64::from(condition == 6), 4).value();
+            let info = MessageInfo::with_caps(7, u64::from(condition == 6), 4).value();
             // SAFETY: fixture 的存储和链接有效，只改变快速路径明确检查的条件。
             unsafe {
                 kernel.current = ptr::from_mut(&mut *f.client);
@@ -643,7 +640,7 @@ mod tests {
         // SAFETY: fixture 保持所有对象有效；测试只改变链顶标识，不制造悬空指针。
         unsafe {
             kernel.set_current(ptr::from_mut(&mut *f.client), 0);
-            let info = MessageInfo::new(0, 0, 0, 0);
+            let info = MessageInfo::new(0, 0);
             assert_eq!(kernel.fast_call(1, info.value()), IpcPath::Handoff {
                 badge: 42,
                 info,

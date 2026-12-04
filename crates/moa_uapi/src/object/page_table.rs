@@ -19,7 +19,7 @@ repr_enum! {
         ///     attr: VmAttributes) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(1, 0, 1, 2)`。
+        /// 请求为 `MessageInfo::with_caps(1, 1, 2)`。
         /// MR0、MR1 为 `vaddr`、`attr`，附带能力 0 为 `vspace`。
         /// `attr` 在 AArch64 上忽略，调用者填 `VmAttributes::empty()`。
         /// VSpace 必须已分配 ASID，目标页表能力必须尚未映射。
@@ -33,7 +33,7 @@ repr_enum! {
         ///
         /// `pub fn page_table_unmap(pt: Cap<PageTable>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(2, 0, 0, 0)`。
+        /// 请求为 `MessageInfo::new(2, 0)`。
         /// 必须只剩该页表的最后一份能力，否则返回 `RevokeFirst`。
         /// 未挂接时也成功。成功后清除本能力的映射记录，并执行必要的 TLB 维护。
         /// 原子树下的 Frame 和 PageTable 能力不会递归删除，映射记录可能已经失效；

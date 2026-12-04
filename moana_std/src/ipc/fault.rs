@@ -226,20 +226,20 @@ mod tests {
                 &[30, 31, 32, 1][..],
             ),
         ] {
-            let info = MessageInfo::new(label.value(), 0, 0, expected.len() as u64);
+            let info = MessageInfo::new(label.value(), expected.len() as u64);
             assert_eq!(decode_fault(info, expected.len(), |index| expected[index]), Ok(fault));
         }
     }
 
     #[test]
     fn faults_with_missing_or_invalid_words_return_errors() {
-        let info = MessageInfo::new(FaultLabel::UnknownSyscall.value(), 0, 0, 4);
+        let info = MessageInfo::new(FaultLabel::UnknownSyscall.value(), 4);
         assert_eq!(
             decode_fault(info, 4, |_| panic!("truncated payload was read")),
             Err(FaultDecodeError::Truncated { expected: 11, actual: 4 })
         );
 
-        let info = MessageInfo::new(FaultLabel::Capability.value(), 0, 0, 7);
+        let info = MessageInfo::new(FaultLabel::Capability.value(), 7);
         assert_eq!(
             decode_fault(info, 4, |index| [1, 2, 0, 4][index]),
             Err(FaultDecodeError::Truncated { expected: 7, actual: 4 })
@@ -249,12 +249,12 @@ mod tests {
             Err(FaultDecodeError::InvalidPayload)
         );
 
-        let info = MessageInfo::new(FaultLabel::Vm.value(), 0, 0, 4);
+        let info = MessageInfo::new(FaultLabel::Vm.value(), 4);
         assert_eq!(
             decode_fault(info, 4, |index| [1, 2, 3, 2][index]),
             Err(FaultDecodeError::InvalidPayload)
         );
-        let info = MessageInfo::new(0, 0, 0, 0);
+        let info = MessageInfo::new(0, 0);
         assert_eq!(
             decode_fault(info, 0, |_| panic!("unknown payload was read")),
             Err(FaultDecodeError::UnknownLabel(0))
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn decode_reads_only_the_delivered_registers_and_buffer_words() {
-        let info = MessageInfo::new(FaultLabel::UnknownSyscall.value(), 0, 0, 11);
+        let info = MessageInfo::new(FaultLabel::UnknownSyscall.value(), 11);
         assert_eq!(
             decode_fault(info, 4, |_| panic!("truncated payload was read")),
             Err(FaultDecodeError::Truncated { expected: 11, actual: 4 })

@@ -78,7 +78,7 @@ repr_enum! {
         ///     buffer_frame: Cap<Frame>) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(1, 0, 3, 3)`。
+        /// 请求为 `MessageInfo::with_caps(1, 3, 3)`。
         /// MR0–MR2 为 `cspace_data`、`vspace_data`、`buffer`；
         /// 附带能力 0–2 为 `cspace_root`、`vspace_root`、`buffer_frame`。
         /// `cspace_data` 为零时保留源 guard，否则按 CapData 设置内部根能力的 guard。
@@ -95,7 +95,7 @@ repr_enum! {
         ///     cspace_data: CapData, vspace_root: Cap<VSpace>, vspace_data: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(2, 0, 3, 2)`。
+        /// 请求为 `MessageInfo::with_caps(2, 3, 2)`。
         /// MR0、MR1 为 `cspace_data`、`vspace_data`；
         /// 附带能力 0–2 为 `fault_ep`、`cspace_root`、`vspace_root`。
         /// 根能力与附加数据规则同 [`Configure`](Self::Configure)，不修改 IPC buffer。
@@ -108,7 +108,8 @@ repr_enum! {
         ///     buffer_frame: Cap<Frame>) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(3, 0, 1, 1)`，MR0 为 `buffer`，附带能力 0 为 `buffer_frame`。
+        /// 请求为 `MessageInfo::with_caps(3, 1, 1)`，MR0 为 `buffer`，
+        /// 附带能力 0 为 `buffer_frame`。
         /// 非零地址须按 1 KiB 对齐，Frame 必须为普通内存；
         /// 内核使用该地址的页内偏移访问所给 Frame，不替用户建立或核对页表映射。
         /// 调用者须把同一 Frame 映射到目标线程的该地址，并初始化 [`IpcBuffer`](crate::IpcBuffer)。
@@ -124,7 +125,7 @@ repr_enum! {
         ///     prio: Priority) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(4, 0, 1, 1)`，MR0 为 `prio`，附带能力 0 为 `authority`。
+        /// 请求为 `MessageInfo::with_caps(4, 1, 1)`，MR0 为 `prio`，附带能力 0 为 `authority`。
         /// 上限取 authority 的 MCP，不取目标 TCB 的 MCP；不会修改 MCP。
         /// authority 不是 TCB 返回 `InvalidCapability`，优先级越界返回 `RangeError`。
         SetPriority,
@@ -135,7 +136,7 @@ repr_enum! {
         ///     mcp: Priority) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(5, 0, 1, 1)`，MR0 为 `mcp`，附带能力 0 为 `authority`。
+        /// 请求为 `MessageInfo::with_caps(5, 1, 1)`，MR0 为 `mcp`，附带能力 0 为 `authority`。
         /// 上限取 authority 的 MCP，不自动降低目标线程的当前优先级。
         /// authority 不是 TCB 返回 `InvalidCapability`，MCP 越界返回 `RangeError`。
         SetMcPriority,
@@ -146,7 +147,7 @@ repr_enum! {
         ///     prio: Priority, sc: Cap<SchedContext>, fault_ep: Cap<Endpoint>) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(6, 0, 3, 2)`，MR0、MR1 为 `mcp`、`prio`；
+        /// 请求为 `MessageInfo::with_caps(6, 3, 2)`，MR0、MR1 为 `mcp`、`prio`；
         /// 附带能力 0–2 为 `authority`、`sc`、`fault_ep`。
         /// 两个优先级分别检查 authority 的 MCP，不要求 `prio <= mcp`。
         /// sc 为空时解除目标线程的 SC，但不能用此方式解除调用线程自己的 SC。
@@ -161,7 +162,7 @@ repr_enum! {
         /// pub fn tcb_set_timeout_endpoint(tcb: Cap<Tcb>, timeout_ep: Cap<Endpoint>) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(7, 0, 1, 0)`，附带能力 0 为 `timeout_ep`。
+        /// 请求为 `MessageInfo::with_caps(7, 1, 0)`，附带能力 0 为 `timeout_ep`。
         /// 接受空能力以停用；非空时遵循故障端点的权限要求，否则返回 `InvalidCapability`。
         /// 配置本身不发出故障，也不充值预算。
         SetTimeoutEndpoint,
@@ -172,7 +173,7 @@ repr_enum! {
         ///     regs: &mut UserContext) -> (ErrorCode, u64);
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(8, 0, 0, 2)`，MR0、MR1 为 `flags`、`count`。
+        /// 请求为 `MessageInfo::new(8, 2)`，MR0、MR1 为 `flags`、`count`。
         /// `count` 为 1–36，越界返回 `RangeError`；读取当前调用线程返回 `IllegalOperation`。
         /// 成功 MR0 起先按 `regs.frame`、再按 `regs.integer` 的字段顺序返回前缀；
         /// 原型第二个返回值 `read` 取回复 `nr_mrs`，调用桩只更新 `regs` 的此前缀。
@@ -186,7 +187,7 @@ repr_enum! {
         ///     regs: &UserContext) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(9, 0, 0, 2 + count)`，MR0、MR1 为 `flags`、`count`；
+        /// 请求为 `MessageInfo::new(9, 2 + count)`，MR0、MR1 为 `flags`、`count`；
         /// MR2 起先按 `regs.frame`、再按 `regs.integer` 的字段顺序传输前 `count` 个字；
         /// 调用桩要求 `count <= UserContext::WORDS`。
         /// 内核先检查消息是否含 `count` 个值，不足返回 `TruncatedMessage`；
@@ -201,7 +202,7 @@ repr_enum! {
         ///     flags: CopyRegistersFlags) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(10, 0, 1, 1)`，MR0 为 `flags`，附带能力 0 为 `source`。
+        /// 请求为 `MessageInfo::with_caps(10, 1, 1)`，MR0 为 `flags`，附带能力 0 为 `source`。
         /// TRANSFER_FRAME 选择 [`UserContext::frame`](crate::UserContext::frame)，
         /// TRANSFER_INTEGER 选择 [`UserContext::integer`](crate::UserContext::integer)。
         /// 按所选结构体的全部字段复制，不传输浮点现场。
@@ -213,21 +214,21 @@ repr_enum! {
         ///
         /// `pub fn tcb_suspend(tcb: Cap<Tcb>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(11, 0, 0, 0)`。重复挂起允许成功。
+        /// 请求为 `MessageInfo::new(11, 0)`。重复挂起允许成功。
         /// 可挂起自身，之后必须由其他线程恢复；不删除 TCB 或其能力。
         Suspend,
         /// 取消线程的阻塞并使其进入可运行状态。
         ///
         /// `pub fn tcb_resume(tcb: Cap<Tcb>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(12, 0, 0, 0)`。已运行时不重复重启。
+        /// 请求为 `MessageInfo::new(12, 0)`。已运行时不重复重启。
         /// 阻塞的 IPC 被取消，不是伪造一次 IPC 成功；要真正运行仍需要有效预算和调度资格。
         Resume,
         /// 把通知对象绑定到线程，以便唤醒它的 Endpoint 接收等待。
         ///
         /// `pub fn tcb_bind_notification(tcb: Cap<Tcb>, ntfn: Cap<Notification>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(13, 0, 1, 0)`，附带能力 0 为 `ntfn`。
+        /// 请求为 `MessageInfo::with_caps(13, 1, 0)`，附带能力 0 为 `ntfn`。
         /// 要求 Notification 的 Read 权限；线程尚无绑定通知，对象尚无绑定线程或接收等待者。
         /// 任何条件不满足均返回 `IllegalOperation`；已经累积信号的对象仍可绑定。
         /// 此绑定独立于 Notification–SC 绑定，不会打断线程的 Call 回复等待。
@@ -236,7 +237,7 @@ repr_enum! {
         ///
         /// `pub fn tcb_unbind_notification(tcb: Cap<Tcb>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(14, 0, 0, 0)`。
+        /// 请求为 `MessageInfo::new(14, 0)`。
         /// 没有绑定时返回 `IllegalOperation`；不清除通知中已累积的 badge 或它绑定的 SC。
         UnbindNotification,
     }

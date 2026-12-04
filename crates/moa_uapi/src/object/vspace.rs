@@ -24,13 +24,13 @@ repr_enum! {
         ///
         /// `pub fn vspace_clean_data(vspace: Cap<VSpace>, start: u64, end: u64) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(1, 0, 0, 2)`，MR0、MR1 为 `start`、`end`。
+        /// 请求为 `MessageInfo::new(1, 2)`，MR0、MR1 为 `start`、`end`。
         CleanData,
         /// 使数据缓存失效。
         ///
         /// `pub fn vspace_invalidate_data(vspace: Cap<VSpace>, start: u64, end: u64) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(2, 0, 0, 2)`，MR0、MR1 为 `start`、`end`。
+        /// 请求为 `MessageInfo::new(2, 2)`，MR0、MR1 为 `start`、`end`。
         /// AArch64 EL1 要求该叶映射可写，否则返回 `IllegalOperation`。
         /// 区间内部的脏数据可能丢失，调用者须与其他 CPU 或设备协调访问。
         InvalidateData,
@@ -41,7 +41,7 @@ repr_enum! {
         ///     end: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(3, 0, 0, 2)`，MR0、MR1 为 `start`、`end`。
+        /// 请求为 `MessageInfo::new(3, 2)`，MR0、MR1 为 `start`、`end`。
         CleanInvalidateData,
         /// 将数据写到统一点并使对应指令缓存失效。
         ///
@@ -49,7 +49,7 @@ repr_enum! {
         /// pub fn vspace_unify_instruction(vspace: Cap<VSpace>, start: u64, end: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(4, 0, 0, 2)`，MR0、MR1 为 `start`、`end`。
+        /// 请求为 `MessageInfo::new(4, 2)`，MR0、MR1 为 `start`、`end`。
         /// 本核通过指定的用户 VA 同步取指。存在多个执行别名时，应分别同步。
         /// 跨核发布和执行共享代码由应用协调。
         UnifyInstruction,

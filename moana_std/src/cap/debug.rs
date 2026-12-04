@@ -17,7 +17,7 @@ use crate::ipc::{call0_0, call0_1, call1_2, call1_4, call2_1, call4_2, ipc_buffe
 pub unsafe fn debug_bind(debug: Cap<DebugContext>, tcb: Cap<Tcb>) -> Result<()> {
     // SAFETY: 调用者独占 IPC buffer，Cap0 携带目标 TCB。
     unsafe { IpcBuffer::from_ptr(ipc_buffer()).set_cap(0, tcb) };
-    let info = MessageInfo::new(DebugContextOp::Bind.value(), 0, 1, 0);
+    let info = MessageInfo::with_caps(DebugContextOp::Bind.value(), 1, 0);
     // SAFETY: 调用者保证目标线程和调试上下文的绑定有效。
     let (_, info, mr0) = unsafe { call0_1(debug.erase(), info) };
     decode_status!(info, mr0)
@@ -32,7 +32,7 @@ pub unsafe fn debug_bind(debug: Cap<DebugContext>, tcb: Cap<Tcb>) -> Result<()> 
 /// 调用者须维护目标线程的调试状态。
 #[inline]
 pub unsafe fn debug_unbind(debug: Cap<DebugContext>) -> Result<()> {
-    let info = MessageInfo::new(DebugContextOp::Unbind.value(), 0, 0, 0);
+    let info = MessageInfo::new(DebugContextOp::Unbind.value(), 0);
     // SAFETY: 调用者负责目标线程的调试状态。
     let (_, info) = unsafe { call0_0(debug.erase(), info) };
     decode_status!(info)
@@ -64,7 +64,7 @@ pub unsafe fn debug_set_breakpoint(
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_mr(4, access.value());
     }
-    let info = MessageInfo::new(DebugContextOp::SetBreakpoint.value(), 0, 0, 5);
+    let info = MessageInfo::new(DebugContextOp::SetBreakpoint.value(), 5);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1) =
         unsafe { call4_2(debug.erase(), info, bp, vaddr, kind.value(), size) };
@@ -82,7 +82,7 @@ pub unsafe fn debug_set_breakpoint(
 /// 同 [`debug_bind`]。
 #[inline]
 pub unsafe fn debug_get_breakpoint(debug: Cap<DebugContext>, bp: u64) -> Result<Breakpoint> {
-    let info = MessageInfo::new(DebugContextOp::GetBreakpoint.value(), 0, 0, 1);
+    let info = MessageInfo::new(DebugContextOp::GetBreakpoint.value(), 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(debug.erase(), info, bp) };
     decode_status!(info, mr0, mr1 => {
@@ -106,7 +106,7 @@ pub unsafe fn debug_get_breakpoint(debug: Cap<DebugContext>, bp: u64) -> Result<
 /// `debug` 须指向有效的调试上下文能力，调用者须维护线程的调试状态。
 #[inline]
 pub unsafe fn debug_unset_breakpoint(debug: Cap<DebugContext>, bp: u64) -> Result<()> {
-    let info = MessageInfo::new(DebugContextOp::UnsetBreakpoint.value(), 0, 0, 1);
+    let info = MessageInfo::new(DebugContextOp::UnsetBreakpoint.value(), 1);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info, mr0, mr1) = unsafe { call1_2(debug.erase(), info, bp) };
     decode_status!(info, mr0, mr1)
@@ -127,7 +127,7 @@ pub unsafe fn debug_configure_single_step(
     bp: u64,
     n_insns: u64,
 ) -> Result<bool> {
-    let info = MessageInfo::new(DebugContextOp::ConfigureSingleStep.value(), 0, 0, 2);
+    let info = MessageInfo::new(DebugContextOp::ConfigureSingleStep.value(), 2);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info, mr0) = unsafe { call2_1(debug.erase(), info, bp, n_insns) };
     decode_status!(info => Ok(mr0 != 0))

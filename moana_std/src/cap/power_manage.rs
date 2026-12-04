@@ -17,7 +17,7 @@ pub enum SuspendMode {
 }
 
 unsafe fn command(cap: Cap<PowerManage>, op: PowerManageOp) -> Result<()> {
-    let info = MessageInfo::new(op.value(), 0, 0, 0);
+    let info = MessageInfo::new(op.value(), 0);
     let (_, reply) = unsafe { call0_0(cap.erase(), info) };
     decode_status!(reply)
 }
@@ -68,7 +68,7 @@ pub unsafe fn offline(cap: Cap<PowerManage>) -> Result<()> {
 ///
 /// 能力槽须持有 `READ` 权限。
 pub unsafe fn cpu_state(cap: Cap<PowerManage>, cpu: u64) -> Result<CpuState> {
-    let info = MessageInfo::new(PowerManageOp::CpuState.value(), 0, 0, 1);
+    let info = MessageInfo::new(PowerManageOp::CpuState.value(), 1);
     let (_, reply, state) = unsafe { call1_1(cap.erase(), info, cpu) };
     decode_status!(reply, state => {
         if reply.nr_mrs() != 1 { return Err(Error::InvalidReply); }
@@ -89,7 +89,7 @@ pub unsafe fn cpu_state(cap: Cap<PowerManage>, cpu: u64) -> Result<CpuState> {
 ///
 /// 能力槽须持有 `GRANT` 权限，目标核须已完成本轮下线。
 pub unsafe fn online(cap: Cap<PowerManage>, cpu: u64) -> Result<()> {
-    let info = MessageInfo::new(PowerManageOp::Online.value(), 0, 0, 1);
+    let info = MessageInfo::new(PowerManageOp::Online.value(), 1);
     let (_, reply, word) = unsafe { call1_1(cap.erase(), info, cpu) };
     decode_status!(reply, word)
 }

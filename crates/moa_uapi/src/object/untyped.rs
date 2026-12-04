@@ -22,7 +22,7 @@ repr_enum! {
         ///     count: u64) -> (ErrorCode, u64);
         /// ```
         ///
-        /// `untyped`（`x0`）为调用目标，请求消息头为 `MessageInfo::new(1, 0, 1, 6)`。
+        /// `untyped`（`x0`）为调用目标，请求消息头为 `MessageInfo::with_caps(1, 1, 6)`。
         /// 调用线程须提供可读的 IPC buffer，供内核读取 MR4、MR5 和附带能力 0。
         ///
         /// | 消息项 | 传递位置 | 参数 | 含义 |

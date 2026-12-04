@@ -35,7 +35,7 @@ pub unsafe fn page_map(
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe { IpcBuffer::from_ptr(ptr) }.set_cap(0, vspace);
-    let info = MessageInfo::new(FrameOp::Map.value(), 0, 1, 3);
+    let info = MessageInfo::with_caps(FrameOp::Map.value(), 1, 3);
     // SAFETY: 调用者保证映射操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call3_4(frame.erase(), info, vaddr, rights.value(), attr.value()) };
@@ -55,7 +55,7 @@ pub unsafe fn page_map(
 /// 不得移除当前代码、栈、TLS、IPC buffer 或存活引用所依赖的映射。
 #[inline]
 pub unsafe fn page_unmap(frame: Cap<Frame>) -> Result<()> {
-    let info = MessageInfo::new(FrameOp::Unmap.value(), 0, 0, 0);
+    let info = MessageInfo::new(FrameOp::Unmap.value(), 0);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info) = unsafe { call0_0(frame.erase(), info) };
     decode_status!(info)
@@ -74,7 +74,7 @@ pub unsafe fn page_unmap(frame: Cap<Frame>) -> Result<()> {
 /// `frame` 须指向有效的 `Frame` 能力。
 #[inline]
 pub unsafe fn page_get_address(frame: Cap<Frame>) -> Result<PhysAddr> {
-    let info = MessageInfo::new(FrameOp::GetAddress.value(), 0, 0, 0);
+    let info = MessageInfo::new(FrameOp::GetAddress.value(), 0);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info, mr0) = unsafe { call0_1(frame.erase(), info) };
     decode_status!(info => Ok(PhysAddr::from(mr0)))
@@ -94,7 +94,7 @@ pub unsafe fn page_get_address(frame: Cap<Frame>) -> Result<PhysAddr> {
 /// 调用者须协调其他 CPU 和设备对相关缓存行的访问，维护 Rust 内存与引用不变量。
 #[inline]
 pub unsafe fn page_clean_data(frame: Cap<Frame>, start: u64, end: u64) -> Result<()> {
-    let info = MessageInfo::new(FrameOp::CleanData.value(), 0, 0, 2);
+    let info = MessageInfo::new(FrameOp::CleanData.value(), 2);
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(frame.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
@@ -114,7 +114,7 @@ pub unsafe fn page_clean_data(frame: Cap<Frame>, start: u64, end: u64) -> Result
 /// 同 [`page_clean_data`]；丢弃脏数据不得破坏存活的 Rust 值或引用。
 #[inline]
 pub unsafe fn page_invalidate_data(frame: Cap<Frame>, start: u64, end: u64) -> Result<()> {
-    let info = MessageInfo::new(FrameOp::InvalidateData.value(), 0, 0, 2);
+    let info = MessageInfo::new(FrameOp::InvalidateData.value(), 2);
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(frame.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
@@ -134,7 +134,7 @@ pub unsafe fn page_invalidate_data(frame: Cap<Frame>, start: u64, end: u64) -> R
 /// 同 [`page_clean_data`]。
 #[inline]
 pub unsafe fn page_clean_invalidate_data(frame: Cap<Frame>, start: u64, end: u64) -> Result<()> {
-    let info = MessageInfo::new(FrameOp::CleanInvalidateData.value(), 0, 0, 2);
+    let info = MessageInfo::new(FrameOp::CleanInvalidateData.value(), 2);
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(frame.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
@@ -154,7 +154,7 @@ pub unsafe fn page_clean_invalidate_data(frame: Cap<Frame>, start: u64, end: u64
 /// 同 [`page_clean_data`]；调用者须同步代码修改与执行，保证取到的指令有效。
 #[inline]
 pub unsafe fn page_unify_instruction(frame: Cap<Frame>, start: u64, end: u64) -> Result<()> {
-    let info = MessageInfo::new(FrameOp::UnifyInstruction.value(), 0, 0, 2);
+    let info = MessageInfo::new(FrameOp::UnifyInstruction.value(), 2);
     // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(frame.erase(), info, start, end) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。

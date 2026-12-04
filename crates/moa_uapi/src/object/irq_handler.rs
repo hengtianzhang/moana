@@ -19,7 +19,7 @@ repr_enum! {
         ///     ntfn: Cap<Notification>) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(1, 0, 1, 0)`，附带能力 0 为 `ntfn`。
+        /// 请求为 `MessageInfo::with_caps(1, 1, 0)`，附带能力 0 为 `ntfn`。
         /// 必须是具有 Write 权限的 Notification，否则返回 `InvalidCapability`。
         /// 内核保留该能力及 badge，替换原绑定；中断到达时按此 badge 发出通知。
         /// 多次中断的信号可能合并，不代表精确的中断次数。此调用不隐含 Ack。
@@ -28,7 +28,7 @@ repr_enum! {
         ///
         /// `pub fn irq_handler_ack(handler: Cap<IrqHandler>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(2, 0, 0, 0)`。
+        /// 请求为 `MessageInfo::new(2, 0)`。
         /// 驱动应先处理并清除设备侧中断源，再确认 handler；持续有效的电平可能立即重触发。
         /// 内核负责对应 GIC 的解除屏蔽或去激活操作，不访问设备的状态寄存器。
         Ack,
@@ -36,7 +36,7 @@ repr_enum! {
         ///
         /// `pub fn irq_handler_clear(handler: Cap<IrqHandler>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(3, 0, 0, 0)`。
+        /// 请求为 `MessageInfo::new(3, 0)`。
         /// 没有绑定时也成功；不隐含 Ack，不清除 Notification 中已累积的 badge。
         /// 最后一份 handler 能力删除时，内核清除绑定并释放中断归属。
         Clear,

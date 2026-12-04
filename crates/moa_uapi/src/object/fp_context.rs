@@ -9,13 +9,13 @@ repr_enum! {
     pub enum FpContextOp: u64, start = 1, step = 1 {
         /// `pub fn fp_context_bind(fp: Cap<FpContext>, tcb: Cap<Tcb>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(1, 0, 1, 0)`，附带能力 0 为目标 TCB。
+        /// 请求为 `MessageInfo::with_caps(1, 1, 0)`，附带能力 0 为目标 TCB。
         /// 任一方已有绑定时返回 `IllegalOperation`。
         /// 绑定后，线程执行 FP 或 SIMD 指令时使用此对象的寄存器现场。
         Bind,
         /// `pub fn fp_context_unbind(fp: Cap<FpContext>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(2, 0, 0, 0)`。保留寄存器现场供下次绑定使用。
+        /// 请求为 `MessageInfo::new(2, 0)`。保留寄存器现场供下次绑定使用。
         /// 未绑定时返回 `IllegalOperation`。
         /// 解绑后线程执行 FP 或 SIMD 指令会触发 `UserException`。
         Unbind,

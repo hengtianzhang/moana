@@ -33,7 +33,7 @@ pub unsafe fn asid_control_make_pool(
         buffer.set_cap(0, untyped);
         buffer.set_cap(1, dest.root);
     }
-    let info = MessageInfo::new(AsidControlOp::MakePool.value(), 0, 2, 2);
+    let info = MessageInfo::with_caps(AsidControlOp::MakePool.value(), 2, 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call2_4(ctl.erase(), info, dest.index, dest.depth) };

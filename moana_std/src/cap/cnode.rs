@@ -40,7 +40,7 @@ pub unsafe fn cnode_copy(dest: &CapPath, src: &CapPath, rights: CapRights) -> Re
         buffer.set_mr(4, rights.value());
         buffer.set_cap(0, src.root);
     }
-    let info = MessageInfo::new(CNodeOp::Copy.value(), 0, 1, 5);
+    let info = MessageInfo::with_caps(CNodeOp::Copy.value(), 1, 5);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
@@ -72,7 +72,7 @@ pub unsafe fn cnode_mint(
         buffer.set_mr(5, data.value());
         buffer.set_cap(0, src.root);
     }
-    let info = MessageInfo::new(CNodeOp::Mint.value(), 0, 1, 6);
+    let info = MessageInfo::with_caps(CNodeOp::Mint.value(), 1, 6);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
@@ -94,7 +94,7 @@ pub unsafe fn cnode_move(dest: &CapPath, src: &CapPath) -> Result<()> {
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe { IpcBuffer::from_ptr(ptr) }.set_cap(0, src.root);
-    let info = MessageInfo::new(CNodeOp::Move.value(), 0, 1, 4);
+    let info = MessageInfo::with_caps(CNodeOp::Move.value(), 1, 4);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
@@ -120,7 +120,7 @@ pub unsafe fn cnode_mutate(dest: &CapPath, src: &CapPath, data: CapData) -> Resu
         buffer.set_mr(4, data.value());
         buffer.set_cap(0, src.root);
     }
-    let info = MessageInfo::new(CNodeOp::Mutate.value(), 0, 1, 5);
+    let info = MessageInfo::with_caps(CNodeOp::Mutate.value(), 1, 5);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
@@ -156,7 +156,7 @@ pub unsafe fn cnode_rotate(
         buffer.set_cap(0, pivot.root);
         buffer.set_cap(1, src.root);
     }
-    let info = MessageInfo::new(CNodeOp::Rotate.value(), 0, 2, 8);
+    let info = MessageInfo::with_caps(CNodeOp::Rotate.value(), 2, 8);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe {
         call4_4(dest.root.erase(), info, dest.index, dest.depth, pivot_data.value(), pivot.index)
@@ -176,7 +176,7 @@ pub unsafe fn cnode_rotate(
 /// 同 [`cnode_copy`]。
 #[inline]
 pub unsafe fn cnode_delete(slot: &CapPath) -> Result<()> {
-    let info = MessageInfo::new(CNodeOp::Delete.value(), 0, 0, 2);
+    let info = MessageInfo::new(CNodeOp::Delete.value(), 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call2_4(slot.root.erase(), info, slot.index, slot.depth) };
@@ -195,7 +195,7 @@ pub unsafe fn cnode_delete(slot: &CapPath) -> Result<()> {
 /// 同 [`cnode_copy`]。
 #[inline]
 pub unsafe fn cnode_revoke(slot: &CapPath) -> Result<()> {
-    let info = MessageInfo::new(CNodeOp::Revoke.value(), 0, 0, 2);
+    let info = MessageInfo::new(CNodeOp::Revoke.value(), 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call2_4(slot.root.erase(), info, slot.index, slot.depth) };
@@ -214,7 +214,7 @@ pub unsafe fn cnode_revoke(slot: &CapPath) -> Result<()> {
 /// 同 [`cnode_copy`]。
 #[inline]
 pub unsafe fn cnode_cancel_badged_sends(slot: &CapPath) -> Result<()> {
-    let info = MessageInfo::new(CNodeOp::CancelBadgedSends.value(), 0, 0, 2);
+    let info = MessageInfo::new(CNodeOp::CancelBadgedSends.value(), 2);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call2_4(slot.root.erase(), info, slot.index, slot.depth) };

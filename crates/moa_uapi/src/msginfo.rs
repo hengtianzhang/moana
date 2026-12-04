@@ -19,7 +19,8 @@ newtype! {
     /// - `nr_mrs` 是包含寄存器 MR 的消息字总数。
     ///   字段可表示 0–127，协议最多传输 [`MAX_MRS`](Self::MAX_MRS)（122）个字。
     ///
-    /// [`from`](Self::from) 保留全部位，不校验消息长度。
+    /// 各构造函数只保留各字段位宽内的低位，标签语义和能力权限由调用协议处理。
+    /// [`from`](Self::from) 保留全部位。
     /// 构造与解码都可能得到大于 [`MAX_MRS`](Self::MAX_MRS) 的长度，
     /// 接收方必须在据此访问 IPC buffer 前按调用协议处理长度。
     pub struct MessageInfo(u64);
@@ -43,13 +44,27 @@ impl MessageInfo {
     /// MR 数量字段的位宽。
     pub const NR_MRS_BITS: u32 = 7;
 
-    /// 按字段构造消息头，发送时 `caps_unwrapped` 应为零。
-    ///
-    /// 各字段只保留其位宽内的低位，超出部分被丢弃，不影响相邻字段。
-    /// 本函数不校验标签语义、能力权限或字段之间的协议关系。
-    /// `nr_mrs` 保留低 7 位，不按 [`MAX_MRS`](Self::MAX_MRS) 限制长度。
+    /// 构造无附带能力的消息头。
     #[inline]
-    pub const fn new(label: u64, caps_unwrapped: u64, extra_caps: u64, nr_mrs: u64) -> Self {
+    pub const fn new(label: u64, nr_mrs: u64) -> Self {
+        Self::pack(label, 0, 0, nr_mrs)
+    }
+
+    /// 构造发送消息头，`extra_caps` 为准备发送的能力数量。
+    #[inline]
+    pub const fn with_caps(label: u64, extra_caps: u64, nr_mrs: u64) -> Self {
+        Self::pack(label, 0, extra_caps, nr_mrs)
+    }
+
+    /// 构造交付给接收方的消息头。
+    /// `caps_unwrapped` 为解包位图，`processed` 和 `nr_mrs` 记录实际处理的能力和消息字数。
+    #[inline]
+    pub const fn received(label: u64, caps_unwrapped: u64, processed: u64, nr_mrs: u64) -> Self {
+        Self::pack(label, caps_unwrapped, processed, nr_mrs)
+    }
+
+    #[inline]
+    const fn pack(label: u64, caps_unwrapped: u64, extra_caps: u64, nr_mrs: u64) -> Self {
         Self::from(
             (label << Self::LABEL_SHIFT)
                 | ((caps_unwrapped & Self::MAX_CAPS_UNWRAPPED) << Self::CAPS_UNWRAPPED_SHIFT)

@@ -293,7 +293,7 @@ mod tests {
             (ErrorCode::DeleteFirst, 0, 91, 92, Error::DeleteFirst),
             (ErrorCode::RevokeFirst, 0, 91, 92, Error::RevokeFirst),
         ] {
-            let info = MessageInfo::new(code.value(), 0, 0, count);
+            let info = MessageInfo::new(code.value(), count);
             // SAFETY: 这些错误只用寄存器消息字。
             let result = unsafe { decode_error4::<()>(info, mr0, mr1, 93, 94) };
             assert_eq!(result, Err(expected));
@@ -302,14 +302,14 @@ mod tests {
 
     #[test]
     fn status_decodes_only_the_retained_message_words() {
-        let success = MessageInfo::new(ErrorCode::NoError.value(), 0, 0, 0);
+        let success = MessageInfo::new(ErrorCode::NoError.value(), 0);
         assert_eq!(decode_status!(success), Ok(()));
         assert_eq!(decode_status!(success => Ok(7)), Ok(7));
 
-        let illegal_operation = MessageInfo::new(ErrorCode::IllegalOperation.value(), 0, 0, 0);
+        let illegal_operation = MessageInfo::new(ErrorCode::IllegalOperation.value(), 0);
         assert_eq!(decode_status!(illegal_operation), Err(Error::IllegalOperation));
 
-        let invalid_capability = MessageInfo::new(ErrorCode::InvalidCapability.value(), 0, 0, 1);
+        let invalid_capability = MessageInfo::new(ErrorCode::InvalidCapability.value(), 1);
         assert_eq!(decode_status!(invalid_capability), Err(Error::InvalidReply));
         assert_eq!(
             decode_status!(invalid_capability, 7),
@@ -320,16 +320,16 @@ mod tests {
             Err(Error::InvalidCapability { index: 0 })
         );
 
-        let range_error = MessageInfo::new(ErrorCode::RangeError.value(), 0, 0, 2);
+        let range_error = MessageInfo::new(ErrorCode::RangeError.value(), 2);
         assert_eq!(decode_status!(range_error, 1 => Ok(0u64)), Err(Error::InvalidReply));
         assert_eq!(
             decode_status!(range_error, 1, 64 => Ok(0u64)),
             Err(Error::OutOfRange { min: 1, max: 64 })
         );
-        let truncated_range = MessageInfo::new(ErrorCode::RangeError.value(), 0, 0, 1);
+        let truncated_range = MessageInfo::new(ErrorCode::RangeError.value(), 1);
         assert_eq!(decode_status!(truncated_range, 1, 64), Err(Error::InvalidReply));
 
-        let failed_lookup = MessageInfo::new(ErrorCode::FailedLookup.value(), 0, 0, 4);
+        let failed_lookup = MessageInfo::new(ErrorCode::FailedLookup.value(), 4);
         let kind = 3;
         assert_eq!(decode_status!(failed_lookup, 0, kind), Err(Error::InvalidReply));
         // SAFETY: 深度不匹配的回复只使用寄存器中的四个字。
@@ -350,7 +350,7 @@ mod tests {
             (3, 4, 3, 9, LookupError::DepthMismatch { bits_left: 3, required_bits: 9 }),
         ] {
             for is_source in [false, true] {
-                let info = MessageInfo::new(ErrorCode::FailedLookup.value(), 0, 0, count);
+                let info = MessageInfo::new(ErrorCode::FailedLookup.value(), count);
                 // SAFETY: 这些查找错误只用寄存器消息字。
                 let result =
                     unsafe { decode_error4::<()>(info, u64::from(is_source), kind, mr2, mr3) };
@@ -399,12 +399,12 @@ mod tests {
             (ErrorCode::FailedLookup, 4, 0, 3, 0, u64::MAX),
             (ErrorCode::FailedLookup, 2, 0, 777, 0, 0),
         ] {
-            let info = MessageInfo::new(code.value(), 0, 0, count);
+            let info = MessageInfo::new(code.value(), count);
             // SAFETY: 消息头中的长度均不足五字，解码不会读取 MR4。
             let result = unsafe { decode_error4::<()>(info, mr0, mr1, mr2, mr3) };
             assert_eq!(result, Err(Error::InvalidReply));
         }
-        let info = MessageInfo::new(777, 0, 0, 0);
+        let info = MessageInfo::new(777, 0);
         // SAFETY: 未知错误码无需读取缓冲区。
         assert_eq!(
             unsafe { decode_error4::<()>(info, 0, 0, 0, 0) },

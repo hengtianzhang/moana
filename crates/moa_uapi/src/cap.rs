@@ -71,7 +71,7 @@ cap_markers! {
     /// Mint 可从零 badge 源能力设置新 badge，后续副本共享同一个通知状态。
     ///
     /// 对该能力使用 [`Send`](crate::Syscall::Send) 或 [`TrySend`](crate::Syscall::TrySend)，
-    /// 即发送一次信号；通常以 `MessageInfo::new(0, 0, 0, 0)` 和零 MR 调用。
+    /// 即发送一次信号；通常以 `MessageInfo::new(0, 0)` 和零 MR 调用。
     /// 信号只使用 cap 的 badge，不传输消息或附带能力；发送不等待接收者。
     /// 没有等待者时进入待处理状态，再次发送把 badge 按位或入已有值；
     /// 有等待者时唤醒优先级最高的队首线程，同优先级按到达顺序排列。
@@ -162,7 +162,7 @@ cap_markers! {
     /// 撤销后备 Untyped 将移除这些能力。最后一份能力删除后，后备内存可再次使用。
     ///
     /// 对能力使用 [`Send`](crate::Syscall::Send) 或 [`TrySend`](crate::Syscall::TrySend)，
-    /// 即可发送 IPI。通常以 `MessageInfo::new(0, 0, 0, 0)` 和零 MR 调用。
+    /// 即可发送 IPI。通常以 `MessageInfo::new(0, 0)` 和零 MR 调用。
     /// 消息 label 和 MR 不作为中断参数，不传递附带能力或 badge，不等待远端处理或确认。
     /// Call 也只触发发送，不建立远端回复关系。
     /// 向同一核重复触发同一编号时，中断控制器可能合并触发。

@@ -6,7 +6,7 @@ use std::panic::{self, AssertUnwindSafe};
 
 use moa_uapi::{Badge, Cap, Endpoint, IpcBuffer, MessageInfo};
 
-const MESSAGE: MessageInfo = MessageInfo::new(0x12345, 5, 3, 122);
+const MESSAGE: MessageInfo = MessageInfo::received(0x12345, 5, 3, 122);
 
 const _: () = {
     assert!(MESSAGE.value() == 0x12345bfa);
@@ -15,7 +15,7 @@ const _: () = {
     assert!(MESSAGE.extra_caps() == 3);
     assert!(MESSAGE.nr_mrs() == 122);
     assert!(Badge::from(u64::MAX).value() == u64::MAX);
-    let truncated = MessageInfo::new(u64::MAX, u64::MAX, u64::MAX, u64::MAX);
+    let truncated = MessageInfo::received(u64::MAX, u64::MAX, u64::MAX, u64::MAX);
     assert!(truncated.value() == u64::MAX);
 };
 
@@ -38,13 +38,13 @@ fn message_fields_match_the_wire_layout() {
     assert_eq!(MESSAGE.caps_unwrapped(), 5);
     assert_eq!(MESSAGE.extra_caps(), 3);
     assert_eq!(MESSAGE.nr_mrs(), 122);
-    assert_eq!(MessageInfo::new(MessageInfo::MAX_LABEL, 7, 3, 122).value(), u64::MAX - 5);
+    assert_eq!(MessageInfo::received(MessageInfo::MAX_LABEL, 7, 3, 122).value(), u64::MAX - 5);
 
     for label in [0, 1, MessageInfo::MAX_LABEL] {
         for caps_unwrapped in 0..=7 {
             for extra_caps in 0..=3 {
                 for nr_mrs in 0..=127 {
-                    let info = MessageInfo::new(label, caps_unwrapped, extra_caps, nr_mrs);
+                    let info = MessageInfo::received(label, caps_unwrapped, extra_caps, nr_mrs);
                     assert_eq!(info.label(), label);
                     assert_eq!(info.caps_unwrapped(), caps_unwrapped);
                     assert_eq!(info.extra_caps(), extra_caps);
@@ -73,6 +73,10 @@ fn raw_decoding_preserves_out_of_range_message_lengths() {
 
 #[test]
 fn construction_truncates_fields_without_changing_adjacent_bits() {
+    let label = (1 << 52) | 0x12345;
+    assert_eq!(MessageInfo::new(label, 250).value(), 0x1234507a);
+    assert_eq!(MessageInfo::with_caps(label, 7, 250).value(), 0x123451fa);
+
     for (fields, expected) in [
         ([1 << 52, 0, 0, 0], 0),
         ([0, 8, 0, 0], 0),
@@ -86,7 +90,7 @@ fn construction_truncates_fields_without_changing_adjacent_bits() {
         ([u64::MAX; 4], u64::MAX),
         ([(1 << 52) | 0x12345, 13, 7, 250], 0x12345bfa),
     ] {
-        let info = MessageInfo::new(fields[0], fields[1], fields[2], fields[3]);
+        let info = MessageInfo::received(fields[0], fields[1], fields[2], fields[3]);
         assert_eq!(info.value(), expected, "incorrect truncation for {fields:?}");
     }
 }

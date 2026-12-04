@@ -252,7 +252,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             unsafe {
                 let frame = &mut (*thread).frame;
                 frame.x[0] = 0;
-                frame.x[1] = MessageInfo::new(0, 0, 0, self.syscall.result_len as u64).value();
+                frame.x[1] = MessageInfo::new(0, self.syscall.result_len as u64).value();
                 if self.syscall.result_len != 0 {
                     frame.x[2] = self.syscall.result[0];
                 }
@@ -283,7 +283,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     });
                     (*thread).frame.x[0] = 0;
                     (*thread).frame.x[1] =
-                        MessageInfo::new(error.code().value(), 0, 0, count as u64).value();
+                        MessageInfo::new(error.code().value(), count as u64).value();
                 },
                 (Ok(()), Some((frame, length))) => Self::write_reply(
                     thread,
@@ -323,7 +323,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 }
             }
             (*thread).frame.x[0] = 0;
-            (*thread).frame.x[1] = MessageInfo::new(label.value(), 0, 0, delivered as u64).value();
+            (*thread).frame.x[1] = MessageInfo::new(label.value(), delivered as u64).value();
         }
     }
 
@@ -488,7 +488,7 @@ mod tests {
         kernel.topology.cpus = slice::from_ref(&CPU);
         let mut thread = Tcb::STOPPED;
         thread.state = ThreadState::Runnable;
-        thread.frame.x[1] = MessageInfo::new(PowerManageOp::CpuState.value(), 0, 0, 1).value();
+        thread.frame.x[1] = MessageInfo::new(PowerManageOp::CpuState.value(), 1).value();
         let saved = thread.frame;
         // SAFETY: 电源能力没有后备对象，能力槽和线程在分发期间由本测试独占。
         unsafe {
@@ -581,7 +581,7 @@ mod tests {
             ));
             thread.state = ThreadState::Runnable;
             thread.frame.x[0] = 1;
-            thread.frame.x[1] = MessageInfo::new(123, 0, 0, 4).value();
+            thread.frame.x[1] = MessageInfo::new(123, 4).value();
             thread.frame.x[2] = 11;
             thread.frame.x[3] = 22;
             thread.frame.x[4] = 33;

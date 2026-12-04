@@ -30,7 +30,7 @@ pub unsafe fn domain_set(ctl: Cap<DomainSet>, tcb: Cap<Tcb>, domain: u64) -> Res
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_cap(0, tcb);
     }
-    let info = MessageInfo::new(DomainSetOp::Set.value(), 0, 1, 1);
+    let info = MessageInfo::with_caps(DomainSetOp::Set.value(), 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call1_1(ctl.erase(), info, domain) };
     decode_status!(info, mr0)
@@ -54,7 +54,7 @@ pub unsafe fn domain_schedule_configure(
     domain: u64,
     duration: TimeNs,
 ) -> Result<()> {
-    let info = MessageInfo::new(DomainSetOp::ScheduleConfigure.value(), 0, 0, 3);
+    let info = MessageInfo::new(DomainSetOp::ScheduleConfigure.value(), 3);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info, mr0, mr1) =
         unsafe { call3_2(ctl.erase(), info, index, domain, duration.value()) };
@@ -74,7 +74,7 @@ pub unsafe fn domain_schedule_configure(
 /// 同 [`domain_schedule_configure`]。
 #[inline]
 pub unsafe fn domain_schedule_set_start(ctl: Cap<DomainSet>, index: u64) -> Result<()> {
-    let info = MessageInfo::new(DomainSetOp::ScheduleSetStart.value(), 0, 0, 1);
+    let info = MessageInfo::new(DomainSetOp::ScheduleSetStart.value(), 1);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info, mr0, mr1) = unsafe { call1_2(ctl.erase(), info, index) };
     decode_status!(info, mr0, mr1)

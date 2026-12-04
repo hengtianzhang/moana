@@ -18,7 +18,7 @@ use crate::ipc::{call0_0, call0_1, ipc_buffer};
 pub unsafe fn fp_context_bind(fp: Cap<FpContext>, tcb: Cap<Tcb>) -> Result<()> {
     // SAFETY: 调用者独占 IPC buffer，Cap0 携带目标 TCB。
     unsafe { IpcBuffer::from_ptr(ipc_buffer()).set_cap(0, tcb) };
-    let info = MessageInfo::new(FpContextOp::Bind.value(), 0, 1, 0);
+    let info = MessageInfo::with_caps(FpContextOp::Bind.value(), 1, 0);
     // SAFETY: 调用者保证目标线程可以接收此寄存器现场。
     let (_, info, mr0) = unsafe { call0_1(fp.erase(), info) };
     decode_status!(info, mr0)
@@ -34,7 +34,7 @@ pub unsafe fn fp_context_bind(fp: Cap<FpContext>, tcb: Cap<Tcb>) -> Result<()> {
 /// 须重新绑定原上下文。
 #[inline]
 pub unsafe fn fp_context_unbind(fp: Cap<FpContext>) -> Result<()> {
-    let info = MessageInfo::new(FpContextOp::Unbind.value(), 0, 0, 0);
+    let info = MessageInfo::new(FpContextOp::Unbind.value(), 0);
     // SAFETY: 调用者负责目标线程的寄存器现场。
     let (_, info) = unsafe { call0_0(fp.erase(), info) };
     decode_status!(info)

@@ -16,7 +16,7 @@ repr_enum! {
         ///
         /// `pub fn domain_set(ctl: Cap<DomainSet>, tcb: Cap<Tcb>, domain: u64) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(1, 0, 1, 1)`，MR0 为 `domain`，附带能力 0 为 `tcb`。
+        /// 请求为 `MessageInfo::with_caps(1, 1, 1)`，MR0 为 `domain`，附带能力 0 为 `tcb`。
         /// 域编号使用完整消息字检查，必须小于配置的域数。
         /// 编号越界或附带能力不是 TCB 返回 `InvalidArgument`。
         /// 重新安排就绪队列；若移出当前域，线程要等待新域的时间窗口。
@@ -28,7 +28,7 @@ repr_enum! {
         ///     duration: moa_time::TimeNs) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(2, 0, 0, 3)`，MR0–MR2 为 `index`、`domain`、`duration`。
+        /// 请求为 `MessageInfo::new(2, 3)`，MR0–MR2 为 `index`、`domain`、`duration`。
         /// `index` 是调度表下标，不是能力槽地址；最后一项保留为结束标记，不可修改。
         /// `duration` 以纳秒计，非零时向上换算为 tick，实际窗口不会短于请求值。
         /// 换算溢出或超过内部时长范围返回 `InvalidArgument`。
@@ -40,7 +40,7 @@ repr_enum! {
         ///
         /// `pub fn domain_schedule_set_start(ctl: Cap<DomainSet>, index: u64) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(3, 0, 0, 1)`，MR0 为调度表下标 `index`。
+        /// 请求为 `MessageInfo::new(3, 1)`，MR0 为调度表下标 `index`。
         /// 下标越界返回 `RangeError`，目标为结束标记返回 `InvalidArgument`。
         /// 成功后立即请求重新调度，从新起始项运行；遇结束标记再回到此项循环。
         /// 调用线程可能随域切换失去运行资格，恢复时间取决于域表与预算。

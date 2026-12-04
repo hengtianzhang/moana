@@ -29,7 +29,7 @@ pub unsafe fn irq_control_get(ctl: Cap<IrqControl>, irq: u64, dest: &CapPath) ->
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_cap(0, dest.root);
     }
-    let info = MessageInfo::new(IrqControlOp::Get.value(), 0, 1, 3);
+    let info = MessageInfo::with_caps(IrqControlOp::Get.value(), 1, 3);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call3_4(ctl.erase(), info, irq, dest.index, dest.depth) };
@@ -73,7 +73,7 @@ pub unsafe fn irq_control_issue_ipi_signal(
         buffer.set_cap(1, dest.root);
         buffer.msg[4..4 + tail.len()].copy_from_slice(tail);
     }
-    let info = MessageInfo::new(IrqControlOp::IssueIpiSignal.value(), 0, 2, nr_mrs);
+    let info = MessageInfo::with_caps(IrqControlOp::IssueIpiSignal.value(), 2, nr_mrs);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(ctl.erase(), info, number.value(), dest.index, dest.depth, first) };

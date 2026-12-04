@@ -32,7 +32,7 @@ pub unsafe fn irq_handler_set_notification(
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_cap(0, ntfn);
     }
-    let info = MessageInfo::new(IrqHandlerOp::SetNotification.value(), 0, 1, 0);
+    let info = MessageInfo::with_caps(IrqHandlerOp::SetNotification.value(), 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call0_1(handler.erase(), info) };
     decode_status!(info, mr0)
@@ -52,7 +52,7 @@ pub unsafe fn irq_handler_set_notification(
 /// 调用者须维护设备协议、中断处理所需的同步和运行时不变量。
 #[inline]
 pub unsafe fn irq_handler_ack(handler: Cap<IrqHandler>) -> Result<()> {
-    let info = MessageInfo::new(IrqHandlerOp::Ack.value(), 0, 0, 0);
+    let info = MessageInfo::new(IrqHandlerOp::Ack.value(), 0);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info) = unsafe { call0_0(handler.erase(), info) };
     decode_status!(info)
@@ -71,7 +71,7 @@ pub unsafe fn irq_handler_ack(handler: Cap<IrqHandler>) -> Result<()> {
 /// 同 [`irq_handler_ack`]。
 #[inline]
 pub unsafe fn irq_handler_clear(handler: Cap<IrqHandler>) -> Result<()> {
-    let info = MessageInfo::new(IrqHandlerOp::Clear.value(), 0, 0, 0);
+    let info = MessageInfo::new(IrqHandlerOp::Clear.value(), 0);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info) = unsafe { call0_0(handler.erase(), info) };
     decode_status!(info)

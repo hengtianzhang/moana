@@ -242,7 +242,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let consumed = Self::consumed_ns(sc);
             if (*thread).yield_reply {
                 (*thread).frame.x[0] = 0;
-                (*thread).frame.x[1] = MessageInfo::new(0, 0, 0, 1).value();
+                (*thread).frame.x[1] = MessageInfo::new(0, 1).value();
                 (*thread).frame.x[2] = consumed.value();
             }
             self.cancel_yield(thread);

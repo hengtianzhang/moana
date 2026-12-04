@@ -84,7 +84,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 } else {
                     requested
                 };
-                let delivered = MessageInfo::new(info.label(), 0, 0, length);
+                let delivered = MessageInfo::new(info.label(), length);
                 (*receiver).frame.x[0] = badge;
                 (*receiver).frame.x[1] = delivered.value();
                 return;
@@ -140,7 +140,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             }
             (*receiver).frame.x[0] = badge;
             (*receiver).frame.x[1] =
-                MessageInfo::new(info.label(), unwrapped, processed, length).value();
+                MessageInfo::received(info.label(), unwrapped, processed, length).value();
         }
     }
 }

@@ -30,7 +30,7 @@ pub unsafe fn sched_context_bind(sc: Cap<SchedContext>, obj: Cap<SchedBindable>)
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_cap(0, obj);
     }
-    let info = MessageInfo::new(SchedContextOp::Bind.value(), 0, 1, 0);
+    let info = MessageInfo::with_caps(SchedContextOp::Bind.value(), 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call0_1(sc.erase(), info) };
     decode_status!(info, mr0)
@@ -50,7 +50,7 @@ pub unsafe fn sched_context_bind(sc: Cap<SchedContext>, obj: Cap<SchedBindable>)
 /// 调用者须保证解除绑定后相关线程的执行和调度状态有效。
 #[inline]
 pub unsafe fn sched_context_unbind(sc: Cap<SchedContext>) -> Result<()> {
-    let info = MessageInfo::new(SchedContextOp::Unbind.value(), 0, 0, 0);
+    let info = MessageInfo::new(SchedContextOp::Unbind.value(), 0);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info) = unsafe { call0_0(sc.erase(), info) };
     decode_status!(info)
@@ -78,7 +78,7 @@ pub unsafe fn sched_context_unbind_object(
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_cap(0, obj);
     }
-    let info = MessageInfo::new(SchedContextOp::UnbindObject.value(), 0, 1, 0);
+    let info = MessageInfo::with_caps(SchedContextOp::UnbindObject.value(), 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call0_1(sc.erase(), info) };
     decode_status!(info, mr0)
@@ -97,7 +97,7 @@ pub unsafe fn sched_context_unbind_object(
 /// `sc` 须指向有效的 `SchedContext` 能力。
 #[inline]
 pub unsafe fn sched_context_consumed(sc: Cap<SchedContext>) -> Result<TimeNs> {
-    let info = MessageInfo::new(SchedContextOp::Consumed.value(), 0, 0, 0);
+    let info = MessageInfo::new(SchedContextOp::Consumed.value(), 0);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info, mr0) = unsafe { call0_1(sc.erase(), info) };
     decode_status!(info => Ok(TimeNs::from(mr0)))
@@ -116,7 +116,7 @@ pub unsafe fn sched_context_consumed(sc: Cap<SchedContext>) -> Result<TimeNs> {
 /// `sc` 须指向有效的 `SchedContext` 能力，调用者须维护线程执行上下文。
 #[inline]
 pub unsafe fn sched_context_yield_to(sc: Cap<SchedContext>) -> Result<TimeNs> {
-    let info = MessageInfo::new(SchedContextOp::YieldTo.value(), 0, 0, 0);
+    let info = MessageInfo::new(SchedContextOp::YieldTo.value(), 0);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
     let (_, info, mr0) = unsafe { call0_1(sc.erase(), info) };
     decode_status!(info => Ok(TimeNs::from(mr0)))

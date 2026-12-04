@@ -25,7 +25,7 @@ repr_enum! {
         ///     dest_index: u64, dest_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(1, 0, 1, 3)`。
+        /// 请求为 `MessageInfo::with_caps(1, 1, 3)`。
         /// MR0–MR2 为 `irq`、`dest_index`、`dest_depth`，附带能力 0 为 `dest_root`。
         /// 新能力类型为 [`IrqHandler`](crate::IrqHandler)。
         /// 中断号超过平台范围返回 `RangeError`；已领取或被内核占用返回 `RevokeFirst`。
@@ -39,7 +39,7 @@ repr_enum! {
         ///     dest_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(2, 0, 2, 3 + cpumask.len() as u64)`。
+        /// 请求为 `MessageInfo::with_caps(2, 2, 3 + cpumask.len() as u64)`。
         /// MR0–MR2 为 `number`、`dest_index`、`dest_depth`，MR3 起为 `cpumask`。
         /// 附带能力 0、1 为 `untyped`、`dest_root`。
         /// 请求字数上限为 [`MessageInfo::MAX_MRS`](crate::MessageInfo::MAX_MRS)。

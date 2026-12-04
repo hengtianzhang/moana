@@ -30,7 +30,7 @@ repr_enum! {
         ///     flags: SchedContextFlags) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(1, 0, 1, 5)`。
+        /// 请求为 `MessageInfo::with_caps(1, 1, 5)`。
         /// MR0–MR4 依次为 `budget`、`period`、`extra_refills`、`badge`、`flags`；
         /// 附带能力 0 为 `sc`。MR4 位于调用线程 IPC buffer 的 `msg[4]`。
         /// `budget`、`period` 均以纳秒计，要求 `0 < budget <= period`。
