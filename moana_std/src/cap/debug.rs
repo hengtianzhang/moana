@@ -1,6 +1,6 @@
 //! 线程硬件调试上下文的绑定及寄存器配置。
 
-pub use moa_uapi::{Breakpoint, BreakpointAccess, BreakpointType, DebugContext};
+pub use moa_uapi::{Breakpoint, BreakpointAccess, BreakpointSize, BreakpointType, DebugContext};
 use moa_uapi::{Cap, DebugContextOp, IpcBuffer, MessageInfo, Tcb};
 
 use super::error::{Error, Result, decode_status};
@@ -55,7 +55,7 @@ pub unsafe fn debug_set_breakpoint(
     bp: u64,
     vaddr: u64,
     kind: BreakpointType,
-    size: u64,
+    size: BreakpointSize,
     access: BreakpointAccess,
 ) -> Result<()> {
     let ptr = ipc_buffer();
@@ -67,7 +67,7 @@ pub unsafe fn debug_set_breakpoint(
     let info = MessageInfo::new(DebugContextOp::SetBreakpoint.value(), 5);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1) =
-        unsafe { call4_2(debug.erase(), info, bp, vaddr, kind.value(), size) };
+        unsafe { call4_2(debug.erase(), info, bp, vaddr, kind.value(), size.value()) };
     decode_status!(info, mr0, mr1)
 }
 
@@ -133,7 +133,7 @@ pub unsafe fn debug_configure_single_step(
     decode_status!(info => Ok(mr0 != 0))
 }
 
-/// 断点结果包含两个 Rust 枚举，转换时保留其有效判别值约束。
+/// 校验断点种类、范围大小和访问类型的编码。
 #[inline]
 fn breakpoint_result(
     count: u64,
@@ -146,7 +146,14 @@ fn breakpoint_result(
     Ok(Breakpoint {
         vaddr: *vaddr,
         kind: BreakpointType::try_from(*kind).ok_or(Error::InvalidReply)?,
-        size: *size,
+        size: match size {
+            0 => BreakpointSize::INSN,
+            1 => BreakpointSize::BYTES_1,
+            2 => BreakpointSize::BYTES_2,
+            4 => BreakpointSize::BYTES_4,
+            8 => BreakpointSize::BYTES_8,
+            _ => return Err(Error::InvalidReply),
+        },
         access: BreakpointAccess::try_from(*access).ok_or(Error::InvalidReply)?,
         enabled: enabled(),
     })
@@ -156,13 +163,13 @@ fn breakpoint_result(
 mod tests {
     use core::mem::MaybeUninit;
 
-    use moa_uapi::{Breakpoint, BreakpointAccess, BreakpointType, IpcBuffer};
+    use moa_uapi::{Breakpoint, BreakpointAccess, BreakpointSize, BreakpointType, IpcBuffer};
 
     use super::breakpoint_result;
     use crate::cap::Error;
 
     #[test]
-    fn breakpoint_result_requires_the_fifth_word_and_valid_enums() {
+    fn breakpoint_result_requires_the_fifth_word_and_valid_fields() {
         let mut storage = MaybeUninit::<IpcBuffer>::uninit();
         // SAFETY: 局部存储具有正确容量和对齐，且独占访问。
         let buffer = unsafe { IpcBuffer::init(storage.as_mut_ptr()) };
@@ -178,7 +185,7 @@ mod tests {
             Ok(Breakpoint {
                 vaddr: 0x4000,
                 kind: BreakpointType::Data,
-                size: 8,
+                size: BreakpointSize::BYTES_8,
                 access: BreakpointAccess::ReadWrite,
                 enabled: true,
             })
@@ -191,8 +198,14 @@ mod tests {
             breakpoint_result(5, &[0x4000, 0, 8, u64::MAX], || panic!("invalid access")),
             Err(Error::InvalidReply)
         );
+        assert_eq!(
+            breakpoint_result(5, &[0x4000, 0, 3, 0], || panic!("invalid size")),
+            Err(Error::InvalidReply)
+        );
         buffer.msg[4] = 0;
         assert!(!breakpoint_result(5, &head, || buffer.mr(4) != 0).unwrap().enabled);
+        let cleared = [0, BreakpointType::Data.value(), 0, BreakpointAccess::Read.value()];
+        assert_eq!(breakpoint_result(5, &cleared, || false).unwrap().size, BreakpointSize::INSN);
         assert!(buffer.msg[..4].iter().all(|&word| word == u64::MAX));
     }
 }

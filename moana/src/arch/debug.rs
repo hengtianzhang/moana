@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 调试寄存器属于线程；未启用调试时不反复写硬件寄存器。
 
-use moa_uapi::BreakpointType;
+use moa_uapi::{BreakpointType, DebugSlots};
 
-use super::regs::{self, Dfr0};
+use super::regs;
 use crate::kernel::{KERNEL, Tcb};
 use crate::syscall::DebugContext;
 
@@ -19,15 +19,16 @@ pub(super) unsafe fn restore() {
         if active == 0 && !step && debug.slots == 0 && !debug.step {
             return;
         }
-        load(state, active | debug.slots, usize::from(debug.dfr0.breakpoint_count), step);
+        load(state, active | debug.slots, usize::from(debug.slot_counts.breakpoint_count), step);
         debug.slots = active;
         debug.step = step;
     }
 }
 
 /// 启动或掉电恢复时，先清除本核所有已实现槽的控制位。
-pub(crate) unsafe fn reset_debug(dfr0: &Dfr0) {
-    if dfr0.slot_count() == 0 {
+pub(crate) unsafe fn reset_debug(slots: DebugSlots) {
+    let count = slots.slot_count();
+    if count == 0 {
         return;
     }
     cfg_select! {
@@ -37,9 +38,9 @@ pub(crate) unsafe fn reset_debug(dfr0: &Dfr0) {
         }
         _ => {}
     }
-    let mask = u32::MAX >> (32 - dfr0.slot_count());
+    let mask = u32::MAX >> (32 - count);
     // SAFETY: mask 只包含本核实际实现的槽，空上下文禁用所有槽。
-    unsafe { load(None, mask, usize::from(dfr0.breakpoint_count), false) };
+    unsafe { load(None, mask, usize::from(slots.breakpoint_count), false) };
 }
 
 #[inline(never)]
@@ -103,10 +104,10 @@ pub(super) unsafe fn exception(class: u64) -> Option<[u64; 3]> {
     // SAFETY: 入口已经保存当前线程的用户现场，调试状态只在本核修改。
     unsafe {
         let tcb = Tcb::current();
-        let dfr0 = &KERNEL.get().context.debug.dfr0;
+        let slots = &KERNEL.get().context.debug.slot_counts;
         let state = (*tcb).debug.as_mut();
         let pc = (*tcb).frame.fault_ip();
-        let breaks = usize::from(dfr0.breakpoint_count);
+        let breaks = usize::from(slots.breakpoint_count);
         let (kind, address, index) = match class {
             0x30 => {
                 let slot = state.and_then(|s| {

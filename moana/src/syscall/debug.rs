@@ -4,7 +4,7 @@
 use core::{ptr, slice};
 
 use moa_align::{align_down, is_aligned};
-use moa_uapi::{BreakpointAccess, BreakpointType, DebugContextOp, ErrorCode};
+use moa_uapi::{BreakpointAccess, BreakpointSize, BreakpointType, DebugContextOp, ErrorCode};
 
 use super::{CapabilityKind, Invocation, InvocationError, KernelEntry, Tcb};
 use crate::config::KernelConfig;
@@ -56,7 +56,7 @@ impl DebugContext {
             if kind != BreakpointType::Instruction.value() {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
             }
-            if size != 0 {
+            if size != BreakpointSize::INSN.value() {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 3));
             }
             if access != BreakpointAccess::Read.value() {
@@ -71,7 +71,7 @@ impl DebugContext {
             if kind != BreakpointType::Data.value() {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
             }
-            if ![1, 2, 4, 8].contains(&size) {
+            if !matches!(size, 1 | 2 | 4 | 8) {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 3));
             }
             if BreakpointAccess::try_from(access).is_none() {
@@ -93,7 +93,7 @@ impl DebugContext {
             [
                 self.slots[bp].value,
                 BreakpointType::Instruction.value(),
-                0,
+                BreakpointSize::INSN.value(),
                 BreakpointAccess::Read.value(),
                 self.slots[bp].control & 1,
             ]
@@ -132,7 +132,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     ) -> Result<(), InvocationError> {
         let illegal = InvocationError::new(ErrorCode::IllegalOperation);
         let op = DebugContextOp::try_from(request.label).ok_or(illegal)?;
-        let breaks = usize::from(self.context.debug.dfr0.breakpoint_count);
+        let breaks = usize::from(self.context.debug.slot_counts.breakpoint_count);
         // SAFETY: 分发器和能力派生链保活调试对象，绑定期间目标线程由本核独占。
         unsafe {
             let context = (*request.slot).cap.pointer::<DebugContext>();

@@ -6,9 +6,9 @@ use core::ops::Deref;
 
 use moa_boot::BootCpu;
 use moa_sync::FakeLock;
+use moa_uapi::DebugSlots;
 
 use super::scheduler::{DomainSchedule, ReadyQueues, Scheduler};
-use crate::arch::Dfr0;
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use crate::arch::{FpOwner, Gic, Resume, SpiBank};
 use crate::syscall::{AsidPoolEntry, IrqState};
@@ -17,7 +17,7 @@ use crate::syscall::{AsidPoolEntry, IrqState};
 #[derive(Debug)]
 pub(crate) struct DebugRegisters {
     pub(crate) slots: u32,
-    pub(crate) dfr0: Dfr0,
+    pub(crate) slot_counts: DebugSlots,
     pub(crate) step: bool,
 }
 
@@ -98,7 +98,7 @@ impl KernelState {
                 active_ttbr0: 0,
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
                 fp: FpOwner::new(),
-                debug: DebugRegisters { slots: 0, dfr0: Dfr0::NONE, step: false },
+                debug: DebugRegisters { slots: 0, slot_counts: DebugSlots::NONE, step: false },
             },
             sched: Scheduler::new(),
             syscall: SyscallState {

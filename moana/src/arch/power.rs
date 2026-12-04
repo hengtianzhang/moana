@@ -102,7 +102,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig, const RAM_BASE: u64>(
             }
         };
         if matches!(result, Ok(1)) {
-            super::reset_debug(&k.context.debug.dfr0);
+            super::reset_debug(k.context.debug.slot_counts);
             k.context.debug.slots = 0;
             k.context.debug.step = false;
             if let Some(control) = dist {

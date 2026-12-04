@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 内核使用的 `AArch64` 系统寄存器和字段。
 
+use moa_uapi::DebugSlots;
+
 /// `SPSR_EL1.SS` 控制返回用户态时的软件单步状态。
 pub(super) const SPSR_SS: u64 = 1 << 21;
 
@@ -97,32 +99,18 @@ impl Pfr0 {
     }
 }
 
-/// `ID_AA64DFR0_EL1` 报告的本核硬件调试能力。
-#[derive(Debug)]
-pub(crate) struct Dfr0 {
-    pub(crate) breakpoint_count: u8,
-    pub(crate) watchpoint_count: u8,
-}
-
-impl Dfr0 {
-    pub(crate) const NONE: Self = Self { breakpoint_count: 0, watchpoint_count: 0 };
-
-    pub(crate) fn slot_count(&self) -> usize {
-        usize::from(self.breakpoint_count) + usize::from(self.watchpoint_count)
+/// 读取 `ID_AA64DFR0_EL1` 报告的本核硬件调试槽数。
+#[moa_sec_macros::init]
+pub(crate) fn read_debug_slots() -> DebugSlots {
+    let dfr0 = id_aa64dfr0_el1();
+    let debug_ver = dfr0 & 0xf;
+    if debug_ver == 0 {
+        return DebugSlots::NONE;
     }
-
-    #[moa_sec_macros::init]
-    pub(crate) fn read() -> Self {
-        let dfr0 = id_aa64dfr0_el1();
-        let debug_ver = dfr0 & 0xf;
-        if debug_ver == 0 {
-            return Self::NONE;
-        }
-        // BRPs 和 WRPs 分别编码为断点槽数减一和观察点槽数减一。
-        Self {
-            breakpoint_count: ((dfr0 >> 12) & 0xf) as u8 + 1,
-            watchpoint_count: ((dfr0 >> 20) & 0xf) as u8 + 1,
-        }
+    // BRPs 和 WRPs 分别编码为断点槽数减一和观察点槽数减一。
+    DebugSlots {
+        breakpoint_count: ((dfr0 >> 12) & 0xf) as u8 + 1,
+        watchpoint_count: ((dfr0 >> 20) & 0xf) as u8 + 1,
     }
 }
 

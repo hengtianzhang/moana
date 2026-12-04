@@ -5,11 +5,10 @@ use moa_uapi::BootTable;
 
 use super::memory::init_memblock;
 use super::root;
-use crate::arch::{Dfr0, reset_debug};
 use crate::config::{KernelConfig, check_kernel_config};
-use crate::halt;
 use crate::kernel::KERNEL;
 use crate::memblock::Memblock;
+use crate::{arch, halt};
 
 /// 本核的 Rust 启动入口，接收加载器通过 `x0` 传入的启动信息。
 #[doc(hidden)]
@@ -27,9 +26,9 @@ pub(crate) extern "Rust" fn start_kernel<C: KernelConfig>(bootinfo: &BootInfo) -
         kernel.vm.kimage_voffset = KERNEL_LINK_BASE - bootinfo.kernel_phys_base.value();
         kernel.topology.cpuid = bootinfo.cpuid as usize;
         kernel.sched.domain_count = bootinfo.domain_count;
-        kernel.context.debug.dfr0 = Dfr0::read();
+        kernel.context.debug.slot_counts = arch::read_debug_slots();
         // SAFETY: 本核仍在 EL1 启动阶段，异常已屏蔽。
-        unsafe { reset_debug(&kernel.context.debug.dfr0) };
+        unsafe { arch::reset_debug(kernel.context.debug.slot_counts) };
     }
 
     let mut memblock = Memblock::new();

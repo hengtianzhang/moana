@@ -22,7 +22,7 @@ mod vspace;
 pub use asid_control::AsidControlOp;
 pub use asid_pool::AsidPoolOp;
 pub use cnode::CNodeOp;
-pub use debug::{Breakpoint, BreakpointAccess, BreakpointType, DebugContextOp};
+pub use debug::{Breakpoint, BreakpointAccess, BreakpointSize, BreakpointType, DebugContextOp};
 pub use domain::DomainControlOp;
 pub use fp_context::FpContextOp;
 pub use frame::{FrameOp, PhysAddr};

@@ -44,7 +44,7 @@ pub use cnode::{
     cnode_mint, cnode_move, cnode_mutate, cnode_revoke, cnode_rotate,
 };
 pub use debug::{
-    Breakpoint, BreakpointAccess, BreakpointType, DebugContext, debug_bind,
+    Breakpoint, BreakpointAccess, BreakpointSize, BreakpointType, DebugContext, debug_bind,
     debug_configure_single_step, debug_get_breakpoint, debug_set_breakpoint, debug_unbind,
     debug_unset_breakpoint,
 };

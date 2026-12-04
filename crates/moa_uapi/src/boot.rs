@@ -30,7 +30,9 @@
 //!                        |   +0x68 image_frames (start, end)    |
 //!                        |   +0x78 stack_frames (start, end)    |
 //!                        |   +0x88 page_tables (start, end)     |
-//!                        |   +0x98 domain_count, then padding  |
+//!                        |   +0x98 domain_count                 |
+//!                        |   +0x9c debug_slots (2 B)            |
+//!                        |   +0x9e padding (2 B)                |
 //!                        +--------------------------------------+  +160 (memory.offset)
 //!                        | BootMemory[N] (32 B per entry)       |
 //!                        +--------------------------------------+  +160 + 32*N (spi_intids.offset)
@@ -157,6 +159,27 @@ pub struct BootMemory {
     pub kind: BootMemoryKind,
 }
 
+/// 本核用户态可用的硬件调试槽数。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct DebugSlots {
+    /// 指令断点槽数。指令槽从编号零开始。
+    pub breakpoint_count: u8,
+    /// 数据观察点槽数。数据槽从 `breakpoint_count` 开始编号。
+    pub watchpoint_count: u8,
+}
+
+impl DebugSlots {
+    /// 本核没有可用的硬件调试槽。
+    pub const NONE: Self = Self { breakpoint_count: 0, watchpoint_count: 0 };
+
+    /// 返回两类调试槽的总数。
+    #[inline]
+    pub const fn slot_count(self) -> usize {
+        self.breakpoint_count as usize + self.watchpoint_count as usize
+    }
+}
+
 /// 每核首个用户任务通过 x0 收到的启动信息。尾随表偏移均相对于本头部起点。
 #[repr(C)]
 #[derive(Debug)]
@@ -194,6 +217,8 @@ pub struct RootBootInfo {
     pub page_tables: BootSlots,
     /// 本核开放的调度域数量，域编号从零开始。根线程初始位于域 0。
     pub domain_count: u32,
+    /// 本核的指令断点和数据观察点槽数。
+    pub debug_slots: DebugSlots,
 }
 
 impl RootBootInfo {

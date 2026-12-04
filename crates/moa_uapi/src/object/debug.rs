@@ -29,6 +29,31 @@ repr_enum! {
     }
 }
 
+/// 指令断点或数据观察点的范围大小。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct BreakpointSize(u64);
+
+impl BreakpointSize {
+    /// 指令断点使用零。已清空的数据观察点也报告零。
+    pub const INSN: Self = Self(0);
+
+    /// 监视 1 字节。
+    pub const BYTES_1: Self = Self(1);
+    /// 监视 2 字节。
+    pub const BYTES_2: Self = Self(2);
+    /// 监视 4 字节。
+    pub const BYTES_4: Self = Self(4);
+    /// 监视 8 字节。
+    pub const BYTES_8: Self = Self(8);
+
+    /// 返回消息中的字节数。
+    #[inline(always)]
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
+
 /// 一个硬件断点的语义结果，消息中的五个字按 `GetBreakpoint` 规定编码。
 ///
 /// 此 Rust 结构不直接覆盖消息内存，`enabled` 在消息中占一个完整的 64 位字。
@@ -38,8 +63,8 @@ pub struct Breakpoint {
     pub vaddr: u64,
     /// 断点种类。
     pub kind: BreakpointType,
-    /// 数据观察范围的字节数；指令断点为零。
-    pub size: u64,
+    /// 数据观察范围的字节数。指令断点及已清空的数据观察点为零。
+    pub size: BreakpointSize,
     /// 匹配的访问类型。
     pub access: BreakpointAccess,
     /// 断点是否启用。
@@ -61,12 +86,13 @@ repr_enum! {
         ///
         /// ```text
         /// pub fn debug_set_breakpoint(debug: Cap<DebugContext>, bp: u64, vaddr: u64,
-        ///     kind: BreakpointType, size: u64, access: BreakpointAccess) -> ErrorCode;
+        ///     kind: BreakpointType, size: BreakpointSize, access: BreakpointAccess) -> ErrorCode;
         /// ```
         ///
         /// 请求为 `MessageInfo::new(3, 5)`。
         /// MR0–MR4 为 `bp`、`vaddr`、`kind`、`size`、`access`。
-        /// 编号先排列指令断点，再排列数据观察点，各组数量取运行 CPU 的能力。
+        /// 编号先排列指令断点，再排列数据观察点。
+        /// 各组数量由 [`RootBootInfo::debug_slots`](crate::RootBootInfo::debug_slots) 提供。
         /// 指令断点使用 Instruction、size 为零、access 为 Read；
         /// 数据观察点使用 Data，size 为 1、2、4 或 8 字节，地址按 size 对齐。
         /// 其他种类、地址或访问参数无效返回 `InvalidArgument`，未对齐返回 `AlignmentError`，
@@ -80,7 +106,8 @@ repr_enum! {
         /// ```
         ///
         /// 请求为 `MessageInfo::new(4, 1)`，MR0 为 `bp`。
-        /// 成功回复 MR0–MR4 为 `vaddr`、`kind`、`size`、`access`、`enabled`；
+        /// 成功回复 MR0–MR4 为 `vaddr`、`kind`、`size`、`access`、`enabled`。
+        /// 已清空的数据观察点的 `size` 为零。
         /// enabled 编码为 0 或 1，须有可写 IPC buffer 才能取得 MR4。
         /// 回复数量不足五个字时不能构造完整 Breakpoint 结果。
         /// 编号越界返回 `RangeError`，不支持硬件调试返回 `IllegalOperation`。

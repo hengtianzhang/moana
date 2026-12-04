@@ -36,7 +36,8 @@ mod vmattr;
 
 pub use badge::Badge;
 pub use boot::{
-    BootMemory, BootMemoryKind, BootSlots, BootTable, InitialCap, PhysRange, RootBootInfo,
+    BootMemory, BootMemoryKind, BootSlots, BootTable, DebugSlots, InitialCap, PhysRange,
+    RootBootInfo,
 };
 pub use cap::{
     AnyObject, AsidControl, AsidPool, CNode, Cap, DebugContext, DomainControl, Endpoint, FpContext,
@@ -51,11 +52,11 @@ pub use ipcbuf::IpcBuffer;
 pub use moa_cpucap::HwCap;
 pub use msginfo::MessageInfo;
 pub use object::{
-    AsidControlOp, AsidPoolOp, Breakpoint, BreakpointAccess, BreakpointType, CNodeOp,
-    CopyRegistersFlags, CpuState, DebugContextOp, DomainControlOp, FpContextOp, FrameOp, IpiNumber,
-    IrqControlOp, IrqHandlerOp, ObjectType, PageTableOp, PhysAddr, PowerControlOp, Priority,
-    ReadRegistersFlags, SchedContextFlags, SchedContextOp, SchedControlOp, TcbOp, UntypedOp,
-    VSpaceOp, WriteRegistersFlags,
+    AsidControlOp, AsidPoolOp, Breakpoint, BreakpointAccess, BreakpointSize, BreakpointType,
+    CNodeOp, CopyRegistersFlags, CpuState, DebugContextOp, DomainControlOp, FpContextOp, FrameOp,
+    IpiNumber, IrqControlOp, IrqHandlerOp, ObjectType, PageTableOp, PhysAddr, PowerControlOp,
+    Priority, ReadRegistersFlags, SchedContextFlags, SchedContextOp, SchedControlOp, TcbOp,
+    UntypedOp, VSpaceOp, WriteRegistersFlags,
 };
 pub use rights::CapRights;
 pub use syscall::Syscall;

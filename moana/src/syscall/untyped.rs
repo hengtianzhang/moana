@@ -111,7 +111,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if requested >= 64 {
                 return Err(InvocationError::range(0, 63));
             }
-            let layout = ObjectLayout::new(ty, requested, self.context.debug.dfr0.slot_count())?;
+            let layout =
+                ObjectLayout::new(ty, requested, self.context.debug.slot_counts.slot_count())?;
             // 清零和派生均可推进源槽游标，整批对象使用进入调用时的父能力。
             let cap = (*invocation.slot).cap;
             if (cap.device() || cap.kind() == CapabilityKind::SharedUntyped)
