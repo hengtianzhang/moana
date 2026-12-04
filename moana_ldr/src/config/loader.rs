@@ -20,6 +20,7 @@ pub trait LoaderConfig: BootConfig {
     const BOARDNAME: &'static str;
 
     /// 每个启动核一条，须包含启动主核。表项下标是逻辑 CPU 编号。
+    /// 每条配置同时指定该核开放的调度域数量。
     /// 各核的私有 RAM 区间不得重叠。
     /// 加载器的完整运行区间须位于启动主核的私有 RAM 内，交接时序见 [`moa_boot`]。
     const CPU_MAP: &'static [CpuMapEntry];

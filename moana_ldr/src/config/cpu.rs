@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 板型 CPU 映射与 affinity 查询。
 
+use moa_boot::BootInfo;
 use moa_uapi::PhysRange;
 
 use super::loader::LoaderConfig;
@@ -12,6 +13,7 @@ use crate::mmap::{ENTRIES, count_pud_tables};
 pub struct CpuMapEntry {
     mpidr_affinity: u64,
     core_group: usize,
+    domain_count: u32,
     ttbr0_pages: u64,
     rams: &'static [PhysRange],
     devices: &'static [PhysRange],
@@ -21,15 +23,18 @@ impl CpuMapEntry {
     /// 配置一个启动核，并根据私有 RAM 计算其 TTBR0 所需的 PGD 和 PUD 总页数。
     ///
     /// # Panics
+    /// 调度域数量为零或超过 [`BootInfo::MAX_DOMAINS`] 时触发。
     /// 传入的任一私有 RAM 区间为空或超出 48 位低地址空间时触发。
     pub const fn new(
         mpidr_affinity: u64,
         core_group: usize,
+        domain_count: u32,
         rams: &'static [PhysRange],
         devices: &'static [PhysRange],
     ) -> Self {
+        assert!(domain_count > 0 && domain_count <= BootInfo::MAX_DOMAINS);
         let ttbr0_pages = 1 + count_pud_tables(rams, 0, &mut [false; ENTRIES]);
-        Self { mpidr_affinity, core_group, ttbr0_pages, rams, devices }
+        Self { mpidr_affinity, core_group, domain_count, ttbr0_pages, rams, devices }
     }
 
     /// `MPIDR_EL1` 中 `Aff3` 至 `Aff0` 的位，保留其寄存器位置，每个核的值须唯一。
@@ -40,6 +45,11 @@ impl CpuMapEntry {
     /// 对应的内核配置组。
     pub const fn core_group(&self) -> usize {
         self.core_group
+    }
+
+    /// 本核开放的调度域数量。
+    pub const fn domain_count(&self) -> u32 {
+        self.domain_count
     }
 
     pub(crate) const fn ttbr0_pages(&self) -> u64 {

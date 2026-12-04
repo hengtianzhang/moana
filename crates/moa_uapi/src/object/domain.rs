@@ -9,7 +9,8 @@ repr_enum! {
     /// 通过 [`Syscall::Call`](crate::Syscall::Call) 调用，目标能力位于 `x0`。
     /// 原型描述语义参数。回复 label 为 [`ErrorCode`](crate::ErrorCode)，
     /// 成功时 `x0` 为零，回复不含 MR 或能力。
-    /// 域数和调度表容量由系统配置决定；域只在自己的时间窗口内参与调度。
+    /// 域数由本核启动配置指定，见 [`RootBootInfo::domain_count`](crate::RootBootInfo::domain_count)。
+    /// 域只在自己的时间窗口内参与调度。
     /// 未知 label 返回 `IllegalOperation`，参数不足返回 `TruncatedMessage`。
     pub enum DomainControlOp: u64, start = 1, step = 1 {
         /// 将线程移入指定调度域。

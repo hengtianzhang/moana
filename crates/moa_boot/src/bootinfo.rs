@@ -72,6 +72,8 @@ impl KernelBootStatus {
     pub const CPU_CAP_MISMATCH: Self = Self::from(6);
     /// 内核无法登记启动内存区间或保留已占用的物理内存。
     pub const MEMBLOCK_FAILED: Self = Self::from(7);
+    /// 本核的调度域数量超出支持范围。
+    pub const INVALID_DOMAIN_COUNT: Self = Self::from(8);
     /// 等待内核回复。
     pub const PENDING: Self = Self::from(u32::MAX);
 }
@@ -87,6 +89,7 @@ impl fmt::Display for KernelBootStatus {
             Self::INVALID_SUSPEND_STATE => f.write_str("invalid suspend state"),
             Self::CPU_CAP_MISMATCH => f.write_str("CPU capability mismatch"),
             Self::MEMBLOCK_FAILED => f.write_str("memblock initialization failed"),
+            Self::INVALID_DOMAIN_COUNT => f.write_str("invalid scheduling domain count"),
             Self::PENDING => f.write_str("Pending"),
             code => write!(f, "error {}", code.value()),
         }
@@ -129,6 +132,8 @@ pub struct BootInfo {
     /// 加载器初始化为 [`KernelBootStatus::PENDING`]，随后以 `Acquire` 读取内核回复。
     /// 固定头部和本字段的可写映射须独立于 `magic` 的值保持有效。
     pub kernel_status: AtomicU32,
+    /// 本核开放的调度域数量，至少为一且不超过 [`Self::MAX_DOMAINS`]。
+    pub domain_count: u32,
 
     /// 已经装载到本核私有 RAM 的首个用户任务。
     pub root_task: RootTaskImage,
@@ -155,6 +160,9 @@ pub struct BootInfo {
 impl BootInfo {
     /// 启动信息的固定标识，按小端表示为 `MOABOOT\0`。
     pub const MAGIC: u64 = u64::from_le_bytes(*b"MOABOOT\0");
+
+    /// 每个内核实例支持的最大调度域数量。
+    pub const MAX_DOMAINS: u32 = 16;
 
     /// 从核在交接完成或启动失败时调用一次，以 `Release` 发布最终状态。
     pub fn report_kernel_status(&self, status: KernelBootStatus) {

@@ -14,7 +14,6 @@ use super::{
     SchedulingContext, Tcb, ThreadState,
 };
 use crate::config::KernelConfig;
-use crate::kernel::NUM_DOMAINS;
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     fn nanos_to_ticks(nanos: TimeNs, round_up: bool) -> Option<u64> {
@@ -268,6 +267,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     ) -> Result<(), InvocationError> {
         let operation = DomainControlOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
+        let domain_count = u64::from(self.sched.domain_count);
         // SAFETY: 方法参数和对象种类在状态提交前完整验证。
         unsafe {
             match operation {
@@ -275,7 +275,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     request.require(1, 1)?;
                     let domain = request.word(0);
                     let cap = request.cap(0);
-                    if domain >= NUM_DOMAINS as u64 || cap.kind() != CapabilityKind::Tcb {
+                    if domain >= domain_count || cap.kind() != CapabilityKind::Tcb {
                         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
                     }
                     let thread = cap.pointer::<Tcb>();
@@ -298,8 +298,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                             (self.domains.entries.len() - 2) as u64,
                         ));
                     }
-                    if domain >= NUM_DOMAINS as u64 {
-                        return Err(InvocationError::range(0, (NUM_DOMAINS - 1) as u64));
+                    if domain >= domain_count {
+                        return Err(InvocationError::range(0, domain_count - 1));
                     }
                     if nanos.value() == 0
                         && (domain != 0 || usize::try_from(index).unwrap() == self.domains.start)
@@ -337,12 +337,57 @@ mod tests {
     use core::{array, ptr};
 
     use moa_time::TimeNs;
-    use moa_uapi::Syscall;
+    use moa_uapi::{CapRights, DomainControlOp, ErrorCode, Syscall};
 
-    use super::{Invocation, Refill, SchedulingContext, Tcb, ThreadState};
+    use super::{Invocation, InvocationError, Refill, SchedulingContext, Tcb, ThreadState};
     use crate::config::KernelConfig;
     use crate::kernel::KernelState;
-    use crate::syscall::KernelEntry;
+    use crate::syscall::{Capability, CapabilityKind, CapabilitySlot, KernelEntry};
+
+    #[test]
+    fn domain_requests_respect_the_local_limit() {
+        let mut global = KernelState::test_storage();
+        let mut kernel = KernelState::test_entry(&mut global);
+        kernel.sched.domain_count = 2;
+        let mut caller = Tcb::STOPPED;
+        let mut target = Tcb::STOPPED;
+        // SAFETY: 能力槽与两个 TCB 在各次调用期间均存活，且由本测试独占。
+        unsafe {
+            let mut slot = CapabilitySlot::new(Capability::new(
+                CapabilityKind::Tcb,
+                ptr::from_mut(&mut target) as u64,
+                0,
+                CapRights::ALL,
+                0,
+                false,
+            ));
+            let mut request = Invocation {
+                thread: &raw mut caller,
+                slot: ptr::null_mut(),
+                label: DomainControlOp::Set.value(),
+                length: 1,
+                extra: [&raw mut slot, ptr::null_mut(), ptr::null_mut()],
+                extra_count: 1,
+            };
+            caller.frame.user.x[2] = 1;
+            kernel.invoke_domain_control(&request).unwrap();
+            caller.frame.user.x[2] = 2;
+            assert_eq!(
+                kernel.invoke_domain_control(&request),
+                Err(InvocationError::argument(ErrorCode::InvalidArgument, 0))
+            );
+            assert_eq!(target.domain, 1);
+
+            request.label = DomainControlOp::ScheduleConfigure.value();
+            request.length = 3;
+            request.extra_count = 0;
+            caller.frame.user.x[2..5].copy_from_slice(&[1, 1, 100]);
+            kernel.invoke_domain_control(&request).unwrap();
+            (*request.thread).frame.user.x[3] = 2;
+            assert_eq!(kernel.invoke_domain_control(&request), Err(InvocationError::range(0, 1)));
+            assert_eq!(kernel.domains.entries[1].domain, 1);
+        }
+    }
 
     #[test]
     fn replacing_a_yield_waiter_leaves_other_contexts_pending() {

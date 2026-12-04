@@ -183,6 +183,7 @@ impl<'a> PreparedPackages<'a> {
                 idmap_pgd: layout.ttbr0.start,
                 kernel_phys_base: layout.kernel.start,
                 kernel_status: AtomicU32::new(KernelBootStatus::PENDING.value()),
+                domain_count: cpu.domain_count(),
                 root_task: RootTaskImage {
                     entry: images.root.entry(),
                     stack: images.root_stack,
@@ -375,6 +376,7 @@ mod tests {
         const CPU: CpuMapEntry = CpuMapEntry::new(
             0,
             0,
+            1,
             &[
                 PhysRange::new(0, PAGE_SIZE),
                 PhysRange::new(2 * PAGE_SIZE, 3 * PAGE_SIZE),

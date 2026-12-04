@@ -277,6 +277,7 @@ unsafe fn publish_regions<C: KernelConfig>(
             image_frames: mappings.image_frames,
             stack_frames: mappings.stack_frames,
             page_tables: mappings.page_tables,
+            domain_count: boot.domain_count,
         });
     }
     info_address

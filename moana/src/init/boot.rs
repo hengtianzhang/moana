@@ -16,12 +16,17 @@ use crate::memblock::Memblock;
 #[moa_sec_macros::init]
 pub(crate) extern "Rust" fn start_kernel<C: KernelConfig>(bootinfo: &BootInfo) -> ! {
     check_kernel_config::<C>(bootinfo);
+    if !(1..=BootInfo::MAX_DOMAINS).contains(&bootinfo.domain_count) {
+        bootinfo.report_kernel_status(KernelBootStatus::INVALID_DOMAIN_COUNT);
+        halt::halt();
+    }
 
     {
         // SAFETY: 本核独占启动入口，且全局状态尚未借用。
         let mut kernel = unsafe { KERNEL.fake_lock() };
         kernel.vm.kimage_voffset = KERNEL_LINK_BASE - bootinfo.kernel_phys_base.value();
         kernel.topology.cpuid = bootinfo.cpuid as usize;
+        kernel.sched.domain_count = bootinfo.domain_count;
         kernel.context.debug.dfr0 = Dfr0::read();
         // SAFETY: 本核仍在 EL1 启动阶段，异常已屏蔽。
         unsafe { reset_debug(&kernel.context.debug.dfr0) };

@@ -132,9 +132,13 @@ cap_markers! {
     ///
     /// 接受 [`TcbOp`](crate::TcbOp) 定义的对象方法。
     Tcb,
-    /// 可绑定一个线程的硬件调试上下文，接受 [`DebugContextOp`](crate::DebugContextOp) 方法。
+    /// 可绑定一个线程的硬件调试上下文。
+    ///
+    /// 接受 [`DebugContextOp`](crate::DebugContextOp) 方法。
     DebugContext,
-    /// 线程的 FP/SIMD 寄存器现场，接受 [`FpContextOp`](crate::FpContextOp) 方法。
+    /// 线程的 FP/SIMD 寄存器现场。
+    ///
+    /// 接受 [`FpContextOp`](crate::FpContextOp) 方法。
     FpContext,
     /// 调度预算与补充状态。
     ///

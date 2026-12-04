@@ -3,18 +3,21 @@
 
 use core::mem;
 
+use moa_boot::BootInfo;
+
 use crate::syscall::{DomainEntry, ReadyQueue, ReleaseQueue};
 
-/// 调度器支持的域数。
-pub(crate) const NUM_DOMAINS: usize = 16;
+/// 本核调度队列的域容量。
+const MAX_DOMAINS: usize = BootInfo::MAX_DOMAINS as usize;
 
 /// 快速 IPC 先查当前域和就绪组摘要。调度出口使用时间记账和预算释放状态。
 #[derive(Debug)]
 #[repr(C)]
 pub(crate) struct Scheduler {
-    pub(crate) ready_groups: [u8; NUM_DOMAINS],
+    pub(crate) ready_groups: [u8; MAX_DOMAINS],
     pub(crate) domain: u8,
     pub(crate) reschedule: bool,
+    pub(crate) domain_count: u32,
     pub(crate) now: u64,
     pub(crate) release: ReleaseQueue,
     pub(crate) pending_yields: usize,
@@ -26,9 +29,10 @@ pub(crate) struct Scheduler {
 impl Scheduler {
     pub(super) const fn new() -> Self {
         Self {
-            ready_groups: [0; NUM_DOMAINS],
+            ready_groups: [0; MAX_DOMAINS],
             domain: 0,
             reschedule: false,
+            domain_count: BootInfo::MAX_DOMAINS,
             now: 0,
             release: ReleaseQueue::EMPTY,
             pending_yields: 0,
@@ -42,8 +46,8 @@ impl Scheduler {
 #[derive(Debug)]
 #[repr(C, align(32))]
 pub(crate) struct ReadyQueues {
-    pub(crate) bitmap: [[u64; 4]; NUM_DOMAINS],
-    pub(crate) queues: [[ReadyQueue; 256]; NUM_DOMAINS],
+    pub(crate) bitmap: [[u64; 4]; MAX_DOMAINS],
+    pub(crate) queues: [[ReadyQueue; 256]; MAX_DOMAINS],
 }
 
 impl ReadyQueues {

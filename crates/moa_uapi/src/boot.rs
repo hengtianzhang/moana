@@ -16,7 +16,7 @@
 //! 0x0000_ffff_ffff_c000  +--------------------------------------+  stack_base
 //!                        | Stack grows toward lower addresses   |
 //!                        +--------------------------------------+  +0x00 (x0 = initial SP)
-//!                        | RootBootInfo header (152 B)          |
+//!                        | RootBootInfo header (160 B)          |
 //!                        |   +0x00 cpuid, +0x04 cnode_radix     |
 //!                        |   +0x08 first_free_slot              |
 //!                        |   +0x10 ipc_buffer                   |
@@ -30,11 +30,12 @@
 //!                        |   +0x68 image_frames (start, end)    |
 //!                        |   +0x78 stack_frames (start, end)    |
 //!                        |   +0x88 page_tables (start, end)     |
-//!                        +--------------------------------------+  +152 (memory.offset)
+//!                        |   +0x98 domain_count, then padding  |
+//!                        +--------------------------------------+  +160 (memory.offset)
 //!                        | BootMemory[N] (32 B per entry)       |
-//!                        +--------------------------------------+  +152 + 32*N (spi_intids.offset)
+//!                        +--------------------------------------+  +160 + 32*N (spi_intids.offset)
 //!                        | SPI INTID[M] (u16, 2 B per entry)    |
-//!                        +--------------------------------------+  +152 + 32*N + 2*M
+//!                        +--------------------------------------+  +160 + 32*N + 2*M
 //!                        | Stack-end padding (0-14 B)           |
 //! 0x0001_0000_0000_0000  +--------------------------------------+  exclusive stack end
 //! High addresses
@@ -191,6 +192,8 @@ pub struct RootBootInfo {
     /// 用户地址空间的下级 `PageTable` 能力。
     /// 按所覆盖的起始虚拟地址排列，同地址的父表在子表之前。
     pub page_tables: BootSlots,
+    /// 本核开放的调度域数量，域编号从零开始。根线程初始位于域 0。
+    pub domain_count: u32,
 }
 
 impl RootBootInfo {
