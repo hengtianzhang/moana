@@ -4,7 +4,7 @@
 use moa_time::TimeNs;
 use moa_types::repr_enum;
 
-use crate::{BreakpointType, LookupError};
+use crate::{BreakpointId, BreakpointType, LookupError};
 
 repr_enum! {
     /// 故障端点收到的消息标签。
@@ -28,7 +28,7 @@ repr_enum! {
         /// 不自动补充预算。
         Timeout = 4,
         /// 调试故障：MR0 为 PC，MR1 为 BreakpointType，MR2 为触发地址，
-        /// MR3 为硬件槽编号；零 label 回复恢复执行，MR0 可更新 PC。
+        /// MR3 为断点 ID，零表示无对应配置。零 label 回复可用 MR0 更新 PC。
         Debug = 5,
         /// 地址空间故障：MR0 为 PC，MR1 为 FAR，MR2 为 ESR，MR3 为指令访问标记。
         /// 零 label 回复在原 PC 重试，MR0 可指定新的 PC。
@@ -87,8 +87,8 @@ pub enum Fault {
         kind: BreakpointType,
         /// 触发调试故障的地址。
         address: u64,
-        /// 硬件槽编号。
-        slot: u64,
+        /// 本次命中对应的断点 ID。无对应配置时为 [`BreakpointId::NONE`]。
+        id: BreakpointId,
     },
     /// 地址空间故障。
     Vm {

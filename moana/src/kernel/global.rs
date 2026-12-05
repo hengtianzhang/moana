@@ -6,12 +6,13 @@ use core::ops::Deref;
 
 use moa_boot::BootCpu;
 use moa_sync::FakeLock;
-use moa_uapi::DebugSlots;
+use moa_uapi::PhysRange;
 
 use super::scheduler::{DomainSchedule, ReadyQueues, Scheduler};
+use crate::arch::DebugSlots;
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use crate::arch::{FpOwner, Gic, Resume, SpiBank};
-use crate::syscall::{AsidPoolEntry, IrqState};
+use crate::syscall::{AsidPoolEntry, IrqState, SOFTWARE_SLOTS, SoftwareBreakpoint};
 
 /// 本核实现的硬件调试槽，以及当前已启用的槽和单步状态。
 #[derive(Debug)]
@@ -72,6 +73,7 @@ pub(crate) struct PowerState {
 pub(crate) struct CpuTopology {
     pub(crate) cpus: &'static [BootCpu],
     pub(crate) cpuid: usize,
+    pub(crate) private_ram: &'static [PhysRange],
 }
 
 /// 一个处理器核心的内核状态。对象链接只能在本实例独占访问期间修改。
@@ -89,6 +91,7 @@ pub(crate) struct KernelState {
     #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
     pub(crate) power: PowerState,
     pub(crate) topology: CpuTopology,
+    pub(crate) software_breakpoints: [SoftwareBreakpoint; SOFTWARE_SLOTS],
 }
 
 impl KernelState {
@@ -123,7 +126,8 @@ impl KernelState {
             },
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             power: PowerState { resume: Resume::new(), spi_save: &mut [] },
-            topology: CpuTopology { cpus: &[], cpuid: 0 },
+            topology: CpuTopology { cpus: &[], cpuid: 0, private_ram: &[] },
+            software_breakpoints: [const { SoftwareBreakpoint::EMPTY }; SOFTWARE_SLOTS],
         }
     }
 }

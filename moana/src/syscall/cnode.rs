@@ -58,6 +58,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let revocable = old.is_untyped()
                 || (old.kind() == CapabilityKind::IrqControl
                     && cap.kind() == CapabilityKind::IrqHandler)
+                || (old.kind() == CapabilityKind::Frame
+                    && cap.kind() == CapabilityKind::DebugPatch)
                 || (matches!(old.kind(), CapabilityKind::Endpoint | CapabilityKind::Notification)
                     && old.data() != cap.data());
             let exhaust = old.is_untyped()
@@ -140,11 +142,14 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     ) -> bool {
         // SAFETY: 两个槽和它们的能力均有效。
         unsafe {
+            let a = &(*parent).cap;
+            let b = &(*child).cap;
+            if a.kind() == CapabilityKind::Frame && b.kind() == CapabilityKind::DebugPatch {
+                return a.address() == b.address();
+            }
             if (*parent).next_flags & 2 == 0 {
                 return false;
             }
-            let a = &(*parent).cap;
-            let b = &(*child).cap;
             if a.is_untyped() {
                 let (start, bytes) = a.untyped_bounds();
                 return Self::object_physical_address(b)
@@ -200,7 +205,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     fn object_physical_address(cap: &Capability) -> Option<u64> {
         match cap.kind() {
             CapabilityKind::Untyped | CapabilityKind::SharedUntyped => Some(cap.untyped_bounds().0),
-            CapabilityKind::Frame => Some(cap.address()),
+            CapabilityKind::Frame | CapabilityKind::DebugPatch => Some(cap.address()),
             CapabilityKind::Null
             | CapabilityKind::SchedulingControl
             | CapabilityKind::DomainControl
@@ -451,6 +456,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 CapabilityKind::DebugContext if final_cap => {
                     self.detach_debug(cap.pointer());
                 },
+                CapabilityKind::DebugPatch => Self::restore_debug_patch(slot),
                 CapabilityKind::Tcb if final_cap => {
                     let thread = cap.pointer::<Tcb>();
                     if !(*thread).fp.is_null() {
@@ -593,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_last_tcb_unlinks_both_endpoint_slots() {
+    fn deleting_last_tcb_unlinks_fault_endpoint_slots() {
         fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
             let mut endpoint = Endpoint::new();
             let mut thread = Tcb::STOPPED;
@@ -616,7 +622,9 @@ mod tests {
                     0,
                     false,
                 ));
-                for index in [TcbSlot::FaultEndpoint, TcbSlot::TimeoutEndpoint] {
+                for index in
+                    [TcbSlot::FaultEndpoint, TcbSlot::TimeoutEndpoint, TcbSlot::DebugEndpoint]
+                {
                     KernelEntry::<C, 0>::insert_cap(
                         &raw mut source,
                         &raw mut thread.slots[index.value()],

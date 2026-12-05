@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 调试寄存器属于线程；未启用调试时不反复写硬件寄存器。
 
-use moa_uapi::{BreakpointType, DebugSlots};
+use moa_uapi::BreakpointType;
 
-use super::regs;
+use super::regs::{self, DebugSlots};
+use crate::config::KernelConfig;
 use crate::kernel::{KERNEL, Tcb};
-use crate::syscall::DebugContext;
+use crate::syscall::{DebugContext, KernelEntry};
 
 #[inline(always)]
 pub(super) unsafe fn restore() {
@@ -100,7 +101,7 @@ unsafe fn load(state: Option<&DebugContext>, slots: u32, breaks: usize, step: bo
 }
 
 /// 识别触发异常的调试槽；多步执行未结束时直接恢复用户现场。
-pub(super) unsafe fn exception(class: u64) -> Option<[u64; 3]> {
+pub(super) unsafe fn exception<C: KernelConfig>(class: u64, esr: u64) -> Option<[u64; 3]> {
     // SAFETY: 入口已经保存当前线程的用户现场，调试状态只在本核修改。
     unsafe {
         let tcb = Tcb::current();
@@ -108,27 +109,28 @@ pub(super) unsafe fn exception(class: u64) -> Option<[u64; 3]> {
         let state = (*tcb).debug.as_mut();
         let pc = (*tcb).frame.fault_ip();
         let breaks = usize::from(slots.breakpoint_count);
-        let (kind, address, index) = match class {
+        let (kind, address, id) = match class {
             0x30 => {
                 let slot = state.and_then(|s| {
-                    s.slots[..breaks]
-                        .iter()
-                        .position(|slot| slot.control & 1 != 0 && slot.value == pc)
+                    s.slots[..breaks].iter().find(|slot| slot.control & 1 != 0 && slot.value == pc)
                 });
-                (BreakpointType::Instruction, pc, slot.unwrap_or(0))
+                (BreakpointType::Instruction, pc, slot.map_or(0, |slot| slot.id))
             },
             0x34 => {
                 let far = regs::far_el1();
                 let slot = state.and_then(|s| {
-                    s.slots[breaks..].iter().position(|slot| {
+                    let access = if esr & (1 << 6) == 0 { 1 << 3 } else { 1 << 4 };
+                    s.slots[breaks..].iter().find(|slot| {
                         slot.control & 1 != 0
+                            && slot.control & access != 0
                             && slot.value == far & !7
                             && slot.control & (1 << (5 + (far & 7))) != 0
                     })
                 });
-                (BreakpointType::Data, far, breaks + slot.unwrap_or(0))
+                (BreakpointType::Data, far, slot.map_or(0, |slot| slot.id))
             },
             0x32 => {
+                let id = state.as_ref().map_or(0, |state| state.step_id);
                 if let Some(state) = state {
                     state.single_step = state.single_step.saturating_sub(1);
                     if state.single_step != 0 {
@@ -137,10 +139,15 @@ pub(super) unsafe fn exception(class: u64) -> Option<[u64; 3]> {
                     }
                 }
                 (*tcb).frame.set_single_step(false);
-                (BreakpointType::SingleStep, pc, 0)
+                (BreakpointType::SingleStep, pc, id)
             },
-            _ => (BreakpointType::SoftwareBreakRequest, pc, 0),
+            _ => {
+                let k = KernelEntry::<C>::new();
+                let id = k.software_breakpoint_id(pc, &*tcb, esr);
+                k.unlock();
+                (BreakpointType::SoftwareBreakRequest, pc, id)
+            },
         };
-        Some([kind.value(), address, index as u64])
+        Some([kind.value(), address, id])
     }
 }

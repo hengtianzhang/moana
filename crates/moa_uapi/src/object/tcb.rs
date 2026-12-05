@@ -228,5 +228,13 @@ repr_enum! {
         /// 请求为 `MessageInfo::new(14, 0)`。
         /// 没有绑定时返回 `IllegalOperation`；不清除通知中已累积的 badge 或它绑定的 SC。
         UnbindNotification,
+        /// 设置调试故障端点。
+        ///
+        /// `pub fn tcb_set_debug_endpoint(tcb: Cap<Tcb>, debug_ep: Cap<Endpoint>) -> ErrorCode;`
+        ///
+        /// 请求为 `MessageInfo::with_caps(15, 1, 0)`，附带能力 0 为 `debug_ep`。
+        /// 非空时遵循故障端点的权限要求，否则返回 `InvalidCapability`。
+        /// 接受空能力以恢复普通故障投递。调试端点能力撤销后也使用普通故障端点。
+        SetDebugEndpoint,
     }
 }

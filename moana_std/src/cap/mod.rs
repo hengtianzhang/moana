@@ -10,9 +10,9 @@
 //! | 配置、映射、删除、绑定等操作 | `()` |
 //! | `page_get_address` | `PhysAddr`，MR0 |
 //! | `sched_context_consumed`、`sched_context_yield_to` | 纳秒单位的 [`moa_time::TimeNs`]，MR0 |
-//! | `debug_configure_single_step` | `bool`，MR0 |
+//! | `debug_set_breakpoint` | `BreakpointId`，MR0 |
 //! | `tcb_read_registers` | 实际字数，结果写入 IPC buffer 的 MR0 起 |
-//! | `debug_get_breakpoint` | `Breakpoint`，MR0–MR4 |
+//! | `debug_get_breakpoint` | `BreakpointState`，MR0–MR4 |
 //! | [`cpu_state`] | 目标核的 [`CpuState`]，MR0 |
 //! | [`suspend`]、[`offline`]、[`online`] | `()` |
 //! | [`system_off`]、[`system_reset`] | 成功时不返回 |
@@ -44,9 +44,9 @@ pub use cnode::{
     cnode_mint, cnode_move, cnode_mutate, cnode_revoke, cnode_rotate,
 };
 pub use debug::{
-    Breakpoint, BreakpointAccess, BreakpointSize, BreakpointType, DebugContext, debug_bind,
-    debug_configure_single_step, debug_get_breakpoint, debug_set_breakpoint, debug_unbind,
-    debug_unset_breakpoint,
+    BreakpointAccess, BreakpointId, BreakpointSize, BreakpointSpec, BreakpointState,
+    BreakpointType, DebugContext, debug_bind, debug_get_breakpoint, debug_set_breakpoint,
+    debug_unbind, debug_unset_breakpoint,
 };
 pub use domain::{DomainControl, domain_schedule_configure, domain_schedule_set_start, domain_set};
 pub use error::{Error, ErrorCode, LookupError, Result};
@@ -76,9 +76,9 @@ pub use sched_control::{SchedContextFlags, SchedControl, SchedParams, sched_cont
 pub use tcb::{
     CopyRegistersFlags, Priority, ReadRegistersFlags, Tcb, TcbConfig, UserContext,
     WriteRegistersFlags, tcb_bind_notification, tcb_configure, tcb_copy_registers,
-    tcb_read_registers, tcb_resume, tcb_set_ipc_buffer, tcb_set_mc_priority, tcb_set_priority,
-    tcb_set_sched_params, tcb_set_space, tcb_set_timeout_endpoint, tcb_suspend,
-    tcb_unbind_notification, tcb_write_registers,
+    tcb_read_registers, tcb_resume, tcb_set_debug_endpoint, tcb_set_ipc_buffer,
+    tcb_set_mc_priority, tcb_set_priority, tcb_set_sched_params, tcb_set_space,
+    tcb_set_timeout_endpoint, tcb_suspend, tcb_unbind_notification, tcb_write_registers,
 };
 pub use untyped::{ObjectType, Untyped, untyped_retype};
 pub use vspace::{

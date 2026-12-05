@@ -69,11 +69,16 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     }
                 },
                 TcbOp::SetSchedParams => self.set_sched_params(request, thread)?,
-                TcbOp::SetTimeoutEndpoint => {
+                TcbOp::SetTimeoutEndpoint | TcbOp::SetDebugEndpoint => {
                     request.require(0, 1)?;
                     let cap = Self::fault_endpoint_cap(request.extra[0], 0)?;
+                    let slot = if operation == TcbOp::SetTimeoutEndpoint {
+                        TcbSlot::TimeoutEndpoint
+                    } else {
+                        TcbSlot::DebugEndpoint
+                    };
                     self.replace_thread_cap(
-                        ptr::addr_of_mut!((*thread).slots[TcbSlot::TimeoutEndpoint.value()]),
+                        ptr::addr_of_mut!((*thread).slots[slot.value()]),
                         request.extra[0],
                         &cap,
                     )?;
@@ -148,11 +153,17 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 csource,
                 &ccap,
             )?;
+            let old_vspace = (*thread).cap(TcbSlot::VSpace);
+            let changed = old_vspace.address() != vcap.address()
+                || old_vspace.mapping().asid() != vcap.mapping().asid();
             self.replace_thread_cap(
                 ptr::addr_of_mut!((*thread).slots[TcbSlot::VSpace.value()]),
                 vsource,
                 &vcap,
             )?;
+            if changed && !(*thread).debug.is_null() {
+                self.clear_software_breakpoints((*thread).debug);
+            }
             if configure {
                 self.replace_thread_cap(
                     ptr::addr_of_mut!((*thread).slots[TcbSlot::IpcBuffer.value()]),
@@ -451,7 +462,8 @@ const fn needs_context_restore(operation: TcbOp, current: bool) -> bool {
         | TcbOp::SetSpace
         | TcbOp::CopyRegisters
         | TcbOp::SetSchedParams
-        | TcbOp::SetTimeoutEndpoint => true,
+        | TcbOp::SetTimeoutEndpoint
+        | TcbOp::SetDebugEndpoint => true,
     }
 }
 

@@ -30,7 +30,7 @@ mod vm_objects;
 pub(crate) use capability::{
     Capability, CapabilityKind, CapabilitySlot, Mapping, UntypedRegion, lookup_slot,
 };
-pub(crate) use debug::DebugContext;
+pub(crate) use debug::{DebugContext, SOFTWARE_SLOTS, SoftwareBreakpoint};
 pub(crate) use error::InvocationError;
 pub(crate) use fastpath::IpcPath;
 pub(crate) use fp_context::FpContext;

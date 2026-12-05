@@ -58,6 +58,8 @@ repr_enum! {
         DebugContext,
         /// 可绑定线程的浮点和 SIMD 寄存器现场。
         FpContext,
+        /// 软件断点持有的内部代码页引用。
+        DebugPatch,
         /// 等待渐进清理的内部对象。
         Zombie,
     }
@@ -253,7 +255,7 @@ impl Capability {
 
 /// 能力槽，能力与派生关系各占两个机器字。
 ///
-/// 槽地址在移动能力时保持不变；槽所属内存由 `CNode` 或线程对象持有。
+/// 槽地址在移动能力时保持不变。槽内存由所属内核对象持有。
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct CapabilitySlot {

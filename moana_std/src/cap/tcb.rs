@@ -228,13 +228,34 @@ pub unsafe fn tcb_set_sched_params(
 /// 同 [`tcb_configure`]，调用不得破坏存活的内存与线程上下文。
 #[inline]
 pub unsafe fn tcb_set_timeout_endpoint(tcb: Cap<Tcb>, timeout_ep: Cap<Endpoint>) -> Result<()> {
+    // SAFETY: 调用者满足故障端点配置的能力和缓冲区要求。
+    unsafe { set_fault_endpoint(tcb, timeout_ep, TcbOp::SetTimeoutEndpoint) }
+}
+
+/// 设置调试故障端点，见 [`TcbOp::SetDebugEndpoint`]。
+///
+/// # Errors
+///
+/// 返回携带详情的能力错误。
+///
+/// # Safety
+///
+/// 同 [`tcb_set_timeout_endpoint`]。
+#[inline]
+pub unsafe fn tcb_set_debug_endpoint(tcb: Cap<Tcb>, debug_ep: Cap<Endpoint>) -> Result<()> {
+    // SAFETY: 调用者满足故障端点配置的能力和缓冲区要求。
+    unsafe { set_fault_endpoint(tcb, debug_ep, TcbOp::SetDebugEndpoint) }
+}
+
+#[inline]
+unsafe fn set_fault_endpoint(tcb: Cap<Tcb>, endpoint: Cap<Endpoint>, op: TcbOp) -> Result<()> {
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
         let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, timeout_ep);
+        buffer.set_cap(0, endpoint);
     }
-    let info = MessageInfo::with_caps(TcbOp::SetTimeoutEndpoint.value(), 1, 0);
+    let info = MessageInfo::with_caps(op.value(), 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call0_1(tcb.erase(), info) };
     decode_status!(info, mr0)

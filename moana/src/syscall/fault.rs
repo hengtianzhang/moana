@@ -26,7 +26,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             (*thread).fault_address = address;
             (*thread).fault_receive = receive;
             (*thread).lookup_fault = lookup;
-            self.send_fault(thread, false);
+            self.send_fault(thread, FaultLabel::Capability);
         }
     }
 
@@ -47,7 +47,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             (*thread).fault = label.value();
             (*thread).fault_pc = pc;
             (*thread).fault_details = *details;
-            self.send_fault(thread, false);
+            self.send_fault(thread, label);
         }
     }
 
@@ -62,24 +62,31 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             (*thread).fault = FaultLabel::Timeout.value();
             (*thread).fault_pc = (*thread).frame.user.pc;
             (*thread).fault_details = [badge, consumed_ns.value(), 0];
-            self.send_fault(thread, true);
+            self.send_fault(thread, FaultLabel::Timeout);
         }
     }
 
-    unsafe fn send_fault(&mut self, thread: *mut Tcb, timeout: bool) {
-        // SAFETY: TCB 持有的内部能力已经派生并保活，失效能力只会导致线程停止。
+    unsafe fn send_fault(&mut self, thread: *mut Tcb, label: FaultLabel) {
+        // SAFETY: 内部端点能力已在能力派生链中保活。
         unsafe {
-            let cap = if timeout {
-                (*thread).cap(TcbSlot::TimeoutEndpoint)
-            } else {
-                (*thread).cap(TcbSlot::FaultEndpoint)
+            let cap = match label {
+                FaultLabel::Timeout => (*thread).cap(TcbSlot::TimeoutEndpoint),
+                FaultLabel::Debug => {
+                    let endpoint = (*thread).cap(TcbSlot::DebugEndpoint);
+                    if endpoint.can_call_endpoint() {
+                        endpoint
+                    } else {
+                        (*thread).cap(TcbSlot::FaultEndpoint)
+                    }
+                },
+                _ => (*thread).cap(TcbSlot::FaultEndpoint),
             };
             if !cap.can_call_endpoint() {
                 (*thread).state = ThreadState::Inactive;
                 self.dequeue_ready(thread);
                 return;
             }
-            self.send_ipc(thread, *cap, true, true, !timeout);
+            self.send_ipc(thread, *cap, true, true, label != FaultLabel::Timeout);
             self.sched.reschedule = true;
         }
     }

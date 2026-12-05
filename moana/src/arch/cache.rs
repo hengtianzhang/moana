@@ -91,6 +91,19 @@ pub(crate) unsafe fn unify_instruction<C: KernelConfig>(start: u64, end: u64) {
     }
 }
 
+/// 同步通过内核直映写入的指令。旧用户映射可能已撤销，因此清除本核的全部指令缓存。
+pub(crate) unsafe fn sync_debug_instruction<C: KernelConfig>(address: u64) {
+    // SAFETY: 调用者保活本核私有代码页，address 指向直映内的完整指令字。
+    unsafe { clean_data::<C>(address, address + size_of::<u32>() as u64) };
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            // SAFETY: 代码只在本核执行，ISB 使本核后续取指观察到新指令。
+            unsafe { core::arch::asm!("ic iallu", "dsb nsh", "isb", options(nostack)) };
+        }
+        _ => unreachable!(),
+    }
+}
+
 /// 每个步长区间只访问一个段内地址，起点可位于首行中间。
 #[inline(always)]
 fn for_each_line(start: u64, end: u64, step: u64, mut operation: impl FnMut(u64)) {

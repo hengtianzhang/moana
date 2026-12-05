@@ -3,7 +3,9 @@
 use core::array;
 
 use moa_time::TimeNs;
-use moa_uapi::{Badge, BreakpointType, Cap, Endpoint, Fault, FaultLabel, MessageInfo, Reply};
+use moa_uapi::{
+    Badge, BreakpointId, BreakpointType, Cap, Endpoint, Fault, FaultLabel, MessageInfo, Reply,
+};
 
 use super::{IpcBuffer, ipc_buffer, recv_call4};
 use crate::cap::{decode_lookup, lookup_words};
@@ -119,7 +121,12 @@ fn decode_fault(
         FaultLabel::Debug => {
             require(4)?;
             let kind = BreakpointType::try_from(read(1)).ok_or(FaultDecodeError::InvalidPayload)?;
-            Ok(Fault::Debug { pc: read(0), kind, address: read(2), slot: read(3) })
+            Ok(Fault::Debug {
+                pc: read(0),
+                kind,
+                address: read(2),
+                id: BreakpointId::from(read(3)),
+            })
         },
         FaultLabel::Vm => {
             require(4)?;
@@ -144,7 +151,7 @@ const fn decode_flag(word: u64) -> Result<bool, FaultDecodeError> {
 #[cfg(test)]
 mod tests {
     use moa_time::TimeNs;
-    use moa_uapi::{BreakpointType, Fault, FaultLabel, LookupError, MessageInfo};
+    use moa_uapi::{BreakpointId, BreakpointType, Fault, FaultLabel, LookupError, MessageInfo};
 
     use super::{FaultDecodeError, decode_fault};
 
@@ -216,9 +223,24 @@ mod tests {
                 &[25, 26][..],
             ),
             (
-                Fault::Debug { pc: 27, kind: BreakpointType::Data, address: 28, slot: 29 },
+                Fault::Debug {
+                    pc: 27,
+                    kind: BreakpointType::Data,
+                    address: 28,
+                    id: BreakpointId::from(29),
+                },
                 FaultLabel::Debug,
                 &[27, 0, 28, 29][..],
+            ),
+            (
+                Fault::Debug {
+                    pc: 27,
+                    kind: BreakpointType::SoftwareBreakRequest,
+                    address: 27,
+                    id: BreakpointId::NONE,
+                },
+                FaultLabel::Debug,
+                &[27, 3, 27, 0][..],
             ),
             (
                 Fault::Vm { pc: 30, address: 31, esr: 32, instruction: true },

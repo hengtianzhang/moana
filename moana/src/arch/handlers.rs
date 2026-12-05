@@ -117,7 +117,7 @@ pub(super) extern "C" fn handle_user_exception<C: KernelConfig>() -> ! {
             trap::restore_user_context()
         }
         if matches!(class, 0x30 | 0x32 | 0x34 | 0x3c) {
-            if let Some(details) = debug::exception(class) {
+            if let Some(details) = debug::exception::<C>(class, esr) {
                 dispatch::fault::<C>(FaultLabel::Debug, &details);
             }
             trap::restore_user_context()

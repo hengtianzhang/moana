@@ -42,6 +42,7 @@ fn tcb_method_numbers_are_fixed() {
         Resume = 12,
         BindNotification = 13,
         UnbindNotification = 14,
+        SetDebugEndpoint = 15,
     ]);
 }
 
@@ -58,7 +59,6 @@ fn debug_method_numbers_are_fixed() {
         SetBreakpoint = 3,
         GetBreakpoint = 4,
         UnsetBreakpoint = 5,
-        ConfigureSingleStep = 6,
     ]);
 }
 

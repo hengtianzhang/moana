@@ -213,6 +213,7 @@ repr_enum! {
         IpcBuffer,
         FaultEndpoint,
         TimeoutEndpoint,
+        DebugEndpoint,
     }
 }
 

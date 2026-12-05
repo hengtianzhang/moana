@@ -6,7 +6,7 @@
 use core::mem::offset_of;
 use core::ptr;
 
-use moa_uapi::{BootMemory, BootSlots, BootTable, DebugSlots, HwCap, PhysRange, RootBootInfo};
+use moa_uapi::{BootMemory, BootSlots, BootTable, HwCap, PhysRange, RootBootInfo};
 
 #[test]
 fn root_boot_info_packs_cpu_id_and_cnode_radix_into_first_word() {
@@ -44,17 +44,6 @@ fn root_boot_info_reports_the_local_domain_count() {
 }
 
 #[test]
-fn root_boot_info_reports_the_local_debug_slot_counts() {
-    let _: fn(&RootBootInfo) -> DebugSlots = |info| info.debug_slots;
-    assert_eq!(offset_of!(RootBootInfo, debug_slots), 156);
-    assert_eq!(offset_of!(DebugSlots, breakpoint_count), 0);
-    assert_eq!(offset_of!(DebugSlots, watchpoint_count), 1);
-    assert_eq!(size_of::<DebugSlots>(), 2);
-    assert_eq!(DebugSlots::NONE.slot_count(), 0);
-    assert_eq!(DebugSlots { breakpoint_count: 6, watchpoint_count: 4 }.slot_count(), 10);
-}
-
-#[test]
 fn root_boot_info_uses_a_physical_range_for_the_app_package() {
     let _: fn(&RootBootInfo) -> PhysRange = |info| info.app_package;
     assert_eq!(size_of::<PhysRange>(), 16);
@@ -88,7 +77,6 @@ fn root_boot_info_queries_all_three_hwcap_words() {
         stack_frames: empty_slots,
         page_tables: empty_slots,
         domain_count: 1,
-        debug_slots: DebugSlots::NONE,
     };
     assert!(info.has_hwcap(HwCap::Crc32));
     assert!(info.has_hwcap(HwCap::Poe));

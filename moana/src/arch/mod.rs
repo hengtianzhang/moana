@@ -21,7 +21,9 @@ mod timer;
 mod tlb;
 mod trap;
 
-pub(crate) use cache::{clean_data, clean_invalidate_data, invalidate_data, unify_instruction};
+pub(crate) use cache::{
+    clean_data, clean_invalidate_data, invalidate_data, sync_debug_instruction, unify_instruction,
+};
 pub(crate) use debug::reset_debug;
 pub(crate) use dispatch::{begin, preemption_pending};
 pub use entry::__entry;
@@ -35,7 +37,9 @@ pub(crate) use mmu::{clear_page, install_root_ttbr0, install_ttbr1, ttbr0_value}
 pub(crate) use mmu::{pte_sync, switch_ttbr0};
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 pub(crate) use power::sleep;
-pub(crate) use regs::{Ctr, Isar0, Pfr0, asid_bits, cntvct_el0 as counter, read_debug_slots};
+pub(crate) use regs::{
+    Ctr, DebugSlots, Isar0, Pfr0, asid_bits, cntvct_el0 as counter, read_debug_slots,
+};
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 pub use resume::__resume;
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]

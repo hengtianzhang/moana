@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 内核使用的 `AArch64` 系统寄存器和字段。
 
-use moa_uapi::DebugSlots;
-
 /// `SPSR_EL1.SS` 控制返回用户态时的软件单步状态。
 pub(super) const SPSR_SS: u64 = 1 << 21;
 
@@ -96,6 +94,23 @@ impl Pfr0 {
             has_asimd: matches!((pfr0 >> 20) & 0xf, 0 | 1),
             has_gicv3: matches!((pfr0 >> 24) & 0xf, 1 | 3),
         }
+    }
+}
+
+/// 本核的硬件断点槽和观察点槽数量。
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub(crate) struct DebugSlots {
+    pub(crate) breakpoint_count: u8,
+    pub(crate) watchpoint_count: u8,
+}
+
+impl DebugSlots {
+    pub(crate) const NONE: Self = Self { breakpoint_count: 0, watchpoint_count: 0 };
+
+    #[inline]
+    pub(crate) const fn slot_count(self) -> usize {
+        self.breakpoint_count as usize + self.watchpoint_count as usize
     }
 }
 

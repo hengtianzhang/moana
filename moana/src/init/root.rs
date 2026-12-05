@@ -7,8 +7,8 @@ use moa_boot::{BootCpu, BootInfo};
 use moa_sizes::Sizes;
 use moa_sync::FakeLock;
 use moa_uapi::{
-    BootMemory, BootMemoryKind, BootSlots, BootTable, CapData, CapRights, DebugSlots, InitialCap,
-    IpcBuffer, PhysRange, RootBootInfo,
+    BootMemory, BootMemoryKind, BootSlots, BootTable, CapData, CapRights, InitialCap, IpcBuffer,
+    PhysRange, RootBootInfo,
 };
 
 use super::boot::boot_table;
@@ -210,9 +210,9 @@ unsafe fn publish_regions<C: KernelConfig>(
     boot: &BootInfo,
     pages: &RootPages,
     mappings: &MappingSlots,
-    (cnode, radix): (*mut CapabilitySlot, u8),
+    cnode: *mut CapabilitySlot,
+    radix: u8,
     spis: &[u16],
-    debug_slots: DebugSlots,
 ) -> u64 {
     // 内核独占区间表，用户可写的启动信息只持有副本。分配此表最多新分割一个区间。
     let capacity = memory_regions(memblock, |_, _, _| {}) + 1;
@@ -278,7 +278,6 @@ unsafe fn publish_regions<C: KernelConfig>(
             stack_frames: mappings.stack_frames,
             page_tables: mappings.page_tables,
             domain_count: boot.domain_count,
-            debug_slots,
         });
     }
     info_address
@@ -311,6 +310,13 @@ pub(super) unsafe fn start<C: KernelConfig>(
         dest.copy_from_nonoverlapping(cpus.as_ptr(), cpus.len());
         let cpus = slice::from_raw_parts(dest, cpus.len());
         k.topology.cpus = cpus;
+        let ranges = memblock.memory().regions();
+        let count = ranges.len();
+        let bytes = size_of_val(ranges) as u64;
+        let storage = memblock.alloc(bytes, align_of::<PhysRange>() as u64).unwrap();
+        let dest = slice::from_raw_parts_mut(phys_to_virt(storage) as *mut PhysRange, count);
+        dest.copy_from_slice(memblock.memory().regions());
+        k.topology.private_ram = dest;
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
         {
             use crate::arch::SpiBank;
@@ -356,15 +362,8 @@ pub(super) unsafe fn start<C: KernelConfig>(
         let (cnode, radix) = root_cnode::<C>(memblock, &pages, &mappings, tcb, sc, pool);
         mappings.install(&pages, stack_base, cnode);
         (*tcb).set_buffer_address(pages.ipc_address, RAM_VIRT_BASE);
-        let info_address = publish_regions::<C>(
-            memblock,
-            boot,
-            &pages,
-            &mappings,
-            (cnode, radix),
-            spis,
-            k.context.debug.slot_counts,
-        );
+        let info_address =
+            publish_regions::<C>(memblock, boot, &pages, &mappings, cnode, radix, spis);
         (*tcb).frame = TrapFrame::root(boot.root_task.entry, info_address);
         arch::install_root_ttbr0::<C>(pages.pgd);
         k.context.active_ttbr0 = arch::ttbr0_value(pages.pgd.value(), ROOT_ASID);

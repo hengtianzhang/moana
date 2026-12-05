@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 调试上下文的绑定、断点、观察点及单步操作。
 
-use moa_types::repr_enum;
+use moa_types::{newtype, repr_enum};
+
+use crate::{Cap, Frame};
 
 repr_enum! {
     /// 断点或调试故障的种类。
@@ -10,7 +12,7 @@ repr_enum! {
         Data,
         /// 指令断点。
         Instruction,
-        /// 单步故障；不接受作为 SetBreakpoint 的种类。
+        /// 按指令条数停止的单步调试。
         SingleStep,
         /// 软件断点请求；不接受作为 SetBreakpoint 的种类。
         SoftwareBreakRequest,
@@ -20,7 +22,7 @@ repr_enum! {
 repr_enum! {
     /// 数据观察点匹配的访问类型。
     pub enum BreakpointAccess: u64, start = 0, step = 1 {
-        /// 读取；指令断点也固定使用此值。
+        /// 读取。
         Read,
         /// 写入。
         Write,
@@ -29,15 +31,12 @@ repr_enum! {
     }
 }
 
-/// 指令断点或数据观察点的范围大小。
+/// 数据观察点监视的字节数。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct BreakpointSize(u64);
 
 impl BreakpointSize {
-    /// 指令断点使用零。已清空的数据观察点也报告零。
-    pub const INSN: Self = Self(0);
-
     /// 监视 1 字节。
     pub const BYTES_1: Self = Self(1);
     /// 监视 2 字节。
@@ -54,21 +53,80 @@ impl BreakpointSize {
     }
 }
 
-/// 一个硬件断点的语义结果，消息中的五个字按 `GetBreakpoint` 规定编码。
-///
-/// 此 Rust 结构不直接覆盖消息内存，`enabled` 在消息中占一个完整的 64 位字。
+newtype! {
+    /// 一个调试上下文内的断点标识，由 `SetBreakpoint` 返回。
+    pub struct BreakpointId(u64);
+}
+
+impl BreakpointId {
+    /// 调试故障没有对应的断点配置，消息字为零。
+    pub const NONE: Self = Self::from(0);
+
+    /// 是否没有对应的断点配置。
+    #[inline]
+    pub const fn is_none(self) -> bool {
+        self.value() == Self::NONE.value()
+    }
+}
+
+/// 向调试上下文配置的一个断点、观察点或单步请求。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Breakpoint {
-    /// 被监视的虚拟地址。
-    pub vaddr: u64,
-    /// 断点种类。
-    pub kind: BreakpointType,
-    /// 数据观察范围的字节数。指令断点及已清空的数据观察点为零。
-    pub size: BreakpointSize,
-    /// 匹配的访问类型。
-    pub access: BreakpointAccess,
-    /// 断点是否启用。
-    pub enabled: bool,
+pub enum BreakpointSpec {
+    /// 硬件指令断点。
+    Instruction {
+        /// 指令地址。
+        addr: u64,
+    },
+    /// 硬件数据观察点。
+    Data {
+        /// 数据起始地址。
+        addr: u64,
+        /// 监视的字节数。
+        size: BreakpointSize,
+        /// 匹配的访问类型。
+        access: BreakpointAccess,
+    },
+    /// 执行指定条数指令后触发调试故障。
+    SingleStep {
+        /// 恢复后要执行的指令条数。
+        count: u64,
+    },
+    /// 由内核安装的 `AArch64` 软件断点。
+    Software {
+        /// 指令地址。
+        addr: u64,
+        /// 映射到指令地址且带读写权限的代码 Frame。
+        frame: Cap<Frame>,
+    },
+}
+
+/// 通过 `GetBreakpoint` 读取的配置和启用状态。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BreakpointState {
+    /// 已安装的硬件指令断点。
+    Instruction {
+        /// 指令地址。
+        addr: u64,
+    },
+    /// 已安装的数据观察点。
+    Data {
+        /// 数据起始地址。
+        addr: u64,
+        /// 监视的字节数。
+        size: BreakpointSize,
+        /// 匹配的访问类型。
+        access: BreakpointAccess,
+    },
+    /// 单步状态。
+    SingleStep {
+        /// 剩余指令数，零表示已停止单步。
+        remaining: u64,
+    },
+    /// 已安装的软件断点。
+    Software {
+        /// 指令地址。
+        addr: u64,
+    },
 }
 
 repr_enum! {
@@ -80,57 +138,43 @@ repr_enum! {
         Bind,
         /// `pub fn debug_unbind(debug: Cap<DebugContext>) -> ErrorCode;`
         ///
-        /// 无参数。解除绑定并保留上下文的设置；未绑定时返回 `IllegalOperation`。
+        /// 无参数。解除绑定并恢复已安装的软件断点，保留硬件配置和单步设置。
+        /// 未绑定时返回 `IllegalOperation`。
         Unbind,
-        /// 设置硬件指令断点或数据观察点。
+        /// 设置硬件指令断点、数据观察点、单步或软件断点。
         ///
         /// ```text
-        /// pub fn debug_set_breakpoint(debug: Cap<DebugContext>, bp: u64, vaddr: u64,
-        ///     kind: BreakpointType, size: BreakpointSize, access: BreakpointAccess) -> ErrorCode;
+        /// pub fn debug_set_breakpoint(debug: Cap<DebugContext>,
+        ///     spec: &BreakpointSpec) -> (ErrorCode, BreakpointId);
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(3, 5)`。
-        /// MR0–MR4 为 `bp`、`vaddr`、`kind`、`size`、`access`。
-        /// 编号先排列指令断点，再排列数据观察点。
-        /// 各组数量由 [`RootBootInfo::debug_slots`](crate::RootBootInfo::debug_slots) 提供。
-        /// 指令断点使用 Instruction、size 为零、access 为 Read；
-        /// 数据观察点使用 Data，size 为 1、2、4 或 8 字节，地址按 size 对齐。
-        /// 其他种类、地址或访问参数无效返回 `InvalidArgument`，未对齐返回 `AlignmentError`，
-        /// 编号越界返回 `RangeError`，不支持硬件调试时返回 `IllegalOperation`。
+        /// 标签为 3，MR0 为 [`BreakpointType`]。指令断点的 MR1 为指令地址。
+        /// 数据观察点的 MR1–MR3 为地址、大小、访问类型，支持 1、2、4 或 8 字节。
+        /// 单步的 MR1 为非零指令条数。重复设置单步会用原 ID 重新计数。
+        /// 软件断点的 MR0 为 SoftwareBreakRequest，MR1 为指令地址。
+        /// Cap0 为映射到该地址的 Frame，须有读写权限且属于本核私有 RAM。
+        /// 内核写入 BRK 并保留原指令，清除断点时恢复仍匹配的指令。
+        /// 本核最多同时安装 32 个软件断点。
+        /// 成功回复 MR0 为非零断点 ID。硬件槽用完时返回 `ResourceBusy`。
+        /// 指令地址须按 4 字节对齐，观察点地址须按大小对齐。
         SetBreakpoint,
-        /// 读取一个硬件断点的设置。
+        /// 读取断点、观察点或单步的当前设置。
         ///
         /// ```text
         /// pub fn debug_get_breakpoint(debug: Cap<DebugContext>,
-        ///     bp: u64) -> (ErrorCode, Breakpoint);
+        ///     id: BreakpointId) -> (ErrorCode, BreakpointState);
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(4, 1)`，MR0 为 `bp`。
-        /// 成功回复 MR0–MR4 为 `vaddr`、`kind`、`size`、`access`、`enabled`。
-        /// 已清空的数据观察点的 `size` 为零。
-        /// enabled 编码为 0 或 1，须有可写 IPC buffer 才能取得 MR4。
-        /// 回复数量不足五个字时不能构造完整 Breakpoint 结果。
-        /// 编号越界返回 `RangeError`，不支持硬件调试返回 `IllegalOperation`。
+        /// 请求为 `MessageInfo::new(4, 1)`，MR0 为 ID。无效 ID 返回 `InvalidArgument`。
+        /// 回复 MR0–MR4 为种类、地址或剩余步数、大小、访问类型、启用状态。
+        /// 大小和访问类型仅适用于数据观察点，其余情况为零。
+        /// 启用状态编码为 0 或 1，须有可写 IPC buffer 才能取得 MR4。
         GetBreakpoint,
-        /// 停用并清除一个硬件断点。
+        /// 停用并清除配置，释放该 ID。
         ///
-        /// `pub fn debug_unset_breakpoint(debug: Cap<DebugContext>, bp: u64) -> ErrorCode;`
+        /// `pub fn debug_unset_breakpoint(debug: Cap<DebugContext>, id: BreakpointId) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(5, 1)`，MR0 为 `bp`。
-        /// 编号越界返回 `RangeError`，不支持硬件调试返回 `IllegalOperation`。
+        /// 请求为 `MessageInfo::new(5, 1)`，MR0 为 ID。无效 ID 返回 `InvalidArgument`。
         UnsetBreakpoint,
-        /// 设置单步执行的指令数量。
-        ///
-        /// ```text
-        /// pub fn debug_configure_single_step(debug: Cap<DebugContext>, bp: u64,
-        ///     n_insns: u64) -> (ErrorCode, bool);
-        /// ```
-        ///
-        /// 请求为 `MessageInfo::new(6, 2)`，MR0、MR1 为 `bp`、`n_insns`。
-        /// n_insns 为零停用单步，否则在相应指令数量后产生调试故障；此操作不恢复线程。
-        /// AArch64 使用独立单步机制，忽略 bp，调用者填零。
-        /// 成功回复 MR0 为 `bp_was_consumed`，AArch64 固定为零，表示不消耗断点槽。
-        /// 不支持硬件调试返回 `IllegalOperation`。
-        ConfigureSingleStep,
     }
 }

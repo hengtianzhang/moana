@@ -1,10 +1,13 @@
 //! 线程硬件调试上下文的绑定及寄存器配置。
 
-pub use moa_uapi::{Breakpoint, BreakpointAccess, BreakpointSize, BreakpointType, DebugContext};
+pub use moa_uapi::{
+    BreakpointAccess, BreakpointId, BreakpointSize, BreakpointSpec, BreakpointState,
+    BreakpointType, DebugContext,
+};
 use moa_uapi::{Cap, DebugContextOp, IpcBuffer, MessageInfo, Tcb};
 
 use super::error::{Error, Result, decode_status};
-use crate::ipc::{call0_0, call0_1, call1_2, call1_4, call2_1, call4_2, ipc_buffer};
+use crate::ipc::{call0_0, call0_1, call1_1, call1_4, call2_1, call4_1, ipc_buffer};
 
 /// 将调试上下文绑定到目标线程。
 ///
@@ -23,7 +26,7 @@ pub unsafe fn debug_bind(debug: Cap<DebugContext>, tcb: Cap<Tcb>) -> Result<()> 
     decode_status!(info, mr0)
 }
 
-/// 解除调试上下文与线程的绑定，保留断点配置。
+/// 解除调试上下文与线程的绑定，恢复目标进程的软件断点。
 ///
 /// # Errors
 /// 上下文未绑定时返回对象操作错误。
@@ -38,9 +41,7 @@ pub unsafe fn debug_unbind(debug: Cap<DebugContext>) -> Result<()> {
     decode_status!(info)
 }
 
-/// 设置硬件指令断点或数据观察点。
-///
-/// 请求参数、权限及行为见 [`DebugContextOp::SetBreakpoint`]。
+/// 设置断点、观察点或单步，返回其 ID。
 ///
 /// # Errors
 ///
@@ -48,30 +49,59 @@ pub unsafe fn debug_unbind(debug: Cap<DebugContext>) -> Result<()> {
 ///
 /// # Safety
 ///
-/// 同 [`debug_bind`]，调用不得破坏存活的内存与线程上下文。
+/// 同 [`debug_bind`]。使用软件断点时，调用者须协调目标代码的写入和执行。
 #[inline]
 pub unsafe fn debug_set_breakpoint(
     debug: Cap<DebugContext>,
-    bp: u64,
-    vaddr: u64,
-    kind: BreakpointType,
-    size: BreakpointSize,
-    access: BreakpointAccess,
-) -> Result<()> {
-    let ptr = ipc_buffer();
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_mr(4, access.value());
-    }
-    let info = MessageInfo::new(DebugContextOp::SetBreakpoint.value(), 5);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1) =
-        unsafe { call4_2(debug.erase(), info, bp, vaddr, kind.value(), size.value()) };
-    decode_status!(info, mr0, mr1)
+    spec: &BreakpointSpec,
+) -> Result<BreakpointId> {
+    let label = DebugContextOp::SetBreakpoint.value();
+    let debug = debug.erase();
+    let (_, info, mr0) = match *spec {
+        BreakpointSpec::Instruction { addr } => {
+            let info = MessageInfo::new(label, 2);
+            // SAFETY: 调用者保证断点操作及缓冲区绑定，参数位置遵循 UAPI。
+            unsafe { call2_1(debug, info, BreakpointType::Instruction.value(), addr) }
+        },
+        BreakpointSpec::Data { addr, size, access } => {
+            let info = MessageInfo::new(label, 4);
+            // SAFETY: 调用者保证断点操作及缓冲区绑定，参数位置遵循 UAPI。
+            unsafe {
+                call4_1(
+                    debug,
+                    info,
+                    BreakpointType::Data.value(),
+                    addr,
+                    size.value(),
+                    access.value(),
+                )
+            }
+        },
+        BreakpointSpec::SingleStep { count } => {
+            let info = MessageInfo::new(label, 2);
+            // SAFETY: 调用者保证目标线程的调试状态，参数位置遵循 UAPI。
+            unsafe { call2_1(debug, info, BreakpointType::SingleStep.value(), count) }
+        },
+        BreakpointSpec::Software { addr, frame } => {
+            let info = MessageInfo::with_caps(label, 1, 2);
+            // SAFETY: 调用者独占缓冲区，Cap0 传递目标代码 Frame。
+            unsafe {
+                IpcBuffer::from_ptr(ipc_buffer()).set_cap(0, frame);
+                call2_1(debug, info, BreakpointType::SoftwareBreakRequest.value(), addr)
+            }
+        },
+    };
+    decode_status!(info, mr0 => {
+        let id = BreakpointId::from(mr0);
+        if info.nr_mrs() == 1 && !id.is_none() {
+            Ok(id)
+        } else {
+            Err(Error::InvalidReply)
+        }
+    })
 }
 
-/// 调用 [`DebugContextOp::GetBreakpoint`]，验证枚举字段后构造结果。
+/// 按 ID 查询断点、观察点或单步的当前设置。
 ///
 /// # Errors
 ///
@@ -81,21 +111,22 @@ pub unsafe fn debug_set_breakpoint(
 ///
 /// 同 [`debug_bind`]。
 #[inline]
-pub unsafe fn debug_get_breakpoint(debug: Cap<DebugContext>, bp: u64) -> Result<Breakpoint> {
+pub unsafe fn debug_get_breakpoint(
+    debug: Cap<DebugContext>,
+    id: BreakpointId,
+) -> Result<BreakpointState> {
     let info = MessageInfo::new(DebugContextOp::GetBreakpoint.value(), 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(debug.erase(), info, bp) };
-    decode_status!(info, mr0, mr1 => {
+    let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(debug.erase(), info, id.value()) };
+    decode_status!(info, mr0 => {
         breakpoint_result(info.nr_mrs(), &[mr0, mr1, mr2, mr3], || {
             // SAFETY: 已确认成功回复的 MR4 有效，调用者保证缓冲区可读。
-            unsafe { (*ipc_buffer()).mr(4) != 0 }
+            unsafe { (*ipc_buffer()).mr(4) }
         })
     })
 }
 
-/// 停用并清除一个硬件断点。
-///
-/// 请求参数、权限及行为见 [`DebugContextOp::UnsetBreakpoint`]。
+/// 停用并清除指定的断点、观察点或单步。
 ///
 /// # Errors
 ///
@@ -103,109 +134,81 @@ pub unsafe fn debug_get_breakpoint(debug: Cap<DebugContext>, bp: u64) -> Result<
 ///
 /// # Safety
 ///
-/// `debug` 须指向有效的调试上下文能力，调用者须维护线程的调试状态。
+/// 同 [`debug_set_breakpoint`]。
 #[inline]
-pub unsafe fn debug_unset_breakpoint(debug: Cap<DebugContext>, bp: u64) -> Result<()> {
+pub unsafe fn debug_unset_breakpoint(debug: Cap<DebugContext>, id: BreakpointId) -> Result<()> {
     let info = MessageInfo::new(DebugContextOp::UnsetBreakpoint.value(), 1);
     // SAFETY: 调用者保证目标能力及操作符合 UAPI。
-    let (_, info, mr0, mr1) = unsafe { call1_2(debug.erase(), info, bp) };
-    decode_status!(info, mr0, mr1)
+    let (_, info, mr0) = unsafe { call1_1(debug.erase(), info, id.value()) };
+    decode_status!(info, mr0)
 }
 
-/// 调用 [`DebugContextOp::ConfigureSingleStep`]，返回是否消耗断点槽。
-///
-/// # Errors
-///
-/// 返回携带详情的能力错误。
-///
-/// # Safety
-///
-/// `debug` 须指向有效的调试上下文能力，调用者须维护线程的调试状态。
-#[inline]
-pub unsafe fn debug_configure_single_step(
-    debug: Cap<DebugContext>,
-    bp: u64,
-    n_insns: u64,
-) -> Result<bool> {
-    let info = MessageInfo::new(DebugContextOp::ConfigureSingleStep.value(), 2);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
-    let (_, info, mr0) = unsafe { call2_1(debug.erase(), info, bp, n_insns) };
-    decode_status!(info => Ok(mr0 != 0))
-}
-
-/// 校验断点种类、范围大小和访问类型的编码。
 #[inline]
 fn breakpoint_result(
     count: u64,
-    [vaddr, kind, size, access]: &[u64; 4],
-    enabled: impl FnOnce() -> bool,
-) -> Result<Breakpoint> {
-    if count < 5 {
+    &[kind, argument, size, access]: &[u64; 4],
+    enabled: impl FnOnce() -> u64,
+) -> Result<BreakpointState> {
+    if count != 5 {
         return Err(Error::InvalidReply);
     }
-    Ok(Breakpoint {
-        vaddr: *vaddr,
-        kind: BreakpointType::try_from(*kind).ok_or(Error::InvalidReply)?,
-        size: match size {
-            0 => BreakpointSize::INSN,
-            1 => BreakpointSize::BYTES_1,
-            2 => BreakpointSize::BYTES_2,
-            4 => BreakpointSize::BYTES_4,
-            8 => BreakpointSize::BYTES_8,
-            _ => return Err(Error::InvalidReply),
+    let kind = BreakpointType::try_from(kind).ok_or(Error::InvalidReply)?;
+    let state = match kind {
+        BreakpointType::Instruction => BreakpointState::Instruction { addr: argument },
+        BreakpointType::Data => BreakpointState::Data {
+            addr: argument,
+            size: match size {
+                1 => BreakpointSize::BYTES_1,
+                2 => BreakpointSize::BYTES_2,
+                4 => BreakpointSize::BYTES_4,
+                8 => BreakpointSize::BYTES_8,
+                _ => return Err(Error::InvalidReply),
+            },
+            access: BreakpointAccess::try_from(access).ok_or(Error::InvalidReply)?,
         },
-        access: BreakpointAccess::try_from(*access).ok_or(Error::InvalidReply)?,
-        enabled: enabled(),
-    })
+        BreakpointType::SingleStep => BreakpointState::SingleStep { remaining: argument },
+        BreakpointType::SoftwareBreakRequest => BreakpointState::Software { addr: argument },
+    };
+    let active = kind != BreakpointType::SingleStep || argument != 0;
+    if enabled() != u64::from(active) {
+        return Err(Error::InvalidReply);
+    }
+    Ok(state)
 }
 
 #[cfg(test)]
 mod tests {
-    use core::mem::MaybeUninit;
-
-    use moa_uapi::{Breakpoint, BreakpointAccess, BreakpointSize, BreakpointType, IpcBuffer};
+    use moa_uapi::{BreakpointAccess, BreakpointSize, BreakpointState, BreakpointType};
 
     use super::breakpoint_result;
     use crate::cap::Error;
 
     #[test]
-    fn breakpoint_result_requires_the_fifth_word_and_valid_fields() {
-        let mut storage = MaybeUninit::<IpcBuffer>::uninit();
-        // SAFETY: 局部存储具有正确容量和对齐，且独占访问。
-        let buffer = unsafe { IpcBuffer::init(storage.as_mut_ptr()) };
-        buffer.msg[..4].fill(u64::MAX);
-        buffer.msg[4] = 1;
-        let head = [0x4000, BreakpointType::Data.value(), 8, BreakpointAccess::ReadWrite.value()];
+    fn breakpoint_result_checks_length_and_decodes_by_kind() {
+        let data = BreakpointType::Data.value();
+        let access = BreakpointAccess::ReadWrite;
+        let head = [data, 0x4000, 8, access.value()];
         assert_eq!(
             breakpoint_result(4, &head, || panic!("reply has no MR4")),
             Err(Error::InvalidReply)
         );
         assert_eq!(
-            breakpoint_result(5, &head, || buffer.mr(4) != 0),
-            Ok(Breakpoint {
-                vaddr: 0x4000,
-                kind: BreakpointType::Data,
-                size: BreakpointSize::BYTES_8,
-                access: BreakpointAccess::ReadWrite,
-                enabled: true,
-            })
+            breakpoint_result(5, &head, || 1),
+            Ok(BreakpointState::Data { addr: 0x4000, size: BreakpointSize::BYTES_8, access })
         );
         assert_eq!(
-            breakpoint_result(5, &[0x4000, u64::MAX, 8, 0], || panic!("invalid kind")),
+            breakpoint_result(5, &[data, 0x4000, 3, 0], || panic!("invalid size")),
             Err(Error::InvalidReply)
         );
+        let step = BreakpointType::SingleStep.value();
         assert_eq!(
-            breakpoint_result(5, &[0x4000, 0, 8, u64::MAX], || panic!("invalid access")),
-            Err(Error::InvalidReply)
+            breakpoint_result(5, &[step, 0, 0, 0], || 0),
+            Ok(BreakpointState::SingleStep { remaining: 0 })
         );
+        let software = BreakpointType::SoftwareBreakRequest.value();
         assert_eq!(
-            breakpoint_result(5, &[0x4000, 0, 3, 0], || panic!("invalid size")),
-            Err(Error::InvalidReply)
+            breakpoint_result(5, &[software, 0x4000, 0, 0], || 1),
+            Ok(BreakpointState::Software { addr: 0x4000 })
         );
-        buffer.msg[4] = 0;
-        assert!(!breakpoint_result(5, &head, || buffer.mr(4) != 0).unwrap().enabled);
-        let cleared = [0, BreakpointType::Data.value(), 0, BreakpointAccess::Read.value()];
-        assert_eq!(breakpoint_result(5, &cleared, || false).unwrap().size, BreakpointSize::INSN);
-        assert!(buffer.msg[..4].iter().all(|&word| word == u64::MAX));
     }
 }
