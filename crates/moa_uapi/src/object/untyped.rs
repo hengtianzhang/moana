@@ -49,8 +49,9 @@ repr_enum! {
         ///
         /// `size` 的单位随 `ty` 而定。
         ///
-        /// - Untyped 的大小以字节计，至少为 16，须为 8 的倍数。超过
-        ///   [`MAX_EXACT_SIZE`](Self::MAX_EXACT_SIZE) 时须为 2 的幂。默认对齐为 8 字节。
+        /// - Untyped 的大小以字节计，至少为 `1 << ObjectType::MIN_SIZE_BITS` 字节，
+        ///   且须为 8 的倍数。默认对齐为 8 字节。
+        ///   大小超过 [`MAX_EXACT_SIZE`](Self::MAX_EXACT_SIZE) 时须为 2 的幂。
         /// - SchedContext：字节数的以 2 为底的对数，至少为 7。
         /// - CNode：槽数的以 2 为底的对数，至少为 1。
         /// - 其他类型：内核按类型确定大小，忽略该参数，调用方应填零。

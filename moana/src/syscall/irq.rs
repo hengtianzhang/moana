@@ -115,8 +115,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
 
     unsafe fn issue_ipi(&mut self, request: &Invocation) -> Result<(), InvocationError> {
         let words = self.topology.cpus.len().div_ceil(64);
-        request.require(3 + words, 2)?;
-        if request.length != 3 + words || words == 0 {
+        let mask_start = 3;
+        let length = mask_start + words;
+        request.require(length, 2)?;
+        if request.length != length || words == 0 {
             return Err(InvocationError::argument(ErrorCode::InvalidArgument, 3));
         }
         // SAFETY: 两个附带能力槽由当前线程保活。所有检查都先于写入 Untyped。
@@ -125,11 +127,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if number > 15 {
                 return Err(InvocationError::range(0, 15));
             }
-            let bytes = (u64::try_from(words).unwrap() * u64::SZ_8).max(u64::SZ_16);
+            let bytes = IrqControlOp::ipi_signal_size(self.topology.cpus.len() as u64);
             let (memory, start) = Self::require_untyped(request, bytes, u64::SZ_8)?;
             let slot = lookup_empty_slot(request.cap(1), request.word(1), request.word(2))?;
-            let first = usize::try_from(IrqControlOp::IPI_MASK_START).unwrap();
-            let last = request.word(first + words - 1);
+            let last = request.word(length - 1);
             let tail = self.topology.cpus.len() % 64;
             if tail != 0 && last >> tail != 0 {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 3));
@@ -138,7 +139,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let dest = (start + RAM_BASE) as *mut u64;
             let mut any = last != 0;
             for index in 0..words - 1 {
-                let word = request.word(first + index);
+                let word = request.word(mask_start + index);
                 any |= word != 0;
                 dest.add(index).write(word);
             }

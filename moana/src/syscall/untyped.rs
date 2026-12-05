@@ -32,11 +32,12 @@ impl ObjectLayout {
         }
         let bits = match ty {
             ObjectType::Untyped => {
+                let min = 1 << ObjectType::MIN_SIZE_BITS;
                 let max = 1 << ObjectType::MAX_SIZE_BITS;
                 if requested > max {
-                    return Err(InvocationError::range(u64::SZ_16, max));
+                    return Err(InvocationError::range(min, max));
                 }
-                if requested < u64::SZ_16
+                if requested < min
                     || !is_aligned(requested, u64::SZ_8)
                     || (requested > UntypedOp::MAX_EXACT_SIZE && !requested.is_power_of_two())
                 {

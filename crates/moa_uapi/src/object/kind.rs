@@ -42,6 +42,9 @@ repr_enum! {
 }
 
 impl ObjectType {
+    /// 单个对象的最小字节大小指数，以 2 为底。
+    pub const MIN_SIZE_BITS: u32 = 4;
+
     /// 单个对象的最大字节大小指数，以 2 为底。
     pub const MAX_SIZE_BITS: u32 = 47;
 }

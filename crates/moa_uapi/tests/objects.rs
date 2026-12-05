@@ -130,6 +130,13 @@ fn power_methods_require_one_of_four_independent_rights() {
 }
 
 #[test]
+fn ipi_signal_storage_uses_the_exact_mask_size_with_a_16_byte_minimum() {
+    for (cpus, bytes) in [(1, 16), (64, 16), (65, 16), (128, 16), (129, 24), (193, 32)] {
+        assert_eq!(IrqControlOp::ipi_signal_size(cpus), bytes);
+    }
+}
+
+#[test]
 fn ipi_numbers_accept_only_gic_sgis() {
     for raw in 0..=15 {
         assert_eq!(IpiNumber::try_from(raw).unwrap().value(), raw);

@@ -1,7 +1,7 @@
 //! 中断处理能力与核间中断发送能力的领取，直接按 UAPI 编码并调用 `sys`。
 
-use moa_uapi::{Cap, IpcBuffer, IrqControlOp, MessageInfo, Untyped};
-pub use moa_uapi::{IpiNumber, IrqControl};
+use moa_uapi::{Cap, IpcBuffer, MessageInfo, Untyped};
+pub use moa_uapi::{IpiNumber, IrqControl, IrqControlOp};
 
 use super::cnode::CapPath;
 use super::error::{Error, Result, decode_status};
@@ -46,6 +46,7 @@ pub unsafe fn irq_control_get(
 /// 从普通 `Untyped` 创建绑定编号和逻辑 CPU 掩码的核间中断发送能力。
 ///
 /// 请求参数、权限及行为见 [`IrqControlOp::IssueIpiSignal`]。
+/// 根据启动核数调用 [`IrqControlOp::ipi_signal_size`]，取得所需的 Untyped 字节数。
 ///
 /// # Errors
 ///
@@ -67,9 +68,9 @@ pub unsafe fn irq_control_issue_ipi_signal(
     let Some((&first, tail)) = cpumask.split_first() else {
         return Err(Error::TruncatedMessage);
     };
-    let nr_mrs = IrqControlOp::IPI_MASK_START + cpumask.len() as u64;
+    let nr_mrs = 3 + cpumask.len() as u64;
     if nr_mrs > MessageInfo::MAX_MRS {
-        return Err(Error::InvalidArgument { index: IrqControlOp::IPI_MASK_START });
+        return Err(Error::InvalidArgument { index: 3 });
     }
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
