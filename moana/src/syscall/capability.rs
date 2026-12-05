@@ -30,7 +30,7 @@ repr_enum! {
         Notification,
         /// 回复。
         Reply,
-        /// 调度上下文。
+        /// 调度上下文，数据字记录创建时分配的补充记录总数。
         SchedulingContext,
         /// 本核调度控制。
         SchedulingControl,

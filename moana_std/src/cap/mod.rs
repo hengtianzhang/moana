@@ -83,9 +83,9 @@ pub use sched_control::{SchedContextFlags, SchedControl, SchedParams, sched_cont
 pub use tcb::{
     CopyRegistersFlags, Priority, ReadRegistersFlags, Tcb, TcbConfig, UserContext,
     WriteRegistersFlags, tcb_bind_notification, tcb_configure, tcb_copy_registers,
-    tcb_read_registers, tcb_resume, tcb_set_debug_endpoint, tcb_set_ipc_buffer,
-    tcb_set_mc_priority, tcb_set_priority, tcb_set_sched_params, tcb_set_space,
-    tcb_set_timeout_endpoint, tcb_suspend, tcb_unbind_notification, tcb_write_registers,
+    tcb_read_registers, tcb_resume, tcb_set_cnode, tcb_set_debug_endpoint, tcb_set_fault_endpoint,
+    tcb_set_ipc_buffer, tcb_set_mc_priority, tcb_set_priority, tcb_set_timeout_endpoint,
+    tcb_set_vspace, tcb_suspend, tcb_unbind_notification, tcb_write_registers,
 };
 pub use untyped::{ObjectType, Untyped, untyped_retype};
 pub use vspace::{

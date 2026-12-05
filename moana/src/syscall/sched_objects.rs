@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! SC、调度控制和域控制的对象调用。
 
-use core::mem::size_of;
 use core::ptr;
 
 use moa_time::{NSEC_PER_SEC, Tick, TimeNs};
@@ -10,7 +9,7 @@ use moa_uapi::{
 };
 
 use super::{
-    CapabilityKind, DomainEntry, Invocation, InvocationError, KernelEntry, Notification, Refill,
+    CapabilityKind, DomainEntry, Invocation, InvocationError, KernelEntry, Notification,
     SchedulingContext, Tcb, ThreadState,
 };
 use crate::config::KernelConfig;
@@ -70,13 +69,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 Self::nanos_to_ticks(period_ns, true)
                     .ok_or_else(|| InvocationError::range(budget_ns.value(), maximum.value()))?
             };
-            let bytes = 1_usize
-                .checked_shl(u32::try_from(cap.size_bits()).unwrap_or(u32::MAX))
-                .ok_or_else(|| InvocationError::range(0, 0))?;
-            let capacity =
-                bytes.saturating_sub(size_of::<SchedulingContext>()) / size_of::<Refill>();
-            if capacity < 2 || extra > (capacity - 2) as u64 {
-                return Err(InvocationError::range(0, capacity.saturating_sub(2) as u64));
+            let max_extra = cap.data() - SchedulingContext::MIN_REFILLS;
+            if extra > max_extra {
+                return Err(InvocationError::range(0, max_extra));
             }
             let sc = cap.pointer::<SchedulingContext>();
             let preserve = (*sc).length != 0
@@ -89,7 +84,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 self.sched.now,
                 budget,
                 period,
-                usize::try_from(extra).unwrap() + 2,
+                usize::try_from(extra + SchedulingContext::MIN_REFILLS).unwrap(),
                 preserve,
             );
             (*sc).badge = badge;
@@ -112,7 +107,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     match cap.kind() {
                         CapabilityKind::Tcb => {
                             let thread = cap.pointer::<Tcb>();
-                            self.check_sc_bind(sc, thread, false)?;
+                            self.check_sc_bind(sc, thread)?;
                             self.bind_sc(sc, thread);
                         },
                         CapabilityKind::Notification => {
@@ -176,17 +171,13 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    pub(crate) unsafe fn check_sc_bind(
+    unsafe fn check_sc_bind(
         &self,
         sc: *mut SchedulingContext,
         thread: *mut Tcb,
-        allow_existing: bool,
     ) -> Result<(), InvocationError> {
         // SAFETY: 验证阶段只读两个已解析的对象。
         unsafe {
-            if allow_existing && (*thread).sc == sc && (*sc).owner == thread {
-                return Ok(());
-            }
             if !(*sc).owner.is_null()
                 || !(*thread).sc.is_null()
                 || ((*thread).state != ThreadState::Runnable
@@ -339,10 +330,10 @@ mod tests {
     use moa_time::TimeNs;
     use moa_uapi::{CapRights, DomainControlOp, ErrorCode, Syscall};
 
-    use super::{Invocation, InvocationError, Refill, SchedulingContext, Tcb, ThreadState};
+    use super::{Invocation, InvocationError, SchedulingContext, Tcb, ThreadState};
     use crate::config::KernelConfig;
     use crate::kernel::KernelState;
-    use crate::syscall::{Capability, CapabilityKind, CapabilitySlot, KernelEntry};
+    use crate::syscall::{Capability, CapabilityKind, CapabilitySlot, KernelEntry, Refill};
 
     #[test]
     fn domain_requests_respect_the_local_limit() {

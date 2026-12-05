@@ -138,6 +138,8 @@ pub(crate) struct SchedulingContext {
 }
 
 impl SchedulingContext {
+    pub(super) const MIN_REFILLS: u64 = 2;
+
     /// 在调用方提供的补充数组上构造未配置的 SC。
     ///
     /// # Safety

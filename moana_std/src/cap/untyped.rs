@@ -9,7 +9,7 @@ use crate::ipc::{call4_4, ipc_buffer};
 
 /// 从 `Untyped` 创建对象，并把新能力放入目标 `CNode` 的连续空槽。
 ///
-/// 请求参数、大小单位及行为见 [`UntypedOp::Retype`]。
+/// 对象特定参数 `object_arg` 的含义及请求行为见 [`UntypedOp::Retype`]。
 /// dest 定位接收能力的 `CNode`；深度为零时直接使用根能力，忽略索引。
 /// offset 是该节点内的起始槽下标，count 是创建数量。
 /// 成功返回相对源 Untyped 物理起点的新游标，单位为字节，包含对齐填充。
@@ -28,7 +28,7 @@ use crate::ipc::{call4_4, ipc_buffer};
 pub unsafe fn untyped_retype(
     untyped: Cap<Untyped>,
     ty: ObjectType,
-    size: u64,
+    object_arg: u64,
     dest: &CapPath,
     offset: u64,
     count: u64,
@@ -46,7 +46,7 @@ pub unsafe fn untyped_retype(
     let info = MessageInfo::with_caps(UntypedOp::Retype.value(), 1, 7);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { call4_4(untyped.erase(), info, ty.value(), size, dest.index, dest.depth) };
+        unsafe { call4_4(untyped.erase(), info, ty.value(), object_arg, dest.index, dest.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
     unsafe {
         decode_status!(info, mr0, mr1, mr2, mr3 => {

@@ -50,7 +50,12 @@ fn memory_regions(
 }
 
 const FIRST_DYNAMIC_SLOT: u64 = InitialCap::ALL.last().unwrap().value() + 1;
+
 const ROOT_ASID: u16 = 1;
+
+const ROOT_SC_BYTES: u64 = u64::SZ_256;
+const ROOT_SC_CAPACITY: u64 =
+    (ROOT_SC_BYTES - size_of::<SchedulingContext>() as u64) / size_of::<Refill>() as u64;
 
 struct MappingSlots {
     image_frames: BootSlots,
@@ -165,7 +170,13 @@ unsafe fn root_cnode<C: KernelConfig>(
                 Mapping::new(ROOT_ASID, 0).value(),
                 12,
             ),
-            (InitialCap::RootSchedContext, CapabilityKind::SchedulingContext, sc as u64, 0, 8),
+            (
+                InitialCap::RootSchedContext,
+                CapabilityKind::SchedulingContext,
+                sc as u64,
+                ROOT_SC_CAPACITY,
+                0,
+            ),
             (InitialCap::SchedControl, CapabilityKind::SchedulingControl, 0, 0, 0),
             (InitialCap::IrqControl, CapabilityKind::IrqControl, 0, 0, 0),
             (InitialCap::AsidControl, CapabilityKind::AsidControl, 0, 0, 0),
@@ -369,7 +380,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
             align_of::<FpContext>() as u64,
         );
         FpContext::bind(fp, tcb).unwrap();
-        let sc = allocate::<SchedulingContext>(memblock, u64::SZ_256, u64::SZ_256);
+        let sc = allocate::<SchedulingContext>(memblock, ROOT_SC_BYTES, ROOT_SC_BYTES);
         sc.write(SchedulingContext::new(sc.add(1).cast::<Refill>(), 4));
         (*tcb).sc = sc;
         (*sc).owner = tcb;

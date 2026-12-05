@@ -44,10 +44,6 @@ bitflags! {
         const SUSPEND_SOURCE = 1;
         /// 复制后恢复目标线程。
         const RESUME_TARGET = 1 << 1;
-        /// 复制 PC、SP、SPSR、x0–x8、x16–x18、x29 和 x30。
-        const TRANSFER_FRAME = 1 << 2;
-        /// 复制 x9–x15、x19–x28、`TPIDR_EL0` 和 `TPIDRRO_EL0`。
-        const TRANSFER_INTEGER = 1 << 3;
     }
 }
 
@@ -64,55 +60,64 @@ repr_enum! {
     ///
     /// 允许空能力的参数仍占一个附带能力位置，应填写能解析到空槽的 CPtr；
     /// 不省略该位置，也不把数字零本身当作特殊的空能力编码。
-    /// 普通故障和超时端点接受空能力以停用；非空时要求 Endpoint 的 Write 权限，
+    /// 普通、超时和调试故障端点接受空能力以停用；非空时要求 Endpoint 的 Write 权限，
     /// 并具有 Grant 或 GrantReply 之一。
     ///
     /// 配置对象引用可能涉及旧能力删除与调度队列调整，不承诺固定完成时间。
     pub enum TcbOp: u64, start = 1, step = 1 {
-        /// 同时设置线程的 CSpace、VSpace 和 IPC buffer。
+        /// 配置挂起线程的能力空间、地址空间、IPC buffer 和入口寄存器。
         ///
         /// ```text
-        /// pub fn tcb_configure(tcb: Cap<Tcb>, cspace_root: Cap<CNode>, cspace_data: CapData,
-        ///     vspace_root: Cap<VSpace>, vspace_data: u64, buffer: u64,
-        ///     buffer_frame: Cap<Frame>) -> ErrorCode;
+        /// pub fn tcb_configure(tcb: Cap<Tcb>, cnode: Cap<CNode>, cnode_data: CapData,
+        ///     vspace: Cap<VSpace>, ipc_buffer: u64, buffer_frame: Cap<Frame>,
+        ///     sp: u64, pc: u64, arg0: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(1, 3, 3)`。
-        /// MR0–MR2 为 `cspace_data`、`vspace_data`、`buffer`；
-        /// 附带能力 0–2 为 `cspace_root`、`vspace_root`、`buffer_frame`。
-        /// `cspace_data` 为零时保留源 guard，否则按 CapData 设置内部根能力的 guard。
-        /// `vspace_data` 在 AArch64 上忽略，调用者填零；VSpace 须已分配 ASID。
-        /// buffer 的地址、Frame 和停用规则同 [`SetIpcBuffer`](Self::SetIpcBuffer)。
-        /// 不设置故障端点、寄存器、优先级或 SC，也不恢复线程。
-        /// CSpace 或 VSpace 无效、正在删除或无法派生时返回 `IllegalOperation`；
-        /// buffer 对齐错误返回 `AlignmentError`，非法 buffer Frame 返回 `IllegalOperation`。
+        /// 请求为 `MessageInfo::with_caps(1, 3, 5)`。
+        /// 附带能力 0–2 为 `cnode`、`vspace`、`buffer_frame`。
+        /// MR0–MR4 依次为 `cnode_data`、`ipc_buffer`、`sp`、`pc`、`arg0`。
+        /// `arg0` 写入 x0。调用者负责安排入口所需的代码、栈和其他映射。
+        /// 能力及缓冲区参数遵循 [`SetCNode`](Self::SetCNode)、
+        /// [`SetVSpace`](Self::SetVSpace) 和 [`SetIpcBuffer`](Self::SetIpcBuffer) 的约定。
+        /// 目标须处于挂起状态，否则返回 `IllegalOperation`。
+        /// 通过 [`Resume`](Self::Resume) 启动已配置的线程。
         Configure,
-        /// 设置普通故障端点以及 CSpace、VSpace 根能力。
+        /// 设置线程的 CSpace 根能力。
         ///
         /// ```text
-        /// pub fn tcb_set_space(tcb: Cap<Tcb>, fault_ep: Cap<Endpoint>, cspace_root: Cap<CNode>,
-        ///     cspace_data: CapData, vspace_root: Cap<VSpace>, vspace_data: u64) -> ErrorCode;
+        /// pub fn tcb_set_cnode(tcb: Cap<Tcb>, cnode: Cap<CNode>, cnode_data: CapData) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(2, 3, 2)`。
-        /// MR0、MR1 为 `cspace_data`、`vspace_data`；
-        /// 附带能力 0–2 为 `fault_ep`、`cspace_root`、`vspace_root`。
-        /// 根能力与附加数据规则同 [`Configure`](Self::Configure)，不修改 IPC buffer。
-        /// fault_ep 不满足故障端点要求时返回 `InvalidCapability`。
-        SetSpace,
+        /// 请求为 `MessageInfo::with_caps(2, 1, 1)`。
+        /// MR0 为 `cnode_data`，附带能力 0 为 `cnode`。
+        /// `cnode_data` 为零时保留源 guard，否则按 CapData 设置内部根能力的 guard。
+        /// CNode 无效、guard 位数越界或无法派生时返回 `IllegalOperation`。
+        SetCNode,
+        /// 设置线程的 VSpace 根能力。
+        ///
+        /// ```text
+        /// pub fn tcb_set_vspace(tcb: Cap<Tcb>, vspace: Cap<VSpace>) -> ErrorCode;
+        /// ```
+        ///
+        /// 请求为 `MessageInfo::with_caps(3, 1, 0)`，附带能力 0 为 `vspace`。
+        /// VSpace 无效或未分配 ASID 时返回 `IllegalOperation`。
+        /// 切换到不同 VSpace 时清除该线程的软件断点。
+        /// 调用者须保证已有 IPC buffer 在新 VSpace 中仍对应同一 Frame 和偏移，
+        /// 或通过 [`SetIpcBuffer`](Self::SetIpcBuffer) 调整绑定。
+        SetVSpace,
         /// 设置内核访问 IPC buffer 所需的 Frame 与用户虚拟地址。
         ///
         /// ```text
-        /// pub fn tcb_set_ipc_buffer(tcb: Cap<Tcb>, buffer: u64,
+        /// pub fn tcb_set_ipc_buffer(tcb: Cap<Tcb>, ipc_buffer: u64,
         ///     buffer_frame: Cap<Frame>) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(3, 1, 1)`，MR0 为 `buffer`，
-        /// 附带能力 0 为 `buffer_frame`。
+        /// 请求为 `MessageInfo::with_caps(4, 1, 1)`。
+        /// MR0 为 `ipc_buffer`，附带能力 0 为 `buffer_frame`。
         /// 非零地址须按 1 KiB 对齐，Frame 必须为普通内存；
         /// 内核使用该地址的页内偏移访问所给 Frame，不替用户建立或核对页表映射。
         /// 调用者须把同一 Frame 映射到目标线程的该地址，并初始化 [`IpcBuffer`](crate::IpcBuffer)。
-        /// buffer 为零停用缓冲区，此时仍需提供附带能力位置，但不使用其对象。
+        /// `ipc_buffer` 为零停用缓冲区，此时仍需提供附带能力位置，但不使用其对象。
         /// Frame 的 Read 权限允许内核读取发送数据，Read 和 Write 都具有时才能接收写入。
         /// 不设置用户态 TLS 中保存的 buffer 指针，也不清零内存。
         /// 地址未对齐返回 `AlignmentError`，非 Frame 或设备 Frame 返回 `IllegalOperation`。
@@ -124,7 +129,7 @@ repr_enum! {
         ///     prio: Priority) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(4, 1, 1)`，MR0 为 `prio`，附带能力 0 为 `authority`。
+        /// 请求为 `MessageInfo::with_caps(5, 1, 1)`，MR0 为 `prio`，附带能力 0 为 `authority`。
         /// 上限取 authority 的 MCP，不取目标 TCB 的 MCP；不会修改 MCP。
         /// authority 不是 TCB 返回 `InvalidCapability`，优先级越界返回 `RangeError`。
         SetPriority,
@@ -135,39 +140,45 @@ repr_enum! {
         ///     mcp: Priority) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(5, 1, 1)`，MR0 为 `mcp`，附带能力 0 为 `authority`。
+        /// 请求为 `MessageInfo::with_caps(6, 1, 1)`，MR0 为 `mcp`，附带能力 0 为 `authority`。
         /// 上限取 authority 的 MCP，不自动降低目标线程的当前优先级。
         /// authority 不是 TCB 返回 `InvalidCapability`，MCP 越界返回 `RangeError`。
         SetMcPriority,
-        /// 设置 MCP、优先级、调度上下文和普通故障端点。
+        /// 设置普通故障端点。
         ///
         /// ```text
-        /// pub fn tcb_set_sched_params(tcb: Cap<Tcb>, authority: Cap<Tcb>, mcp: Priority,
-        ///     prio: Priority, sc: Cap<SchedContext>, fault_ep: Cap<Endpoint>) -> ErrorCode;
+        /// pub fn tcb_set_fault_endpoint(tcb: Cap<Tcb>, fault_ep: Cap<Endpoint>) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(6, 3, 2)`，MR0、MR1 为 `mcp`、`prio`；
-        /// 附带能力 0–2 为 `authority`、`sc`、`fault_ep`。
-        /// 两个优先级分别检查 authority 的 MCP，不要求 `prio <= mcp`。
-        /// sc 为空时解除目标线程的 SC，但不能用此方式解除调用线程自己的 SC。
-        /// 非空 SC 可保持原绑定；更换时，目标 TCB 和新 SC 都须先解除各自原有线程绑定。
-        /// 已阻塞线程还要求 SC 具有足够的可用预算。
-        /// authority、sc 或 fault_ep 类型或权限错误返回 `InvalidCapability`；
-        /// 优先级越界返回 `RangeError`，绑定条件不满足返回 `IllegalOperation`。
-        SetSchedParams,
+        /// 请求为 `MessageInfo::with_caps(7, 1, 0)`，附带能力 0 为 `fault_ep`。
+        /// 接受空能力以停用；非空时遵循故障端点的权限要求，否则返回 `InvalidCapability`。
+        SetFaultEndpoint,
         /// 设置超时故障端点。
         ///
         /// ```text
         /// pub fn tcb_set_timeout_endpoint(tcb: Cap<Tcb>, timeout_ep: Cap<Endpoint>) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(7, 1, 0)`，附带能力 0 为 `timeout_ep`。
+        /// 请求为 `MessageInfo::with_caps(8, 1, 0)`，附带能力 0 为 `timeout_ep`。
         /// 接受空能力以停用；非空时遵循故障端点的权限要求，否则返回 `InvalidCapability`。
         /// 配置本身不发出故障，也不充值预算。
         SetTimeoutEndpoint,
+        /// 设置调试故障端点。
+        ///
+        /// `pub fn tcb_set_debug_endpoint(tcb: Cap<Tcb>, debug_ep: Cap<Endpoint>) -> ErrorCode;`
+        ///
+        /// 请求为 `MessageInfo::with_caps(9, 1, 0)`，附带能力 0 为 `debug_ep`。
+        /// 非空时遵循故障端点的权限要求，否则返回 `InvalidCapability`。
+        /// 接受空能力以恢复普通故障投递。调试端点能力撤销后也使用普通故障端点。
+        SetDebugEndpoint,
         /// 读取目标线程指定范围的寄存器。
         ///
-        /// 请求为 `MessageInfo::new(8, 3)`，MR0–MR2 依次为 `flags`、`start`、`count`。
+        /// ```text
+        /// pub fn tcb_read_registers(tcb: Cap<Tcb>, flags: ReadRegistersFlags,
+        ///     start: u64, count: u64) -> (ErrorCode, u64);
+        /// ```
+        ///
+        /// 请求为 `MessageInfo::new(10, 3)`，MR0–MR2 依次为 `flags`、`start`、`count`。
         /// `start` 是 [`UserContext`](crate::UserContext) 中的字下标，范围包含槽 34 时照常传输。
         /// 空范围或越界返回 `InvalidArgument`，读取当前调用线程返回 `IllegalOperation`。
         /// 成功时从 MR0 开始返回寄存器值，`nr_mrs` 为实际字数。
@@ -177,7 +188,12 @@ repr_enum! {
         ReadRegisters,
         /// 写入目标线程指定范围的寄存器。
         ///
-        /// 请求为 `MessageInfo::new(9, 3 + count)`，MR0–MR2 依次为 `flags`、`start`、`count`。
+        /// ```text
+        /// pub fn tcb_write_registers(tcb: Cap<Tcb>, flags: WriteRegistersFlags,
+        ///     start: u64, count: u64) -> ErrorCode;
+        /// ```
+        ///
+        /// 请求为 `MessageInfo::new(11, 3 + count)`，MR0–MR2 依次为 `flags`、`start`、`count`。
         /// 从 MR3 起按 [`UserContext`](crate::UserContext) 的现场顺序提供寄存器值。
         /// 范围覆盖槽 34 时，该字也会写入现场。
         /// 标准库从 IPC buffer 的 MR3 起取值。
@@ -185,38 +201,39 @@ repr_enum! {
         /// 空范围只处理恢复标志。
         /// 写入自身返回 `IllegalOperation`，内核清理受限寄存器位。
         WriteRegisters,
-        /// 在内核内按组选取并复制两个线程的寄存器。
+        /// 在内核内复制两个线程的同一段寄存器。
         ///
         /// ```text
         /// pub fn tcb_copy_registers(tcb: Cap<Tcb>, source: Cap<Tcb>,
-        ///     flags: CopyRegistersFlags) -> ErrorCode;
+        ///     flags: CopyRegistersFlags, start: u64, count: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(10, 1, 1)`，MR0 为 `flags`，附带能力 0 为 `source`。
-        /// 按 [`CopyRegistersFlags`] 选择寄存器，浮点现场单独维护。
-        /// 两位都未设置时只执行挂起与恢复控制；源和目标可以相同，也可以是调用线程。
-        /// 复制的受限寄存器位仍按目标线程规则清理。
-        /// source 不是 TCB 返回 `InvalidCapability`，耗时受选择的寄存器组限制。
+        /// 请求为 `MessageInfo::with_caps(12, 1, 3)`，附带能力 0 为 `source`。
+        /// MR0–MR2 依次为 `flags`、`start`、`count`。
+        /// 范围按 [`UserContext`](crate::UserContext) 的字编号解释，覆盖槽 34 时照常复制。
+        /// 空范围或源和目标相同时只处理挂起与恢复标志。源和目标均可为调用线程。
+        /// 复制后内核按目标线程规则清理受限寄存器位。浮点现场单独维护。
+        /// 无效范围返回 `InvalidArgument`，source 不是 TCB 返回 `InvalidCapability`。
         CopyRegisters,
         /// 挂起线程并取消它当前的 IPC 等待。
         ///
         /// `pub fn tcb_suspend(tcb: Cap<Tcb>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(11, 0)`。重复挂起允许成功。
+        /// 请求为 `MessageInfo::new(13, 0)`。重复挂起允许成功。
         /// 可挂起自身，之后必须由其他线程恢复；不删除 TCB 或其能力。
         Suspend,
         /// 取消线程的阻塞并使其进入可运行状态。
         ///
         /// `pub fn tcb_resume(tcb: Cap<Tcb>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(12, 0)`。已运行时不重复重启。
+        /// 请求为 `MessageInfo::new(14, 0)`。已运行时不重复重启。
         /// 阻塞的 IPC 被取消，不是伪造一次 IPC 成功；要真正运行仍需要有效预算和调度资格。
         Resume,
         /// 把通知对象绑定到线程，以便唤醒它的 Endpoint 接收等待。
         ///
         /// `pub fn tcb_bind_notification(tcb: Cap<Tcb>, ntfn: Cap<Notification>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::with_caps(13, 1, 0)`，附带能力 0 为 `ntfn`。
+        /// 请求为 `MessageInfo::with_caps(15, 1, 0)`，附带能力 0 为 `ntfn`。
         /// 要求 Notification 的 Read 权限；线程尚无绑定通知，对象尚无绑定线程或接收等待者。
         /// 任何条件不满足均返回 `IllegalOperation`；已经累积信号的对象仍可绑定。
         /// 此绑定独立于 Notification–SC 绑定，不会打断线程的 Call 回复等待。
@@ -225,16 +242,8 @@ repr_enum! {
         ///
         /// `pub fn tcb_unbind_notification(tcb: Cap<Tcb>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(14, 0)`。
+        /// 请求为 `MessageInfo::new(16, 0)`。
         /// 没有绑定时返回 `IllegalOperation`；不清除通知中已累积的 badge 或它绑定的 SC。
         UnbindNotification,
-        /// 设置调试故障端点。
-        ///
-        /// `pub fn tcb_set_debug_endpoint(tcb: Cap<Tcb>, debug_ep: Cap<Endpoint>) -> ErrorCode;`
-        ///
-        /// 请求为 `MessageInfo::with_caps(15, 1, 0)`，附带能力 0 为 `debug_ep`。
-        /// 非空时遵循故障端点的权限要求，否则返回 `InvalidCapability`。
-        /// 接受空能力以恢复普通故障投递。调试端点能力撤销后也使用普通故障端点。
-        SetDebugEndpoint,
     }
 }

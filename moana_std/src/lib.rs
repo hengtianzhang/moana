@@ -14,7 +14,7 @@
 //! TLS 区域由目标线程独占并保持有效；线程开始使用原生 TLS 后不再改变自身 TP。
 //! 调度切换保存、恢复同一线程的 TP，不改变该线程的 TLS 基址。
 //! 能力函数直接编码参数并执行调用，例如 [`cap::cnode_copy`]、[`cap::untyped_retype`]、
-//! [`cap::tcb_configure`]。
+//! [`cap::tcb_set_vspace`]。
 //! 系统调用只在 `AArch64` 裸机用户态目标执行。
 //! 系统调用和启动接口在其他目标上可编译，执行时触发 `unreachable!()`。
 //! [`section`] 提供当前用户镜像的节边界。

@@ -29,20 +29,21 @@ macro_rules! check_numbers {
 fn tcb_method_numbers_are_fixed() {
     check_numbers!(TcbOp, [
         Configure = 1,
-        SetSpace = 2,
-        SetIpcBuffer = 3,
-        SetPriority = 4,
-        SetMcPriority = 5,
-        SetSchedParams = 6,
-        SetTimeoutEndpoint = 7,
-        ReadRegisters = 8,
-        WriteRegisters = 9,
-        CopyRegisters = 10,
-        Suspend = 11,
-        Resume = 12,
-        BindNotification = 13,
-        UnbindNotification = 14,
-        SetDebugEndpoint = 15,
+        SetCNode = 2,
+        SetVSpace = 3,
+        SetIpcBuffer = 4,
+        SetPriority = 5,
+        SetMcPriority = 6,
+        SetFaultEndpoint = 7,
+        SetTimeoutEndpoint = 8,
+        SetDebugEndpoint = 9,
+        ReadRegisters = 10,
+        WriteRegisters = 11,
+        CopyRegisters = 12,
+        Suspend = 13,
+        Resume = 14,
+        BindNotification = 15,
+        UnbindNotification = 16,
     ]);
 }
 
@@ -151,15 +152,13 @@ fn breakpoint_parameter_numbers_are_fixed() {
 }
 
 #[test]
-fn register_transfer_flags_select_the_documented_groups() {
+fn register_transfer_flags_have_fixed_wire_bits() {
     assert_eq!(ReadRegistersFlags::SUSPEND_SOURCE.value(), 1);
     assert_eq!(WriteRegistersFlags::RESUME_TARGET.value(), 1);
     assert_eq!(CopyRegistersFlags::SUSPEND_SOURCE.value(), 1);
     assert_eq!(CopyRegistersFlags::RESUME_TARGET.value(), 2);
-    assert_eq!(CopyRegistersFlags::TRANSFER_FRAME.value(), 4);
-    assert_eq!(CopyRegistersFlags::TRANSFER_INTEGER.value(), 8);
-    assert_eq!(CopyRegistersFlags::all().value(), 15);
-    assert_eq!(CopyRegistersFlags::try_from(16), None);
+    assert_eq!(CopyRegistersFlags::all().value(), 3);
+    assert_eq!(CopyRegistersFlags::try_from(4), None);
     assert_eq!(size_of::<CopyRegistersFlags>(), 8);
     assert_eq!(size_of::<ReadRegistersFlags>(), 8);
     assert_eq!(size_of::<WriteRegistersFlags>(), 8);

@@ -15,7 +15,7 @@ pub struct SchedParams {
     pub budget: TimeNs,
     /// 补充周期。
     pub period: TimeNs,
-    /// 额外补充记录数量。
+    /// 两个基础项之外启用的补充记录数，总数不能超过创建时分配的容量。
     pub extra_refills: u64,
     /// 超时故障的标识。
     pub badge: Badge,

@@ -28,27 +28,27 @@ impl ObjectLayout {
 
     fn new(
         ty: ObjectType,
-        requested: u64,
+        object_arg: u64,
         debug_slots: usize,
         cpu_count: u64,
     ) -> Result<Self, InvocationError> {
-        if ty != ObjectType::Untyped && requested >= 64 {
+        if !matches!(ty, ObjectType::Untyped | ObjectType::SchedContext) && object_arg >= 64 {
             return Err(InvocationError::range(0, 63));
         }
         let bits = match ty {
             ObjectType::Untyped => {
                 let min = 1 << ObjectType::MIN_SIZE_BITS;
                 let max = 1 << ObjectType::MAX_SIZE_BITS;
-                if requested > max {
+                if object_arg > max {
                     return Err(InvocationError::range(min, max));
                 }
-                if requested < min
-                    || !is_aligned(requested, u64::SZ_8)
-                    || (requested > UntypedOp::MAX_EXACT_SIZE && !requested.is_power_of_two())
+                if object_arg < min
+                    || !is_aligned(object_arg, u64::SZ_8)
+                    || (object_arg > UntypedOp::MAX_EXACT_SIZE && !object_arg.is_power_of_two())
                 {
                     return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
                 }
-                return Ok(Self { size: requested, align: u64::SZ_8, cap_bits: 0 });
+                return Ok(Self { size: object_arg, align: u64::SZ_8, cap_bits: 0 });
             },
             ObjectType::FpContext => return Ok(Self::fixed::<FpContext>()),
             ObjectType::Tcb => return Ok(Self::fixed::<Tcb>()),
@@ -71,17 +71,20 @@ impl ObjectLayout {
                     ..Self::fixed::<DebugContext>()
                 });
             },
-            ObjectType::SchedContext | ObjectType::CNode => {
-                let minimum = if ty == ObjectType::SchedContext { 7 } else { 1 };
-                if requested < minimum {
+            ObjectType::SchedContext => {
+                let layout = Self::fixed::<SchedulingContext>();
+                let refill_bytes = size_of::<Refill>() as u64;
+                let max = ((1 << ObjectType::MAX_SIZE_BITS) - layout.size) / refill_bytes;
+                if !(SchedulingContext::MIN_REFILLS..=max).contains(&object_arg) {
+                    return Err(InvocationError::range(SchedulingContext::MIN_REFILLS, max));
+                }
+                return Ok(Self { size: layout.size + object_arg * refill_bytes, ..layout });
+            },
+            ObjectType::CNode => {
+                if object_arg == 0 {
                     return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
                 }
-                requested
-                    + if ty == ObjectType::CNode {
-                        u64::from(floor_log2(size_of::<CapabilitySlot>()))
-                    } else {
-                        0
-                    }
+                object_arg + u64::from(floor_log2(size_of::<CapabilitySlot>()))
             },
             ObjectType::VSpace | ObjectType::PageTable | ObjectType::Page4K => 12,
             ObjectType::Page2M => 21,
@@ -92,7 +95,7 @@ impl ObjectLayout {
         }
         let size = 1 << bits;
         let cap_bits =
-            u8::try_from(if ty == ObjectType::CNode { requested } else { bits }).unwrap();
+            u8::try_from(if ty == ObjectType::CNode { object_arg } else { bits }).unwrap();
         Ok(Self { size, align: size, cap_bits })
     }
 }
@@ -110,10 +113,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             invocation.require(7, 1)?;
             let ty = ObjectType::try_from(invocation.word(0))
                 .ok_or_else(|| InvocationError::argument(ErrorCode::InvalidArgument, 0))?;
-            let requested = invocation.word(1);
             let layout = ObjectLayout::new(
                 ty,
-                requested,
+                invocation.word(1),
                 self.context.debug.slot_counts.slot_count(),
                 self.topology.cpus.len() as u64,
             )?;
@@ -283,7 +285,14 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         address as *mut SchedulingContext,
                         SchedulingContext::new(refills, capacity),
                     );
-                    CapabilityKind::SchedulingContext
+                    return Capability::new(
+                        CapabilityKind::SchedulingContext,
+                        address,
+                        capacity as u64,
+                        CapRights::ALL,
+                        0,
+                        parent.device(),
+                    );
                 },
                 ObjectType::DebugContext => {
                     DebugContext::init(
@@ -319,8 +328,8 @@ mod tests {
     use moa_uapi::{CapRights, ErrorCode, IpcBuffer, ObjectType, PhysRange, UntypedOp};
 
     use super::{
-        Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, ObjectLayout, Tcb,
-        UntypedRegion,
+        Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, ObjectLayout,
+        Refill, SchedulingContext, Tcb, UntypedRegion,
     };
     use crate::config::KernelConfig;
     use crate::kernel::KernelState;
@@ -335,6 +344,24 @@ mod tests {
             let layout = ObjectLayout::new(ObjectType::IpiSignal, 0, 0, cpus).unwrap();
             assert_eq!(layout.size, bytes);
             assert_eq!(layout.align, u64::SZ_8);
+        }
+    }
+
+    #[test]
+    fn sched_context_layout_uses_exact_refill_count() {
+        let header = size_of::<SchedulingContext>() as u64;
+        let refill = size_of::<Refill>() as u64;
+        let max = ((1 << ObjectType::MAX_SIZE_BITS) - header) / refill;
+        for count in [2, 3, 65, max] {
+            let layout = ObjectLayout::new(ObjectType::SchedContext, count, 0, 1).unwrap();
+            assert_eq!(layout.size, header + count * refill);
+            assert_eq!(layout.align, align_of::<SchedulingContext>() as u64);
+        }
+        for count in [0, 1, max + 1, u64::MAX] {
+            assert_eq!(
+                ObjectLayout::new(ObjectType::SchedContext, count, 0, 1).err(),
+                Some(InvocationError::range(2, max)),
+            );
         }
     }
 
@@ -369,12 +396,12 @@ mod tests {
                 false,
             ));
             thread.buffer_ptr = ipc;
-            let (ty, size, align) = object;
+            let (ty, object_arg, align) = object;
             (*ipc).msg[4] = offset;
             (*ipc).msg[5] = count;
             (*ipc).msg[6] = align;
             thread.frame.user.x[2] = ty.value();
-            thread.frame.user.x[3] = size;
+            thread.frame.user.x[3] = object_arg;
             let invocation = Invocation {
                 thread: ptr::from_mut(&mut thread),
                 slot: source,

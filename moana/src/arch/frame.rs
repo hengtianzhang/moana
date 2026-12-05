@@ -2,7 +2,7 @@
 
 use core::{mem, ptr};
 
-use moa_uapi::{CopyRegistersFlags, UserContext};
+use moa_uapi::UserContext;
 
 use super::regs::SPSR_SS;
 
@@ -61,34 +61,6 @@ impl TrapFrame {
         }
         if count > 34 + 1 {
             self.user.tpidrro_el0 = read(34 + 1);
-        }
-    }
-
-    /// 复制由 TCB 操作标志选中的寄存器。
-    pub(crate) fn copy_user_registers(&mut self, source: &Self, flags: CopyRegistersFlags) {
-        let frame = flags.contains(CopyRegistersFlags::TRANSFER_FRAME);
-        let integer = flags.contains(CopyRegistersFlags::TRANSFER_INTEGER);
-        if frame {
-            self.user.pc = source.user.pc;
-            self.user.sp = source.user.sp;
-            self.user.spsr = source.user.spsr;
-        }
-        if integer {
-            self.user.tpidr_el0 = source.user.tpidr_el0;
-            self.user.tpidrro_el0 = source.user.tpidrro_el0;
-        }
-        match (frame, integer) {
-            (true, true) => self.user.x.copy_from_slice(&source.user.x),
-            (true, false) => {
-                self.user.x[..9].copy_from_slice(&source.user.x[..9]);
-                self.user.x[16..19].copy_from_slice(&source.user.x[16..19]);
-                self.user.x[29..].copy_from_slice(&source.user.x[29..]);
-            },
-            (false, true) => {
-                self.user.x[9..16].copy_from_slice(&source.user.x[9..16]);
-                self.user.x[19..29].copy_from_slice(&source.user.x[19..29]);
-            },
-            (false, false) => {},
         }
     }
 

@@ -10,7 +10,7 @@ repr_enum! {
     /// 控制能力由启动过程授予。
     /// 三种页大小都对应 [`Frame`](crate::Frame) 能力。
     pub enum ObjectType: u64, start = 0, step = 1 {
-        /// Untyped 内存块，`size` 为字节数。
+        /// Untyped 内存块，`object_arg` 为字节数。
         Untyped,
         /// 线程控制块。新线程执行 FP/SIMD 指令前须绑定 [`FpContext`](crate::FpContext)。
         Tcb,
@@ -18,9 +18,9 @@ repr_enum! {
         Endpoint,
         /// 异步通知对象。
         Notification,
-        /// 能力槽表，`size` 为槽数的以 2 为底的对数。
+        /// 能力槽表，`object_arg` 为槽数的以 2 为底的对数。
         CNode,
-        /// 调度上下文，`size` 为字节数的以 2 为底的对数。
+        /// 调度上下文，`object_arg` 为分配的补充记录总数。
         SchedContext,
         /// 保存调用者及调度上下文回复关系的对象。
         Reply,
