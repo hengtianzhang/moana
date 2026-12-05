@@ -48,7 +48,7 @@ fn tcb_method_numbers_are_fixed() {
 
 #[test]
 fn fp_context_method_numbers_are_fixed() {
-    check_numbers!(FpContextOp, [Bind = 1, Unbind = 2]);
+    check_numbers!(FpContextOp, [Bind = 1, Unbind = 2, ReadRegisters = 3, WriteRegisters = 4]);
 }
 
 #[test]

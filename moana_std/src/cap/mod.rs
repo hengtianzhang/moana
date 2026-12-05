@@ -12,6 +12,7 @@
 //! | `sched_context_consumed`、`sched_context_yield_to` | 纳秒单位的 [`moa_time::TimeNs`]，MR0 |
 //! | `debug_set_breakpoint` | `BreakpointId`，MR0 |
 //! | `tcb_read_registers` | 实际字数，结果写入 IPC buffer 的 MR0 起 |
+//! | `fp_context_read_registers` | 实际字数，结果写入 IPC buffer 的 MR0 起 |
 //! | `debug_get_breakpoint` | `BreakpointState`，MR0–MR4 |
 //! | [`cpu_state`] | 目标核的 [`CpuState`]，MR0 |
 //! | [`suspend`]、[`offline`]、[`online`] | `()` |
@@ -51,7 +52,10 @@ pub use debug::{
 pub use domain::{DomainControl, domain_schedule_configure, domain_schedule_set_start, domain_set};
 pub use error::{Error, ErrorCode, LookupError, Result};
 pub(crate) use error::{decode_lookup, lookup_words};
-pub use fp_context::{FpContext, fp_context_bind, fp_context_unbind};
+pub use fp_context::{
+    FpContext, UserFpContext, fp_context_bind, fp_context_read_registers, fp_context_unbind,
+    fp_context_write_registers,
+};
 pub use frame::{
     Frame, PhysAddr, VmAttributes, page_clean_data, page_clean_invalidate_data, page_get_address,
     page_invalidate_data, page_map, page_unify_instruction, page_unmap,

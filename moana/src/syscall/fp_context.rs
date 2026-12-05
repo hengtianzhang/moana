@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 可独立创建、绑定和转交的 FP/SIMD 寄存器现场。
 
-use core::ptr;
+use core::{ptr, slice};
 
 use moa_uapi::{ErrorCode, FpContextOp, UserFpContext};
 
+use super::ipc::load_word;
 use super::{CapabilityKind, Invocation, InvocationError, KernelEntry, Tcb};
 use crate::config::KernelConfig;
 
@@ -57,10 +58,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    pub(super) unsafe fn invoke_fp_context(
+    pub(super) unsafe fn invoke_fp_context<'r>(
         &mut self,
-        request: &Invocation,
-    ) -> Result<(), InvocationError> {
+        request: &'r Invocation,
+    ) -> Result<Option<&'r [u64]>, InvocationError> {
         let illegal = InvocationError::new(ErrorCode::IllegalOperation);
         // SAFETY: 能力保活 FP 对象和目标 TCB，当前入口独占本核。
         unsafe {
@@ -72,16 +73,61 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     if cap.kind() != CapabilityKind::Tcb {
                         return Err(InvocationError::argument(ErrorCode::InvalidCapability, 1));
                     }
-                    FpContext::bind(context, cap.pointer())
+                    FpContext::bind(context, cap.pointer())?;
                 },
                 FpContextOp::Unbind => {
                     if (*context).bound.is_null() {
                         return Err(illegal);
                     }
                     self.detach_fp_context(context);
-                    Ok(())
+                },
+                operation @ (FpContextOp::ReadRegisters | FpContextOp::WriteRegisters) => {
+                    request.require(2, 0)?;
+                    let start = request.word(0);
+                    let count = request.word(1);
+                    if start >= UserFpContext::WORDS {
+                        return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
+                    }
+                    if count == 0 || count > UserFpContext::WORDS - start {
+                        return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
+                    }
+                    let start = usize::try_from(start).unwrap();
+                    let count = usize::try_from(count).unwrap();
+                    if operation == FpContextOp::ReadRegisters {
+                        #[cfg(all(
+                            target_arch = "aarch64",
+                            target_os = "none",
+                            target_abi = "softfloat"
+                        ))]
+                        self.context.fp.snapshot(context);
+                        let words = (&raw const (*context).user).cast::<u64>();
+                        return Ok(Some(slice::from_raw_parts(words.add(start), count)));
+                    }
+                    request.require(2 + count, 0)?;
+                    #[cfg(all(
+                        target_arch = "aarch64",
+                        target_os = "none",
+                        target_abi = "softfloat"
+                    ))]
+                    self.context.fp.detach(context);
+                    self.syscall.restore_registers |= (*context).bound == request.thread;
+                    let words = (&raw mut (*context).user).cast::<u64>();
+                    let words = slice::from_raw_parts_mut(words.add(start), count);
+                    let (head, tail) = words.split_at_mut(count.min(2));
+                    for (index, word) in head.iter_mut().enumerate() {
+                        *word = request.word(2 + index);
+                    }
+                    if !tail.is_empty() {
+                        let buffer = (*request.thread).ipc_buffer(false);
+                        let mut source = (&raw mut (*buffer).msg).cast::<u64>().add(4);
+                        for word in tail {
+                            *word = load_word(source);
+                            source = source.add(1);
+                        }
+                    }
                 },
             }
+            Ok(None)
         }
     }
 }

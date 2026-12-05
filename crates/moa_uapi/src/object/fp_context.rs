@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 线程浮点和 SIMD 上下文的绑定方法。
+//! 线程浮点和 SIMD 上下文的操作。
 
 use moa_types::repr_enum;
 
@@ -19,5 +19,21 @@ repr_enum! {
         /// 未绑定时返回 `IllegalOperation`。
         /// 解绑后线程执行 FP 或 SIMD 指令会触发 `UserException`。
         Unbind,
+        /// ```text
+        /// pub fn fp_context_read_registers(fp: Cap<FpContext>, start: u64, count: u64) -> ErrorCode;
+        /// ```
+        ///
+        /// MR0 为起始字下标，MR1 为字数。范围须非空且在
+        /// [`UserFpContext`](crate::UserFpContext) 内。回复从 MR0 起写入实际读取的字。
+        /// IPC buffer 无内核写权限或不存在时，最多返回四个字。
+        ReadRegisters,
+        /// ```text
+        /// pub fn fp_context_write_registers(fp: Cap<FpContext>, start: u64, count: u64) -> ErrorCode;
+        /// ```
+        ///
+        /// MR0 为起始字下标，MR1 为字数，MR2 起为待写入的字。
+        /// 范围须非空且在 [`UserFpContext`](crate::UserFpContext) 内。
+        /// 已绑定时，写入会更新目标线程的 FP/SIMD 现场。
+        WriteRegisters,
     }
 }

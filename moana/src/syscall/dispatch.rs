@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 系统调用慢路径；只在需要时读取消息字。
 
-use core::ops::Range;
-use core::{ptr, slice};
+use core::ptr;
 
 use moa_uapi::{CapRights, ErrorCode, FaultLabel, LookupError, MessageInfo, Syscall};
 
@@ -12,7 +11,7 @@ use super::{
     CapabilityKind, CapabilitySlot, Invocation, InvocationError, KernelEntry, Notification, Reply,
     Tcb, TcbSlot, ThreadState, lookup_slot,
 };
-use crate::arch::{self, TrapFrame};
+use crate::arch;
 use crate::config::KernelConfig;
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
@@ -212,7 +211,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 CapabilityKind::SharedUntyped | CapabilityKind::Untyped => {
                     self.invoke_untyped(&invocation)
                 },
-                CapabilityKind::FpContext => self.invoke_fp_context(&invocation),
+                CapabilityKind::FpContext => {
+                    self.invoke_fp_context(&invocation).map(|reply| registers = reply)
+                },
                 CapabilityKind::DebugContext => self.invoke_debug(&invocation),
                 CapabilityKind::CNode => self.invoke_cnode(&invocation),
                 CapabilityKind::Tcb => self.invoke_tcb(&invocation).map(|reply| registers = reply),
@@ -235,7 +236,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 && (*thread).yield_to.is_null()
                 && (*thread).state == ThreadState::Runnable
             {
-                self.invocation_reply(thread, &result, registers.as_ref());
+                self.invocation_reply(thread, &result, registers);
             }
         }
     }
@@ -245,7 +246,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         &self,
         thread: *mut Tcb,
         result: &Result<(), InvocationError>,
-        registers: Option<&(&TrapFrame, Range<u8>)>,
+        registers: Option<&[u64]>,
     ) {
         // 空回复和单字回复只涉及调用者寄存器。
         if result.is_ok() && registers.is_none() && self.syscall.result_len <= 1 {
@@ -269,7 +270,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         &self,
         thread: *mut Tcb,
         result: &Result<(), InvocationError>,
-        registers: Option<&(&TrapFrame, Range<u8>)>,
+        registers: Option<&[u64]>,
     ) {
         // SAFETY: 已确认调用者可接收回复，读取的目标现场由本次调用持有的能力保活。
         unsafe {
@@ -286,14 +287,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     (*thread).frame.user.x[1] =
                         MessageInfo::new(error.code().value(), count as u64).value();
                 },
-                (Ok(()), Some((frame, range))) => {
-                    let words = ptr::from_ref(&frame.user).cast::<u64>();
-                    let start = usize::from(range.start);
-                    Self::write_reply(
-                        thread,
-                        ErrorCode::NoError,
-                        slice::from_raw_parts(words.add(start), range.len()),
-                    );
+                (Ok(()), Some(words)) => {
+                    Self::write_reply(thread, ErrorCode::NoError, words);
                 },
                 (Ok(()), None) => Self::write_reply(
                     thread,
@@ -545,7 +540,7 @@ mod tests {
                     12,
                     false,
                 ));
-                kernel.invocation_reply(&raw mut caller, &Ok(()), Some(&(&target.frame, 0..7)));
+                kernel.invocation_reply(&raw mut caller, &Ok(()), Some(&target.frame.user.x[..7]));
                 assert_eq!(MessageInfo::from(caller.frame.user.x[1]).nr_mrs(), delivered);
                 assert_eq!(caller.frame.user.x[2..6], [10, 11, 12, 13]);
                 let tail = if delivered == 4 { [0; 3] } else { [14, 15, 16] };
@@ -553,7 +548,7 @@ mod tests {
                 assert_eq!((&(*buffer).msg)[4..7], tail);
                 assert_eq!((*buffer).msg[7], 0);
             }
-            kernel.invocation_reply(&raw mut caller, &Ok(()), Some(&(&target.frame, 0..2)));
+            kernel.invocation_reply(&raw mut caller, &Ok(()), Some(&target.frame.user.x[..2]));
             assert_eq!(MessageInfo::from(caller.frame.user.x[1]).nr_mrs(), 2);
             assert_eq!(caller.frame.user.x[4..6], [12, 13]);
         }

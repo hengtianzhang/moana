@@ -16,7 +16,6 @@ use super::{
     Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, KernelEntry,
     Notification, SchedulingContext, Tcb, TcbSlot, ThreadState,
 };
-use crate::arch::TrapFrame;
 use crate::config::KernelConfig;
 
 impl Tcb {
@@ -36,7 +35,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     pub(crate) unsafe fn invoke_tcb<'r>(
         &mut self,
         request: &'r Invocation,
-    ) -> Result<Option<(&'r TrapFrame, Range<u8>)>, InvocationError> {
+    ) -> Result<Option<&'r [u64]>, InvocationError> {
         let operation = TcbOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 分发保证目标为存活 TCB，方法在写入前验证输入。
@@ -86,7 +85,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 TcbOp::ReadRegisters => {
                     let range = self.read_registers(request, thread)?;
                     // 此请求持有目标能力到回复完成，且目标和调用者为不同线程。
-                    return Ok(Some((&(*thread).frame, range)));
+                    let words = (&raw const (*thread).frame.user).cast::<u64>();
+                    return Ok(Some(slice::from_raw_parts(
+                        words.add(usize::from(range.start)),
+                        range.len(),
+                    )));
                 },
                 TcbOp::WriteRegisters => self.write_registers(request, thread)?,
                 TcbOp::CopyRegisters => self.copy_registers(request, thread)?,

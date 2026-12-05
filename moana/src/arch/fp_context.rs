@@ -40,12 +40,19 @@ impl FpOwner {
     }
 
     pub(crate) unsafe fn detach(&mut self, context: *mut FpContext) {
-        // SAFETY: 调用者保活待解绑的上下文，写回后它可以绑定到另一线程。
+        // SAFETY: 调用者保活上下文，写回后调用者可以修改或解除绑定。
         unsafe {
             if self.owner == context {
                 self.save_owner();
                 self.set_access(1);
             }
+        }
+    }
+
+    pub(crate) unsafe fn snapshot(&self, context: *mut FpContext) {
+        if self.owner == context {
+            // SAFETY: 调用者保活上下文，内核独占本核，保存现场不改变硬件所有权。
+            unsafe { Self::save(context) };
         }
     }
 
@@ -126,9 +133,18 @@ impl FpOwner {
 
     /// 将硬件寄存器写回其所属的 FP 上下文，释放本核硬件所有权。
     pub(super) unsafe fn save_owner(&mut self) {
+        if !self.owner.is_null() {
+            // SAFETY: 硬件所有者非空且仍存活，内核以 softfloat 运行。
+            unsafe { Self::save(self.owner) };
+        }
+        self.owner = ptr::null_mut();
+    }
+
+    #[inline(always)]
+    unsafe fn save(context: *mut FpContext) {
+        // SAFETY: 调用者保证上下文属于本核硬件所有者且可写。
         unsafe {
-            if !self.owner.is_null() {
-                asm!(
+            asm!(
                     ".arch armv8-a",
                     "stp q0, q1, [{base}, #0]",
                     "stp q2, q3, [{base}, #32]",
@@ -150,13 +166,11 @@ impl FpOwner {
                     "str {scratch:w}, [{base}, #{fpsr}]",
                     "mrs {scratch}, fpcr",
                     "str {scratch:w}, [{base}, #{fpcr}]",
-                    base = in(reg) self.owner, scratch = out(reg) _,
+                    base = in(reg) context, scratch = out(reg) _,
                     fpsr = const offset_of!(FpContext, user.fpsr),
                     fpcr = const offset_of!(FpContext, user.fpcr),
                     options(nostack),
-                );
-            }
-            self.owner = ptr::null_mut();
+            );
         }
     }
 }

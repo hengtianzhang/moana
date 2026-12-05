@@ -46,6 +46,9 @@ const _: () = {
 };
 
 /// `AArch64` 用户态浮点和 SIMD 寄存器现场。
+///
+/// Q0–Q31 各占两个 64 位字，低位字在前。字 64 的低 32 位是 FPSR，
+/// 高 32 位是 FPCR。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[repr(C, align(16))]
 pub struct UserFpContext {
