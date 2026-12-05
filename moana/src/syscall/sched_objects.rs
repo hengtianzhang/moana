@@ -53,7 +53,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let budget_ns = TimeNs::from(request.word(0));
             let period_ns = TimeNs::from(request.word(1));
             let extra = request.word(2);
-            let minimum = TimeNs::from(NSEC_PER_SEC.div_ceil(C::COUNTER_FREQUENCY_HZ));
+            let minimum = TimeNs::from(NSEC_PER_SEC.div_ceil(u64::from(C::COUNTER_FREQUENCY_HZ)));
             let maximum = Self::TICK_RATE
                 .ticks_to_nanos_floor(Tick::from(u64::MAX / 4))
                 .unwrap_or(TimeNs::from(u64::MAX));

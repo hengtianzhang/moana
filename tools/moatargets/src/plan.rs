@@ -370,7 +370,7 @@ fn boot_constants(
         ConstItem { name: "VA_BITS", value: ConstValue::U8(platform.va_bits) },
         ConstItem {
             name: "COUNTER_FREQUENCY_HZ",
-            value: ConstValue::U64(platform.counter_frequency_hz),
+            value: ConstValue::U32(platform.counter_frequency_hz),
         },
         ConstItem { name: "PSCI_CONDUIT", value: ConstValue::PsciConduit(platform.psci_conduit) },
         ConstItem {
@@ -659,7 +659,7 @@ mod tests {
                 assert_eq!(generated, boot, "{}", target.name);
                 assert_eq!(
                     constant(&target, core, Scope::Kernel, "COUNTER_FREQUENCY_HZ"),
-                    Some(ConstValue::U64(target.parameters.counter_frequency_hz)),
+                    Some(ConstValue::U32(target.parameters.counter_frequency_hz)),
                     "{}",
                     target.name
                 );

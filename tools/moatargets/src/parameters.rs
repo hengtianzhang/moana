@@ -38,7 +38,7 @@ pub struct TargetParameters {
     /// 页表模式。
     pub translation_mode: TranslationMode,
     /// 系统计数器频率，`Hz`。
-    pub counter_frequency_hz: u64,
+    pub counter_frequency_hz: u32,
     /// `PSCI` 调用通道。
     pub psci_conduit: PsciConduit,
     /// 目标支持的 `DMA` 路径所需的额外缓存隔离对齐，单位为字节。
@@ -348,7 +348,7 @@ CounterFrequencyHz => ParameterRule {
                 requires: &[],
                 allowed: &[],
                 min: 1,
-                max: 4294967295,
+                max: u32::MAX as u64,
                 multiple: 1,
                 power_of_two: false,
             },
@@ -382,7 +382,7 @@ impl Parameter {
             Parameter::PaBits => u64::from(core.pa_bits),
             Parameter::VaBits => u64::from(platform.va_bits),
             Parameter::PageSize => platform.page_size,
-            Parameter::CounterFrequencyHz => platform.counter_frequency_hz,
+            Parameter::CounterFrequencyHz => u64::from(platform.counter_frequency_hz),
             Parameter::SveVlBits => u64::from(core.sve_vl_bits?),
             Parameter::SmeSvlBits => u64::from(core.sme_svl_bits?),
             Parameter::IcacheLineBytes => u64::from(core.icache_line_bytes),

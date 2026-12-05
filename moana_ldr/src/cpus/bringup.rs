@@ -33,7 +33,7 @@ pub(crate) fn bringup<C: LoaderConfig>(primary: usize) {
         let start = tick();
         while ONLINE.load(Ordering::Acquire) != expected {
             assert!(
-                tick().wrapping_sub(start) < C::COUNTER_FREQUENCY_HZ
+                tick().wrapping_sub(start) < u64::from(C::COUNTER_FREQUENCY_HZ)
                     || ONLINE.load(Ordering::Acquire) == expected,
                 "timed out waiting for CPU affinity {affinity:#010x}"
             );

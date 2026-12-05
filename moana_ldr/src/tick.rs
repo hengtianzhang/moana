@@ -12,6 +12,7 @@ pub(crate) fn tick_init<C: LoaderConfig>() {
         panic!("configured counter frequency {frequency} differs from CNTFRQ_EL0 {actual}");
     }
 
+    let frequency = u64::from(frequency);
     let period = (NSEC_PER_SEC * 1_000 + frequency / 2) / frequency;
     let nanos = period / 1_000;
     let fraction = period % 1_000;

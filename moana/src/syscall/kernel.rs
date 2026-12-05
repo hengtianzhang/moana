@@ -247,12 +247,12 @@ mod tests {
     use crate::kernel::KernelState;
     use crate::syscall::{Refill, SchedulingContext, Tcb, ThreadState};
 
-    pub(crate) struct TestBoard<const HZ: u64>;
+    pub(crate) struct TestBoard<const HZ: u32>;
 
-    impl<const HZ: u64> BootConfig for TestBoard<HZ> {
+    impl<const HZ: u32> BootConfig for TestBoard<HZ> {
         const PA_BITS: u8 = 48;
         const VA_BITS: u8 = 48;
-        const COUNTER_FREQUENCY_HZ: u64 = HZ;
+        const COUNTER_FREQUENCY_HZ: u32 = HZ;
         const PSCI_CONDUIT: PsciConduit = PsciConduit::Hvc;
         const DMA_CACHE_ALIGNMENT: usize = 0;
         const ASID_BITS: u8 = 8;
@@ -264,7 +264,7 @@ mod tests {
         const CPU_CAP: CpuCap = CpuCap::NONE;
     }
 
-    impl<const HZ: u64> KernelConfig for TestBoard<HZ> {
+    impl<const HZ: u32> KernelConfig for TestBoard<HZ> {
         const TIMER_INTID: u16 = 27;
         const IRQCHIP: IrqchipConfig = IrqchipConfig::GicV2 {
             irq_count: 1020,
@@ -281,7 +281,7 @@ mod tests {
         }
 
         // 宿主测试页表直接使用进程内地址，因此物理地址无需换算。
-        pub(crate) fn test_entry_at<const HZ: u64>(
+        pub(crate) fn test_entry_at<const HZ: u32>(
             storage: &mut FakeLock<Self>,
         ) -> KernelEntry<'_, TestBoard<HZ>, 0> {
             // SAFETY: 测试独占自己的实例，guard 的生命周期受此借用约束。

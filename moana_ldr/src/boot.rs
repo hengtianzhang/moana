@@ -72,7 +72,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     // SAFETY: 主核独占应用包和本核尾表的目标范围，并在全部从核之后交接。
     let packages = unsafe { packages.prepare::<C>(cpuid, &loader, &tables) };
 
-    let boot_timeout = const { C::COUNTER_FREQUENCY_HZ * KERNEL_BOOT_TIMEOUT_SECS };
+    let boot_timeout = const { C::COUNTER_FREQUENCY_HZ as u64 * KERNEL_BOOT_TIMEOUT_SECS };
     for secondary in (0..C::CPU_MAP.len()).filter(|&secondary| secondary != cpuid) {
         // SAFETY: 目标从核仍在加载器等待，装载布局已在任何放行前校验。
         let (launch, bootinfo_pa) = unsafe { packages.load_cpu::<C>(secondary) };

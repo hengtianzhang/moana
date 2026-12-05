@@ -18,7 +18,7 @@ pub trait BootConfig {
     const VA_BITS: u8;
 
     /// 系统计数器频率，单位为 Hz，须与本核 `CNTFRQ_EL0` 的非零 32 位值一致。
-    const COUNTER_FREQUENCY_HZ: u64;
+    const COUNTER_FREQUENCY_HZ: u32;
 
     /// 平台指定的 PSCI 调用通道，固件版本须至少为 0.2。
     const PSCI_CONDUIT: PsciConduit;
@@ -63,10 +63,7 @@ const fn valid_cache_step(bytes: u32) -> bool {
 pub const fn validate_boot_config<C: BootConfig>(uses_gicv3: bool) {
     let _ = pa_range(C::PA_BITS);
     assert!(C::VA_BITS == 48, "boot page tables require 48-bit VA");
-    assert!(
-        C::COUNTER_FREQUENCY_HZ != 0 && C::COUNTER_FREQUENCY_HZ <= u32::MAX as u64,
-        "COUNTER_FREQUENCY_HZ must fit the nonzero 32-bit CNTFRQ_EL0 frequency"
-    );
+    assert!(C::COUNTER_FREQUENCY_HZ != 0, "COUNTER_FREQUENCY_HZ must be nonzero");
     assert!(
         C::DMA_CACHE_ALIGNMENT == 0
             || (C::DMA_CACHE_ALIGNMENT.is_power_of_two()
@@ -100,13 +97,17 @@ pub const fn validate_boot_config<C: BootConfig>(uses_gicv3: bool) {
 ///
 /// 在非 `AArch64` 裸机目标上调用时触发。
 #[inline]
-pub fn validate_counter_frequency<C: BootConfig>() -> Result<(), u64> {
+pub fn validate_counter_frequency<C: BootConfig>() -> Result<(), u32> {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
-            let hz: u64;
+            let hz: u32;
             // SAFETY: 启动代码在 EL1 读取本核系统计数器的频率。
             unsafe {
-                core::arch::asm!("mrs {}, cntfrq_el0", out(reg) hz, options(nomem, nostack, preserves_flags));
+                core::arch::asm!(
+                    "mrs {hz:x}, cntfrq_el0",
+                    hz = out(reg) hz,
+                    options(nomem, nostack, preserves_flags),
+                );
             }
             if hz == C::COUNTER_FREQUENCY_HZ { Ok(()) } else { Err(hz) }
         }

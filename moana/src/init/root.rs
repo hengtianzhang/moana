@@ -398,7 +398,8 @@ pub(super) unsafe fn start<C: KernelConfig>(
         arch::install_root_ttbr0::<C>(pages.pgd);
         k.context.active_ttbr0 = arch::ttbr0_value(pages.pgd.value(), ROOT_ASID);
         let now = arch::counter();
-        (*sc).configure_refills(now, (C::COUNTER_FREQUENCY_HZ / 100).max(1), 0, 4, false);
+        let budget = (u64::from(C::COUNTER_FREQUENCY_HZ) / 100).max(1);
+        (*sc).configure_refills(now, budget, 0, 4, false);
         FakeLock::fake_unlock(k);
         arch::begin::<C>(tcb)
     }

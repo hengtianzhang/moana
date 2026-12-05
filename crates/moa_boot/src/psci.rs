@@ -55,7 +55,7 @@ impl PsciConduit {
     /// # Safety
     ///
     /// 调用者须在固件支持的特权态使用平台指定的通道。
-    #[inline]
+    #[inline(always)]
     pub unsafe fn validate_version(self) -> Result<u32, i32> {
         // SAFETY: 调用方已选择有效通道，PSCI_VERSION 无参数。
         let version = unsafe { self.invoke(PsciFunction::Version, 0, 0, 0) };
