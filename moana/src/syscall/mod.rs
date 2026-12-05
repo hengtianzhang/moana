@@ -35,10 +35,11 @@ pub(crate) use error::InvocationError;
 pub(crate) use fastpath::IpcPath;
 pub(crate) use fp_context::FpContext;
 pub(crate) use invocation::Invocation;
+pub(crate) use irq::IrqState;
 pub(crate) use kernel::KernelEntry;
 pub(crate) use objects::{
     Endpoint, Notification, Refill, Reply, SchedulingContext, Tcb, TcbSlot, ThreadState,
 };
 pub(crate) use queue::{ReadyQueue, ReleaseQueue};
 pub(crate) use sched::DomainEntry;
-pub(crate) use vm_objects::{AsidPool, AsidPoolEntry, IrqState};
+pub(crate) use vm_objects::{AsidPool, AsidPoolEntry};

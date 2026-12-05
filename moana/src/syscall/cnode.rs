@@ -56,8 +56,6 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         unsafe {
             let old = &(*source).cap;
             let revocable = old.is_untyped()
-                || (old.kind() == CapabilityKind::IrqControl
-                    && cap.kind() == CapabilityKind::IrqHandler)
                 || (old.kind() == CapabilityKind::Frame
                     && cap.kind() == CapabilityKind::DebugPatch)
                 || (matches!(old.kind(), CapabilityKind::Endpoint | CapabilityKind::Notification)
@@ -65,9 +63,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let exhaust = old.is_untyped()
                 && cap.kind() == old.kind()
                 && old.address() == cap.address()
-                && old.size_bits() == cap.size_bits();
+                && old.untyped_bounds().1 == cap.untyped_bounds().1;
             if exhaust {
-                (*source).cap = old.with_data(old.untyped_bounds().1);
+                (*source).cap = old.with_untyped_cursor(old.untyped_bounds().1);
             }
             let next = (*source).next();
             (*dest).cap = cap;
@@ -155,9 +153,6 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 return Self::object_physical_address(b)
                     .is_some_and(|address| address >= start && address - start < bytes);
             }
-            if a.kind() == CapabilityKind::IrqControl && b.kind() == CapabilityKind::IrqHandler {
-                return true;
-            }
             if a.kind() != b.kind() || a.address() != b.address() {
                 return false;
             }
@@ -205,12 +200,13 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     fn object_physical_address(cap: &Capability) -> Option<u64> {
         match cap.kind() {
             CapabilityKind::Untyped | CapabilityKind::SharedUntyped => Some(cap.untyped_bounds().0),
-            CapabilityKind::Frame | CapabilityKind::DebugPatch => Some(cap.address()),
+            CapabilityKind::Frame | CapabilityKind::DebugPatch | CapabilityKind::IrqHandler => {
+                Some(cap.address())
+            },
             CapabilityKind::Null
             | CapabilityKind::SchedulingControl
             | CapabilityKind::DomainControl
             | CapabilityKind::IrqControl
-            | CapabilityKind::IrqHandler
             | CapabilityKind::AsidControl
             | CapabilityKind::PowerControl => None,
             _ => Some((cap.pointer::<u8>() as u64).wrapping_sub(RAM_BASE)),
@@ -497,7 +493,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 | CapabilityKind::PageTable
                 | CapabilityKind::Frame
                 | CapabilityKind::AsidPool => self.finalise_vm(slot, cap, final_cap)?,
-                CapabilityKind::IrqHandler => self.finalise_irq(slot, cap, final_cap)?,
+                CapabilityKind::IrqHandler if final_cap => self.finalise_irq(cap)?,
                 _ => {},
             }
             Ok(Capability::NULL)

@@ -12,15 +12,8 @@ use super::{TrapFrame, regs, trap, ttbr0_value};
 use crate::config::{IrqchipConfig, KernelConfig};
 use crate::syscall::{KernelEntry, Tcb, TcbSlot, ThreadState};
 
-pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb, spis: &[u16]) -> ! {
+pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
     let mut kernel = unsafe { KernelEntry::<C>::new() };
-    for entry in &mut kernel.irq.lines[32..C::IRQCHIP.irq_count() as usize] {
-        entry.reserved = true;
-    }
-    for &irq in spis {
-        kernel.irq.lines[usize::from(irq)].reserved = false;
-    }
-    kernel.irq.lines[usize::from(C::TIMER_INTID)].reserved = true;
     unsafe {
         kernel.sched.now = regs::cntvct_el0();
         kernel.make_ready(thread);

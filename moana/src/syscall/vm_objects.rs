@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 页表、ASID 池及 IRQ 的固定大小状态。
+//! ASID 池及其登记项。
 
 use core::{ptr, slice};
 
 use moa_sizes::Sizes;
-
-use super::CapabilitySlot;
 
 #[derive(Debug)]
 #[repr(C, align(4096))]
@@ -48,15 +46,6 @@ impl AsidPoolEntry {
             Some(index)
         }
     }
-}
-
-#[derive(Debug)]
-pub(crate) struct IrqState {
-    pub(crate) claimed: bool,
-    pub(crate) reserved: bool,
-    /// 自上次交付以来，handler 已经请求 GIC 使能此中断。
-    pub(crate) enabled_by_ack: bool,
-    pub(crate) notification: CapabilitySlot,
 }
 
 const _: () = assert!(size_of::<AsidPool>() == usize::SZ_4K);

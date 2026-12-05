@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 本核启动和运行期间唯一的全局存储。
 
-use core::mem;
 use core::ops::Deref;
 
 use moa_boot::BootCpu;
@@ -57,7 +56,14 @@ pub(crate) struct VmState {
 pub(crate) struct Interrupts {
     #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
     pub(crate) gic: Gic,
-    pub(crate) lines: [IrqState; 1020],
+    pub(crate) lines: &'static mut [*mut IrqState],
+    pub(crate) routed_spis: &'static [u32],
+}
+
+impl Interrupts {
+    pub(crate) fn spi_is_routed(&self, irq: usize) -> bool {
+        self.routed_spis[irq / 32] & (1 << (irq % 32)) != 0
+    }
 }
 
 /// 掉电期间保存的处理器和分发器现场。
@@ -121,8 +127,8 @@ impl KernelState {
             irq: Interrupts {
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
                 gic: Gic::new(),
-                // SAFETY: IRQ 状态由 false、空能力和空链接组成，全零表示有效。
-                lines: unsafe { mem::zeroed() },
+                lines: &mut [],
+                routed_spis: &[],
             },
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             power: PowerState { resume: Resume::new(), spi_save: &mut [] },

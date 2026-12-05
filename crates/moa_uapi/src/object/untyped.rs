@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Untyped 能力的对象方法。
 
+use moa_sizes::Sizes;
 use moa_types::repr_enum;
 
 repr_enum! {
@@ -17,22 +18,23 @@ repr_enum! {
         /// 从 Untyped 创建对象，并把新能力放入目标 CNode 的连续空槽。
         ///
         /// ```text
-        /// pub fn untyped_retype(untyped: Cap<Untyped>, ty: ObjectType, log2_size: u64,
+        /// pub fn untyped_retype(untyped: Cap<Untyped>, ty: ObjectType, size: u64,
         ///     dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64, offset: u64,
-        ///     count: u64) -> (ErrorCode, u64);
+        ///     count: u64, alignment: u64) -> (ErrorCode, u64);
         /// ```
         ///
-        /// `untyped`（`x0`）为调用目标，请求消息头为 `MessageInfo::with_caps(1, 1, 6)`。
-        /// 调用线程须提供可读的 IPC buffer，供内核读取 MR4、MR5 和附带能力 0。
+        /// `untyped`（`x0`）为调用目标，请求消息头为 `MessageInfo::with_caps(1, 1, 7)`。
+        /// 调用线程须提供可读的 IPC buffer，供内核读取 MR4–MR6 和附带能力 0。
         ///
         /// | 消息项 | 传递位置 | 参数 | 含义 |
         /// | --- | --- | --- | --- |
         /// | MR0 | `x2` | `ty` | [`ObjectType`](crate::ObjectType) 的整数值 |
-        /// | MR1 | `x3` | `log2_size` | 可变大小对象的大小参数 |
+        /// | MR1 | `x3` | `size` | 可变大小对象的大小参数 |
         /// | MR2 | `x4` | `dest_index` | 从 `dest_root` 查找目标 CNode 的索引 |
         /// | MR3 | `x5` | `dest_depth` | 解析 `dest_index` 的位数，范围为 0–64 |
         /// | MR4 | `msg[4]` | `offset` | 目标 CNode 中首个接收槽的下标 |
         /// | MR5 | `msg[5]` | `count` | 连续创建的对象和能力数量 |
+        /// | MR6 | `msg[6]` | `alignment` | 每个对象的额外对齐字节数，0 使用默认对齐 |
         /// | 附带能力 0 | `caps_or_badges[0]` | `dest_root` | 查找目标 CNode 的起点 |
         ///
         /// 回复的 `x0` 为零，`x1` 的 label 按 [`ErrorCode`](crate::ErrorCode) 解释。
@@ -45,16 +47,18 @@ repr_enum! {
         /// 从 `offset` 开始的连续 `count` 个槽必须全部为空，且不能越过该 CNode 的边界。
         /// `count` 的范围为 `1..=UntypedOp::MAX_OBJECTS`。
         ///
-        /// `log2_size` 的单位随 `ty` 而定：
+        /// `size` 的单位随 `ty` 而定。
         ///
-        /// - Untyped：字节数的以 2 为底的对数，至少为 4。
+        /// - Untyped 的大小以字节计，至少为 16，须为 8 的倍数。超过
+        ///   [`MAX_EXACT_SIZE`](Self::MAX_EXACT_SIZE) 时须为 2 的幂。默认对齐为 8 字节。
         /// - SchedContext：字节数的以 2 为底的对数，至少为 7。
         /// - CNode：槽数的以 2 为底的对数，至少为 1。
         /// - 其他类型：内核按类型确定大小，忽略该参数，调用方应填零。
         ///
-        /// 所有类型都要求 `log2_size < 64`。
+        /// 除 Untyped 外均要求 `size < 64`。
         /// 单个对象至多占用 `1 << ObjectType::MAX_SIZE_BITS` 字节。
-        /// 内核按对象类型对齐物理地址，再按对象的实际字节数连续分配 `count` 个对象。
+        /// 非零的 `alignment` 须为 2 的幂，且至多为单个对象的最大字节数。
+        /// 内核以对象默认对齐和 `alignment` 的较大值对齐每个对象的物理起点。
         /// `offset` 只控制能力写入位置，不指定物理内存偏移；对齐跳过的空间也被消耗。
         /// 只要仍有派生对象，就不会复用前面的空洞；全部派生对象删除后，
         /// 下一次重类型化可以重置游标并从头使用该内存块。
@@ -66,7 +70,7 @@ repr_enum! {
         /// 错误：
         ///
         /// - `IllegalOperation`：方法编号无效，或本核无硬件调试槽却请求创建 DebugContext。
-        /// - `TruncatedMessage`：不足六个消息字，或缺少目标 CNode 能力。
+        /// - `TruncatedMessage`：不足七个消息字，或缺少目标 CNode 能力。
         /// - `InvalidArgument`：对象类型无效、可变对象过小，或内存属性不允许创建该类型。
         /// - `RangeError`：大小参数、寻址深度、起始槽或对象数量越界。
         /// - `FailedLookup`：目标 CNode 的寻址失败，或解析结果不是 CNode。
@@ -81,6 +85,9 @@ repr_enum! {
 }
 
 impl UntypedOp {
+    /// 子 Untyped 支持精确字节长度的最大值。
+    pub const MAX_EXACT_SIZE: u64 = u32::MAX as u64 * u64::SZ_8;
+
     /// 单次重类型化最多创建的对象数量，采用 seL4 的默认上限。
     ///
     /// Moana 将此上限固定为 ABI 常量，不随板型变化；更大的批次应拆成多次调用。

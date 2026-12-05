@@ -21,15 +21,19 @@ repr_enum! {
         /// 领取一个中断的处理能力，保留现有触发方式。
         ///
         /// ```text
-        /// pub fn irq_control_get(ctl: Cap<IrqControl>, irq: u64, dest_root: Cap<CNode>,
-        ///     dest_index: u64, dest_depth: u64) -> ErrorCode;
+        /// pub fn irq_control_get(ctl: Cap<IrqControl>, untyped: Cap<Untyped>, irq: u64,
+        ///     dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(1, 1, 3)`。
-        /// MR0–MR2 为 `irq`、`dest_index`、`dest_depth`，附带能力 0 为 `dest_root`。
-        /// 新能力类型为 [`IrqHandler`](crate::IrqHandler)。
-        /// 中断号超过平台范围返回 `RangeError`；已领取或被内核占用返回 `RevokeFirst`。
-        /// 已有 handler 的所有副本都删除后才能重新领取，不允许两个独立 handler。
+        /// 请求为 `MessageInfo::with_caps(1, 2, 3)`，MR0–MR2 为 `irq`、
+        /// `dest_index`、`dest_depth`。附带能力 0、1 为 `untyped`、`dest_root`。
+        /// Untyped 必须是 [`HANDLER_SIZE`](Self::HANDLER_SIZE) 字节的普通内存，
+        /// 起点按 8 字节对齐。类型、大小或对齐不符返回 `InvalidCapability`。
+        /// Untyped 存在派生后代时返回 `RevokeFirst`。
+        /// 中断号超出平台范围返回 `RangeError`。已领取、被内核占用或未路由到本核时，
+        /// 返回 `RevokeFirst`。
+        /// 成功时占用整块 Untyped，并从它派生 [`IrqHandler`](crate::IrqHandler)。
+        /// 删除 handler 的最后一份能力后，可以重新领取此中断。
         Get,
         /// 从普通 Untyped 创建绑定编号和目标核集合的核间中断发送能力。
         ///
@@ -51,9 +55,9 @@ repr_enum! {
         /// 中断号越界返回 `RangeError`，平台不支持 IPI 发送时返回 `IllegalOperation`。
         ///
         /// 掩码字节数为 `mask_bytes = cpumask.len() * 8`。
-        /// 普通 Untyped 的大小须恰为 `max(16, mask_bytes.next_power_of_two())` 字节。
+        /// 普通 Untyped 的大小须恰为 `max(16, mask_bytes)` 字节，起点按 8 字节对齐。
         /// 启动核数为 1–64 时，掩码只有一个 `u64`，须提供恰好 16 字节的普通 Untyped。
-        /// 类型或大小不符、使用设备内存时返回 `InvalidCapability`。
+        /// 类型、大小或对齐不符、使用设备内存时返回 `InvalidCapability`。
         /// Untyped 仍有派生后代时返回 `RevokeFirst`。
         /// 成功时占用整块 Untyped，将内核校验过的目标掩码保存在其中。
         /// 新 [`IpiSignal`](crate::IpiSignal) 能力从该 Untyped 派生，直接写入目标空槽。
@@ -66,6 +70,9 @@ repr_enum! {
 }
 
 impl IrqControlOp {
+    /// `Get` 所需的普通 Untyped 字节数。
+    pub const HANDLER_SIZE: u64 = 40;
+
     /// `IssueIpiSignal` 请求中第一个 CPU 掩码字的 MR 下标。
     pub const IPI_MASK_START: u64 = 3;
 }

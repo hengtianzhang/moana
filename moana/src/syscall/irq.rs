@@ -3,7 +3,7 @@
 
 use core::ptr;
 
-use moa_align::floor_log2;
+use moa_sizes::Sizes;
 use moa_uapi::{CapRights, ErrorCode, IrqControlOp, IrqHandlerOp};
 
 use super::capability::lookup_empty_slot;
@@ -12,6 +12,15 @@ use super::{
     Notification, Tcb,
 };
 use crate::config::KernelConfig;
+
+#[derive(Debug)]
+pub(crate) struct IrqState {
+    /// 自上次交付以来，handler 已经请求 GIC 使能此中断。
+    enabled_by_ack: bool,
+    notification: CapabilitySlot,
+}
+
+const _: () = assert!(size_of::<IrqState>() as u64 == IrqControlOp::HANDLER_SIZE);
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     pub(crate) unsafe fn invoke_irq(
@@ -23,9 +32,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let cap = &(*request.slot).cap;
             match cap.kind() {
                 CapabilityKind::IrqControl => self.issue_irq(request),
-                CapabilityKind::IrqHandler => {
-                    self.invoke_irq_handler(request, usize::try_from(cap.data()).unwrap())
-                },
+                CapabilityKind::IrqHandler => self.invoke_irq_handler(request, cap),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             }
         }
@@ -66,28 +73,42 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             // SAFETY: 请求的能力槽已解析且由本核独占。
             return unsafe { self.issue_ipi(request) };
         }
-        request.require(3, 1)?;
-        // SAFETY: 在修改归属或插入能力前核对硬件范围、归属和目标槽。
+        request.require(3, 2)?;
+        // SAFETY: 发布 IRQ 状态前验证硬件范围、归属、后备存储和目标槽。
         unsafe {
             let number = request.word(0);
             if number >= u64::from(C::IRQCHIP.irq_count()) {
                 return Err(InvocationError::range(0, u64::from(C::IRQCHIP.irq_count()) - 1));
             }
             let index = usize::try_from(number).unwrap();
-            if self.irq.lines[index].claimed || self.irq.lines[index].reserved {
+            if index == usize::from(C::TIMER_INTID)
+                || (index >= 32 && !self.irq.spi_is_routed(index))
+                || !self.irq.lines[index].is_null()
+            {
                 return Err(InvocationError::new(ErrorCode::RevokeFirst));
             }
-            let slot = lookup_empty_slot(request.cap(0), request.word(1), request.word(2))?;
+            let (untyped, start) = Self::require_untyped(
+                request,
+                IrqControlOp::HANDLER_SIZE,
+                align_of::<IrqState>() as u64,
+            )?;
+            let slot = lookup_empty_slot(request.cap(1), request.word(1), request.word(2))?;
+            let state = (start + RAM_BASE) as *mut IrqState;
+            state.write(IrqState {
+                enabled_by_ack: false,
+                notification: CapabilitySlot::new(Capability::NULL),
+            });
             let cap = Capability::new(
                 CapabilityKind::IrqHandler,
-                number,
+                start,
                 number,
                 CapRights::ALL,
                 0,
                 false,
             );
-            self.irq.lines[index].claimed = true;
-            Self::insert_cap(request.slot, slot, cap);
+            (*request.extra[0]).cap = untyped.with_untyped_cursor(IrqControlOp::HANDLER_SIZE);
+            Self::insert_cap(request.extra[0], slot, cap);
+            self.irq.lines[index] = state;
         }
         Ok(())
     }
@@ -104,8 +125,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if number > 15 {
                 return Err(InvocationError::range(0, 15));
             }
-            let bytes = (words * 8).next_power_of_two().max(16);
-            let (memory, start) = Self::require_untyped(request, bytes as u64)?;
+            let bytes = (u64::try_from(words).unwrap() * u64::SZ_8).max(u64::SZ_16);
+            let (memory, start) = Self::require_untyped(request, bytes, u64::SZ_8)?;
             let slot = lookup_empty_slot(request.cap(1), request.word(1), request.word(2))?;
             let first = usize::try_from(IrqControlOp::IPI_MASK_START).unwrap();
             let last = request.word(first + words - 1);
@@ -125,13 +146,13 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 3));
             }
             dest.add(words - 1).write(last);
-            (*request.extra[0]).cap = memory.with_data(bytes as u64);
+            (*request.extra[0]).cap = memory.with_untyped_cursor(bytes);
             let cap = Capability::new(
                 CapabilityKind::IpiSignal,
                 start,
                 number,
                 CapRights::WRITE,
-                u8::try_from(floor_log2(bytes)).unwrap(),
+                0,
                 false,
             );
             Self::insert_cap(request.extra[0], slot, cap);
@@ -142,13 +163,14 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     unsafe fn invoke_irq_handler(
         &mut self,
         request: &Invocation,
-        irq: usize,
+        handler: &Capability,
     ) -> Result<(), InvocationError> {
         let operation = IrqHandlerOp::try_from(request.label)
             .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
-        // SAFETY: handler 只能通过本核的唯一归属表创建，内部槽地址始终稳定。
+        // SAFETY: 能力保活后备对象，内部通知槽在对象存续期间地址稳定。
         unsafe {
-            let destination = ptr::from_mut(&mut self.irq.lines[irq].notification);
+            let state = handler.pointer::<IrqState>();
+            let destination = &raw mut (*state).notification;
             match operation {
                 IrqHandlerOp::SetNotification => {
                     request.require(0, 1)?;
@@ -170,7 +192,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         target_abi = "softfloat"
                     ))]
                     {
-                        self.ack_irq(irq);
+                        self.ack_irq(handler);
                     }
                     #[cfg(not(all(
                         target_arch = "aarch64",
@@ -185,34 +207,31 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     }
 
     #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-    pub(super) unsafe fn ack_irq(&mut self, irq: usize) {
-        if !self.irq.lines[irq].enabled_by_ack {
-            // SAFETY: 只有本核已领取的 handler 能到达此处。
-            unsafe { self.irq.gic.mask_irq::<C>(u32::try_from(irq).unwrap(), false) };
-            self.irq.lines[irq].enabled_by_ack = true;
+    pub(super) unsafe fn ack_irq(&mut self, handler: &Capability) {
+        // SAFETY: 当前核独占由 handler 保活的 IRQ 状态和对应的 GIC 路由。
+        unsafe {
+            let state = handler.pointer::<IrqState>();
+            if !(*state).enabled_by_ack {
+                self.irq.gic.mask_irq::<C>(u32::try_from(handler.data()).unwrap(), false);
+                (*state).enabled_by_ack = true;
+            }
         }
     }
 
     pub(crate) unsafe fn finalise_irq(
         &mut self,
-        _slot: *mut CapabilitySlot,
-        cap: &Capability,
-        final_cap: bool,
+        handler: &Capability,
     ) -> Result<(), InvocationError> {
-        if !final_cap {
-            return Ok(());
-        }
-        let irq = usize::try_from(cap.data()).unwrap();
+        let irq = usize::try_from(handler.data()).unwrap();
         // SAFETY: 最后一份 handler 删除时，本核独占归属表和对应的通知槽。
         unsafe {
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             {
                 self.irq.gic.mask_irq::<C>(u32::try_from(irq).unwrap(), true);
             }
-            let notification = ptr::from_mut(&mut self.irq.lines[irq].notification);
-            self.delete_slot(notification)?;
-            self.irq.lines[irq].claimed = false;
-            self.irq.lines[irq].enabled_by_ack = false;
+            let state = handler.pointer::<IrqState>();
+            self.delete_slot(&raw mut (*state).notification)?;
+            self.irq.lines[irq] = ptr::null_mut();
         }
         Ok(())
     }
@@ -226,17 +245,15 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         // SAFETY: 入口保证对象有效，通知能力的 MDB 关系保持对象存活。
         unsafe {
             self.account(now);
-            if irq < C::IRQCHIP.irq_count() {
+            if let Some(&state) = self.irq.lines.get(usize::try_from(irq).unwrap()) {
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
                 {
                     self.irq.gic.mask_irq::<C>(irq, true);
                 }
-                if let Ok(index) = usize::try_from(irq)
-                    && let Some(state) = self.irq.lines.get_mut(index)
-                {
-                    state.enabled_by_ack = false;
-                    let notification = &state.notification.cap;
-                    if state.claimed && notification.kind() == CapabilityKind::Notification {
+                if !state.is_null() {
+                    (*state).enabled_by_ack = false;
+                    let notification = &(*state).notification.cap;
+                    if notification.kind() == CapabilityKind::Notification {
                         let target = notification.pointer::<Notification>();
                         let badge = notification.data();
                         self.send_signal(target, badge);

@@ -66,7 +66,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig, const RAM_BASE: u64>(
         let mut masked = [0u32; 32];
         if offline {
             for irq in 32..C::IRQCHIP.irq_count() {
-                if !k.irq.lines[irq as usize].reserved && gic::enabled::<C>(irq as usize) {
+                if k.irq.spi_is_routed(irq as usize) && gic::enabled::<C>(irq as usize) {
                     masked[irq as usize / 32] |= 1 << (irq % 32);
                     k.irq.gic.mask_irq::<C>(irq, true);
                 }

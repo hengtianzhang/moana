@@ -154,6 +154,8 @@ cap_markers! {
     IrqControl,
     /// 特定中断的处理能力。
     ///
+    /// 由 [`IrqControlOp::Get`](crate::IrqControlOp::Get) 从普通 Untyped 派生。
+    /// 最后一份能力删除时，内核屏蔽中断、解除通知绑定并释放 INTID 的领取状态。
     /// 接受 [`IrqHandlerOp`](crate::IrqHandlerOp) 定义的对象方法。
     IrqHandler,
     /// 向固定的逻辑 CPU 集合发送指定核间中断（IPI）的能力。

@@ -22,10 +22,11 @@ repr_enum! {
         /// 请求为 `MessageInfo::with_caps(1, 2, 2)`。
         /// MR0、MR1 为 `dest_index`、`dest_depth`；附带能力 0、1 为 `untyped`、`dest_root`。
         /// 深度为 1–64，按 [`CNodeOp`](crate::CNodeOp) 的规则精确寻址目标槽。
-        /// Untyped 必须恰为 [`POOL_SIZE`](Self::POOL_SIZE) 字节，无派生后代且不是设备内存。
+        /// Untyped 必须恰为 [`POOL_SIZE`](Self::POOL_SIZE) 字节，起点按 4 KiB 对齐。
+        /// 它必须是普通内存，且不存在派生后代。
         /// 成功时消耗整块内存、清零池并登记其 ASID 范围；不通过回复传回新能力。
         ///
-        /// 内存类型或大小错误返回 `InvalidCapability`，仍有后代返回 `RevokeFirst`；
+        /// 内存类型、大小或对齐错误返回 `InvalidCapability`，仍有后代返回 `RevokeFirst`；
         /// 全局池表已满或目标槽非空返回 `DeleteFirst`，深度越界返回 `RangeError`，
         /// 目标槽寻址失败返回 `FailedLookup`。
         /// 查找空闲池的耗时随全局池表占用情况变化，另有固定大小的内存清零。

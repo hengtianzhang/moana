@@ -501,7 +501,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         request.require(2, 2)?;
         // SAFETY: 普通 Untyped 必须是独占的完整池内存，所有校验结束后才初始化池和插入能力。
         unsafe {
-            let (untyped, start) = Self::require_untyped(request, AsidControlOp::POOL_SIZE)?;
+            let (untyped, start) = Self::require_untyped(
+                request,
+                AsidControlOp::POOL_SIZE,
+                align_of::<AsidPool>() as u64,
+            )?;
             let destination = lookup_empty_slot(request.cap(1), request.word(0), request.word(1))?;
             let pool_index = self.vm.asid_pools[..(1usize << C::ASID_BITS).div_ceil(512)]
                 .iter()
@@ -519,7 +523,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 12,
                 false,
             );
-            (*request.extra[0]).cap = untyped.with_data(AsidControlOp::POOL_SIZE);
+            (*request.extra[0]).cap = untyped.with_untyped_cursor(AsidControlOp::POOL_SIZE);
             Self::insert_cap(request.extra[0], destination, cap);
             self.vm.asid_pools[pool_index] = AsidPoolEntry { pool, initialized: 1 };
             Ok(())

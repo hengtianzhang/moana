@@ -6,7 +6,7 @@ use core::ptr;
 
 use moa_sizes::Sizes;
 use moa_types::{newtype, repr_enum};
-use moa_uapi::{CapData, CapRights, ErrorCode, LookupError, PhysRange};
+use moa_uapi::{CapData, CapRights, ErrorCode, LookupError, PhysRange, UntypedOp};
 
 use super::InvocationError;
 use crate::mmap;
@@ -121,20 +121,61 @@ impl Capability {
     pub(crate) const NULL: Self = Self { data: 0, meta: 0 };
     const RIGHTS_SHIFT: u32 = 53;
     const SIZE_SHIFT: u32 = 57;
+    const EXACT_UNTYPED: u8 = 1;
 
     pub(crate) const fn is_untyped(&self) -> bool {
         matches!(self.kind(), CapabilityKind::Untyped | CapabilityKind::SharedUntyped)
     }
 
-    /// Untyped 的物理起点和字节数。初始能力以零大小位标记内核私有的精确范围。
-    pub(super) fn untyped_bounds(&self) -> (u64, u64) {
-        if self.size_bits() == 0 {
-            // SAFETY: 初始能力的区间边界在启动时写定，子 Untyped 的大小位至少为四。
-            let range = unsafe { &(*self.pointer::<UntypedRegion>()).range };
-            (range.start.value(), range.end.value() - range.start.value())
+    /// 创建子 Untyped。能装入 32 位的长度和游标均按 8 字节计，放在同一个数据字内。
+    ///
+    /// # Safety
+    /// 物理范围已验证为独占。超过精确编码上限的大小必须为 2 的幂。
+    pub(super) unsafe fn child_untyped(parent: &Self, physical: u64, size: u64) -> Self {
+        let (bits, data) = if size <= UntypedOp::MAX_EXACT_SIZE {
+            (Self::EXACT_UNTYPED, (size / u64::SZ_8) << u32::BITS)
         } else {
-            (self.address(), 1 << self.size_bits())
+            (u8::try_from(size.trailing_zeros()).unwrap(), 0)
+        };
+        // SAFETY: 范围已由 Retype 验证，内存类型和设备属性沿用父能力。
+        unsafe { Self::new(parent.kind(), physical, data, CapRights::ALL, bits, parent.device()) }
+    }
+
+    /// Untyped 的物理起点和字节数。大小位为零表示初始区间描述符。
+    pub(super) fn untyped_bounds(&self) -> (u64, u64) {
+        match self.size_bits() {
+            0 => {
+                // SAFETY: 初始能力的区间边界在启动时写定，描述符由本核保活。
+                let range = unsafe { &(*self.pointer::<UntypedRegion>()).range };
+                (range.start.value(), range.end.value() - range.start.value())
+            },
+            bits if bits == u64::from(Self::EXACT_UNTYPED) => {
+                (self.address(), (self.data >> u32::BITS) * u64::SZ_8)
+            },
+            bits => (self.address(), 1 << bits),
         }
+    }
+
+    pub(super) fn untyped_cursor(&self) -> u64 {
+        if self.size_bits() == u64::from(Self::EXACT_UNTYPED) {
+            (self.data & u64::from(u32::MAX)) * u64::SZ_8
+        } else {
+            self.data
+        }
+    }
+
+    /// 更新字节游标。
+    ///
+    /// # Safety
+    /// 能力须为 Untyped，游标按 8 字节对齐且不超过其长度。
+    #[must_use]
+    pub(super) unsafe fn with_untyped_cursor(&self, cursor: u64) -> Self {
+        let data = if self.size_bits() == u64::from(Self::EXACT_UNTYPED) {
+            (self.data & !u64::from(u32::MAX)) | (cursor / u64::SZ_8)
+        } else {
+            cursor
+        };
+        Self { data, meta: self.meta }
     }
 
     /// 创建由内核授予的能力。
@@ -483,10 +524,36 @@ pub(super) unsafe fn lookup_empty_slot(
 mod tests {
     use core::array;
 
-    use moa_uapi::{CapData, CapRights};
+    use moa_sizes::Sizes;
+    use moa_uapi::{CapData, CapRights, ObjectType, PhysRange, UntypedOp};
 
-    use super::{Capability, CapabilityKind, CapabilitySlot, lookup_ipc_pair};
+    use super::{Capability, CapabilityKind, CapabilitySlot, UntypedRegion, lookup_ipc_pair};
     use crate::syscall::{Endpoint, Reply};
+
+    #[test]
+    fn untyped_bounds_survive_cursor_updates_at_both_encoding_limits() {
+        let max = 1 << ObjectType::MAX_SIZE_BITS;
+        let mut region = UntypedRegion::new(PhysRange::new(u64::SZ_8, u64::SZ_8 + max));
+        // SAFETY: 测试只检查能力编码，模拟区间不会被解引用。
+        unsafe {
+            let parent = Capability::new(
+                CapabilityKind::Untyped,
+                &raw mut region as u64,
+                0,
+                CapRights::ALL,
+                0,
+                true,
+            );
+            for size in [UntypedOp::MAX_EXACT_SIZE, max] {
+                let cap = Capability::child_untyped(&parent, u64::SZ_8, size);
+                let consumed = cap.with_untyped_cursor(size);
+                assert_eq!(consumed.untyped_bounds(), (u64::SZ_8, size));
+                assert_eq!(consumed.untyped_cursor(), size);
+                assert_eq!(consumed.with_untyped_cursor(0), cap);
+                assert!(consumed.device());
+            }
+        }
+    }
 
     #[test]
     fn ipc_pair_checks_both_guards_and_walks_nested_cnodes() {

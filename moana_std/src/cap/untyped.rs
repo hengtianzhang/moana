@@ -13,7 +13,7 @@ use crate::ipc::{call4_4, ipc_buffer};
 /// dest 定位接收能力的 `CNode`；深度为零时直接使用根能力，忽略索引。
 /// offset 是该节点内的起始槽下标，count 是创建数量。
 /// 成功返回相对源 Untyped 物理起点的新游标，单位为字节，包含对齐填充。
-/// MR0–MR3 直接通过寄存器传递，offset、count 和目标根能力写入 IPC buffer。
+/// MR0–MR3 直接通过寄存器传递，其余参数和目标根能力写入 IPC buffer。
 ///
 /// # Errors
 ///
@@ -28,10 +28,11 @@ use crate::ipc::{call4_4, ipc_buffer};
 pub unsafe fn untyped_retype(
     untyped: Cap<Untyped>,
     ty: ObjectType,
-    log2_size: u64,
+    size: u64,
     dest: &CapPath,
     offset: u64,
     count: u64,
+    alignment: u64,
 ) -> Result<u64> {
     let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
@@ -39,12 +40,13 @@ pub unsafe fn untyped_retype(
         let buffer = IpcBuffer::from_ptr(ptr);
         buffer.set_mr(4, offset);
         buffer.set_mr(5, count);
+        buffer.set_mr(6, alignment);
         buffer.set_cap(0, dest.root);
     }
-    let info = MessageInfo::with_caps(UntypedOp::Retype.value(), 1, 6);
+    let info = MessageInfo::with_caps(UntypedOp::Retype.value(), 1, 7);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { call4_4(untyped.erase(), info, ty.value(), log2_size, dest.index, dest.depth) };
+        unsafe { call4_4(untyped.erase(), info, ty.value(), size, dest.index, dest.depth) };
     // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
     unsafe {
         decode_status!(info, mr0, mr1, mr2, mr3 => {

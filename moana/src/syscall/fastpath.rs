@@ -159,7 +159,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 if target.kind() == CapabilityKind::IrqHandler
                     && MessageInfo::from(info).label() == moa_uapi::IrqHandlerOp::Ack.value()
                 {
-                    self.ack_irq(usize::try_from(target.data()).unwrap());
+                    self.ack_irq(target);
                     (*sender).frame.user.x[0] = 0;
                     (*sender).frame.user.x[1] = 0;
                     return IpcPath::Resume;

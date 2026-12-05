@@ -18,8 +18,8 @@ use crate::kernel::KERNEL;
 use crate::memblock::Memblock;
 use crate::mmap::{RAM_VIRT_BASE, RootPages, init_paging, init_root_vspace, phys_to_virt};
 use crate::syscall::{
-    AsidPool, AsidPoolEntry, Capability, CapabilityKind, CapabilitySlot, FpContext, KernelEntry,
-    Mapping, Refill, SchedulingContext, Tcb, TcbSlot, ThreadState, UntypedRegion,
+    AsidPool, AsidPoolEntry, Capability, CapabilityKind, CapabilitySlot, FpContext, IrqState,
+    KernelEntry, Mapping, Refill, SchedulingContext, Tcb, TcbSlot, ThreadState, UntypedRegion,
 };
 
 #[moa_sec_macros::init]
@@ -317,6 +317,25 @@ pub(super) unsafe fn start<C: KernelConfig>(
         let dest = slice::from_raw_parts_mut(phys_to_virt(storage) as *mut PhysRange, count);
         dest.copy_from_slice(memblock.memory().regions());
         k.topology.private_ram = dest;
+
+        let irq_count = C::IRQCHIP.irq_count() as usize;
+        let lines = allocate::<*mut IrqState>(
+            memblock,
+            (irq_count * size_of::<*mut IrqState>()) as u64,
+            align_of::<*mut IrqState>() as u64,
+        );
+        k.irq.lines = slice::from_raw_parts_mut(lines, irq_count);
+        let banks = irq_count.div_ceil(32);
+        let routes =
+            allocate::<u32>(memblock, (banks * size_of::<u32>()) as u64, align_of::<u32>() as u64);
+        let routes = slice::from_raw_parts_mut(routes, banks);
+        for &irq in spis {
+            let irq = usize::from(irq);
+            assert!((32..irq_count).contains(&irq));
+            routes[irq / 32] |= 1 << (irq % 32);
+        }
+        k.irq.routed_spis = routes;
+
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
         {
             use crate::arch::SpiBank;
@@ -370,7 +389,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         let now = arch::counter();
         (*sc).configure_refills(now, (C::COUNTER_FREQUENCY_HZ / 100).max(1), 0, 4, false);
         FakeLock::fake_unlock(k);
-        arch::begin::<C>(tcb, spis)
+        arch::begin::<C>(tcb)
     }
 }
 
