@@ -96,7 +96,7 @@ pub const fn validate_boot_config<C: BootConfig>(uses_gicv3: bool) {
 /// # Panics
 ///
 /// 在非 `AArch64` 裸机目标上调用时触发。
-#[inline]
+#[inline(always)]
 pub fn validate_counter_frequency<C: BootConfig>() -> Result<(), u32> {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
