@@ -9,9 +9,9 @@ use moa_sizes::Sizes;
 use moa_uapi::{CapRights, ErrorCode, LookupError, ObjectType, UntypedOp};
 
 use super::{
-    Capability, CapabilityKind, CapabilitySlot, DebugContext, Endpoint, FpContext, Invocation,
-    InvocationError, KernelEntry, Notification, Refill, Reply, SchedulingContext, Tcb,
-    UntypedRegion, lookup_slot,
+    AsidPool, Capability, CapabilityKind, CapabilitySlot, DebugContext, Endpoint, FpContext,
+    Invocation, InvocationError, IrqState, KernelEntry, Notification, Refill, Reply,
+    SchedulingContext, Tcb, UntypedRegion, lookup_slot,
 };
 use crate::config::KernelConfig;
 
@@ -26,7 +26,12 @@ impl ObjectLayout {
         Self { size: size_of::<T>() as u64, align: align_of::<T>() as u64, cap_bits: 0 }
     }
 
-    fn new(ty: ObjectType, requested: u64, debug_slots: usize) -> Result<Self, InvocationError> {
+    fn new(
+        ty: ObjectType,
+        requested: u64,
+        debug_slots: usize,
+        cpu_count: u64,
+    ) -> Result<Self, InvocationError> {
         if ty != ObjectType::Untyped && requested >= 64 {
             return Err(InvocationError::range(0, 63));
         }
@@ -50,6 +55,13 @@ impl ObjectLayout {
             ObjectType::Endpoint => return Ok(Self::fixed::<Endpoint>()),
             ObjectType::Notification => return Ok(Self::fixed::<Notification>()),
             ObjectType::Reply => return Ok(Self::fixed::<Reply>()),
+            ObjectType::IrqHandler => return Ok(Self::fixed::<IrqState>()),
+            ObjectType::AsidPool => return Ok(Self::fixed::<AsidPool>()),
+            ObjectType::IpiSignal => {
+                let bytes = cpu_count.div_ceil(64) * u64::SZ_8;
+                let size = bytes.max(1 << ObjectType::MIN_SIZE_BITS);
+                return Ok(Self { size, ..Self::fixed::<u64>() });
+            },
             ObjectType::DebugContext => {
                 if debug_slots == 0 {
                     return Err(InvocationError::new(ErrorCode::IllegalOperation));
@@ -86,29 +98,6 @@ impl ObjectLayout {
 }
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    /// 首个附带能力须独占一块大小恰好匹配的普通 Untyped。返回能力和物理起点。
-    pub(super) unsafe fn require_untyped(
-        request: &Invocation,
-        bytes: u64,
-        align: u64,
-    ) -> Result<(Capability, u64), InvocationError> {
-        // SAFETY: 调用方已检查附带能力数量，槽及其派生链接在本次调用期间有效。
-        unsafe {
-            let cap = request.cap(0);
-            if cap.kind() != CapabilityKind::Untyped || cap.device() {
-                return Err(InvocationError::argument(ErrorCode::InvalidCapability, 1));
-            }
-            let (start, size) = cap.untyped_bounds();
-            if size != bytes || !is_aligned(start, align) {
-                return Err(InvocationError::argument(ErrorCode::InvalidCapability, 1));
-            }
-            if Self::has_children(request.extra[0]) {
-                return Err(InvocationError::new(ErrorCode::RevokeFirst));
-            }
-            Ok((*cap, start))
-        }
-    }
-
     pub(crate) unsafe fn invoke_untyped(
         &mut self,
         invocation: &Invocation,
@@ -122,8 +111,12 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let ty = ObjectType::try_from(invocation.word(0))
                 .ok_or_else(|| InvocationError::argument(ErrorCode::InvalidArgument, 0))?;
             let requested = invocation.word(1);
-            let layout =
-                ObjectLayout::new(ty, requested, self.context.debug.slot_counts.slot_count())?;
+            let layout = ObjectLayout::new(
+                ty,
+                requested,
+                self.context.debug.slot_counts.slot_count(),
+                self.topology.cpus.len() as u64,
+            )?;
             let alignment = invocation.word(6);
             if alignment > 1 << ObjectType::MAX_SIZE_BITS {
                 return Err(InvocationError::range(0, 1 << ObjectType::MAX_SIZE_BITS));
@@ -301,6 +294,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 },
                 // 私有 Untyped 已清零，初始寄存器为零且没有绑定线程。
                 ObjectType::FpContext => CapabilityKind::FpContext,
+                // 清零已初始化空通知槽，其他对外关联在配置时建立。
+                ObjectType::IrqHandler => CapabilityKind::UnconfiguredIrqHandler,
+                ObjectType::IpiSignal => CapabilityKind::UnconfiguredIpiSignal,
+                ObjectType::AsidPool => CapabilityKind::UnconfiguredAsidPool,
                 ObjectType::CNode => CapabilityKind::CNode,
                 ObjectType::VSpace => CapabilityKind::VSpace,
                 ObjectType::PageTable => CapabilityKind::PageTable,
@@ -322,7 +319,8 @@ mod tests {
     use moa_uapi::{CapRights, ErrorCode, IpcBuffer, ObjectType, PhysRange, UntypedOp};
 
     use super::{
-        Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, Tcb, UntypedRegion,
+        Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, ObjectLayout, Tcb,
+        UntypedRegion,
     };
     use crate::config::KernelConfig;
     use crate::kernel::KernelState;
@@ -330,6 +328,15 @@ mod tests {
 
     #[repr(C, align(4096))]
     struct Page([u8; usize::SZ_4K]);
+
+    #[test]
+    fn ipi_signal_layout_uses_exact_mask_bytes_with_a_16_byte_minimum() {
+        for (cpus, bytes) in [(1, 16), (64, 16), (65, 16), (128, 16), (129, 24), (193, 32)] {
+            let layout = ObjectLayout::new(ObjectType::IpiSignal, 0, 0, cpus).unwrap();
+            assert_eq!(layout.size, bytes);
+            assert_eq!(layout.align, u64::SZ_8);
+        }
+    }
 
     unsafe fn retype<C: KernelConfig>(
         kernel: &mut KernelEntry<'_, C, 0>,

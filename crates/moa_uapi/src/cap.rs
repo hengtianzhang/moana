@@ -154,14 +154,16 @@ cap_markers! {
     IrqControl,
     /// 特定中断的处理能力。
     ///
-    /// 由 [`IrqControlOp::Get`](crate::IrqControlOp::Get) 从普通 Untyped 派生。
+    /// 通过 [`Retype`](crate::UntypedOp::Retype) 创建，
+    /// 经 [`IrqControlOp::ConfigureHandler`](crate::IrqControlOp::ConfigureHandler) 启用。
     /// 最后一份能力删除时，内核屏蔽中断、解除通知绑定并释放 INTID 的领取状态。
     /// 接受 [`IrqHandlerOp`](crate::IrqHandlerOp) 定义的对象方法。
     IrqHandler,
     /// 向固定的逻辑 CPU 集合发送指定核间中断（IPI）的能力。
     ///
-    /// 由 [`IrqControlOp::IssueIpiSignal`](crate::IrqControlOp::IssueIpiSignal) 创建，
-    /// 创建时固定中断编号与目标集合。
+    /// 通过 [`Retype`](crate::UntypedOp::Retype) 创建，
+    /// 经 [`IrqControlOp::ConfigureIpiSignal`](crate::IrqControlOp::ConfigureIpiSignal) 启用。
+    /// 配置时固定中断编号与目标集合。
     /// 发送给集合中在线或正在挂起的核。
     /// `IpiSignal` 没有对象方法 label，也不使用 `CapRights` 的四位权限掩码。
     /// 能力副本共享同一块保存目标集合的内存，并保留中断编号。接收端的 handler 独立领取。
@@ -176,12 +178,14 @@ cap_markers! {
     /// 中断触发不代替共享数据的发布协议；核间通信仍须由双方约定内存顺序、缓存维护与应答机制。
     /// 能力查找及调用错误按 syscall 契约处理。寄存器写入开销和远端响应时间须分别评估。
     IpiSignal,
-    /// 创建 ASID 池的控制能力。
+    /// 配置 ASID 池的控制能力。
     ///
     /// 接受 [`AsidControlOp`](crate::AsidControlOp) 定义的对象方法。
     AsidControl,
     /// 分配地址空间标识符的池。
     ///
+    /// 通过 [`Retype`](crate::UntypedOp::Retype) 创建，
+    /// 经 [`AsidControlOp::ConfigurePool`](crate::AsidControlOp::ConfigurePool) 启用。
     /// 接受 [`AsidPoolOp`](crate::AsidPoolOp) 定义的对象方法。
     AsidPool,
     /// 代表地址空间的根页表。

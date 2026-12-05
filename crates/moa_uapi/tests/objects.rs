@@ -77,7 +77,7 @@ fn scheduler_method_numbers_are_fixed() {
 
 #[test]
 fn virtual_memory_method_numbers_are_fixed() {
-    check_numbers!(AsidControlOp, [MakePool = 1]);
+    check_numbers!(AsidControlOp, [ConfigurePool = 1]);
     check_numbers!(AsidPoolOp, [Assign = 1]);
     check_numbers!(PageTableOp, [Map = 1, Unmap = 2]);
     check_numbers!(VSpaceOp, [
@@ -100,7 +100,7 @@ fn virtual_memory_method_numbers_are_fixed() {
 
 #[test]
 fn interrupt_and_power_method_numbers_are_fixed() {
-    check_numbers!(IrqControlOp, [Get = 1, IssueIpiSignal = 2]);
+    check_numbers!(IrqControlOp, [ConfigureHandler = 1, ConfigureIpiSignal = 2]);
     check_numbers!(IrqHandlerOp, [SetNotification = 1, Ack = 2, Clear = 3]);
     check_numbers!(CpuState, [Online = 0, Off = 1, Starting = 2]);
     check_numbers!(PowerControlOp, [
@@ -126,13 +126,6 @@ fn power_methods_require_one_of_four_independent_rights() {
         (PowerControlOp::SystemReset, CapRights::GRANT_REPLY),
     ] {
         assert_eq!(op.required_right(), right);
-    }
-}
-
-#[test]
-fn ipi_signal_storage_uses_the_exact_mask_size_with_a_16_byte_minimum() {
-    for (cpus, bytes) in [(1, 16), (64, 16), (65, 16), (128, 16), (129, 24), (193, 32)] {
-        assert_eq!(IrqControlOp::ipi_signal_size(cpus), bytes);
     }
 }
 

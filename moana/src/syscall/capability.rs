@@ -6,7 +6,7 @@ use core::ptr;
 
 use moa_sizes::Sizes;
 use moa_types::{newtype, repr_enum};
-use moa_uapi::{CapData, CapRights, ErrorCode, LookupError, PhysRange, UntypedOp};
+use moa_uapi::{CapData, CapRights, LookupError, PhysRange, UntypedOp};
 
 use super::InvocationError;
 use crate::mmap;
@@ -62,6 +62,12 @@ repr_enum! {
         DebugPatch,
         /// 等待渐进清理的内部对象。
         Zombie,
+        /// 尚未领取 INTID 的 IRQ 处理对象。
+        UnconfiguredIrqHandler,
+        /// 尚未设定编号和掩码的 SGI 发送对象。
+        UnconfiguredIpiSignal,
+        /// 尚未登记 ASID 范围的池。
+        UnconfiguredAsidPool,
     }
 }
 
@@ -504,20 +510,6 @@ const _: () = {
 #[inline(always)]
 pub(super) const fn can_reply(rights: CapRights) -> bool {
     rights.intersects(CapRights::GRANT.union(CapRights::GRANT_REPLY))
-}
-
-/// 查找用于创建能力的空目标槽。调用方须保活根 `CNode` 及其可达槽。
-pub(super) unsafe fn lookup_empty_slot(
-    root: &Capability,
-    address: u64,
-    depth: u64,
-) -> Result<*mut CapabilitySlot, InvocationError> {
-    // SAFETY: 调用方持有本核 CSpace，查找成功后槽在本次调用期间保持有效。
-    let slot = unsafe { lookup_slot(root, address, depth, true, false)? };
-    if unsafe { (*slot).cap.kind() } != CapabilityKind::Null {
-        return Err(InvocationError::new(ErrorCode::DeleteFirst));
-    }
-    Ok(slot)
 }
 
 #[cfg(test)]

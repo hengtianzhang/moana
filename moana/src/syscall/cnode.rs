@@ -30,7 +30,12 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         // SAFETY: slot 及其 MDB 链接由本核维护，cap 是 slot 的能力或其减权结果。
         unsafe {
             match cap.kind() {
-                CapabilityKind::Null | CapabilityKind::IrqControl | CapabilityKind::Zombie => {
+                CapabilityKind::Null
+                | CapabilityKind::IrqControl
+                | CapabilityKind::Zombie
+                | CapabilityKind::UnconfiguredIrqHandler
+                | CapabilityKind::UnconfiguredIpiSignal
+                | CapabilityKind::UnconfiguredAsidPool => {
                     Err(InvocationError::new(ErrorCode::IllegalOperation))
                 },
                 CapabilityKind::Untyped | CapabilityKind::SharedUntyped

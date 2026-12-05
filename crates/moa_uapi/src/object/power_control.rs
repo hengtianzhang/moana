@@ -6,6 +6,18 @@ use moa_types::repr_enum;
 use crate::CapRights;
 
 repr_enum! {
+    /// PSCI `AFFINITY_INFO` 在 affinity level 0 返回的处理器电源状态。
+    pub enum CpuState: u64, start = 0, step = 1 {
+        /// 固件报告 ON，包含可由中断唤醒的待机状态。
+        Online,
+        /// 固件报告 OFF。
+        Off,
+        /// 固件已接受 CPU_ON，目标核正在上电。
+        Starting,
+    }
+}
+
+repr_enum! {
     /// [`PowerControl`](crate::PowerControl) 能力接受的方法编号。
     /// 原型描述对象方法的语义参数，请求 label 为方法编号，附带能力数为零。
     /// 使用 [`Call`](crate::Syscall::Call) 时，`cap` 位于 `x0`，
@@ -73,17 +85,5 @@ impl PowerControlOp {
             Self::SuspendDeep | Self::Online => CapRights::GRANT,
             Self::SystemOff | Self::SystemReset => CapRights::GRANT_REPLY,
         }
-    }
-}
-
-repr_enum! {
-    /// PSCI `AFFINITY_INFO` 在 affinity level 0 返回的处理器电源状态。
-    pub enum CpuState: u64, start = 0, step = 1 {
-        /// 固件报告 ON，包含可由中断唤醒的待机状态。
-        Online,
-        /// 固件报告 OFF。
-        Off,
-        /// 固件已接受 CPU_ON，目标核正在上电。
-        Starting,
     }
 }

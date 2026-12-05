@@ -7,7 +7,7 @@ repr_enum! {
     /// [`UntypedOp::Retype`](crate::UntypedOp::Retype) 的目标对象种类。
     ///
     /// 编号固定，不随内核配置变化。此枚举只列出可以重类型化创建的对象，
-    /// 不包含通过对象方法领取或由启动过程授予的控制能力。
+    /// 控制能力由启动过程授予。
     /// 三种页大小都对应 [`Frame`](crate::Frame) 能力。
     pub enum ObjectType: u64, start = 0, step = 1 {
         /// Untyped 内存块，`size` 为字节数。
@@ -38,6 +38,12 @@ repr_enum! {
         DebugContext,
         /// 线程的 FP/SIMD 寄存器现场，来自本核私有 Untyped。
         FpContext,
+        /// 未配置的中断处理对象，由 `IrqControl` 分配 INTID 后启用。
+        IrqHandler,
+        /// 未配置的核间中断发送对象，大小由启动核数决定。
+        IpiSignal,
+        /// 未配置的 4 KiB ASID 池，由 `AsidControl` 分配 ASID 范围后启用。
+        AsidPool,
     }
 }
 

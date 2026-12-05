@@ -1,15 +1,14 @@
-//! 中断处理能力与核间中断发送能力的领取，直接按 UAPI 编码并调用 `sys`。
+//! 中断处理和核间中断发送能力的配置，直接按 UAPI 编码并调用 `sys`。
 
-use moa_uapi::{Cap, IpcBuffer, MessageInfo, Untyped};
+use moa_uapi::{Cap, IpcBuffer, IpiSignal, IrqHandler, MessageInfo};
 pub use moa_uapi::{IpiNumber, IrqControl, IrqControlOp};
 
-use super::cnode::CapPath;
 use super::error::{Error, Result, decode_status};
-use crate::ipc::{call3_4, call4_4, ipc_buffer};
+use crate::ipc::{call1_2, call4_2, ipc_buffer};
 
-/// 领取一个中断的处理能力，保留现有触发方式。
+/// 为通过 `Retype` 创建的 handler 领取中断，保留现有触发方式。
 ///
-/// 请求参数、权限及行为见 [`IrqControlOp::Get`]。
+/// 请求参数、权限及行为见 [`IrqControlOp::ConfigureHandler`]。
 ///
 /// # Errors
 ///
@@ -22,31 +21,22 @@ use crate::ipc::{call3_4, call4_4, ipc_buffer};
 /// 调用者还须维护设备协议和中断处理所需的同步。
 /// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
 #[inline]
-pub unsafe fn irq_control_get(
+pub unsafe fn irq_control_configure_handler(
     ctl: Cap<IrqControl>,
-    untyped: Cap<Untyped>,
+    handler: Cap<IrqHandler>,
     irq: u64,
-    dest: &CapPath,
 ) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, untyped);
-        buffer.set_cap(1, dest.root);
-    }
-    let info = MessageInfo::with_caps(IrqControlOp::Get.value(), 2, 3);
+    unsafe { IpcBuffer::from_ptr(ipc_buffer()).set_cap(0, handler) };
+    let info = MessageInfo::with_caps(IrqControlOp::ConfigureHandler.value(), 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { call3_4(ctl.erase(), info, irq, dest.index, dest.depth) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0, mr1) = unsafe { call1_2(ctl.erase(), info, irq) };
+    decode_status!(info, mr0, mr1)
 }
 
-/// 从普通 `Untyped` 创建绑定编号和逻辑 CPU 掩码的核间中断发送能力。
+/// 为通过 `Retype` 创建的 `IpiSignal` 设定编号和逻辑 CPU 掩码。
 ///
-/// 请求参数、权限及行为见 [`IrqControlOp::IssueIpiSignal`]。
-/// 根据启动核数调用 [`IrqControlOp::ipi_signal_size`]，取得所需的 Untyped 字节数。
+/// 请求参数、权限及行为见 [`IrqControlOp::ConfigureIpiSignal`]。
 ///
 /// # Errors
 ///
@@ -55,35 +45,34 @@ pub unsafe fn irq_control_get(
 ///
 /// # Safety
 ///
-/// 掩码能装入 IPC 消息且至少有一个字时，调用者须遵守 [`irq_control_get`] 的要求。
+/// 掩码有效时，调用者须遵守 [`irq_control_configure_handler`] 的缓冲区要求。
 /// 掩码切片不得与 IPC buffer 的物理内存重叠。
 #[inline]
-pub unsafe fn irq_control_issue_ipi_signal(
+pub unsafe fn irq_control_configure_ipi_signal(
     ctl: Cap<IrqControl>,
-    untyped: Cap<Untyped>,
+    signal: Cap<IpiSignal>,
     number: IpiNumber,
     cpumask: &[u64],
-    dest: &CapPath,
 ) -> Result<()> {
-    let Some((&first, tail)) = cpumask.split_first() else {
+    if cpumask.is_empty() {
         return Err(Error::TruncatedMessage);
-    };
-    let nr_mrs = 3 + cpumask.len() as u64;
-    if nr_mrs > MessageInfo::MAX_MRS {
-        return Err(Error::InvalidArgument { index: 3 });
     }
-    let ptr = ipc_buffer();
+    let nr_mrs = 1 + cpumask.len() as u64;
+    if nr_mrs > MessageInfo::MAX_MRS {
+        return Err(Error::InvalidArgument { index: 1 });
+    }
+    let (head, tail) = cpumask.split_at(cpumask.len().min(3));
+    let mut mask = [0; 3];
+    mask[..head.len()].copy_from_slice(head);
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, untyped);
-        buffer.set_cap(1, dest.root);
+        let buffer = IpcBuffer::from_ptr(ipc_buffer());
+        buffer.set_cap(0, signal);
         buffer.msg[4..4 + tail.len()].copy_from_slice(tail);
     }
-    let info = MessageInfo::with_caps(IrqControlOp::IssueIpiSignal.value(), 2, nr_mrs);
+    let info = MessageInfo::with_caps(IrqControlOp::ConfigureIpiSignal.value(), 1, nr_mrs);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { call4_4(ctl.erase(), info, number.value(), dest.index, dest.depth, first) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
-    unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
+    let (_, info, mr0, mr1) =
+        unsafe { call4_2(ctl.erase(), info, number.value(), mask[0], mask[1], mask[2]) };
+    decode_status!(info, mr0, mr1)
 }

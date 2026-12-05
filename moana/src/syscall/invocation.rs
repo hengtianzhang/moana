@@ -7,7 +7,7 @@ use moa_uapi::{ErrorCode, LookupError, MessageInfo};
 
 use super::capability::{lookup_address, root_lookup};
 use super::ipc::load_word;
-use super::{Capability, CapabilitySlot, InvocationError, Tcb, TcbSlot};
+use super::{Capability, CapabilityKind, CapabilitySlot, InvocationError, Tcb, TcbSlot};
 
 #[derive(Debug)]
 pub(crate) struct Invocation {
@@ -75,5 +75,23 @@ impl Invocation {
     pub(crate) unsafe fn cap(&self, index: usize) -> &Capability {
         // SAFETY: 调用方先用 require 验证能力数量，附带槽已完成 CSpace 查找。
         unsafe { &(*self.extra[index]).cap }
+    }
+
+    /// 首个附带能力须为对应的未配置对象。
+    pub(super) unsafe fn unconfigured_cap(
+        &self,
+        unconfigured: CapabilityKind,
+        configured: CapabilityKind,
+    ) -> Result<&Capability, InvocationError> {
+        // SAFETY: 调用者已经验证请求至少携带一个能力。
+        let cap = unsafe { self.cap(0) };
+        let kind = cap.kind();
+        if kind == unconfigured {
+            Ok(cap)
+        } else if kind == configured {
+            Err(InvocationError::new(ErrorCode::IllegalOperation))
+        } else {
+            Err(InvocationError::argument(ErrorCode::InvalidCapability, 0))
+        }
     }
 }

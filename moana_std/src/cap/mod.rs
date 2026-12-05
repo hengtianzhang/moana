@@ -38,7 +38,7 @@ mod tcb;
 mod untyped;
 mod vspace;
 
-pub use asid_control::{AsidControl, asid_control_make_pool};
+pub use asid_control::{AsidControl, asid_control_configure_pool};
 pub use asid_pool::{AsidPool, asid_pool_assign};
 pub use cnode::{
     CNode, CapData, CapPath, CapRights, cnode_cancel_badged_sends, cnode_copy, cnode_delete,
@@ -62,7 +62,8 @@ pub use frame::{
 };
 pub use ipi::{IpiSignal, ipi_signal};
 pub use irq_control::{
-    IpiNumber, IrqControl, IrqControlOp, irq_control_get, irq_control_issue_ipi_signal,
+    IpiNumber, IrqControl, IrqControlOp, irq_control_configure_handler,
+    irq_control_configure_ipi_signal,
 };
 pub use irq_handler::{
     IrqHandler, irq_handler_ack, irq_handler_clear, irq_handler_set_notification,

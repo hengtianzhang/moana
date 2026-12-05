@@ -10,7 +10,6 @@ use moa_uapi::{
     VmAttributes,
 };
 
-use super::capability::lookup_empty_slot;
 use super::{
     AsidPool, AsidPoolEntry, Capability, CapabilityKind, CapabilitySlot, Invocation,
     InvocationError, KernelEntry, Mapping,
@@ -105,7 +104,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 CapabilityKind::Frame => self.invoke_frame(request),
                 CapabilityKind::PageTable => self.invoke_page_table(request),
                 CapabilityKind::VSpace => self.invoke_vspace(request, cap),
-                CapabilityKind::AsidControl => self.make_asid_pool(request),
+                CapabilityKind::AsidControl => self.configure_asid_pool(request),
                 CapabilityKind::AsidPool => self.assign_asid(request, cap),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             }
@@ -494,26 +493,20 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    unsafe fn make_asid_pool(&mut self, request: &Invocation) -> Result<(), InvocationError> {
-        if AsidControlOp::try_from(request.label) != Some(AsidControlOp::MakePool) {
+    unsafe fn configure_asid_pool(&mut self, request: &Invocation) -> Result<(), InvocationError> {
+        if AsidControlOp::try_from(request.label) != Some(AsidControlOp::ConfigurePool) {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
-        request.require(2, 2)?;
-        // SAFETY: 普通 Untyped 必须是独占的完整池内存，所有校验结束后才初始化池和插入能力。
+        request.require(0, 1)?;
+        // SAFETY: Retype 已分配对齐的池。未配置时能力没有副本，可原地启用。
         unsafe {
-            let (untyped, start) = Self::require_untyped(
-                request,
-                AsidControlOp::POOL_SIZE,
-                align_of::<AsidPool>() as u64,
-            )?;
-            let destination = lookup_empty_slot(request.cap(1), request.word(0), request.word(1))?;
+            let cap = request
+                .unconfigured_cap(CapabilityKind::UnconfiguredAsidPool, CapabilityKind::AsidPool)?;
             let pool_index = self.vm.asid_pools[..(1usize << C::ASID_BITS).div_ceil(512)]
                 .iter()
                 .position(|entry| entry.pool.is_null())
                 .ok_or(InvocationError::new(ErrorCode::DeleteFirst))?;
-            let pool = start.wrapping_add(RAM_BASE) as *mut AsidPool;
-            // 首槽初始化为空，其余槽在首次分配 ASID 时才写入。
-            pool.cast::<*mut u64>().write(ptr::null_mut());
+            let pool = cap.pointer::<AsidPool>();
             let base = u64::try_from(pool_index * 512).unwrap();
             let cap = Capability::new(
                 CapabilityKind::AsidPool,
@@ -523,8 +516,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 12,
                 false,
             );
-            (*request.extra[0]).cap = untyped.with_untyped_cursor(AsidControlOp::POOL_SIZE);
-            Self::insert_cap(request.extra[0], destination, cap);
+            (*request.extra[0]).cap = cap;
             self.vm.asid_pools[pool_index] = AsidPoolEntry { pool, initialized: 1 };
             Ok(())
         }

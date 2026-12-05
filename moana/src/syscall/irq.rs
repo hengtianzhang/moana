@@ -3,10 +3,8 @@
 
 use core::ptr;
 
-use moa_sizes::Sizes;
 use moa_uapi::{CapRights, ErrorCode, IrqControlOp, IrqHandlerOp};
 
-use super::capability::lookup_empty_slot;
 use super::{
     Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, KernelEntry,
     Notification, Tcb,
@@ -20,8 +18,6 @@ pub(crate) struct IrqState {
     notification: CapabilitySlot,
 }
 
-const _: () = assert!(size_of::<IrqState>() as u64 == IrqControlOp::HANDLER_SIZE);
-
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     pub(crate) unsafe fn invoke_irq(
         &mut self,
@@ -31,7 +27,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         unsafe {
             let cap = &(*request.slot).cap;
             match cap.kind() {
-                CapabilityKind::IrqControl => self.issue_irq(request),
+                CapabilityKind::IrqControl => match IrqControlOp::try_from(request.label) {
+                    Some(IrqControlOp::ConfigureHandler) => self.configure_irq_handler(request),
+                    Some(IrqControlOp::ConfigureIpiSignal) => self.configure_ipi_signal(request),
+                    None => Err(InvocationError::new(ErrorCode::IllegalOperation)),
+                },
                 CapabilityKind::IrqHandler => self.invoke_irq_handler(request, cap),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             }
@@ -66,16 +66,17 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    unsafe fn issue_irq(&mut self, request: &Invocation) -> Result<(), InvocationError> {
-        let operation = IrqControlOp::try_from(request.label)
-            .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
-        if operation == IrqControlOp::IssueIpiSignal {
-            // SAFETY: 请求的能力槽已解析且由本核独占。
-            return unsafe { self.issue_ipi(request) };
-        }
-        request.require(3, 2)?;
-        // SAFETY: 发布 IRQ 状态前验证硬件范围、归属、后备存储和目标槽。
+    unsafe fn configure_irq_handler(
+        &mut self,
+        request: &Invocation,
+    ) -> Result<(), InvocationError> {
+        request.require(1, 1)?;
+        // SAFETY: 发布 IRQ 状态前验证硬件范围、归属和后备对象。
         unsafe {
+            let handler = request.unconfigured_cap(
+                CapabilityKind::UnconfiguredIrqHandler,
+                CapabilityKind::IrqHandler,
+            )?;
             let number = request.word(0);
             if number >= u64::from(C::IRQCHIP.irq_count()) {
                 return Err(InvocationError::range(0, u64::from(C::IRQCHIP.irq_count()) - 1));
@@ -87,76 +88,63 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             {
                 return Err(InvocationError::new(ErrorCode::RevokeFirst));
             }
-            let (untyped, start) = Self::require_untyped(
-                request,
-                IrqControlOp::HANDLER_SIZE,
-                align_of::<IrqState>() as u64,
-            )?;
-            let slot = lookup_empty_slot(request.cap(1), request.word(1), request.word(2))?;
-            let state = (start + RAM_BASE) as *mut IrqState;
-            state.write(IrqState {
-                enabled_by_ack: false,
-                notification: CapabilitySlot::new(Capability::NULL),
-            });
+            let state = handler.pointer::<IrqState>();
             let cap = Capability::new(
                 CapabilityKind::IrqHandler,
-                start,
+                handler.address(),
                 number,
                 CapRights::ALL,
                 0,
                 false,
             );
-            (*request.extra[0]).cap = untyped.with_untyped_cursor(IrqControlOp::HANDLER_SIZE);
-            Self::insert_cap(request.extra[0], slot, cap);
             self.irq.lines[index] = state;
+            (*request.extra[0]).cap = cap;
         }
         Ok(())
     }
 
-    unsafe fn issue_ipi(&mut self, request: &Invocation) -> Result<(), InvocationError> {
+    unsafe fn configure_ipi_signal(&mut self, request: &Invocation) -> Result<(), InvocationError> {
         let words = self.topology.cpus.len().div_ceil(64);
-        let mask_start = 3;
-        let length = mask_start + words;
-        request.require(length, 2)?;
+        let length = 1 + words;
+        request.require(length, 1)?;
         if request.length != length || words == 0 {
-            return Err(InvocationError::argument(ErrorCode::InvalidArgument, 3));
+            return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
         }
-        // SAFETY: 两个附带能力槽由当前线程保活。所有检查都先于写入 Untyped。
+        // SAFETY: Retype 已按启动核数分配掩码存储，未配置时该能力没有副本。
         unsafe {
+            let signal = request.unconfigured_cap(
+                CapabilityKind::UnconfiguredIpiSignal,
+                CapabilityKind::IpiSignal,
+            )?;
             let number = request.word(0);
             if number > 15 {
                 return Err(InvocationError::range(0, 15));
             }
-            let bytes = IrqControlOp::ipi_signal_size(self.topology.cpus.len() as u64);
-            let (memory, start) = Self::require_untyped(request, bytes, u64::SZ_8)?;
-            let slot = lookup_empty_slot(request.cap(1), request.word(1), request.word(2))?;
             let last = request.word(length - 1);
             let tail = self.topology.cpus.len() % 64;
             if tail != 0 && last >> tail != 0 {
-                return Err(InvocationError::argument(ErrorCode::InvalidArgument, 3));
+                return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
             }
             // 校验过的尾字只读取一次。此存储独占且尚未发布，空掩码不会创建能力。
-            let dest = (start + RAM_BASE) as *mut u64;
+            let dest = signal.pointer::<u64>();
             let mut any = last != 0;
             for index in 0..words - 1 {
-                let word = request.word(mask_start + index);
+                let word = request.word(1 + index);
                 any |= word != 0;
                 dest.add(index).write(word);
             }
             if !any {
-                return Err(InvocationError::argument(ErrorCode::InvalidArgument, 3));
+                return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
             }
             dest.add(words - 1).write(last);
-            (*request.extra[0]).cap = memory.with_untyped_cursor(bytes);
-            let cap = Capability::new(
+            (*request.extra[0]).cap = Capability::new(
                 CapabilityKind::IpiSignal,
-                start,
+                signal.address(),
                 number,
                 CapRights::WRITE,
                 0,
                 false,
             );
-            Self::insert_cap(request.extra[0], slot, cap);
         }
         Ok(())
     }

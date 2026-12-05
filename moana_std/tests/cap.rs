@@ -3,8 +3,8 @@
 use core::mem::size_of;
 
 use moana_std::cap::{
-    Cap, CapPath, Error, IpiNumber, IrqControl, LookupError, Result, Untyped,
-    irq_control_issue_ipi_signal,
+    Cap, Error, IpiNumber, IpiSignal, IrqControl, LookupError, Result,
+    irq_control_configure_ipi_signal,
 };
 use moana_std::ipc::MessageInfo;
 
@@ -23,22 +23,21 @@ fn lookup_details_keep_the_error_within_three_words() {
 }
 
 #[test]
-fn ipi_issue_rejects_mask_lengths_outside_the_message_limit() {
+fn ipi_configure_rejects_mask_lengths_outside_the_message_limit() {
     let ctl = Cap::<IrqControl>::from(0);
-    let untyped = Cap::<Untyped>::from(0);
-    let dest = CapPath { root: Cap::from(0), index: 0, depth: 1 };
+    let signal = Cap::<IpiSignal>::from(0);
     let number = IpiNumber::try_from(0).unwrap();
-    let max_mask_words = MessageInfo::MAX_MRS - 3;
+    let max_mask_words = MessageInfo::MAX_MRS - 1;
     let oversized = vec![1; usize::try_from(max_mask_words + 1).unwrap()];
     // SAFETY: 两个掩码均在访问 IPC buffer 前被拒绝。
     unsafe {
         assert_eq!(
-            irq_control_issue_ipi_signal(ctl, untyped, number, &[], &dest),
+            irq_control_configure_ipi_signal(ctl, signal, number, &[]),
             Err(Error::TruncatedMessage)
         );
         assert_eq!(
-            irq_control_issue_ipi_signal(ctl, untyped, number, &oversized, &dest),
-            Err(Error::InvalidArgument { index: 3 })
+            irq_control_configure_ipi_signal(ctl, signal, number, &oversized),
+            Err(Error::InvalidArgument { index: 1 })
         );
     }
 }
