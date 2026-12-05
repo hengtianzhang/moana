@@ -2,12 +2,13 @@
 
 use core::ptr;
 
+use moa_boot::PAGE_SIZE;
 use moa_uapi::PhysRange;
 
 use super::load::PreparedPackages;
 use super::memory;
 use crate::config::LoaderConfig;
-use crate::mmap::{PAGE_SIZE, phys_ranges};
+use crate::mmap::phys_ranges;
 
 /// 借用加载器镜像内的两个启动包。
 #[derive(Debug)]

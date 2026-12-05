@@ -134,6 +134,7 @@ mod bootinfo;
 mod config;
 mod descriptor;
 mod layout;
+mod paging;
 mod psci;
 
 pub use bootinfo::{
@@ -141,12 +142,13 @@ pub use bootinfo::{
 };
 pub use config::{BootConfig, pa_range, validate_boot_config, validate_counter_frequency};
 pub use descriptor::{
-    DESC_AF, DESC_BLOCK, DESC_DEVICE_NGNRE, DESC_INNER_SHAREABLE, DESC_NORMAL, DESC_NORMAL_NC,
-    DESC_PXN, DESC_TABLE, DESC_UXN, MAIR_ATTR,
+    DESC_AF, DESC_BLOCK, DESC_CONT, DESC_DEVICE_NGNRE, DESC_INNER_SHAREABLE, DESC_NORMAL,
+    DESC_NORMAL_NC, DESC_PXN, DESC_TABLE, DESC_UXN, MAIR_ATTR,
 };
 pub use layout::{
     KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_RESUME_FIELD, KERNEL_STACK_SIZE, KERNEL_WINDOW_BASE,
     LOADER_STACK_SIZE, ROOT_TASK_STACK_SIZE, USER_LINK_BASE, USER_STACK_TOP,
 };
 pub use moa_elf::SegmentFlags;
+pub use paging::{PAGE_SIZE, PGD_SIZE, PMD_CONT_SIZE, PMD_SIZE, PT_ENTRIES, PUD_SIZE};
 pub use psci::{PSCI_0_2, PsciConduit, PsciFunction};

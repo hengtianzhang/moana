@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 板型 CPU 映射与 affinity 查询。
 
-use moa_boot::BootInfo;
+use moa_boot::{BootInfo, PT_ENTRIES};
 use moa_uapi::PhysRange;
 
+use super::irqchip::SpiConfig;
 use super::loader::LoaderConfig;
 use crate::cpus::MPIDR_AFFINITY_MASK;
-use crate::mmap::{ENTRIES, count_pud_tables};
+use crate::mmap::count_pud_tables;
 
 /// 一个启动核心及其资源配置。
 #[derive(Clone, Copy, Debug)]
@@ -17,6 +18,7 @@ pub struct CpuMapEntry {
     ttbr0_pages: u64,
     rams: &'static [PhysRange],
     devices: &'static [PhysRange],
+    spis: &'static [SpiConfig],
 }
 
 impl CpuMapEntry {
@@ -31,10 +33,11 @@ impl CpuMapEntry {
         domain_count: u32,
         rams: &'static [PhysRange],
         devices: &'static [PhysRange],
+        spis: &'static [SpiConfig],
     ) -> Self {
         assert!(domain_count > 0 && domain_count <= BootInfo::MAX_DOMAINS);
-        let ttbr0_pages = 1 + count_pud_tables(rams, 0, &mut [false; ENTRIES]);
-        Self { mpidr_affinity, core_group, domain_count, ttbr0_pages, rams, devices }
+        let ttbr0_pages = 1 + count_pud_tables(rams, 0, &mut [false; PT_ENTRIES]);
+        Self { mpidr_affinity, core_group, domain_count, ttbr0_pages, rams, devices, spis }
     }
 
     /// `MPIDR_EL1` 中 `Aff3` 至 `Aff0` 的位，保留其寄存器位置，每个核的值须唯一。
@@ -68,6 +71,12 @@ impl CpuMapEntry {
     /// 加载器自身使用的设备由 [`LoaderConfig::SERIAL`] 和 [`LoaderConfig::IRQCHIP`] 指定。
     pub const fn devices(&self) -> &'static [PhysRange] {
         self.devices
+    }
+
+    /// 分配给本核的 SPI 及其触发方式。
+    /// 加载器将这些编号写入本核的 [`BootInfo::spi_intids`]。
+    pub const fn spis(&self) -> &'static [SpiConfig] {
+        self.spis
     }
 }
 

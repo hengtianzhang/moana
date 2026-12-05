@@ -6,8 +6,8 @@ use core::{ptr, slice};
 
 use moa_align::{align_down, align_up};
 use moa_boot::{
-    BootCpu, BootInfo, ImageRegion, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus,
-    RootTaskImage, RootTaskStack,
+    BootCpu, BootInfo, ImageRegion, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus, PAGE_SIZE,
+    PMD_SIZE, RootTaskImage, RootTaskStack,
 };
 use moa_cpio::CpioArchive;
 use moa_elf::{Elf64, SegmentFlags};
@@ -15,11 +15,9 @@ use moa_uapi::{BootTable, PhysAddr, PhysRange};
 
 use super::{archive, image, memory};
 use crate::arch::clean_kernel_code;
-use crate::config::{self, LoaderConfig};
+use crate::config::LoaderConfig;
 use crate::drivers::irqchip;
-use crate::mmap::{
-    PAGE_SIZE, PMD_BLOCK_SIZE, Ttbr1Tables, phys_ranges, write_kernel_ttbr0, write_kernel_ttbr1,
-};
+use crate::mmap::{Ttbr1Tables, phys_ranges, write_kernel_ttbr0, write_kernel_ttbr1};
 
 const EMPTY_REGION: ImageRegion = ImageRegion { paddr: PhysAddr::from(0), vaddr: 0, len: 0 };
 
@@ -47,10 +45,10 @@ struct Layout {
 impl Layout {
     fn place(root: PhysRange, kernel_len: u64, info_len: u64, ttbr0_pages: u64) -> Option<Self> {
         let kernel_len = align_up(kernel_len, PAGE_SIZE);
-        let kernel_start = align_down(root.start.value().checked_sub(kernel_len)?, PMD_BLOCK_SIZE);
+        let kernel_start = align_down(root.start.value().checked_sub(kernel_len)?, PMD_SIZE);
         let kernel_end = kernel_start + kernel_len;
         let mapped_start = kernel_start.checked_sub(KERNEL_OFFSET)?;
-        let mapped_end = align_up(kernel_end, PMD_BLOCK_SIZE);
+        let mapped_end = align_up(kernel_end, PMD_SIZE);
         let mapped = PhysRange::new(mapped_start, mapped_end);
         let ttbr1_pages = Ttbr1Tables::new(&mapped).pages() as u64;
         let ttbr1_start = kernel_start.checked_sub(ttbr1_pages * PAGE_SIZE)?;
@@ -169,7 +167,7 @@ impl<'a> PreparedPackages<'a> {
             let shared_ram = write_table(info, &mut table_offset, C::SHARED_RAM.iter().copied());
             let devices = write_table(info, &mut table_offset, cpu.devices().iter().copied());
             let spi_intids =
-                write_table(info, &mut table_offset, config::spi_intids::<C>(cpu.mpidr_affinity()));
+                write_table(info, &mut table_offset, cpu.spis().iter().map(|spi| spi.intid));
             let irqchip_data = write_table(
                 info,
                 &mut table_offset,
@@ -240,7 +238,7 @@ impl<'a> PreparedPackages<'a> {
         let (root_span, root_stack) = image::root_layout(&root, 1 << C::VA_BITS);
 
         let range_count = rams.len() + C::SHARED_RAM.len() + cpu.devices().len();
-        let spi_count = config::spi_intids::<C>(cpu.mpidr_affinity()).count();
+        let spi_count = cpu.spis().len();
         let info_len = INFO_HEADER_SIZE
             + C::CPU_MAP.len() * size_of::<BootCpu>()
             + range_count * size_of::<PhysRange>()
@@ -309,19 +307,18 @@ unsafe fn write_table<T: Copy>(
 
 #[cfg(test)]
 mod tests {
-    use moa_boot::KERNEL_OFFSET;
+    use moa_boot::{KERNEL_OFFSET, PAGE_SIZE, PMD_SIZE};
     use moa_sizes::Sizes;
     use moa_uapi::PhysRange;
 
     use super::{INFO_HEADER_SIZE, Layout};
     use crate::config::CpuMapEntry;
-    use crate::mmap::{PAGE_SIZE, PMD_BLOCK_SIZE};
 
     #[test]
     fn packs_kernel_pages_against_root_task() {
         let mapped_start = 0x0_fe20_0000;
         let kernel_start = mapped_start + KERNEL_OFFSET;
-        let root = PhysRange::new(kernel_start + PAGE_SIZE, kernel_start + PMD_BLOCK_SIZE);
+        let root = PhysRange::new(kernel_start + PAGE_SIZE, kernel_start + PMD_SIZE);
         let info_len = INFO_HEADER_SIZE as u64 + size_of::<PhysRange>() as u64;
         let layout = Layout::place(root, 1, info_len, 2).unwrap();
 
@@ -341,12 +338,12 @@ mod tests {
     #[test]
     fn bounds_kernel_alignment_gap() {
         let kernel_start = 0x0_fe20_0000 + KERNEL_OFFSET;
-        let root = PhysRange::new(kernel_start + PMD_BLOCK_SIZE, kernel_start + 2 * PMD_BLOCK_SIZE);
+        let root = PhysRange::new(kernel_start + PMD_SIZE, kernel_start + 2 * PMD_SIZE);
         let layout = Layout::place(root, 1, INFO_HEADER_SIZE as u64, 2).unwrap();
 
         assert_eq!(layout.kernel.start.value(), kernel_start);
-        assert_eq!(root.start.value() - (kernel_start + 1), PMD_BLOCK_SIZE - 1);
-        assert_eq!(root.start.value() - layout.kernel.end.value(), PMD_BLOCK_SIZE - PAGE_SIZE);
+        assert_eq!(root.start.value() - (kernel_start + 1), PMD_SIZE - 1);
+        assert_eq!(root.start.value() - layout.kernel.end.value(), PMD_SIZE - PAGE_SIZE);
     }
 
     #[test]
@@ -354,9 +351,9 @@ mod tests {
         let kernel_start = u64::SZ_1T;
         for (span, pages) in [
             (u64::SZ_1G, 3),
-            (u64::SZ_1G + PMD_BLOCK_SIZE, 4),
+            (u64::SZ_1G + PMD_SIZE, 4),
             (u64::SZ_512G, 1 + 1 + 512),
-            (u64::SZ_512G + PMD_BLOCK_SIZE, 1 + 2 + 513),
+            (u64::SZ_512G + PMD_SIZE, 1 + 2 + 513),
         ] {
             let kernel_len = span - KERNEL_OFFSET;
             let root_start = kernel_start + kernel_len;
@@ -382,6 +379,7 @@ mod tests {
                 PhysRange::new(2 * PAGE_SIZE, 3 * PAGE_SIZE),
                 PhysRange::new(BASE, ROOT.end.value()),
             ],
+            &[],
             &[],
         );
         let remaining = KERNEL_OFFSET - 6 * PAGE_SIZE;

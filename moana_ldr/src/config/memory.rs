@@ -2,11 +2,12 @@
 //! 加载器页表的编译期布局计算和校验。
 
 use moa_align::{align_down, align_up, is_aligned};
+use moa_boot::{PAGE_SIZE, PT_ENTRIES, PUD_SIZE};
 use moa_uapi::PhysRange;
 
 use super::loader::LoaderConfig;
 use crate::drivers;
-use crate::mmap::{ENTRIES, PAGE_SIZE, PUD_BLOCK_SIZE, contiguous_end, count_pud_tables};
+use crate::mmap::{contiguous_end, count_pud_tables};
 
 #[derive(Debug)]
 pub(crate) struct LoaderLayout {
@@ -26,9 +27,9 @@ impl LoaderLayout {
             assert!(!ram.is_empty(), "LOADER_RAM must contain RAM");
             let (_, ram_end) = checked_bounds(ram, pa_limit, &[]);
             let (device_start, device_end) = checked_bounds(mmio, pa_limit, ram);
-            let device_start = align_down(device_start, PUD_BLOCK_SIZE);
-            let virtual_start = align_up(ram_end, PUD_BLOCK_SIZE);
-            let span = align_up(device_end, PUD_BLOCK_SIZE) - device_start;
+            let device_start = align_down(device_start, PUD_SIZE);
+            let virtual_start = align_up(ram_end, PUD_SIZE);
+            let span = align_up(device_end, PUD_SIZE) - device_start;
             assert!(
                 virtual_start + span <= 1u64 << C::VA_BITS,
                 "loader Device mapping exceeds the TTBR0 address width"
@@ -45,7 +46,7 @@ impl LoaderLayout {
             let allocation_owner = validate_assignments::<C>();
             let allocation_start =
                 if area.start.value() == 0 { PAGE_SIZE } else { area.start.value() };
-            let mut used = [false; ENTRIES];
+            let mut used = [false; PT_ENTRIES];
             let count = count_pud_tables(ram, 0, &mut used)
                 + count_pud_tables(mmio, device_offset, &mut used);
             assert!(

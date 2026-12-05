@@ -4,11 +4,11 @@ use core::ops::Range;
 use core::ptr;
 
 use moa_align::{align_down, align_up, is_aligned};
-use moa_boot::{ImageRegion, KERNEL_LINK_BASE, KERNEL_RESUME_FIELD, RootTaskImage, RootTaskStack};
+use moa_boot::{
+    ImageRegion, KERNEL_LINK_BASE, KERNEL_RESUME_FIELD, PAGE_SIZE, RootTaskImage, RootTaskStack,
+};
 use moa_elf::{Elf64, PT_GNU_STACK, ProgramHeader, SegmentFlags};
 use moa_uapi::PhysAddr;
-
-use crate::mmap::PAGE_SIZE;
 
 const READ: u32 = SegmentFlags::READ.value();
 const READ_EXECUTE: u32 = SegmentFlags::READ.union(SegmentFlags::EXECUTE).value();

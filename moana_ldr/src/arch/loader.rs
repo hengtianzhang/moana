@@ -1,13 +1,27 @@
-//! 在开启 MMU 前建立加载器的 `TTBR0` 页表。
+//! 加载器的物理映像范围与启动期 `TTBR0` 页表。
 
 use core::ptr;
 
-use super::handoff::loader_range;
+use moa_boot::{PAGE_SIZE, PT_ENTRIES};
+use moa_uapi::PhysRange;
+
 use super::trap::__boot_panic;
 use crate::config::{LoaderConfig, LoaderLayout};
-use crate::mmap::{
-    BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, ENTRIES, PAGE_SIZE, contiguous_end, map_pud_blocks,
-};
+use crate::mmap::{BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, contiguous_end, map_pud_blocks};
+
+/// 返回加载器从入口到 BSS 末尾的完整物理区间。
+pub(crate) fn loader_range() -> PhysRange {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            unsafe extern "C" {
+                static _head: u8;
+                static _end: u8;
+            }
+            PhysRange::new((&raw const _head).addr() as u64, (&raw const _end).addr() as u64)
+        }
+        _ => unreachable!("loader image requires an AArch64 bare-metal softfloat target"),
+    }
+}
 
 /// 按 `AArch64` C ABI 在 `x0` 和 `x1` 中返回给主核入口的建表结果。
 #[derive(Debug)]
@@ -67,7 +81,7 @@ unsafe fn clear_table(phys: u64) {
     // SAFETY: 调用方提供对齐、独占的页。逐项写零，避免生成早期 memset 调用。
     unsafe {
         invalidate_cache(phys, PAGE_SIZE);
-        for index in 0..ENTRIES {
+        for index in 0..PT_ENTRIES {
             ptr::write_volatile((phys as *mut u64).add(index), 0);
         }
     }

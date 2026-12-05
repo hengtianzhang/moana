@@ -14,7 +14,7 @@ use moa_uapi::{PhysAddr, PhysRange};
 
 use super::dispatch::Irqchip;
 use super::gic_common::{FIRST_SPI, MAX_GIC_IRQS};
-use crate::config::{IrqTrigger, LoaderConfig};
+use crate::config::{IrqTrigger, LoaderConfig, spi_routes};
 use crate::drivers::dispatch::{MmioRanges, const_mmio_table};
 use crate::mmap::phys_to_device_virt;
 
@@ -196,17 +196,18 @@ impl Irqchip for GicV2 {
         }
         // SAFETY: 主核已观察到所有核的登记，且尚未交接启动数据。
         unsafe { self.targets.set(targets) };
-        if C::SPI_ROUTES.is_empty() {
+        let mut routes = spi_routes::<C>().peekable();
+        if routes.peek().is_none() {
             return;
         }
         print!("SPI routes:");
         // SAFETY: 全局初始化已发布寄存器基址和中断范围。
         let &Registers { dist, irqs, .. } = unsafe { self.regs.get_ref() };
-        for route in C::SPI_ROUTES {
+        for (cpuid, route) in routes {
             let intid = route.intid as usize;
             assert!(intid < irqs, "GICv2 does not implement SPI {intid}");
-            let affinity = route.target_mpidr_affinity;
-            let target_mask = self.target_mask(affinity);
+            let affinity = C::CPU_MAP[cpuid].mpidr_affinity();
+            let target_mask = targets[cpuid];
 
             // SAFETY: 分发器映射有效，调用方独占寄存器访问，且 INTID 已校验。
             unsafe {

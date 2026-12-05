@@ -5,7 +5,7 @@ use moa_boot::{BootConfig, validate_boot_config};
 use moa_uapi::PhysRange;
 
 use super::cpu::{self, CpuMapEntry};
-use super::irqchip::{self, IrqchipConfig, SpiRoute};
+use super::irqchip::{self, IrqchipConfig};
 use super::memory::LoaderLayout;
 use super::serial::SerialConfig;
 
@@ -20,19 +20,15 @@ pub trait LoaderConfig: BootConfig {
     const BOARDNAME: &'static str;
 
     /// 每个启动核一条，须包含启动主核。表项下标是逻辑 CPU 编号。
-    /// 每条配置同时指定该核开放的调度域数量。
+    /// 每条配置同时指定该核的调度域数量和分配给它的 SPI。
     /// 各核的私有 RAM 区间不得重叠。
+    /// 每个 SPI `INTID` 在整个表中最多出现一次。
     /// 加载器的完整运行区间须位于启动主核的私有 RAM 内，交接时序见 [`moa_boot`]。
     const CPU_MAP: &'static [CpuMapEntry];
 
     /// 所有启动核的内核共同使用的物理 RAM，可包含多个不连续区间。
     /// 各区间须由 [`Self::LOADER_RAM`] 完整覆盖，且与私有 RAM 互不重叠。
     const SHARED_RAM: &'static [PhysRange];
-
-    /// 启动时配置的 SPI 路由，每个 `INTID` 最多出现一次。
-    /// 每条需要投递到内核的 SPI 在此指定目标核和触发方式。
-    /// 加载器在各核的 [`moa_boot::BootInfo::spi_intids`] 中传递本核分配的 INTID。
-    const SPI_ROUTES: &'static [SpiRoute];
 
     /// 板型提供的全部物理 RAM，可包含多个不连续区间。
     /// 须完整覆盖各核的私有 RAM 和 [`Self::SHARED_RAM`]。

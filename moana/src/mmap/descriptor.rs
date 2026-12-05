@@ -3,9 +3,8 @@
 
 use moa_boot::{
     DESC_AF, DESC_BLOCK, DESC_DEVICE_NGNRE, DESC_INNER_SHAREABLE, DESC_NORMAL, DESC_NORMAL_NC,
-    DESC_PXN, DESC_TABLE, DESC_UXN,
+    DESC_PXN, DESC_TABLE, DESC_UXN, PAGE_SIZE,
 };
-use moa_sizes::Sizes;
 use moa_types::newtype;
 use moa_uapi::{CapRights, VmAttributes};
 
@@ -24,7 +23,7 @@ impl Descriptor {
     pub(super) const DEVICE_BLOCK: Self =
         Self::from(DESC_BLOCK | DESC_AF | DESC_DEVICE_NGNRE | DESC_PXN | DESC_UXN);
 
-    const OUTPUT_MASK: u64 = ((1 << 48) - 1) & !(u64::SZ_4K - 1);
+    const OUTPUT_MASK: u64 = ((1 << 48) - 1) & !(PAGE_SIZE - 1);
     const USER: u64 = 1 << 6;
     const READ_ONLY: u64 = 1 << 7;
     const NOT_GLOBAL: u64 = 1 << 11;

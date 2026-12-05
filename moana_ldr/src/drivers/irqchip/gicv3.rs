@@ -12,7 +12,7 @@ use moa_uapi::{PhysAddr, PhysRange};
 
 use super::dispatch::Irqchip;
 use super::gic_common::{FIRST_SPI, MAX_GIC_IRQS};
-use crate::config::{IrqTrigger, LoaderConfig};
+use crate::config::{IrqTrigger, LoaderConfig, spi_routes};
 use crate::drivers::dispatch::{MmioRanges, const_mmio_table};
 use crate::mmap::{phys_ranges, phys_to_device_virt};
 
@@ -221,16 +221,17 @@ impl Irqchip for GicV3 {
     /// 全局初始化须已完成并对调用核可见，调用期间须独占分发器。
     /// 板级串口须保持可用。
     unsafe fn init_spi_routes<C: LoaderConfig>(&self) {
-        if C::SPI_ROUTES.is_empty() {
+        let mut routes = spi_routes::<C>().peekable();
+        if routes.peek().is_none() {
             return;
         }
         print!("SPI routes:");
         // SAFETY: 全局初始化已发布分发器基址和中断范围。
         let &Distributor { base, irqs } = unsafe { self.dist.get_ref() };
-        for route in C::SPI_ROUTES {
+        for (cpuid, route) in routes {
             let intid = route.intid as usize;
             assert!(intid < irqs, "GICv3 does not implement SPI {intid}");
-            let affinity = route.target_mpidr_affinity;
+            let affinity = C::CPU_MAP[cpuid].mpidr_affinity();
 
             // SAFETY: 分发器映射有效，调用方独占寄存器访问，且 INTID 已校验。
             unsafe {

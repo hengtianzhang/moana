@@ -2,7 +2,9 @@
 //! 通过本核私有 RAM 的 TTBR0 恒等映射建立内核 TTBR1。
 
 use moa_align::{align_down, align_up};
-use moa_boot::{BootInfo, ImageRegion, SegmentFlags};
+use moa_boot::{
+    BootInfo, ImageRegion, PAGE_SIZE, PGD_SIZE, PMD_SIZE, PT_ENTRIES, PUD_SIZE, SegmentFlags,
+};
 use moa_sizes::Sizes;
 use moa_uapi::{CapRights, PhysAddr, PhysRange, VmAttributes};
 
@@ -11,8 +13,6 @@ use super::layout::{DEVICE_VIRT_BASE, RAM_VIRT_BASE, phys_to_kernel, phys_to_vir
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::memblock::{MemBlockError, Memblock, Result};
-
-const ENTRIES: usize = usize::SZ_4K / size_of::<u64>();
 
 struct PageTables<'a> {
     pgd: PhysAddr,
@@ -23,10 +23,10 @@ impl PageTables<'_> {
     /// 在尚未启用的用户空间中建立一页。data 和 bss 可以共享同一尾页。
     #[moa_sec_macros::init]
     fn user_page(&mut self, va: u64, pa: PhysAddr, page: Descriptor) -> Result<()> {
-        let pud = self.child(self.pgd, va, u64::SZ_512G)?;
-        let pmd = self.child(pud, va, u64::SZ_1G)?;
-        let pte = self.child(pmd, va, u64::SZ_2M)?;
-        let slot = (pte.value() as *mut u64).wrapping_add(index(va, u64::SZ_4K));
+        let pud = self.child(self.pgd, va, PGD_SIZE)?;
+        let pmd = self.child(pud, va, PUD_SIZE)?;
+        let pte = self.child(pmd, va, PMD_SIZE)?;
+        let slot = (pte.value() as *mut u64).wrapping_add(index(va, PAGE_SIZE));
         let descriptor = page.with_output(pa.value());
         // SAFETY: 本核独占建表，恒等映射覆盖整张末级页表。
         unsafe {
@@ -44,13 +44,13 @@ impl PageTables<'_> {
         if segment.len == 0 {
             return Ok(());
         }
-        let mut va = align_down(segment.vaddr, u64::SZ_4K);
-        let mut pa = align_down(segment.paddr.value(), u64::SZ_4K);
+        let mut va = align_down(segment.vaddr, PAGE_SIZE);
+        let mut pa = align_down(segment.paddr.value(), PAGE_SIZE);
         let end = segment.vaddr + segment.len;
         while va < end {
             self.user_page(va, PhysAddr::from(pa), page)?;
-            va += u64::SZ_4K;
-            pa += u64::SZ_4K;
+            va += PAGE_SIZE;
+            pa += PAGE_SIZE;
         }
         Ok(())
     }
@@ -82,10 +82,10 @@ impl PageTables<'_> {
         let mut phys = align_down(range.start.value(), SIZE);
         while phys < range.end.value() {
             let virt = offset + phys;
-            let pud = self.child(self.pgd, virt, u64::SZ_512G)?;
-            let leaf = if SIZE == u64::SZ_2M { self.child(pud, virt, u64::SZ_1G)? } else { pud };
+            let pud = self.child(self.pgd, virt, PGD_SIZE)?;
+            let leaf = if SIZE == PMD_SIZE { self.child(pud, virt, PUD_SIZE)? } else { pud };
             let first = index(virt, SIZE);
-            let count = (range.end.value() - phys).div_ceil(SIZE).min((ENTRIES - first) as u64);
+            let count = (range.end.value() - phys).div_ceil(SIZE).min((PT_ENTRIES - first) as u64);
             for i in first..first + usize::try_from(count).unwrap() {
                 let slot = (leaf.value() as *mut u64).wrapping_add(i);
                 // SAFETY: 目标槽位于独占叶表内。同窗口内重合的物理块生成相同的描述符。
@@ -103,7 +103,7 @@ impl PageTables<'_> {
         if window.is_empty() {
             return Ok(());
         }
-        self.map_blocks::<{ u64::SZ_1G }>(&window, base, block)
+        self.map_blocks::<PUD_SIZE>(&window, base, block)
     }
 }
 
@@ -136,7 +136,7 @@ unsafe fn visit_user_table(
     // SAFETY: 表页已初始化并由启动代码独占，下一级地址来自建表时写入的描述符。
     unsafe {
         let entries = phys_to_virt(table) as *const u64;
-        for index in 0..ENTRIES {
+        for index in 0..PT_ENTRIES {
             let entry = Descriptor::from(entries.add(index).read_volatile());
             if !entry.valid() {
                 continue;
@@ -175,12 +175,12 @@ pub(crate) unsafe fn init_root_vspace(
     let pgd = unsafe { alloc_table(memblock)? };
     let mut tables = PageTables { pgd, memblock };
     // 从零页之后选取第一张空闲虚拟页作为 IPC buffer。
-    let mut ipc_address = u64::SZ_4K;
+    let mut ipc_address = PAGE_SIZE;
     segments.sort_unstable_by_key(|(segment, _)| segment.vaddr);
     for (segment, page) in segments {
         tables.user_segment(segment, page)?;
-        if segment.len != 0 && align_down(segment.vaddr, u64::SZ_4K) <= ipc_address {
-            ipc_address = ipc_address.max(align_up(segment.vaddr + segment.len, u64::SZ_4K));
+        if segment.len != 0 && align_down(segment.vaddr, PAGE_SIZE) <= ipc_address {
+            ipc_address = ipc_address.max(align_up(segment.vaddr + segment.len, PAGE_SIZE));
         }
     }
     if ipc_address >= root.stack.base {
@@ -195,12 +195,12 @@ pub(crate) unsafe fn init_root_vspace(
         data
     };
     let mut va = root.stack.base;
-    let last_page = root.stack.top - u64::SZ_4K;
+    let last_page = root.stack.top - PAGE_SIZE;
     while va < last_page {
         // SAFETY: 新的栈页清零后仅映射给本核根任务。
         let pa = unsafe { alloc_table(tables.memblock)? };
         tables.user_page(va, pa, stack)?;
-        va += u64::SZ_4K;
+        va += PAGE_SIZE;
     }
     // SAFETY: 最高页来自本核独占分配，启动信息发布前保持清零。
     let stack_page = unsafe { alloc_table(tables.memblock)? };
@@ -210,15 +210,15 @@ pub(crate) unsafe fn init_root_vspace(
 
 #[inline]
 fn index(virt: u64, coverage: u64) -> usize {
-    usize::try_from((virt / coverage) % ENTRIES as u64).unwrap()
+    usize::try_from((virt / coverage) % PT_ENTRIES as u64).unwrap()
 }
 
 /// # Safety
 /// 分配器返回的页须已由 TTBR0 恒等映射，可独占写入且不含正在使用的对象。
 #[moa_sec_macros::init]
 unsafe fn alloc_table(memblock: &mut Memblock) -> Result<PhysAddr> {
-    let page = memblock.alloc(u64::SZ_4K, u64::SZ_4K)?;
-    for i in 0..ENTRIES {
+    let page = memblock.alloc(PAGE_SIZE, PAGE_SIZE)?;
+    for i in 0..PT_ENTRIES {
         // SAFETY: 向外部物理页的每个对齐表项写零，物理页零也可作为 PGD。
         unsafe { (page.value() as *mut u64).wrapping_add(i).write_volatile(0) };
     }
@@ -243,7 +243,7 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
     let pgd = unsafe { alloc_table(memblock)? };
     let mut tables = PageTables { pgd, memblock };
     let offset = phys_to_kernel(image.start) - image.start.value();
-    tables.map_blocks::<{ u64::SZ_2M }>(image, offset, Descriptor::KERNEL_BLOCK)?;
+    tables.map_blocks::<PMD_SIZE>(image, offset, Descriptor::KERNEL_BLOCK)?;
 
     // 建表会再次可变借用 memblock 分配页表页，先保存本次窗口的两个边界。
     for i in 0..tables.memblock.memory().cnt() {
@@ -267,22 +267,24 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
 mod tests {
     extern crate std;
 
-    use moa_boot::{DESC_TABLE, KERNEL_WINDOW_BASE};
+    use moa_boot::{
+        DESC_TABLE, KERNEL_WINDOW_BASE, PAGE_SIZE, PGD_SIZE, PMD_SIZE, PT_ENTRIES, PUD_SIZE,
+    };
     use moa_sizes::Sizes;
     use moa_uapi::PhysRange;
 
-    use super::{DEVICE_VIRT_BASE, Descriptor, ENTRIES, PageTables, RAM_VIRT_BASE, alloc_table};
+    use super::{DEVICE_VIRT_BASE, Descriptor, PageTables, RAM_VIRT_BASE, alloc_table};
     use crate::memblock::{MemBlockError, Memblock};
 
     #[derive(Clone)]
     #[repr(C, align(4096))]
-    struct Page([u64; ENTRIES]);
+    struct Page([u64; PT_ENTRIES]);
 
     #[test]
     fn fills_sparse_windows_across_tables_from_fragmented_memory() {
-        let mut pages = std::vec![Page([u64::MAX; ENTRIES]); 8];
+        let mut pages = std::vec![Page([u64::MAX; PT_ENTRIES]); 8];
         let base = pages.as_mut_ptr() as u64;
-        let addr = |n: u64| base + n * u64::SZ_4K;
+        let addr = |n: u64| base + n * PAGE_SIZE;
         let mut memblock = Memblock::new();
         memblock.add_memory(&PhysRange::new(base, addr(8))).unwrap();
         memblock.reserve(&PhysRange::new(addr(1), addr(2))).unwrap();
@@ -290,11 +292,11 @@ mod tests {
         let pgd = unsafe { alloc_table(&mut memblock).unwrap() };
         assert_eq!(pgd.value(), base);
         let mut tables = PageTables { pgd, memblock: &mut memblock };
-        let image = PhysRange::new(u64::SZ_1G - 1, u64::SZ_1G + 1);
+        let image = PhysRange::new(PUD_SIZE - 1, PUD_SIZE + 1);
         tables
-            .map_blocks::<{ u64::SZ_2M }>(&image, KERNEL_WINDOW_BASE, Descriptor::KERNEL_BLOCK)
+            .map_blocks::<PMD_SIZE>(&image, KERNEL_WINDOW_BASE, Descriptor::KERNEL_BLOCK)
             .unwrap();
-        let ram = PhysRange::new(u64::SZ_512G - 1, u64::SZ_512G + 1);
+        let ram = PhysRange::new(PGD_SIZE - 1, PGD_SIZE + 1);
         tables.map_window(&ram, RAM_VIRT_BASE, Descriptor::RAM_BLOCK).unwrap();
         tables.map_window(&ram, RAM_VIRT_BASE, Descriptor::RAM_BLOCK).unwrap();
         let device = PhysRange::new(u64::SZ_64T - 1, u64::SZ_64T + 1);
@@ -305,16 +307,16 @@ mod tests {
         );
 
         assert_eq!(pages[0].0[0], addr(2) | DESC_TABLE);
-        assert_eq!(pages[1].0, [u64::MAX; ENTRIES]);
+        assert_eq!(pages[1].0, [u64::MAX; PT_ENTRIES]);
         assert_eq!(pages[2].0[..2], [addr(3) | DESC_TABLE, addr(4) | DESC_TABLE]);
-        assert_eq!(pages[3].0[511], (u64::SZ_1G - u64::SZ_2M) | Descriptor::KERNEL_BLOCK.value());
-        assert_eq!(pages[4].0[0], u64::SZ_1G | Descriptor::KERNEL_BLOCK.value());
+        assert_eq!(pages[3].0[511], (PUD_SIZE - PMD_SIZE) | Descriptor::KERNEL_BLOCK.value());
+        assert_eq!(pages[4].0[0], PUD_SIZE | Descriptor::KERNEL_BLOCK.value());
         assert_eq!(pages[0].0[256..258], [addr(5) | DESC_TABLE, addr(6) | DESC_TABLE]);
-        assert_eq!(pages[5].0[511], (u64::SZ_512G - u64::SZ_1G) | Descriptor::RAM_BLOCK.value());
-        assert_eq!(pages[6].0[0], u64::SZ_512G | Descriptor::RAM_BLOCK.value());
+        assert_eq!(pages[5].0[511], (PGD_SIZE - PUD_SIZE) | Descriptor::RAM_BLOCK.value());
+        assert_eq!(pages[6].0[0], PGD_SIZE | Descriptor::RAM_BLOCK.value());
         assert!(pages[5].0[..511].iter().all(|&entry| entry == 0));
         assert_eq!(pages[0].0[255], addr(7) | DESC_TABLE);
-        assert_eq!(pages[7].0[511], (u64::SZ_64T - u64::SZ_1G) | Descriptor::DEVICE_BLOCK.value());
+        assert_eq!(pages[7].0[511], (u64::SZ_64T - PUD_SIZE) | Descriptor::DEVICE_BLOCK.value());
         assert_eq!(pages[0].0[128], 0);
     }
 }

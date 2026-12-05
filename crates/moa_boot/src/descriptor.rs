@@ -10,6 +10,8 @@ pub const DESC_TABLE: u64 = 0b11;
 pub const DESC_INNER_SHAREABLE: u64 = 0b11 << 8;
 /// 块描述符的访问标志。
 pub const DESC_AF: u64 = 1 << 10;
+/// 标记一组满足连续映射约束的块或页描述符。
+pub const DESC_CONT: u64 = 1 << 52;
 /// 禁止 EL1 执行。
 pub const DESC_PXN: u64 = 1 << 53;
 /// 禁止 EL0 执行。

@@ -4,14 +4,14 @@ use core::mem::offset_of;
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use moa_barrier::{cpu_relax, inner_store_complete};
-use moa_boot::{BootInfo, KernelBootStatus};
+use moa_boot::{BootInfo, KernelBootStatus, PAGE_SIZE};
 use moa_uapi::{PhysAddr, PhysRange};
 
 use crate::arch::{enable_exceptions, enter_kernel, loader_range};
 use crate::config::LoaderConfig;
 use crate::cpus::{bringup, cpus_init_cpu, psci_init, publish_secondary_online, this_affinity};
 use crate::drivers::{irqchip, serial};
-use crate::mmap::{PAGE_SIZE, phys_ranges};
+use crate::mmap::phys_ranges;
 use crate::packages::{BootPackages, KernelLaunch};
 use crate::tick::{tick, tick_init};
 
