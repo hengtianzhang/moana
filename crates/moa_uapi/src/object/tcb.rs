@@ -181,9 +181,8 @@ repr_enum! {
         /// 请求为 `MessageInfo::new(10, 3)`，MR0–MR2 依次为 `flags`、`start`、`count`。
         /// `start` 是 [`UserContext`](crate::UserContext) 中的字下标，范围包含槽 34 时照常传输。
         /// 空范围或越界返回 `InvalidArgument`，读取当前调用线程返回 `IllegalOperation`。
-        /// 成功时从 MR0 开始返回寄存器值，`nr_mrs` 为实际字数。
-        /// 没有可写 IPC buffer 时最多返回四个字。
-        /// 标准库将回复寄存器中的有效字写回 IPC buffer 中对应的 MR 槽。
+        /// 内核把选定的现场字写入调用线程 IPC buffer 的 `msg[start..start + count]`。
+        /// 缺少可写缓冲区返回 `TruncatedMessage`。成功回复不含消息字，标准库返回 `count`。
         /// SUSPEND_SOURCE 在读取前挂起目标，未设置时保持目标等待或运行状态。
         ReadRegisters,
         /// 写入目标线程指定范围的寄存器。
@@ -193,12 +192,11 @@ repr_enum! {
         ///     start: u64, count: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(11, 3 + count)`，MR0–MR2 依次为 `flags`、`start`、`count`。
-        /// 从 MR3 起按 [`UserContext`](crate::UserContext) 的现场顺序提供寄存器值。
+        /// 请求为 `MessageInfo::new(11, 3)`，MR0–MR2 依次为 `flags`、`start`、`count`。
+        /// 内核从调用线程 IPC buffer 的 `msg[start..start + count]` 读取同下标的现场字。
         /// 范围覆盖槽 34 时，该字也会写入现场。
-        /// 标准库从 IPC buffer 的 MR3 起取值。
-        /// 无效范围返回 `InvalidArgument`，消息字不足返回 `TruncatedMessage`。
-        /// 空范围只处理恢复标志。
+        /// 无效范围返回 `InvalidArgument`，非空写入缺少可读缓冲区返回 `TruncatedMessage`。
+        /// 空范围只处理恢复标志，无需缓冲区。成功回复不含消息字。
         /// 写入自身返回 `IllegalOperation`，内核清理受限寄存器位。
         WriteRegisters,
         /// 在内核内复制两个线程的同一段寄存器。

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 可独立创建、绑定和转交的 FP/SIMD 寄存器现场。
 
-use core::{ptr, slice};
+use core::ptr;
 
 use moa_uapi::{ErrorCode, FpContextOp, UserFpContext};
 
-use super::ipc::load_word;
-use super::{CapabilityKind, Invocation, InvocationError, KernelEntry, Tcb};
+use super::{CapabilityKind, Invocation, InvocationError, KernelEntry, Tcb, ipc};
 use crate::arch;
 use crate::config::KernelConfig;
 
@@ -59,10 +58,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    pub(super) unsafe fn invoke_fp_context<'r>(
+    pub(super) unsafe fn invoke_fp_context(
         &mut self,
-        request: &'r Invocation,
-    ) -> Result<Option<&'r [u64]>, InvocationError> {
+        request: &Invocation,
+        call: bool,
+    ) -> Result<(), InvocationError> {
         let illegal = InvocationError::new(ErrorCode::IllegalOperation);
         // SAFETY: 能力保活 FP 对象和目标 TCB，当前入口独占本核。
         unsafe {
@@ -95,6 +95,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     let start = arch::word_to_usize(start);
                     let count = arch::word_to_usize(count);
                     if operation == FpContextOp::ReadRegisters {
+                        if !call {
+                            return Ok(());
+                        }
+                        let buffer = (*request.thread).register_buffer(true)?;
                         #[cfg(all(
                             target_arch = "aarch64",
                             target_os = "none",
@@ -102,9 +106,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         ))]
                         self.context.fp.snapshot(context);
                         let words = (&raw const (*context).user).cast::<u64>();
-                        return Ok(Some(slice::from_raw_parts(words.add(start), count)));
+                        ipc::store_registers(buffer, words, start, count);
+                        return Ok(());
                     }
-                    request.require(2 + count, 0)?;
+                    let buffer = (*request.thread).register_buffer(false)?;
                     #[cfg(all(
                         target_arch = "aarch64",
                         target_os = "none",
@@ -113,22 +118,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     self.context.fp.detach(context);
                     self.syscall.restore_registers |= (*context).bound == request.thread;
                     let words = (&raw mut (*context).user).cast::<u64>();
-                    let words = slice::from_raw_parts_mut(words.add(start), count);
-                    let (head, tail) = words.split_at_mut(count.min(2));
-                    for (index, word) in head.iter_mut().enumerate() {
-                        *word = request.word(2 + index);
-                    }
-                    if !tail.is_empty() {
-                        let buffer = (*request.thread).ipc_buffer(false);
-                        let mut source = (&raw mut (*buffer).msg).cast::<u64>().add(4);
-                        for word in tail {
-                            *word = load_word(source);
-                            source = source.add(1);
-                        }
-                    }
+                    ipc::load_registers(buffer, words, start, count);
                 },
             }
-            Ok(None)
+            Ok(())
         }
     }
 }

@@ -2,7 +2,7 @@
 //! 线程控制、寄存器传输及线程内部能力槽的生命周期。
 
 use core::ops::Range;
-use core::{ptr, slice};
+use core::ptr;
 
 use moa_align::is_aligned;
 use moa_uapi::{
@@ -11,10 +11,9 @@ use moa_uapi::{
 };
 
 use super::cnode::update_data;
-use super::ipc::load_word;
 use super::{
     Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, KernelEntry,
-    Notification, Tcb, TcbSlot, ThreadState,
+    Notification, Tcb, TcbSlot, ThreadState, ipc,
 };
 use crate::config::KernelConfig;
 
@@ -32,10 +31,11 @@ impl Tcb {
 }
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    pub(crate) unsafe fn invoke_tcb<'r>(
+    pub(crate) unsafe fn invoke_tcb(
         &mut self,
-        request: &'r Invocation,
-    ) -> Result<Option<&'r [u64]>, InvocationError> {
+        request: &Invocation,
+        call: bool,
+    ) -> Result<(), InvocationError> {
         let operation = TcbOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 分发保证目标为存活 TCB，方法在写入前验证输入。
@@ -77,15 +77,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         &cap,
                     )?;
                 },
-                TcbOp::ReadRegisters => {
-                    let range = self.read_registers(request, thread)?;
-                    // 此请求持有目标能力到回复完成，且目标和调用者为不同线程。
-                    let words = (&raw const (*thread).frame.user).cast::<u64>();
-                    return Ok(Some(slice::from_raw_parts(
-                        words.add(usize::from(range.start)),
-                        range.len(),
-                    )));
-                },
+                TcbOp::ReadRegisters => self.read_registers(request, thread, call)?,
                 TcbOp::WriteRegisters => self.write_registers(request, thread)?,
                 TcbOp::CopyRegisters => self.copy_registers(request, thread)?,
                 TcbOp::Suspend => self.suspend_thread(thread),
@@ -115,7 +107,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     (*thread).notification = ptr::null_mut();
                 },
             }
-            Ok(None)
+            Ok(())
         }
     }
 
@@ -362,7 +354,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         &mut self,
         request: &Invocation,
         thread: *mut Tcb,
-    ) -> Result<Range<u8>, InvocationError> {
+        call: bool,
+    ) -> Result<(), InvocationError> {
         // SAFETY: 请求和目标线程由分发入口保活，校验范围时同时验证消息头长度。
         unsafe {
             let range = Self::register_range(request, 0)?;
@@ -372,11 +365,17 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if range.is_empty() {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
             }
+            // 单向发送可以挂起目标，只有 Call 才交付读取结果。
+            let buffer = if call { Some((*request.thread).register_buffer(true)?) } else { None };
             if request.word(0) & ReadRegistersFlags::SUSPEND_SOURCE.value() != 0 {
                 self.syscall.restore_registers = true;
                 self.suspend_thread(thread);
             }
-            Ok(range)
+            if let Some(buffer) = buffer {
+                let words = (&raw const (*thread).frame.user).cast::<u64>();
+                ipc::store_registers(buffer, words, usize::from(range.start), range.len());
+            }
+            Ok(())
         }
     }
 
@@ -389,22 +388,13 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         unsafe {
             let range = Self::register_range(request, 0)?;
             let count = range.len();
-            request.require(3 + count, 0)?;
             if thread == request.thread {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
-            let words = ptr::from_mut(&mut (*thread).frame.user).cast::<u64>();
-            let words = slice::from_raw_parts_mut(words.add(usize::from(range.start)), count);
-            if let Some((first, tail)) = words.split_first_mut() {
-                *first = request.word(3);
-                if !tail.is_empty() {
-                    let buffer = (*request.thread).ipc_buffer(false);
-                    let mut source = (&raw mut (*buffer).msg).cast::<u64>().add(4);
-                    for word in tail {
-                        *word = load_word(source);
-                        source = source.add(1);
-                    }
-                }
+            if count != 0 {
+                let buffer = (*request.thread).register_buffer(false)?;
+                let words = (&raw mut (*thread).frame.user).cast::<u64>();
+                ipc::load_registers(buffer, words, usize::from(range.start), count);
                 sanitize_context(thread);
             }
             if request.word(0) & WriteRegistersFlags::RESUME_TARGET.value() != 0 {

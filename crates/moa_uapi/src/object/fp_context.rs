@@ -20,19 +20,23 @@ repr_enum! {
         /// 解绑后线程执行 FP 或 SIMD 指令会触发 `UserException`。
         Unbind,
         /// ```text
-        /// pub fn fp_context_read_registers(fp: Cap<FpContext>, start: u64, count: u64) -> ErrorCode;
+        /// pub fn fp_context_read_registers(fp: Cap<FpContext>, start: u64, count: u64)
+        ///     -> (ErrorCode, u64);
         /// ```
         ///
-        /// MR0 为起始字下标，MR1 为字数。范围须非空且在
-        /// [`UserFpContext`](crate::UserFpContext) 内。回复从 MR0 起写入实际读取的字。
-        /// IPC buffer 无内核写权限或不存在时，最多返回四个字。
+        /// 两个请求字 MR0、MR1 依次为 `start` 和 `count`。
+        /// 范围须非空，且在 [`UserFpContext`](crate::UserFpContext) 的有效字数内。
+        /// 内核把选定的现场字写入调用线程 IPC buffer 的 `msg[start..start + count]`。
+        /// 缺少可写缓冲区返回 `TruncatedMessage`。成功回复不含消息字，标准库返回 `count`。
         ReadRegisters,
         /// ```text
         /// pub fn fp_context_write_registers(fp: Cap<FpContext>, start: u64, count: u64) -> ErrorCode;
         /// ```
         ///
-        /// MR0 为起始字下标，MR1 为字数，MR2 起为待写入的字。
+        /// 两个请求字 MR0、MR1 依次为 `start` 和 `count`。
+        /// 内核从调用线程 IPC buffer 的 `msg[start..start + count]` 读取同下标的现场字。
         /// 范围须非空且在 [`UserFpContext`](crate::UserFpContext) 内。
+        /// 缺少可读缓冲区返回 `TruncatedMessage`。成功回复不含消息字。
         /// 已绑定时，写入会更新目标线程的 FP/SIMD 现场。
         WriteRegisters,
     }

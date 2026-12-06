@@ -10,8 +10,8 @@ pub use moa_uapi::{
     CopyRegistersFlags, Priority, ReadRegistersFlags, Tcb, UserContext, WriteRegistersFlags,
 };
 
-use super::error::{Error, Result, decode_status};
-use crate::ipc::{self, call0_0, call0_1, call1_1, call1_2, call3_1, call3_4, call4_1};
+use super::error::{Result, decode_status};
+use crate::ipc::{self, call0_0, call0_1, call1_1, call1_2, call4_1};
 
 /// 挂起线程的运行环境和入口参数。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,18 +242,18 @@ unsafe fn set_tcb_cap<T>(tcb: Cap<Tcb>, cap: Cap<T>, op: TcbOp) -> Result<()> {
     decode_status!(info, mr0)
 }
 
-/// 读取指定范围，返回实际字数，结果依次写入 IPC buffer 的 MR0 起。
+/// 将目标现场的指定范围读到 IPC buffer 的 `msg[start..start + count]`，成功返回 `count`。
 ///
 /// 请求参数、权限及行为见 [`TcbOp::ReadRegisters`]。
 ///
 /// # Errors
 ///
-/// 内核报告错误或回复超过请求数量时返回错误。
+/// 范围无效、目标是当前线程或缺少可写 IPC buffer 时返回错误。
 ///
 /// # Safety
 ///
 /// `tcb` 须指向有效的 `Tcb` 能力，当前线程须独占已初始化的 IPC buffer。
-/// 接收超过四个字时，缓冲区还须具备内核写权限。
+/// 调用前须结束对缓冲区的借用，内核须能写入该缓冲区。
 #[inline]
 pub unsafe fn tcb_read_registers(
     tcb: Cap<Tcb>,
@@ -263,34 +263,23 @@ pub unsafe fn tcb_read_registers(
 ) -> Result<u64> {
     let info = MessageInfo::new(TcbOp::ReadRegisters.value(), 3);
     // SAFETY: 调用者保证目标能力和 IPC buffer 有效。
-    let (_, info, mr0, mr1, mr2, mr3) =
-        unsafe { call3_4(tcb.erase(), info, flags.value(), start, count) };
-    decode_status!(info, mr0, mr1 => {
-        let read = info.nr_mrs();
-        if read > count || read > UserContext::WORDS {
-            return Err(Error::InvalidReply);
-        }
-        let head = read.min(4) as usize;
-        // SAFETY: 系统调用已完成，缓冲区由当前线程独占。
-        let buffer = unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()) };
-        buffer.msg[..head].copy_from_slice(&[mr0, mr1, mr2, mr3][..head]);
-        Ok(read)
-    })
+    let (_, info, mr0) = unsafe { ipc::call3_1(tcb.erase(), info, flags.value(), start, count) };
+    decode_status!(info, mr0 => Ok(count))
 }
 
-/// 将 IPC buffer 从 MR3 起的 `count` 个字写入目标寄存器。
+/// 将 IPC buffer 的 `msg[start..start + count]` 写入目标现场的相同范围。
 ///
 /// 请求参数、权限及行为见 [`TcbOp::WriteRegisters`]。
 ///
 /// # Errors
 ///
-/// 数量超过 [`UserContext::WORDS`] 或内核拒绝请求时返回错误。
+/// 范围无效、目标是当前线程或非空写入缺少可读 IPC buffer 时返回错误。
 ///
 /// # Safety
 ///
 /// `tcb` 须指向有效的 `Tcb` 能力，写入后的现场须适合恢复执行。
 /// 目标线程使用原生 TLS 后，调用者须保持其 TP 有效。
-/// 非空请求须独占已初始化的 IPC buffer，超过一个数据字时还须具备内核读权限。
+/// 非空请求须独占已初始化且内核可读的 IPC buffer，调用前须结束对它的借用。
 #[inline]
 pub unsafe fn tcb_write_registers(
     tcb: Cap<Tcb>,
@@ -298,19 +287,9 @@ pub unsafe fn tcb_write_registers(
     start: u64,
     count: u64,
 ) -> Result<()> {
-    if count > UserContext::WORDS {
-        return Err(Error::InvalidArgument { index: 2 });
-    }
-    let info = MessageInfo::new(TcbOp::WriteRegisters.value(), 3 + count);
-    // SAFETY: 调用者保证目标能力和输入有效，缓冲区的借用在系统调用前结束。
-    let (_, info, mr0) = unsafe {
-        if count == 0 {
-            call3_1(tcb.erase(), info, flags.value(), start, count)
-        } else {
-            let first = IpcBuffer::from_ptr(ipc::ipc_buffer()).mr(3);
-            call4_1(tcb.erase(), info, flags.value(), start, count, first)
-        }
-    };
+    let info = MessageInfo::new(TcbOp::WriteRegisters.value(), 3);
+    // SAFETY: 调用者保证目标能力、输入数据及缓冲区绑定有效。
+    let (_, info, mr0) = unsafe { ipc::call3_1(tcb.erase(), info, flags.value(), start, count) };
     decode_status!(info, mr0)
 }
 
@@ -337,7 +316,7 @@ pub unsafe fn tcb_copy_registers(
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, source) };
     let info = MessageInfo::with_caps(TcbOp::CopyRegisters.value(), 1, 3);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
-    let (_, info, mr0) = unsafe { call3_1(tcb.erase(), info, flags.value(), start, count) };
+    let (_, info, mr0) = unsafe { ipc::call3_1(tcb.erase(), info, flags.value(), start, count) };
     decode_status!(info, mr0)
 }
 

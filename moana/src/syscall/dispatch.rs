@@ -198,7 +198,6 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 },
             };
             self.syscall.result_len = 0;
-            let mut registers = None;
             let result = match cap.kind() {
                 CapabilityKind::Endpoint if cap.rights().contains(CapRights::WRITE) => {
                     self.send_ipc(thread, *cap, blocking, call, donate);
@@ -211,12 +210,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 CapabilityKind::SharedUntyped | CapabilityKind::Untyped => {
                     self.invoke_untyped(&invocation)
                 },
-                CapabilityKind::FpContext => {
-                    self.invoke_fp_context(&invocation).map(|reply| registers = reply)
-                },
+                CapabilityKind::FpContext => self.invoke_fp_context(&invocation, call),
                 CapabilityKind::DebugContext => self.invoke_debug(&invocation),
                 CapabilityKind::CNode => self.invoke_cnode(&invocation),
-                CapabilityKind::Tcb => self.invoke_tcb(&invocation).map(|reply| registers = reply),
+                CapabilityKind::Tcb => self.invoke_tcb(&invocation, call),
                 CapabilityKind::SchedulingContext
                 | CapabilityKind::SchedulingControl
                 | CapabilityKind::DomainControl => self.invoke_sched(&invocation),
@@ -236,20 +233,15 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 && (*thread).yield_to.is_null()
                 && (*thread).state == ThreadState::Runnable
             {
-                self.invocation_reply(thread, &result, registers);
+                self.invocation_reply(thread, &result);
             }
         }
     }
 
     #[inline]
-    unsafe fn invocation_reply(
-        &self,
-        thread: *mut Tcb,
-        result: &Result<(), InvocationError>,
-        registers: Option<&[u64]>,
-    ) {
+    unsafe fn invocation_reply(&self, thread: *mut Tcb, result: &Result<(), InvocationError>) {
         // 空回复和单字回复只涉及调用者寄存器。
-        if result.is_ok() && registers.is_none() && self.syscall.result_len <= 1 {
+        if result.is_ok() && self.syscall.result_len <= 1 {
             // SAFETY: 分发入口保活调用线程，只有有效消息字才覆盖相应寄存器。
             unsafe {
                 let frame = &mut (*thread).frame;
@@ -262,20 +254,15 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             return;
         }
         // SAFETY: 长回复与错误回复遵循同一接收现场和能力有效性要求。
-        unsafe { self.reply_with_payload(thread, result, registers) }
+        unsafe { self.reply_with_payload(thread, result) }
     }
 
     #[inline(never)]
-    unsafe fn reply_with_payload(
-        &self,
-        thread: *mut Tcb,
-        result: &Result<(), InvocationError>,
-        registers: Option<&[u64]>,
-    ) {
+    unsafe fn reply_with_payload(&self, thread: *mut Tcb, result: &Result<(), InvocationError>) {
         // SAFETY: 已确认调用者可接收回复，读取的目标现场由本次调用持有的能力保活。
         unsafe {
-            match (result, registers) {
-                (Err(error), _) => {
+            match result {
+                Err(error) => {
                     let mut count = 0;
                     error.encode(|word| {
                         if count < 4 || !(*thread).ipc_buffer(true).is_null() {
@@ -287,10 +274,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     (*thread).frame.user.x[1] =
                         MessageInfo::new(error.code().value(), count as u64).value();
                 },
-                (Ok(()), Some(words)) => {
-                    Self::write_reply(thread, ErrorCode::NoError, words);
-                },
-                (Ok(()), None) => Self::write_reply(
+                Ok(()) => Self::write_reply(
                     thread,
                     ErrorCode::NoError,
                     &self.syscall.result[..self.syscall.result_len],
@@ -436,7 +420,7 @@ mod tests {
     use moa_boot::BootCpu;
     use moa_uapi::{
         CapData, CapRights, CpuState, ErrorCode, IpcBuffer, MessageInfo, PhysAddr, PowerControlOp,
-        Syscall,
+        ReadRegistersFlags, Syscall, TcbOp, WriteRegistersFlags,
     };
 
     use super::{CapabilityKind, CapabilitySlot, Notification, Tcb, ThreadState};
@@ -516,41 +500,82 @@ mod tests {
     }
 
     #[test]
-    fn register_reply_delivers_only_the_writable_prefix() {
-        #[repr(align(4096))]
-        struct Page(MaybeUninit<IpcBuffer>);
-
-        let mut page = Page(MaybeUninit::uninit());
-        let buffer = page.0.as_mut_ptr();
+    fn tcb_register_transfer_uses_only_matching_buffer_slots() {
+        let mut storage = MaybeUninit::<IpcBuffer>::uninit();
         let mut caller = Tcb::STOPPED;
         let mut target = Tcb::STOPPED;
-        target.frame.user.x[..7].copy_from_slice(&[10, 11, 12, 13, 14, 15, 16]);
+        caller.state = ThreadState::Runnable;
+        target.state = ThreadState::Runnable;
         let mut global = KernelState::test_storage();
-        let kernel = KernelState::test_entry(&mut global);
-        // SAFETY: 对齐页和两个独立线程在整个回复期间存活，本测试独占其存储。
+        let mut kernel = KernelState::test_entry(&mut global);
+        // SAFETY: 调用者、目标、能力槽和对齐缓冲区由本测试保活并独占。
         unsafe {
-            IpcBuffer::init(buffer);
+            let buffer = storage.as_mut_ptr();
+            IpcBuffer::init(buffer).msg.fill(99);
             caller.buffer_ptr = buffer;
-            for (rights, delivered) in [(CapRights::READ, 4), (CapRights::ALL, 7)] {
-                caller.slots[TcbSlot::IpcBuffer.value()] = CapabilitySlot::new(Capability::new(
-                    CapabilityKind::Frame,
-                    buffer as u64,
-                    0,
-                    rights,
-                    12,
-                    false,
-                ));
-                kernel.invocation_reply(&raw mut caller, &Ok(()), Some(&target.frame.user.x[..7]));
-                assert_eq!(MessageInfo::from(caller.frame.user.x[1]).nr_mrs(), delivered);
-                assert_eq!(caller.frame.user.x[2..6], [10, 11, 12, 13]);
-                let tail = if delivered == 4 { [0; 3] } else { [14, 15, 16] };
-                assert_eq!((&(*buffer).msg)[..4], [0; 4]);
-                assert_eq!((&(*buffer).msg)[4..7], tail);
-                assert_eq!((*buffer).msg[7], 0);
-            }
-            kernel.invocation_reply(&raw mut caller, &Ok(()), Some(&target.frame.user.x[..2]));
-            assert_eq!(MessageInfo::from(caller.frame.user.x[1]).nr_mrs(), 2);
-            assert_eq!(caller.frame.user.x[4..6], [12, 13]);
+            let mut slot = CapabilitySlot::new(Capability::new(
+                CapabilityKind::Tcb,
+                (&raw mut target) as u64,
+                0,
+                CapRights::ALL,
+                0,
+                false,
+            ));
+            let request = |caller: &mut Tcb, op: TcbOp, flags: u64| {
+                caller.frame.user.x[1..6].copy_from_slice(&[
+                    MessageInfo::new(op.value(), 3).value(),
+                    flags,
+                    2,
+                    4,
+                    77,
+                ]);
+            };
+            request(&mut caller, TcbOp::WriteRegisters, WriteRegistersFlags::RESUME_TARGET.value());
+            kernel.invoke_slot(&raw mut caller, &raw mut slot, Syscall::Call);
+            assert_eq!(
+                caller.frame.user.x[1],
+                MessageInfo::new(ErrorCode::TruncatedMessage.value(), 0).value()
+            );
+            assert_eq!(target.frame.user.x[..7], [0; 7]);
+
+            let frame = CapabilitySlot::new(Capability::new(
+                CapabilityKind::Frame,
+                caller.buffer_ptr as u64,
+                0,
+                CapRights::READ,
+                12,
+                false,
+            ));
+            caller.slots[TcbSlot::IpcBuffer.value()] = frame;
+            (&mut (*buffer).msg)[2..6].copy_from_slice(&[12, 13, 14, 15]);
+            request(&mut caller, TcbOp::WriteRegisters, 0);
+            kernel.invoke_slot(&raw mut caller, &raw mut slot, Syscall::Call);
+            assert_eq!(caller.frame.user.x[1], 0);
+            assert_eq!(target.frame.user.x[..7], [0, 0, 12, 13, 14, 15, 0]);
+
+            request(&mut caller, TcbOp::ReadRegisters, ReadRegistersFlags::SUSPEND_SOURCE.value());
+            kernel.invoke_slot(&raw mut caller, &raw mut slot, Syscall::Call);
+            assert_eq!(
+                caller.frame.user.x[1],
+                MessageInfo::new(ErrorCode::TruncatedMessage.value(), 0).value()
+            );
+            assert_eq!(target.state, ThreadState::Runnable);
+
+            caller.slots[TcbSlot::IpcBuffer.value()] = CapabilitySlot::new(Capability::new(
+                CapabilityKind::Frame,
+                caller.buffer_ptr as u64,
+                0,
+                CapRights::ALL,
+                12,
+                false,
+            ));
+            (&mut (*buffer).msg)[2..6].fill(99);
+            request(&mut caller, TcbOp::ReadRegisters, 0);
+            kernel.invoke_slot(&raw mut caller, &raw mut slot, Syscall::Send);
+            assert_eq!((&mut (*buffer).msg)[..7], [99; 7]);
+            kernel.invoke_slot(&raw mut caller, &raw mut slot, Syscall::Call);
+            assert_eq!(caller.frame.user.x[1..6], [0, 0, 2, 4, 77]);
+            assert_eq!((&mut (*buffer).msg)[..7], [99, 99, 12, 13, 14, 15, 99]);
         }
     }
 

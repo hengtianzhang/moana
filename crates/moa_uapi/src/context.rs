@@ -3,6 +3,8 @@
 
 use core::mem;
 
+use crate::MessageInfo;
+
 /// `AArch64` 用户寄存器现场。
 ///
 /// TCB 按现场的字下标传输。x0–x30 对应 0–30，SP、PC、SPSR 对应 31–33，
@@ -39,6 +41,7 @@ impl UserContext {
 }
 
 const _: () = {
+    assert!(UserContext::WORDS <= MessageInfo::MAX_MRS);
     assert!(UserContext::RESERVED_OFFSET == 272);
     assert!(mem::offset_of!(UserContext, tpidr_el0) == 280);
     assert!(mem::offset_of!(UserContext, tpidrro_el0) == 288);
@@ -74,5 +77,6 @@ const _: () = {
     assert!(mem::offset_of!(UserFpContext, fpsr) == 512);
     assert!(mem::offset_of!(UserFpContext, fpcr) == 516);
     assert!(UserFpContext::WORDS == 65);
+    assert!(UserFpContext::WORDS <= MessageInfo::MAX_MRS);
     assert!(size_of::<UserFpContext>() == 528);
 };

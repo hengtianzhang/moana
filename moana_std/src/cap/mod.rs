@@ -11,8 +11,7 @@
 //! | `page_get_address` | `PhysAddr`，MR0 |
 //! | `sched_context_consumed`、`sched_context_yield_to` | 纳秒单位的 [`moa_time::TimeNs`]，MR0 |
 //! | `debug_set_breakpoint` | `BreakpointId`，MR0 |
-//! | `tcb_read_registers` | 实际字数，结果写入 IPC buffer 的 MR0 起 |
-//! | `fp_context_read_registers` | 实际字数，结果写入 IPC buffer 的 MR0 起 |
+//! | `tcb_read_registers`、`fp_context_read_registers` | `count`，`msg[start..start + count]` |
 //! | `debug_get_breakpoint` | `BreakpointState`，MR0–MR4 |
 //! | [`cpu_state`] | 目标核的 [`CpuState`]，MR0 |
 //! | [`suspend`]、[`offline`]、[`online`] | `()` |

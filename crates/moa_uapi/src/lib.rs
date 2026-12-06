@@ -12,7 +12,8 @@
 //! 枚举项中的函数原型描述语义参数，消息字和附带能力的位置以该项契约为准。
 //! 使用 [`Syscall::Call`] 获取结果，回复 label 按 [`ErrorCode`] 解码。
 //! 成功回复的 `badge`、`extra_caps` 和 `caps_unwrapped` 均为零，
-//! `nr_mrs` 为实际返回的结果字数；没有结果数据的方法返回零个消息字。
+//! `nr_mrs` 只计回复消息字。TCB 和 FP 的寄存器读写直接使用 IPC buffer，
+//! 成功时回复零个消息字。
 //! 失败时 MR 保存错误详情，不得解释为该方法的成功结果。
 //! [`Endpoint`]、[`Notification`]、[`Reply`] 和 [`IpiSignal`] 不定义方法编号，
 //! 直接使用现有 syscall，各自的发送、接收和权限契约附在标记类型上。

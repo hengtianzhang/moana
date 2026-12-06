@@ -4,13 +4,13 @@
 use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use moa_uapi::{CapRights, IpcBuffer, MessageInfo};
+use moa_uapi::{CapRights, ErrorCode, IpcBuffer, MessageInfo};
 
 use super::capability::can_reply;
 use super::queue::WaitQueue;
 use super::{
-    Capability, CapabilityKind, Endpoint, KernelEntry, Notification, Reply, SchedulingContext, Tcb,
-    TcbSlot, ThreadState,
+    Capability, CapabilityKind, Endpoint, InvocationError, KernelEntry, Notification, Reply,
+    SchedulingContext, Tcb, TcbSlot, ThreadState,
 };
 use crate::arch;
 use crate::config::KernelConfig;
@@ -26,6 +26,38 @@ pub(super) unsafe fn load_word(word: *mut u64) -> u64 {
 pub(super) unsafe fn store_word(word: *mut u64, value: u64) {
     // SAFETY: 调用方已验证完整 IPC buffer 的对齐、范围和写权限。
     unsafe { AtomicU64::from_ptr(word).store(value, Ordering::Relaxed) }
+}
+
+/// 在已校验的同一字范围内，将现场写入共享 IPC buffer。
+pub(super) unsafe fn store_registers(
+    buffer: *mut IpcBuffer,
+    context: *const u64,
+    start: usize,
+    count: usize,
+) {
+    // SAFETY: 调用方验证两端范围和写权限，现场由内核保活，共享槽按字原子写入。
+    unsafe {
+        let slots = (&raw mut (*buffer).msg).cast::<u64>();
+        for i in start..start + count {
+            store_word(slots.add(i), context.add(i).read());
+        }
+    }
+}
+
+/// 在已校验的同一字范围内，从共享 IPC buffer 读入现场。
+pub(super) unsafe fn load_registers(
+    buffer: *mut IpcBuffer,
+    context: *mut u64,
+    start: usize,
+    count: usize,
+) {
+    // SAFETY: 调用方验证两端范围和读权限，现场由本核独占，共享槽按字原子读取。
+    unsafe {
+        let slots = (&raw mut (*buffer).msg).cast::<u64>();
+        for i in start..start + count {
+            context.add(i).write(load_word(slots.add(i)));
+        }
+    }
 }
 
 impl Tcb {
@@ -73,6 +105,19 @@ impl Tcb {
             return ptr::null_mut();
         }
         self.buffer_ptr
+    }
+
+    /// 非空寄存器传输要求调用线程已绑定具备相应权限的缓冲区。
+    pub(super) const fn register_buffer(
+        &self,
+        write: bool,
+    ) -> Result<*mut IpcBuffer, InvocationError> {
+        let buffer = self.ipc_buffer(write);
+        if buffer.is_null() {
+            Err(InvocationError::new(ErrorCode::TruncatedMessage))
+        } else {
+            Ok(buffer)
+        }
     }
 
     pub(crate) fn message_length(&self) -> usize {
