@@ -1,18 +1,160 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核启动和异常返回共用的调度出口。
+//! 本核的系统调用、异常处理和线程调度出口。
+
 use core::ptr;
 
 use moa_time::Tick;
-use moa_uapi::{FaultLabel, MessageInfo};
+use moa_uapi::{AnyObject, Cap, FaultLabel, MessageInfo, Reply, Syscall, Waitable};
 
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use super::gic::Gic;
-use super::timer::{disable_timer, program_timer};
-use super::{TrapFrame, mmu, regs, trap};
+use super::{TrapFrame, debug, fp, mmu, regs, timer, trap};
+use crate::arch;
 use crate::config::{IrqchipConfig, KernelConfig};
-use crate::kernel::{KERNEL, KernelState};
+use crate::kernel::{KERNEL, KernelState, Tcb};
 use crate::mmap::RAM_VIRT_BASE;
-use crate::syscall::{Tcb, TcbSlot, ThreadState};
+use crate::syscall::{IpcPath, TcbSlot, ThreadState};
+
+pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(interrupted: *const TrapFrame) -> ! {
+    // SAFETY: IRQ 入口已屏蔽异常，本核独占中断控制器和调度状态。
+    unsafe {
+        let mut kernel = KERNEL.fake_lock();
+        let next = interrupt::<C>(&mut kernel, Tcb::current());
+        // EL0 向量传入被打断的现场，EL1 向量传入空指针。记账、调度和 EOI 均已完成。
+        if !next.is_null() && interrupted == &raw const (*next).frame {
+            trap::return_to_current(next)
+        }
+        dispatch::<C>(&mut kernel, next)
+    }
+}
+
+#[moa_sec_macros::trap]
+pub(super) extern "C" fn handle_call<C: KernelConfig>(cap: Cap<AnyObject>, info: MessageInfo) -> ! {
+    // SAFETY: SVC 入口已保存用户现场，当前核独占内核状态。
+    unsafe {
+        let mut kernel = KERNEL.fake_lock();
+        let current = Tcb::current();
+        let path = kernel.fast_call::<C, RAM_VIRT_BASE>(current, cap.value(), info.value());
+        finish_ipc::<C>(&mut kernel, current, &path, Syscall::Call)
+    }
+}
+
+#[moa_sec_macros::trap]
+pub(super) extern "C" fn handle_send<C: KernelConfig>(cap: Cap<AnyObject>) -> ! {
+    // SAFETY: SVC 入口已保存用户现场，当前核独占内核状态。
+    unsafe {
+        let mut kernel = KERNEL.fake_lock();
+        let current = Tcb::current();
+        let path = kernel.fast_signal::<C>(current, cap.value());
+        finish_ipc::<C>(&mut kernel, current, &path, Syscall::Send)
+    }
+}
+
+#[inline(always)]
+unsafe fn finish_ipc<C: KernelConfig>(
+    kernel: &mut KernelState,
+    current: *mut Tcb,
+    path: &IpcPath,
+    op: Syscall,
+) -> ! {
+    // SAFETY: 入口持有本核独占状态，能力槽和交接现场由对应的快速路径验证。
+    unsafe {
+        match *path {
+            IpcPath::Handoff { next, badge, info, registers } => {
+                handoff(kernel, next, badge, info, registers)
+            },
+            IpcPath::Resume => trap::return_to_current(current),
+            IpcPath::Invoke(slot) => {
+                kernel.handle_invocation::<C, RAM_VIRT_BASE>(current, slot, op, regs::cntvct_el0());
+                finish_syscall::<C>(kernel, current)
+            },
+            IpcPath::Slow => slow::<C>(kernel, current),
+        }
+    }
+}
+
+#[moa_sec_macros::trap]
+pub(super) extern "C" fn handle_reply_recv_call<C: KernelConfig>(
+    src: Cap<Waitable>,
+    info: MessageInfo,
+    reply: Cap<Reply>,
+) -> ! {
+    unsafe {
+        let mut k = KERNEL.fake_lock();
+        let current = Tcb::current();
+        if let Some((next, info, registers)) =
+            k.fast_reply_recv(current, src.value(), info.value(), reply.value())
+        {
+            handoff(&mut k, next, 0, info, registers)
+        }
+        slow::<C>(&mut k, current)
+    }
+}
+
+pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
+    cap: Cap<AnyObject>,
+    _info: MessageInfo,
+    number: u64,
+) -> ! {
+    // SAFETY: 只有用户 SVC 入口会分派到此处，现场和对象均由本核独占。
+    unsafe {
+        let mut kernel = KERNEL.fake_lock();
+        let current = Tcb::current();
+        let handled = match Syscall::try_from(number) {
+            Some(
+                op @ (Syscall::Recv | Syscall::TryRecv | Syscall::RecvCall | Syscall::TryRecvCall),
+            ) => kernel.fast_receive(current, cap.value(), op),
+            Some(Syscall::TrySend) => KernelState::fast_try_send(current, cap.value()),
+            _ => false,
+        };
+        if handled {
+            trap::return_to_current(current)
+        }
+        slow::<C>(&mut kernel, current)
+    }
+}
+
+unsafe fn slow<C: KernelConfig>(k: &mut KernelState, current: *mut Tcb) -> ! {
+    unsafe {
+        k.handle_syscall::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0());
+        finish_syscall::<C>(k, current)
+    }
+}
+
+pub(super) extern "C" fn handle_user_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
+    if matches!(class, regs::ESR_EC_LEL_DABT | regs::ESR_EC_LEL_IABT) {
+        let instruction = u64::from(class == regs::ESR_EC_LEL_IABT);
+        // SAFETY: 异常入口已保存当前线程的现场，FAR 和 ESR 来自同一次中止。
+        unsafe { fault::<C>(FaultLabel::Vm, &[regs::far_el1(), esr, instruction]) }
+    }
+    handle_non_vm_exception::<C>(class, esr)
+}
+
+// 浮点和调试异常需要额外的现场处理，避免在 VM 故障路径上为其保存寄存器。
+#[inline(never)]
+fn handle_non_vm_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
+    // SAFETY: 用户异常入口已保存整数现场，当前 TCB 始终由本核独占。
+    unsafe {
+        match class {
+            0x07 if fp::exception() => {},
+            0x30 | 0x32 | 0x34 | 0x3c => {
+                if let Some(details) = debug::exception(class, esr) {
+                    fault::<C>(FaultLabel::Debug, &details);
+                }
+            },
+            _ => fault::<C>(FaultLabel::UserException, &[esr, 0, 0]),
+        }
+        trap::return_to_user(mmu::KEEP_VSPACE)
+    }
+}
+
+pub(super) extern "C" fn handle_user_serror() -> ! {
+    if !regs::serror_can_resume() {
+        arch::__halt();
+    }
+    // SAFETY: EL0 异常入口已屏蔽异常并保存当前线程的现场。
+    unsafe { trap::return_to_user(mmu::KEEP_VSPACE) }
+}
 
 pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
     let mut kernel = unsafe { KERNEL.fake_lock() };
@@ -34,8 +176,8 @@ pub(super) unsafe fn update_timer(deadline: Option<&Tick>) {
     // SAFETY: 两种操作均只访问调用方独占的本核定时器。
     unsafe {
         match deadline {
-            Some(deadline) => program_timer(*deadline),
-            None => disable_timer(),
+            Some(deadline) => timer::program_timer(*deadline),
+            None => timer::disable_timer(),
         }
     }
 }
@@ -69,7 +211,7 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
     }
     unsafe {
         let next = if irq == u32::from(C::TIMER_INTID) {
-            disable_timer();
+            timer::disable_timer();
             kernel.tick::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0())
         } else {
             kernel.handle_irq::<C, RAM_VIRT_BASE>(current, irq, regs::cntvct_el0())
@@ -82,23 +224,8 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
     }
 }
 
-pub(super) unsafe fn irq<C: KernelConfig>(interrupted: *const TrapFrame) -> ! {
-    unsafe {
-        let mut kernel = KERNEL.fake_lock();
-        let next = interrupt::<C>(&mut kernel, Tcb::current());
-        // EL0 向量传入被打断的现场，EL1 向量传入空指针。记账、调度和 EOI 均已完成。
-        if !next.is_null() && interrupted == &raw const (*next).frame {
-            trap::return_to_current(next)
-        }
-        dispatch::<C>(&mut kernel, next)
-    }
-}
-
 /// 短调用后仍由原线程运行时，其绝对截止点继续由本核定时器保证。
-pub(super) unsafe fn finish_syscall<C: KernelConfig>(
-    kernel: &mut KernelState,
-    thread: *mut Tcb,
-) -> ! {
+unsafe fn finish_syscall<C: KernelConfig>(kernel: &mut KernelState, thread: *mut Tcb) -> ! {
     // SAFETY: 入口已经按当前时间结算预算并保存现场；本核独占所有队列。
     unsafe {
         if !kernel.sched.reschedule
@@ -125,7 +252,7 @@ pub(super) unsafe fn finish_syscall<C: KernelConfig>(
     }
 }
 
-pub(super) unsafe fn finish<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb) -> ! {
+unsafe fn finish<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb) -> ! {
     unsafe {
         let next = kernel.finish_schedule::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0());
         update_timer(kernel.next_deadline(next).as_ref());
@@ -153,7 +280,7 @@ unsafe fn dispatch<C: KernelConfig>(kernel: &mut KernelState, mut next: *mut Tcb
 
 /// 短 IPC 已验证接收方地址空间，双方沿用同一调度上下文和截止点。
 #[inline(always)]
-pub(super) unsafe fn handoff(
+unsafe fn handoff(
     kernel: &mut KernelState,
     next: *mut Tcb,
     badge: u64,
@@ -192,7 +319,7 @@ fn wait_irq() {
     }
 }
 
-pub(super) unsafe fn fault<C: KernelConfig>(label: FaultLabel, details: &[u64; 3]) -> ! {
+unsafe fn fault<C: KernelConfig>(label: FaultLabel, details: &[u64; 3]) -> ! {
     unsafe {
         let mut k = KERNEL.fake_lock();
         let current = Tcb::current();

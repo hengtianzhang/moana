@@ -5,7 +5,7 @@
 
 use moa_uapi::MessageInfo;
 
-use super::{debug, fp, handlers};
+use super::{debug, fp, handler};
 use crate::config::KernelConfig;
 use crate::kernel::Tcb;
 
@@ -144,7 +144,7 @@ cfg_select! {
                 "mov x0, xzr",
                 kernel_stack!(),
                 "b   {handle_interrupt}",
-                handle_interrupt = sym handlers::handle_interrupt::<C>,
+                handle_interrupt = sym handler::handle_interrupt::<C>,
             );
         }
 
@@ -183,11 +183,11 @@ cfg_select! {
                 FAULT_IP = const TrapFrame::FAULT_IP,
                 LR = const TrapFrame::LR,
                 ELR_EL1 = const TrapFrame::PC,
-                handle_user_exception = sym handlers::handle_user_exception::<C>,
-                handle_call = sym handlers::handle_call::<C>,
-                handle_send = sym handlers::handle_send::<C>,
-                handle_reply_recv_call = sym handlers::handle_reply_recv_call::<C>,
-                handle_other_syscall = sym handlers::handle_other_syscall::<C>,
+                handle_user_exception = sym handler::handle_user_exception::<C>,
+                handle_call = sym handler::handle_call::<C>,
+                handle_send = sym handler::handle_send::<C>,
+                handle_reply_recv_call = sym handler::handle_reply_recv_call::<C>,
+                handle_other_syscall = sym handler::handle_other_syscall::<C>,
             );
         }
 
@@ -203,7 +203,7 @@ cfg_select! {
                 FAULT_IP = const TrapFrame::FAULT_IP,
                 LR = const TrapFrame::LR,
                 ELR_EL1 = const TrapFrame::PC,
-                handle_interrupt = sym handlers::handle_interrupt::<C>,
+                handle_interrupt = sym handler::handle_interrupt::<C>,
             );
         }
 
@@ -218,7 +218,7 @@ cfg_select! {
                 FAULT_IP = const TrapFrame::FAULT_IP,
                 LR = const TrapFrame::LR,
                 ELR_EL1 = const TrapFrame::PC,
-                handle_user_serror = sym handlers::handle_user_serror,
+                handle_user_serror = sym handler::handle_user_serror,
             );
         }
 
@@ -285,13 +285,13 @@ cfg_select! {
         // 这些目标仅在编译期引用向量表的 Rust 处理函数。
         pub(super) unsafe extern "C" fn vector<C: KernelConfig>() -> ! {
             let _ = (
-                handlers::handle_interrupt::<C>,
-                handlers::handle_user_exception::<C>,
-                handlers::handle_call::<C>,
-                handlers::handle_send::<C>,
-                handlers::handle_reply_recv_call::<C>,
-                handlers::handle_other_syscall::<C>,
-                handlers::handle_user_serror,
+                handler::handle_interrupt::<C>,
+                handler::handle_user_exception::<C>,
+                handler::handle_call::<C>,
+                handler::handle_send::<C>,
+                handler::handle_reply_recv_call::<C>,
+                handler::handle_other_syscall::<C>,
+                handler::handle_user_serror,
             );
             unreachable!()
         }

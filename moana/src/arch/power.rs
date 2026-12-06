@@ -6,7 +6,7 @@ use moa_time::Tick;
 use moa_uapi::{ErrorCode, PowerControlOp};
 
 use super::gic::{Gic, LocalState};
-use super::{dispatch, gic, regs, resume};
+use super::{gic, handler, regs, resume};
 use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::{KernelState, Tcb};
 use crate::mmap::RAM_VIRT_BASE;
@@ -64,7 +64,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
         if (!wake.is_null() && (*wake).pending) || Gic::pending::<C>() {
             return if offline { Err(busy) } else { Ok(()) };
         }
-        dispatch::update_timer(alarm.as_ref());
+        handler::update_timer(alarm.as_ref());
         // 只屏蔽路由给本核且原本打开的 SPI。其余核继续独立处理自己的中断。
         let mut masked = [0u32; 32];
         if offline {
@@ -126,7 +126,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
         }
         k.sched.now = k.sched.now.saturating_add(paused);
         k.account::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0());
-        dispatch::update_timer(k.next_deadline(current).as_ref());
+        handler::update_timer(k.next_deadline(current).as_ref());
         k.syscall.restore_registers = true;
         k.sched.reschedule = true;
         result.map(|_| ())
