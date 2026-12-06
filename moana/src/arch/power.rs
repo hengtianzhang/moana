@@ -7,9 +7,10 @@ use moa_uapi::{ErrorCode, PowerControlOp};
 
 use super::gic::{Gic, LocalState};
 use super::{gic, handler, regs, resume};
+use crate::arch::RAM_VIRT_BASE;
 use crate::config::{KernelConfig, SuspendState};
-use crate::kernel::{KernelState, Tcb};
-use crate::mmap::RAM_VIRT_BASE;
+use crate::kernel::KernelState;
+use crate::object::Tcb;
 use crate::syscall::InvocationError;
 
 /// 在进入固件前按板级退出时延为释放队列和域切换预留时间。

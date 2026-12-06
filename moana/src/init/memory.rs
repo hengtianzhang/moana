@@ -3,15 +3,14 @@
 
 use core::ptr;
 
-use moa_align::{align_down, align_up};
 use moa_boot::BootInfo;
 use moa_sizes::Sizes;
 use moa_uapi::PhysRange;
 
-use super::boot::boot_table;
+use super::boot;
+use crate::arch;
 use crate::config::KernelConfig;
-use crate::memblock::{MemBlockError, MemBlockType, Memblock, Result};
-use crate::mmap::kernel_to_phys;
+use crate::init::{MemBlockError, MemBlockType, Memblock, Result};
 
 /// 登记本核内存和启动占用区间，返回从 `BootInfo` 到内核镜像末尾的物理区间。
 ///
@@ -23,7 +22,7 @@ pub(super) unsafe fn init_memblock<C: KernelConfig>(
     info: &BootInfo,
 ) -> Result<PhysRange> {
     // SAFETY: 加载器将这三张表初始化为 PhysRange 数组，启动期间保持只读。
-    let ranges = |table| unsafe { boot_table::<PhysRange>(info, table) };
+    let ranges = |table| unsafe { boot::boot_table::<PhysRange>(info, table) };
     for range in ranges(info.private_ram) {
         // RAM 线性窗口覆盖前 64 TiB，启动对象和用户普通页均从窗口内授予。
         let end = range.end.value().min(u64::SZ_64T);
@@ -47,8 +46,8 @@ pub(super) unsafe fn init_memblock<C: KernelConfig>(
     })?;
 
     // BootInfo 和两套仍在使用的页表紧接内核映像之前。
-    let bootinfo_phys = kernel_to_phys(ptr::from_ref(info).addr() as u64);
-    let kernel_end = kernel_to_phys(kernel_end_virt());
+    let bootinfo_phys = arch::kernel_to_phys(ptr::from_ref(info).addr() as u64);
+    let kernel_end = arch::kernel_to_phys(kernel_end_virt());
     reserve_pages(memblock, bootinfo_phys.value(), kernel_end.value())?;
     let root = &info.root_task;
     for segment in [&root.text, &root.rodata, &root.data, &root.bss] {
@@ -70,7 +69,10 @@ fn reserve_pages(memblock: &mut Memblock, start: u64, end: u64) -> Result<()> {
     if end > u64::MAX - (u64::SZ_4K - 1) {
         return Err(MemBlockError::InvalidRange);
     }
-    let pages = PhysRange::new(align_down(start, u64::SZ_4K), align_up(end, u64::SZ_4K));
+    let pages = PhysRange::new(
+        moa_align::align_down(start, u64::SZ_4K),
+        moa_align::align_up(end, u64::SZ_4K),
+    );
     if !contains(memblock.memory(), &pages) {
         return Err(MemBlockError::InvalidRange);
     }

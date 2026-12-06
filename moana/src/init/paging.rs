@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 通过本核私有 RAM 的 TTBR0 恒等映射建立内核 TTBR1。
 
-use moa_align::{align_down, align_up};
 use moa_boot::{
     BootInfo, ImageRegion, PAGE_SIZE, PGD_SIZE, PMD_SIZE, PT_ENTRIES, PUD_SIZE, SegmentFlags,
 };
 use moa_sizes::Sizes;
 use moa_uapi::{CapRights, PhysAddr, PhysRange, VmAttributes};
 
-use super::Descriptor;
-use super::layout::{DEVICE_VIRT_BASE, RAM_VIRT_BASE, phys_to_kernel, phys_to_virt};
 use crate::arch;
+use crate::arch::{DEVICE_VIRT_BASE, Descriptor, RAM_VIRT_BASE};
 use crate::config::KernelConfig;
-use crate::memblock::{MemBlockError, Memblock, Result};
+use crate::init::{MemBlockError, Memblock, Result};
 
 struct PageTables<'a> {
     pgd: PhysAddr,
@@ -44,8 +42,8 @@ impl PageTables<'_> {
         if segment.len == 0 {
             return Ok(());
         }
-        let mut va = align_down(segment.vaddr, PAGE_SIZE);
-        let mut pa = align_down(segment.paddr.value(), PAGE_SIZE);
+        let mut va = moa_align::align_down(segment.vaddr, PAGE_SIZE);
+        let mut pa = moa_align::align_down(segment.paddr.value(), PAGE_SIZE);
         let end = segment.vaddr + segment.len;
         while va < end {
             self.user_page(va, PhysAddr::from(pa), page)?;
@@ -79,7 +77,7 @@ impl PageTables<'_> {
         offset: u64,
         block: Descriptor,
     ) -> Result<()> {
-        let mut phys = align_down(range.start.value(), SIZE);
+        let mut phys = moa_align::align_down(range.start.value(), SIZE);
         while phys < range.end.value() {
             let virt = offset + phys;
             let pud = self.child(self.pgd, virt, PGD_SIZE)?;
@@ -135,7 +133,7 @@ unsafe fn visit_user_table(
 ) {
     // SAFETY: 表页已初始化并由启动代码独占，下一级地址来自建表时写入的描述符。
     unsafe {
-        let entries = phys_to_virt(table) as *const u64;
+        let entries = arch::phys_to_virt(table) as *const u64;
         for index in 0..PT_ENTRIES {
             let entry = Descriptor::from(entries.add(index).read_volatile());
             if !entry.valid() {
@@ -179,8 +177,9 @@ pub(crate) unsafe fn init_root_vspace(
     segments.sort_unstable_by_key(|(segment, _)| segment.vaddr);
     for (segment, page) in segments {
         tables.user_segment(segment, page)?;
-        if segment.len != 0 && align_down(segment.vaddr, PAGE_SIZE) <= ipc_address {
-            ipc_address = ipc_address.max(align_up(segment.vaddr + segment.len, PAGE_SIZE));
+        if segment.len != 0 && moa_align::align_down(segment.vaddr, PAGE_SIZE) <= ipc_address {
+            ipc_address =
+                ipc_address.max(moa_align::align_up(segment.vaddr + segment.len, PAGE_SIZE));
         }
     }
     if ipc_address >= root.stack.base {
@@ -236,13 +235,13 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
     memblock: &mut Memblock,
     image: &PhysRange,
 ) -> Result<()> {
-    if phys_to_kernel(image.end) > DEVICE_VIRT_BASE {
+    if arch::phys_to_kernel(image.end) > DEVICE_VIRT_BASE {
         return Err(MemBlockError::InvalidRange);
     }
     // SAFETY: 启动入口保证新分配的私有页可以通过 TTBR0 独占写入。
     let pgd = unsafe { alloc_table(memblock)? };
     let mut tables = PageTables { pgd, memblock };
-    let offset = phys_to_kernel(image.start) - image.start.value();
+    let offset = arch::phys_to_kernel(image.start) - image.start.value();
     tables.map_blocks::<PMD_SIZE>(image, offset, Descriptor::KERNEL_BLOCK)?;
 
     // 建表会再次可变借用 memblock 分配页表页，先保存本次窗口的两个边界。
@@ -274,7 +273,7 @@ mod tests {
     use moa_uapi::PhysRange;
 
     use super::{DEVICE_VIRT_BASE, Descriptor, PageTables, RAM_VIRT_BASE, alloc_table};
-    use crate::memblock::{MemBlockError, Memblock};
+    use crate::init::{MemBlockError, Memblock};
 
     #[derive(Clone)]
     #[repr(C, align(4096))]

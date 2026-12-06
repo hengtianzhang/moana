@@ -3,27 +3,23 @@
 use core::arch::asm;
 use core::{array, hint};
 
-use moa_barrier::{inner_store_complete, system_complete};
 use moa_boot::BootCpu;
-use moa_mmio::{
-    readb_relaxed, readl_relaxed, readq_relaxed, writeb_relaxed, writel_relaxed, writeq_relaxed,
-};
 use moa_sizes::Sizes;
 
+use crate::arch;
 use crate::config::{IrqchipConfig, KernelConfig};
-use crate::mmap::phys_to_device;
 
 #[inline]
 const fn distributor<C: KernelConfig>() -> usize {
     let (IrqchipConfig::GicV2 { distributor, .. } | IrqchipConfig::GicV3 { distributor, .. }) =
         C::IRQCHIP;
-    phys_to_device(distributor)
+    arch::phys_to_device(distributor)
 }
 
 #[inline]
 const fn cpu_interface<C: KernelConfig>() -> usize {
     let IrqchipConfig::GicV2 { cpu_interface, .. } = C::IRQCHIP else { unreachable!() };
-    phys_to_device(cpu_interface)
+    arch::phys_to_device(cpu_interface)
 }
 
 // GICD 与 GICR 的 SGI 帧使用相同的组、优先级、使能和触发配置偏移。
@@ -68,10 +64,10 @@ impl Gic {
                     let affinity = cpus[cpuid].affinity;
                     let affinity = (affinity >> 32) << 24 | (affinity & 0xff_ffff);
                     'regions: for range in redistributors {
-                        let mut addr = phys_to_device(range.start);
-                        let end = phys_to_device(range.end);
+                        let mut addr = arch::phys_to_device(range.start);
+                        let end = arch::phys_to_device(range.end);
                         while end.saturating_sub(addr) >= usize::SZ_128K {
-                            let typer = readq_relaxed(addr + 8);
+                            let typer = moa_mmio::readq_relaxed(addr + 8);
                             if typer >> 32 == affinity {
                                 self.sgi = addr + usize::SZ_64K;
                                 break 'regions;
@@ -85,7 +81,7 @@ impl Gic {
                     assert!(self.sgi != 0);
                 },
             }
-            let typer = readl_relaxed(distributor::<C>() + 4);
+            let typer = moa_mmio::readl_relaxed(distributor::<C>() + 4);
             assert_eq!(C::IRQCHIP.irq_count(), (((typer & 31) + 1) * 32).min(1020));
         }
     }
@@ -99,10 +95,10 @@ impl Gic {
     ) {
         // SAFETY: 能力绑定启动核集合，加载器已设置 SGI 路由。
         unsafe {
-            inner_store_complete();
+            moa_barrier::inner_store_complete();
             if matches!(C::IRQCHIP, IrqchipConfig::GicV2 { .. }) {
                 let target = self.targets[cpu];
-                writel_relaxed(
+                moa_mmio::writel_relaxed(
                     distributor::<C>() + 0xf00,
                     u32::from(target) << 16 | u32::from(number),
                 );
@@ -118,7 +114,7 @@ impl Gic {
             }
             // 远端投递和 GICv2 的 MMIO 写入在返回前同步。
             if !local || matches!(C::IRQCHIP, IrqchipConfig::GicV2 { .. }) {
-                system_complete();
+                moa_barrier::system_complete();
             }
         }
     }
@@ -133,9 +129,9 @@ impl Gic {
             };
             // PPI 和 SPI 可能来自外设。解除屏蔽前先完成驱动对中断源的清除。
             if !masked && irq >= 16 {
-                system_complete();
+                moa_barrier::system_complete();
             }
-            writel_relaxed(
+            moa_mmio::writel_relaxed(
                 base + (if masked { ICENABLER } else { ISENABLER }) + (irq / 32) as usize * 4,
                 1 << (irq % 32),
             );
@@ -145,16 +141,16 @@ impl Gic {
                     return;
                 }
                 if irq < 32 {
-                    while readl_relaxed(self.sgi - usize::SZ_64K) & (1 << 3) != 0 {
+                    while moa_mmio::readl_relaxed(self.sgi - usize::SZ_64K) & (1 << 3) != 0 {
                         hint::spin_loop();
                     }
                 } else {
-                    while readl_relaxed(distributor::<C>()) & (1 << 31) != 0 {
+                    while moa_mmio::readl_relaxed(distributor::<C>()) & (1 << 31) != 0 {
                         hint::spin_loop();
                     }
                 }
             }
-            system_complete();
+            moa_barrier::system_complete();
         }
     }
 
@@ -164,8 +160,8 @@ impl Gic {
         unsafe {
             match *config {
                 IrqchipConfig::GicV2 { cpu_interface, .. } => {
-                    let base = phys_to_device(cpu_interface);
-                    let ack = readl_relaxed(base + 0xc);
+                    let base = arch::phys_to_device(cpu_interface);
+                    let ack = moa_mmio::readl_relaxed(base + 0xc);
                     (ack, ack & 1023)
                 },
                 IrqchipConfig::GicV3 { .. } => {
@@ -183,7 +179,7 @@ impl Gic {
         // SAFETY: HPPIR 只报告最高优先级 pending 中断，IRQ 屏蔽不影响读取。
         let irq = unsafe {
             if matches!(C::IRQCHIP, IrqchipConfig::GicV2 { .. }) {
-                readl_relaxed(cpu_interface::<C>() + 0x18) & 1023
+                moa_mmio::readl_relaxed(cpu_interface::<C>() + 0x18) & 1023
             } else {
                 let irq: u64;
                 asm!("mrs {irq}, icc_hppir1_el1", irq = out(reg) irq, options(nostack));
@@ -194,11 +190,11 @@ impl Gic {
     }
 
     pub(super) unsafe fn end<C: KernelConfig>(irq: u32) {
-        system_complete();
+        moa_barrier::system_complete();
         // SAFETY: irq 是本次 IAR 返回的有效 INTID，EOImode=0 同时完成停用。
         unsafe {
             if matches!(C::IRQCHIP, IrqchipConfig::GicV2 { .. }) {
-                writel_relaxed(cpu_interface::<C>() + 0x10, irq);
+                moa_mmio::writel_relaxed(cpu_interface::<C>() + 0x10, irq);
             } else {
                 asm!("msr icc_eoir1_el1, {irq}", "isb", irq = in(reg) u64::from(irq), options(nostack));
             }
@@ -215,17 +211,17 @@ impl Gic {
 
     unsafe fn redist_sleep<C: KernelConfig>(&self, sleep: bool) -> bool {
         unsafe {
-            if readl_relaxed(distributor::<C>()) & (1 << 6) == 0 {
+            if moa_mmio::readl_relaxed(distributor::<C>()) & (1 << 6) == 0 {
                 // 双安全状态下由安全固件管理 WAKER。
                 return true;
             }
             let waker = self.sgi - usize::SZ_64K + 0x14;
-            let old = readl_relaxed(waker);
+            let old = moa_mmio::readl_relaxed(waker);
             // 已经改变 ProcessorSleep 时，先等上一步握手完成再反转请求。
             if ((old & 2) != 0) != sleep && !wait_bits(waker, 4, (old & 2) << 1) {
                 return false;
             }
-            writel_relaxed(waker, (old & !2) | (u32::from(sleep) << 1));
+            moa_mmio::writel_relaxed(waker, (old & !2) | (u32::from(sleep) << 1));
             wait_bits(waker, 4, u32::from(sleep) << 2)
         }
     }
@@ -233,7 +229,7 @@ impl Gic {
 
 unsafe fn wait_bits(addr: usize, mask: u32, value: u32) -> bool {
     for _ in 0..1_000_000 {
-        if unsafe { readl_relaxed(addr) } & mask == value {
+        if unsafe { moa_mmio::readl_relaxed(addr) } & mask == value {
             return true;
         }
         hint::spin_loop();
@@ -262,9 +258,9 @@ impl LocalState {
             let base = gic.local_base::<C>();
             let (control, mask, binary_point, group1_enable);
             if matches!(C::IRQCHIP, IrqchipConfig::GicV2 { .. }) {
-                control = readl_relaxed(cpu_interface::<C>());
-                mask = readl_relaxed(cpu_interface::<C>() + 4);
-                binary_point = readl_relaxed(cpu_interface::<C>() + 8);
+                control = moa_mmio::readl_relaxed(cpu_interface::<C>());
+                mask = moa_mmio::readl_relaxed(cpu_interface::<C>() + 4);
+                binary_point = moa_mmio::readl_relaxed(cpu_interface::<C>() + 8);
                 group1_enable = 0;
             } else {
                 asm!("mrs {:x}, icc_ctlr_el1", "mrs {:x}, icc_pmr_el1", "mrs {:x}, icc_bpr1_el1",
@@ -272,22 +268,22 @@ impl LocalState {
                      out(reg) binary_point, out(reg) group1_enable, options(nostack));
             }
             Self {
-                enabled: readl_relaxed(base + ISENABLER),
-                group: readl_relaxed(base + IGROUPR),
-                pending: readl_relaxed(base + ISPENDR),
+                enabled: moa_mmio::readl_relaxed(base + ISENABLER),
+                group: moa_mmio::readl_relaxed(base + IGROUPR),
+                pending: moa_mmio::readl_relaxed(base + ISPENDR),
                 sgi_sources: if matches!(C::IRQCHIP, IrqchipConfig::GicV2 { .. }) {
-                    array::from_fn(|irq| readb_relaxed(base + GICD_SPENDSGIR + irq))
+                    array::from_fn(|irq| moa_mmio::readb_relaxed(base + GICD_SPENDSGIR + irq))
                 } else {
                     [0; 16]
                 },
-                config: readl_relaxed(base + ICFGR + 4),
-                priority: array::from_fn(|i| readl_relaxed(base + IPRIORITYR + 4 * i)),
+                config: moa_mmio::readl_relaxed(base + ICFGR + 4),
+                priority: array::from_fn(|i| moa_mmio::readl_relaxed(base + IPRIORITYR + 4 * i)),
                 control,
                 mask,
                 binary_point,
                 group1_enable,
                 group0_enable: if matches!(C::IRQCHIP, IrqchipConfig::GicV3 { .. })
-                    && readl_relaxed(distributor::<C>()) & (1 << 6) != 0
+                    && moa_mmio::readl_relaxed(distributor::<C>()) & (1 << 6) != 0
                 {
                     let enabled: u64;
                     asm!("mrs {}, icc_igrpen0_el1", out(reg) enabled, options(nostack));
@@ -302,8 +298,8 @@ impl LocalState {
     pub(super) unsafe fn quiesce<C: KernelConfig>(&self, gic: &Gic) -> bool {
         unsafe {
             if matches!(C::IRQCHIP, IrqchipConfig::GicV2 { .. }) {
-                writel_relaxed(cpu_interface::<C>(), self.control & !3);
-                system_complete();
+                moa_mmio::writel_relaxed(cpu_interface::<C>(), self.control & !3);
+                moa_barrier::system_complete();
                 true
             } else {
                 if self.group0_enable.is_some() {
@@ -324,27 +320,27 @@ impl LocalState {
                 asm!("msr icc_sre_el1, {}", "isb", in(reg) sre | 1, options(nostack));
             }
             let base = gic.local_base::<C>();
-            writel_relaxed(base + IGROUPR, self.group);
-            writel_relaxed(base + ICFGR + 4, self.config);
+            moa_mmio::writel_relaxed(base + IGROUPR, self.group);
+            moa_mmio::writel_relaxed(base + ICFGR + 4, self.config);
             for (i, &priority) in self.priority.iter().enumerate() {
-                writel_relaxed(base + IPRIORITYR + 4 * i, priority);
+                moa_mmio::writel_relaxed(base + IPRIORITYR + 4 * i, priority);
             }
             if matches!(C::IRQCHIP, IrqchipConfig::GicV2 { .. }) {
                 for (irq, &sources) in self.sgi_sources.iter().enumerate() {
                     if sources != 0 {
-                        writeb_relaxed(base + GICD_SPENDSGIR + irq, sources);
+                        moa_mmio::writeb_relaxed(base + GICD_SPENDSGIR + irq, sources);
                     }
                 }
-                writel_relaxed(base + ISPENDR, self.pending & 0xffff_0000);
+                moa_mmio::writel_relaxed(base + ISPENDR, self.pending & 0xffff_0000);
             } else {
-                writel_relaxed(base + ISPENDR, self.pending);
+                moa_mmio::writel_relaxed(base + ISPENDR, self.pending);
             }
-            writel_relaxed(base + ICENABLER, !self.enabled);
-            writel_relaxed(base + ISENABLER, self.enabled);
+            moa_mmio::writel_relaxed(base + ICENABLER, !self.enabled);
+            moa_mmio::writel_relaxed(base + ISENABLER, self.enabled);
             if matches!(C::IRQCHIP, IrqchipConfig::GicV2 { .. }) {
-                writel_relaxed(cpu_interface::<C>() + 4, self.mask);
-                writel_relaxed(cpu_interface::<C>() + 8, self.binary_point);
-                writel_relaxed(cpu_interface::<C>(), self.control);
+                moa_mmio::writel_relaxed(cpu_interface::<C>() + 4, self.mask);
+                moa_mmio::writel_relaxed(cpu_interface::<C>() + 8, self.binary_point);
+                moa_mmio::writel_relaxed(cpu_interface::<C>(), self.control);
             } else {
                 assert!(wait_bits(gic.sgi - usize::SZ_64K, 1 << 3, 0));
                 asm!("msr icc_ctlr_el1, {:x}", "msr icc_pmr_el1, {:x}", "msr icc_bpr1_el1, {:x}",
@@ -355,14 +351,15 @@ impl LocalState {
                     asm!("msr icc_igrpen0_el1, {}", "isb", in(reg) enabled, options(nostack));
                 }
             }
-            system_complete();
+            moa_barrier::system_complete();
         }
     }
 }
 
 pub(super) unsafe fn enabled<C: KernelConfig>(irq: usize) -> bool {
     unsafe {
-        readl_relaxed(distributor::<C>() + ISENABLER + (irq / 32) * 4) & (1 << (irq % 32)) != 0
+        moa_mmio::readl_relaxed(distributor::<C>() + ISENABLER + (irq / 32) * 4) & (1 << (irq % 32))
+            != 0
     }
 }
 
@@ -383,20 +380,22 @@ pub(super) unsafe fn distributor_save<C: KernelConfig>(banks: &mut [SpiBank]) ->
         let count = C::IRQCHIP.irq_count() as usize;
         for (i, bank) in banks.iter_mut().enumerate() {
             let irq = (i + 1) * 32;
-            bank.group = readl_relaxed(base + IGROUPR + irq / 8);
-            bank.enabled = readl_relaxed(base + ISENABLER + irq / 8);
-            bank.pending = readl_relaxed(base + ISPENDR + irq / 8);
-            bank.priorities = array::from_fn(|i| readl_relaxed(base + IPRIORITYR + irq + i * 4));
-            bank.config = array::from_fn(|i| readl_relaxed(base + ICFGR + irq / 4 + i * 4));
+            bank.group = moa_mmio::readl_relaxed(base + IGROUPR + irq / 8);
+            bank.enabled = moa_mmio::readl_relaxed(base + ISENABLER + irq / 8);
+            bank.pending = moa_mmio::readl_relaxed(base + ISPENDR + irq / 8);
+            bank.priorities =
+                array::from_fn(|i| moa_mmio::readl_relaxed(base + IPRIORITYR + irq + i * 4));
+            bank.config =
+                array::from_fn(|i| moa_mmio::readl_relaxed(base + ICFGR + irq / 4 + i * 4));
             for j in 0..32.min(count - irq) {
                 bank.routes[j] = if matches!(C::IRQCHIP, IrqchipConfig::GicV3 { .. }) {
-                    readq_relaxed(base + GICD_IROUTER + (irq + j) * 8)
+                    moa_mmio::readq_relaxed(base + GICD_IROUTER + (irq + j) * 8)
                 } else {
-                    u64::from(readb_relaxed(base + GICD_ITARGETSR + irq + j))
+                    u64::from(moa_mmio::readb_relaxed(base + GICD_ITARGETSR + irq + j))
                 };
             }
         }
-        readl_relaxed(base)
+        moa_mmio::readl_relaxed(base)
     }
 }
 
@@ -405,37 +404,40 @@ pub(super) unsafe fn distributor_restore<C: KernelConfig>(banks: &[SpiBank], con
         let base = distributor::<C>();
         let count = C::IRQCHIP.irq_count() as usize;
         let groups = if matches!(C::IRQCHIP, IrqchipConfig::GicV3 { .. }) { 7 } else { 3 };
-        writel_relaxed(base, readl_relaxed(base) & !groups);
+        moa_mmio::writel_relaxed(base, moa_mmio::readl_relaxed(base) & !groups);
         if matches!(C::IRQCHIP, IrqchipConfig::GicV3 { .. }) {
             assert!(wait_bits(base, 1 << 31, 0));
-            writel_relaxed(base, control & !groups);
+            moa_mmio::writel_relaxed(base, control & !groups);
             assert!(wait_bits(base, 1 << 31, 0));
         }
         for (i, bank) in banks.iter().enumerate() {
             let irq = (i + 1) * 32;
-            writel_relaxed(base + IGROUPR + irq / 8, bank.group);
+            moa_mmio::writel_relaxed(base + IGROUPR + irq / 8, bank.group);
             for (i, &p) in bank.priorities.iter().enumerate() {
-                writel_relaxed(base + IPRIORITYR + irq + i * 4, p);
+                moa_mmio::writel_relaxed(base + IPRIORITYR + irq + i * 4, p);
             }
             for (i, &c) in bank.config.iter().enumerate() {
-                writel_relaxed(base + ICFGR + irq / 4 + i * 4, c);
+                moa_mmio::writel_relaxed(base + ICFGR + irq / 4 + i * 4, c);
             }
             for j in 0..32.min(count - irq) {
                 if matches!(C::IRQCHIP, IrqchipConfig::GicV3 { .. }) {
-                    writeq_relaxed(base + GICD_IROUTER + (irq + j) * 8, bank.routes[j]);
+                    moa_mmio::writeq_relaxed(base + GICD_IROUTER + (irq + j) * 8, bank.routes[j]);
                 } else {
-                    writeb_relaxed(base + GICD_ITARGETSR + irq + j, bank.routes[j].truncate());
+                    moa_mmio::writeb_relaxed(
+                        base + GICD_ITARGETSR + irq + j,
+                        bank.routes[j].truncate(),
+                    );
                 }
             }
-            writel_relaxed(base + ICENABLER + irq / 8, !bank.enabled);
-            writel_relaxed(base + ISPENDR + irq / 8, bank.pending);
-            writel_relaxed(base + ISENABLER + irq / 8, bank.enabled);
+            moa_mmio::writel_relaxed(base + ICENABLER + irq / 8, !bank.enabled);
+            moa_mmio::writel_relaxed(base + ISPENDR + irq / 8, bank.pending);
+            moa_mmio::writel_relaxed(base + ISENABLER + irq / 8, bank.enabled);
         }
-        system_complete();
-        writel_relaxed(base, control);
+        moa_barrier::system_complete();
+        moa_mmio::writel_relaxed(base, control);
         if matches!(C::IRQCHIP, IrqchipConfig::GicV3 { .. }) {
             assert!(wait_bits(base, 1 << 31, 0));
         }
-        system_complete();
+        moa_barrier::system_complete();
     }
 }

@@ -5,13 +5,13 @@ use core::ptr;
 
 use moa_uapi::{CapRights, FrameOp, MessageInfo, Syscall};
 
-use super::capability::{lookup_ipc_pair, slot_lookup};
-use super::{
-    Capability, CapabilityKind, CapabilitySlot, Endpoint, Notification, Reply, SchedulingContext,
-    Tcb, TcbSlot, ThreadState,
-};
 use crate::config::KernelConfig;
 use crate::kernel::KernelState;
+use crate::object;
+use crate::object::{
+    CapabilityKind, CapabilitySlot, Endpoint, Notification, Reply, SchedulingContext, Tcb, TcbSlot,
+    ThreadState,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum IpcPath {
@@ -31,7 +31,7 @@ impl KernelState {
     ) -> IpcPath {
         // SAFETY: 异常入口独占本核，当前线程的 CSpace 保活通知及其绑定。
         unsafe {
-            let lookup = slot_lookup((*current).cap(TcbSlot::CSpace));
+            let lookup = object::slot_lookup((*current).cap(TcbSlot::CSpace));
             let slot = lookup(address);
             if slot.is_null() {
                 return IpcPath::Slow;
@@ -67,7 +67,7 @@ impl KernelState {
     pub(crate) unsafe fn fast_try_send(current: *mut Tcb, address: u64) -> bool {
         // SAFETY: 本核独占已验证的端点，无接收者时没有消息传递或队列更新。
         unsafe {
-            let lookup = slot_lookup((*current).cap(TcbSlot::CSpace));
+            let lookup = object::slot_lookup((*current).cap(TcbSlot::CSpace));
             let Some(slot) = lookup(address).as_ref() else { return false };
             let cap = &slot.cap;
             if cap.kind() != CapabilityKind::Endpoint || !cap.rights().contains(CapRights::WRITE) {
@@ -89,7 +89,7 @@ impl KernelState {
     ) -> bool {
         // SAFETY: 当前运行线程独占寄存器现场。修改前核对能力与等待对象状态。
         unsafe {
-            let lookup = slot_lookup((*thread).cap(TcbSlot::CSpace));
+            let lookup = object::slot_lookup((*thread).cap(TcbSlot::CSpace));
             let Some(slot) = lookup(address).as_ref() else { return false };
             let cap = &slot.cap;
             if !cap.rights().contains(CapRights::READ) {
@@ -157,7 +157,7 @@ impl KernelState {
             if (*sender).fault != 0 {
                 return IpcPath::Slow;
             }
-            let lookup = slot_lookup((*sender).cap(TcbSlot::CSpace));
+            let lookup = object::slot_lookup((*sender).cap(TcbSlot::CSpace));
             let slot = lookup(cap);
             if slot.is_null() {
                 return IpcPath::Slow;
@@ -263,7 +263,7 @@ impl KernelState {
                 return None;
             }
             let (endpoint_cap, reply_cap) =
-                lookup_ipc_pair((*server).cap(TcbSlot::CSpace), cap, reply_cap)?;
+                object::lookup_ipc_pair((*server).cap(TcbSlot::CSpace), cap, reply_cap)?;
             if !endpoint_cap.permits(CapabilityKind::Endpoint, CapRights::READ)
                 || reply_cap.kind() != CapabilityKind::Reply
                 || reply_cap.pointer::<Reply>() != reply
@@ -344,17 +344,6 @@ impl KernelState {
             (MessageInfo::new(info.label(), requested), registers)
         }
     }
-
-    #[inline(always)]
-    pub(crate) fn valid_vspace(&self, cap: &Capability) -> bool {
-        if cap.kind() != CapabilityKind::VSpace {
-            return false;
-        }
-        let mapping = cap.mapping();
-        mapping.vaddr() == 0
-            && mapping.asid() != 0
-            && self.asid_root(mapping.asid()) == cap.pointer::<u64>()
-    }
 }
 
 #[cfg(test)]
@@ -373,9 +362,10 @@ mod tests {
 
     use moa_uapi::{CapData, CapRights, FrameOp, MessageInfo};
 
-    use super::{Capability, CapabilityKind, Endpoint, IpcPath, Reply, Tcb, ThreadState};
-    use crate::syscall::{
-        AsidPool, AsidPoolEntry, CapabilitySlot, Mapping, Refill, SchedulingContext, TcbSlot,
+    use super::{CapabilityKind, Endpoint, IpcPath, Reply, Tcb, ThreadState};
+    use crate::object::{
+        AsidPool, AsidPoolEntry, Capability, CapabilitySlot, Mapping, Refill, SchedulingContext,
+        TcbSlot,
     };
 
     struct Fixture {

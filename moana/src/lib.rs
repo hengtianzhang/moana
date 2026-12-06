@@ -9,13 +9,12 @@
 #![feature(const_trait_impl)]
 
 mod arch;
-mod init;
 mod kernel;
-mod mmap;
+mod object;
 mod syscall;
 
 pub mod config;
-pub mod memblock;
+pub mod init;
 
 #[doc(hidden)]
 pub use arch::{__entry, __halt, __resume};

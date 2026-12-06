@@ -3,10 +3,8 @@
 
 use core::ptr;
 
-use moa_align::floor_log2;
-
-use super::{Tcb, ThreadState};
-use crate::kernel::KernelState;
+use super::KernelState;
+use crate::object::{Tcb, ThreadState};
 
 impl KernelState {
     /// 把可运行且具有预算的线程加入本核就绪队列。
@@ -53,8 +51,9 @@ impl KernelState {
             self.sched.reschedule = false;
             let domain = usize::from(self.sched.domain);
             if self.sched.ready_groups[domain] != 0 {
-                let group = floor_log2(self.sched.ready_groups[domain]) as usize;
-                let priority = group * 64 + floor_log2(self.ready.bitmap[domain][group]) as usize;
+                let group = moa_align::floor_log2(self.sched.ready_groups[domain]) as usize;
+                let priority =
+                    group * 64 + moa_align::floor_log2(self.ready.bitmap[domain][group]) as usize;
                 let thread = self.ready.queues[domain][priority].head;
                 self.dequeue_ready(thread);
                 return thread;
@@ -191,7 +190,7 @@ mod tests {
     use core::{array, ptr};
 
     use crate::kernel::KernelState;
-    use crate::syscall::{Refill, SchedulingContext, Tcb, ThreadState};
+    use crate::object::{Refill, SchedulingContext, Tcb, ThreadState};
 
     #[test]
     fn enqueue_front_preserves_active_and_inactive_domain_order() {

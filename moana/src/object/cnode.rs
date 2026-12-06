@@ -5,14 +5,14 @@ use core::ptr;
 
 use moa_uapi::{CNodeOp, CapData, CapRights, ErrorCode, LookupError};
 
-use super::queue::WaitQueue;
 use super::{
-    Capability, CapabilityKind, CapabilitySlot, Endpoint, Invocation, InvocationError, Mapping,
-    Notification, Reply, SchedulingContext, Tcb, TcbSlot, ThreadState, lookup_slot,
+    Capability, CapabilityKind, CapabilitySlot, Endpoint, Mapping, Notification, Reply,
+    SchedulingContext, Tcb, TcbSlot, ThreadState, capability,
 };
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::KernelState;
+use crate::kernel::{KernelState, WaitQueue};
+use crate::syscall::{Invocation, InvocationError};
 
 impl CapabilitySlot {
     pub(crate) const fn next(&self) -> *mut Self {
@@ -279,7 +279,7 @@ impl KernelState {
             let op = CNodeOp::try_from(invocation.label)
                 .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
             invocation.require(2, 0)?;
-            let dest = lookup_slot(
+            let dest = capability::lookup_slot(
                 &(*invocation.slot).cap,
                 invocation.word(0),
                 invocation.word(1),
@@ -315,8 +315,13 @@ impl KernelState {
             if (*dest).cap.kind() != CapabilityKind::Null {
                 return Err(InvocationError::new(ErrorCode::DeleteFirst));
             }
-            let source =
-                lookup_slot(invocation.cap(0), invocation.word(2), invocation.word(3), true, true)?;
+            let source = capability::lookup_slot(
+                invocation.cap(0),
+                invocation.word(2),
+                invocation.word(3),
+                true,
+                true,
+            )?;
             require_source(source)?;
             let mut cap = (*source).cap;
             if matches!(op, CNodeOp::Copy | CNodeOp::Mint) {
@@ -343,10 +348,20 @@ impl KernelState {
         // SAFETY: dest 已验证，另外两个槽在更新数据和 MDB 之前完成查找及别名检查。
         unsafe {
             invocation.require(8, 2)?;
-            let pivot =
-                lookup_slot(invocation.cap(0), invocation.word(3), invocation.word(4), true, true)?;
-            let source =
-                lookup_slot(invocation.cap(1), invocation.word(6), invocation.word(7), true, true)?;
+            let pivot = capability::lookup_slot(
+                invocation.cap(0),
+                invocation.word(3),
+                invocation.word(4),
+                true,
+                true,
+            )?;
+            let source = capability::lookup_slot(
+                invocation.cap(1),
+                invocation.word(6),
+                invocation.word(7),
+                true,
+                true,
+            )?;
             require_source(pivot)?;
             require_source(source)?;
             if pivot == source || pivot == dest {
@@ -556,7 +571,7 @@ mod tests {
 
     use super::{Capability, CapabilityKind, CapabilitySlot, Endpoint, mask_rights, update_data};
     use crate::kernel::KernelState;
-    use crate::syscall::{Tcb, TcbSlot};
+    use crate::object::{Tcb, TcbSlot};
 
     #[test]
     fn power_derivations_intersect_rights_and_ignore_cap_data() {

@@ -2,7 +2,6 @@
 //! 从本核 memblock 建立首个线程、调度上下文和初始能力。
 use core::{ptr, slice};
 
-use moa_align::{align_down, align_up, floor_log2};
 use moa_boot::{BootCpu, BootInfo};
 use moa_sizes::Sizes;
 use moa_sync::FakeLock;
@@ -11,13 +10,14 @@ use moa_uapi::{
     PhysRange, RootBootInfo,
 };
 
-use super::boot::boot_table;
-use crate::arch::{self, TrapFrame};
-use crate::config::{KernelConfig, user_hwcap};
+use super::paging::RootPages;
+use super::{boot, paging};
+use crate::arch::{self, RAM_VIRT_BASE, TrapFrame};
+use crate::config;
+use crate::config::KernelConfig;
+use crate::init::Memblock;
 use crate::kernel::{KERNEL, KernelState};
-use crate::memblock::Memblock;
-use crate::mmap::{RAM_VIRT_BASE, RootPages, init_paging, init_root_vspace, phys_to_virt};
-use crate::syscall::{
+use crate::object::{
     AsidPool, AsidPoolEntry, Capability, CapabilityKind, CapabilitySlot, FpContext, IrqState,
     Mapping, Refill, SchedulingContext, Tcb, TcbSlot, ThreadState, UntypedRegion,
 };
@@ -29,9 +29,9 @@ fn memory_regions(
 ) -> usize {
     let mut count = 0;
     let mut region = |range: &PhysRange, kind| {
-        let start = align_up(range.start.value(), u64::SZ_4K);
+        let start = moa_align::align_up(range.start.value(), u64::SZ_4K);
         let limit = if kind == BootMemoryKind::Device { 1 << 48 } else { u64::SZ_64T };
-        let end = align_down(range.end.value().min(limit), u64::SZ_4K);
+        let end = moa_align::align_down(range.end.value().min(limit), u64::SZ_4K);
         if start < end {
             visit(count, &PhysRange::new(start, end), kind);
             count += 1;
@@ -98,7 +98,7 @@ impl MappingSlots {
         unsafe {
             pages.visit_mappings(|physical, address, table| {
                 let (slot, kind, object) = if table {
-                    (&mut tables, CapabilityKind::PageTable, phys_to_virt(physical))
+                    (&mut tables, CapabilityKind::PageTable, arch::phys_to_virt(physical))
                 } else if address == pages.ipc_address {
                     // IPC buffer 页已经占用固定能力槽。
                     return;
@@ -123,7 +123,7 @@ impl MappingSlots {
 #[moa_sec_macros::init]
 unsafe fn allocate<T>(memblock: &mut Memblock, bytes: u64, align: u64) -> *mut T {
     let pa = memblock.alloc(bytes, align.max(align_of::<T>() as u64)).unwrap();
-    let address = phys_to_virt(pa);
+    let address = arch::phys_to_virt(pa);
     // SAFETY: 调用方已安装 RAM 窗口，本核独占 memblock 分配的字节。
     unsafe {
         ptr::write_bytes(address as *mut u8, 0, arch::word_to_usize(bytes));
@@ -148,7 +148,7 @@ unsafe fn root_cnode(
         let slots = (arch::word_to_usize(first_slot) + grants + 256).next_power_of_two();
         let bytes = (slots * size_of::<CapabilitySlot>()) as u64;
         let cnode = allocate::<CapabilitySlot>(memblock, bytes, bytes);
-        let radix = floor_log2(slots).truncate();
+        let radix = moa_align::floor_log2(slots).truncate();
         let root_cap = Capability::new(
             CapabilityKind::CNode,
             cnode as u64,
@@ -166,7 +166,7 @@ unsafe fn root_cnode(
             (
                 InitialCap::RootVSpace,
                 CapabilityKind::VSpace,
-                phys_to_virt(pages.pgd),
+                arch::phys_to_virt(pages.pgd),
                 Mapping::new(ROOT_ASID, 0).value(),
                 12,
             ),
@@ -212,7 +212,7 @@ unsafe fn root_cnode(
 /// 从栈区上界向下紧排启动信息，保持初始 SP 对齐。
 #[moa_sec_macros::init]
 fn bootinfo_offset(bytes: usize) -> Option<usize> {
-    Some(align_down(usize::SZ_4K.checked_sub(bytes)?, usize::SZ_16))
+    Some(moa_align::align_down(usize::SZ_4K.checked_sub(bytes)?, usize::SZ_16))
 }
 
 #[moa_sec_macros::init]
@@ -242,7 +242,7 @@ unsafe fn publish_regions<C: KernelConfig>(
     assert!(info_address > boot.root_task.stack.base);
     // SAFETY: 此后不再分配。已按最终表项数检查容量，最高栈页由本核独占写入。
     unsafe {
-        let info = (phys_to_virt(pages.stack_page) + offset) as *mut RootBootInfo;
+        let info = (arch::phys_to_virt(pages.stack_page) + offset) as *mut RootBootInfo;
         let records = info.add(1).cast::<BootMemory>();
         let mut next = mappings.page_tables.end;
         memory_regions(memblock, |index, range, kind| {
@@ -284,7 +284,7 @@ unsafe fn publish_regions<C: KernelConfig>(
             cpu_count: u64::from(boot.cpus.count),
             app_package: boot.app_package,
             dma_cache_alignment: C::DMA_CACHE_ALIGNMENT,
-            hwcap: const { user_hwcap(&C::CPU_CAP) },
+            hwcap: const { config::user_hwcap(&C::CPU_CAP) },
             image_frames: mappings.image_frames,
             stack_frames: mappings.stack_frames,
             page_tables: mappings.page_tables,
@@ -302,11 +302,11 @@ pub(super) unsafe fn start<C: KernelConfig>(
     boot: &BootInfo,
     image: &PhysRange,
 ) -> ! {
-    let cpus = unsafe { boot_table::<BootCpu>(boot, boot.cpus) };
-    let spis = unsafe { boot_table::<u16>(boot, boot.spi_intids) };
+    let cpus = unsafe { boot::boot_table::<BootCpu>(boot, boot.cpus) };
+    let spis = unsafe { boot::boot_table::<u16>(boot, boot.spi_intids) };
     unsafe {
-        let pages = init_root_vspace(memblock, boot).unwrap();
-        init_paging::<C>(memblock, image).unwrap();
+        let pages = paging::init_root_vspace(memblock, boot).unwrap();
+        paging::init_paging::<C>(memblock, image).unwrap();
         let mut k = KERNEL.fake_lock();
 
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
@@ -317,7 +317,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         // 在启动信息可回收前，将拓扑复制到本核的常驻 RAM。
         let bytes = size_of_val(cpus) as u64;
         let storage = memblock.alloc(bytes, align_of::<BootCpu>() as u64).unwrap();
-        let dest = phys_to_virt(storage) as *mut BootCpu;
+        let dest = arch::phys_to_virt(storage) as *mut BootCpu;
         dest.copy_from_nonoverlapping(cpus.as_ptr(), cpus.len());
         let cpus = slice::from_raw_parts(dest, cpus.len());
         k.topology.cpus = cpus;
@@ -325,7 +325,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         let count = ranges.len();
         let bytes = size_of_val(ranges) as u64;
         let storage = memblock.alloc(bytes, align_of::<PhysRange>() as u64).unwrap();
-        let dest = slice::from_raw_parts_mut(phys_to_virt(storage) as *mut PhysRange, count);
+        let dest = slice::from_raw_parts_mut(arch::phys_to_virt(storage) as *mut PhysRange, count);
         dest.copy_from_slice(memblock.memory().regions());
         k.topology.private_ram = dest;
 
@@ -350,7 +350,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
         {
             use crate::arch::SpiBank;
-            let irqchip_data = boot_table::<u8>(boot, boot.irqchip_data);
+            let irqchip_data = boot::boot_table::<u8>(boot, boot.irqchip_data);
             let cpuid = k.topology.cpuid;
             k.irq.gic.bind::<C>(cpus, cpuid, irqchip_data);
             if C::DEEP_SLEEP.is_some_and(|state| state.save_distributor) {
@@ -367,7 +367,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         }
 
         let pool = allocate::<AsidPool>(memblock, u64::SZ_4K, u64::SZ_4K);
-        let pgd = phys_to_virt(pages.pgd) as *mut u64;
+        let pgd = arch::phys_to_virt(pages.pgd) as *mut u64;
         (*pool).roots[usize::from(ROOT_ASID)] = pgd;
         k.vm.asid_pools[0] = AsidPoolEntry { pool, initialized: usize::from(ROOT_ASID) + 1 };
         let empty = allocate::<u8>(memblock, u64::SZ_4K, u64::SZ_4K);

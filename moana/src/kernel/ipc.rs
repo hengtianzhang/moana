@@ -6,30 +6,30 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use moa_uapi::{CapRights, ErrorCode, IpcBuffer, MessageInfo};
 
-use super::capability::can_reply;
+use super::KernelState;
 use super::queue::WaitQueue;
-use super::{
-    Capability, CapabilityKind, Endpoint, InvocationError, Notification, Reply, SchedulingContext,
-    Tcb, TcbSlot, ThreadState,
+use crate::object::{
+    Capability, CapabilityKind, Endpoint, Notification, Reply, SchedulingContext, Tcb, TcbSlot,
+    ThreadState,
 };
-use crate::arch;
-use crate::kernel::KernelState;
+use crate::syscall::InvocationError;
+use crate::{arch, object};
 
 /// 通过接收者或发送者的 Frame 能力访问单个对齐字。共享页可同时被其他核访问。
 #[inline(always)]
-pub(super) unsafe fn load_word(word: *mut u64) -> u64 {
+pub(crate) unsafe fn load_word(word: *mut u64) -> u64 {
     // SAFETY: 调用方已验证完整 IPC buffer 的对齐、范围和读权限。
     unsafe { AtomicU64::from_ptr(word).load(Ordering::Relaxed) }
 }
 
 #[inline(always)]
-pub(super) unsafe fn store_word(word: *mut u64, value: u64) {
+pub(crate) unsafe fn store_word(word: *mut u64, value: u64) {
     // SAFETY: 调用方已验证完整 IPC buffer 的对齐、范围和写权限。
     unsafe { AtomicU64::from_ptr(word).store(value, Ordering::Relaxed) }
 }
 
 /// 在已校验的同一字范围内，将现场写入共享 IPC buffer。
-pub(super) unsafe fn store_registers(
+pub(crate) unsafe fn store_registers(
     buffer: *mut IpcBuffer,
     context: *const u64,
     start: usize,
@@ -45,7 +45,7 @@ pub(super) unsafe fn store_registers(
 }
 
 /// 在已校验的同一字范围内，从共享 IPC buffer 读入现场。
-pub(super) unsafe fn load_registers(
+pub(crate) unsafe fn load_registers(
     buffer: *mut IpcBuffer,
     context: *mut u64,
     start: usize,
@@ -108,7 +108,7 @@ impl Tcb {
     }
 
     /// 非空寄存器传输要求调用线程已绑定具备相应权限的缓冲区。
-    pub(super) const fn register_buffer(
+    pub(crate) const fn register_buffer(
         &self,
         write: bool,
     ) -> Result<*mut IpcBuffer, InvocationError> {
@@ -230,7 +230,7 @@ impl KernelState {
                 (*receiver).reply = ptr::null_mut();
             }
             if call || (*sender).fault != 0 {
-                if reply.is_null() || !can_reply(rights) {
+                if reply.is_null() || !object::can_reply(rights) {
                     (*sender).state = ThreadState::Inactive;
                     return;
                 }
@@ -364,7 +364,7 @@ impl KernelState {
         }
     }
 
-    pub(super) unsafe fn take_signal(
+    pub(crate) unsafe fn take_signal(
         &mut self,
         receiver: *mut Tcb,
         notification: *mut Notification,
@@ -469,7 +469,7 @@ impl KernelState {
         }
     }
 
-    pub(super) unsafe fn unlink_waiter(queue: *mut WaitQueue, thread: *mut Tcb) {
+    pub(crate) unsafe fn unlink_waiter(queue: *mut WaitQueue, thread: *mut Tcb) {
         // SAFETY: thread 在此双向等待队列中。本核独占所有链接。
         unsafe {
             (*queue).unlink(thread, (*thread).wait_links.previous);
@@ -484,37 +484,9 @@ mod tests {
 
     use moa_uapi::CapRights;
 
-    use super::{Endpoint, Notification, Reply, Tcb, ThreadState};
+    use super::{Notification, Reply, Tcb, ThreadState};
     use crate::kernel::KernelState;
-    use crate::syscall::{Refill, SchedulingContext};
-
-    #[test]
-    fn waiters_keep_fifo_within_each_priority() {
-        let mut kernel = KernelState::test_storage();
-        for state in [ThreadState::Receiving, ThreadState::Sending] {
-            let mut endpoint = Endpoint::new();
-            let mut threads: [Tcb; 7] = array::from_fn(|_| Tcb::STOPPED);
-            let entries = [(100, 2), (40, 1), (130, 1), (130, 1), (115, 2), (10, 1), (130, 2)];
-            // SAFETY: 端点和线程均由本测试独占，队列清空前地址稳定。
-            unsafe {
-                for (thread, (priority, badge)) in threads.iter_mut().zip(entries) {
-                    thread.state = state;
-                    thread.priority = priority;
-                    thread.send_badge = badge;
-                    kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
-                }
-                assert_eq!(endpoint.waiters.tail, &raw mut threads[5]);
-                for i in [2, 3, 6, 4, 0, 1, 5] {
-                    assert_eq!(endpoint.waiters.head, &raw mut threads[i]);
-                    assert!(threads[i].wait_links.previous.is_null());
-                    KernelState::remove_waiter(endpoint.waiters.head);
-                }
-                assert!(endpoint.waiters.head.is_null());
-                assert!(endpoint.waiters.tail.is_null());
-                assert!(endpoint.badges.is_null());
-            }
-        }
-    }
+    use crate::object::{Refill, SchedulingContext};
 
     #[test]
     fn notification_reorders_cancels_and_delivers_to_waiters() {

@@ -4,17 +4,17 @@
 use core::marker::PhantomData;
 use core::ptr;
 
-use super::Tcb;
+use crate::object::Tcb;
 
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct ThreadLinks {
-    pub(super) previous: *mut Tcb,
-    pub(super) next: *mut Tcb,
+    pub(crate) previous: *mut Tcb,
+    pub(crate) next: *mut Tcb,
 }
 
 impl ThreadLinks {
-    pub(super) const EMPTY: Self = Self { previous: ptr::null_mut(), next: ptr::null_mut() };
+    pub(crate) const EMPTY: Self = Self { previous: ptr::null_mut(), next: ptr::null_mut() };
 }
 
 pub(crate) trait Link {
@@ -42,7 +42,7 @@ thread_link!(Release, release_links);
 thread_link!(Badge, badge_links);
 
 /// 调用方独占环中节点，并在成员被摘除前保持其地址稳定。
-pub(super) trait Ring: Link {
+pub(crate) trait Ring: Link {
     #[inline(always)]
     unsafe fn singleton(thread: *mut Tcb) {
         unsafe { Self::links(thread).write(ThreadLinks { previous: thread, next: thread }) };
@@ -91,7 +91,7 @@ impl<L: Link> ThreadQueue<L> {
 
     /// 把一段链接到指定前驱和后继之间。单节点时 first 和 last 相等。
     #[inline(always)]
-    pub(super) unsafe fn insert_between(
+    pub(crate) unsafe fn insert_between(
         &mut self,
         previous: *mut Tcb,
         next: *mut Tcb,
@@ -117,7 +117,7 @@ impl<L: Link> ThreadQueue<L> {
 
     /// 摘除节点。已知是队首时，调用方直接传入空前驱。
     #[inline(always)]
-    pub(super) unsafe fn unlink(&mut self, thread: *mut Tcb, previous: *mut Tcb) {
+    pub(crate) unsafe fn unlink(&mut self, thread: *mut Tcb, previous: *mut Tcb) {
         // SAFETY: thread 在队列中，previous 是其当前前驱。
         unsafe {
             let links = L::links(thread);

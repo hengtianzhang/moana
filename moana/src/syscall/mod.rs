@@ -1,44 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 单核心 MCS 系统调用。
+//! 系统调用入口、快速路径及对象调用的请求和回复。
 
-mod badge;
-mod capability;
-mod cnode;
-mod debug;
 mod dispatch;
 mod error;
 mod fastpath;
-mod fault;
-mod fp_context;
 mod invocation;
-mod ipc;
-mod irq;
-mod kernel;
-mod objects;
-mod power_control;
-mod queue;
-mod refill;
-mod release;
-mod sched;
-mod sched_objects;
-mod tcb;
-mod transfer;
-mod untyped;
-mod vm;
-mod vm_objects;
 
-pub(crate) use capability::{
-    Capability, CapabilityKind, CapabilitySlot, Mapping, UntypedRegion, lookup_slot,
-};
-pub(crate) use debug::{DebugContext, SOFTWARE_SLOTS, SoftwareBreakpoint};
-pub(crate) use error::InvocationError;
+pub(crate) use error::{InvocationError, write_lookup_error};
 pub(crate) use fastpath::IpcPath;
-pub(crate) use fp_context::FpContext;
 pub(crate) use invocation::Invocation;
-pub(crate) use irq::IrqState;
-pub(crate) use objects::{
-    Endpoint, Notification, Refill, Reply, SchedulingContext, Tcb, TcbSlot, ThreadState,
-};
-pub(crate) use queue::{ReadyQueue, ReleaseQueue};
-pub(crate) use sched::DomainEntry;
-pub(crate) use vm_objects::{AsidPool, AsidPoolEntry};

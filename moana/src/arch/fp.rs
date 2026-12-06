@@ -3,8 +3,8 @@
 
 use core::ptr;
 
-use crate::kernel::{KERNEL, Tcb};
-use crate::syscall::FpContext;
+use crate::kernel::KERNEL;
+use crate::object::{FpContext, Tcb};
 
 #[derive(Debug)]
 pub(crate) struct FpOwner {

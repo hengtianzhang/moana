@@ -4,18 +4,17 @@
 use core::mem::size_of;
 use core::ptr;
 
-use moa_align::{align_up, floor_log2, is_aligned};
 use moa_sizes::Sizes;
 use moa_uapi::{CapRights, ErrorCode, LookupError, ObjectType, UntypedOp};
 
 use super::{
     AsidPool, Capability, CapabilityKind, CapabilitySlot, DebugContext, Endpoint, FpContext,
-    Invocation, InvocationError, IrqState, Notification, Refill, Reply, SchedulingContext, Tcb,
-    UntypedRegion, lookup_slot,
+    IrqState, Notification, Refill, Reply, SchedulingContext, Tcb, UntypedRegion, capability,
 };
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::KernelState;
+use crate::syscall::{Invocation, InvocationError};
 
 struct ObjectLayout {
     size: u64,
@@ -45,7 +44,7 @@ impl ObjectLayout {
                     return Err(InvocationError::range(min, max));
                 }
                 if object_arg < min
-                    || !is_aligned(object_arg, u64::SZ_8)
+                    || !moa_align::is_aligned(object_arg, u64::SZ_8)
                     || (object_arg > UntypedOp::MAX_EXACT_SIZE && !object_arg.is_power_of_two())
                 {
                     return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
@@ -86,7 +85,7 @@ impl ObjectLayout {
                 if object_arg == 0 {
                     return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
                 }
-                object_arg + u64::from(floor_log2(size_of::<CapabilitySlot>()))
+                object_arg + u64::from(moa_align::floor_log2(size_of::<CapabilitySlot>()))
             },
             ObjectType::VSpace | ObjectType::PageTable | ObjectType::Page4K => 12,
             ObjectType::Page2M => 21,
@@ -144,11 +143,11 @@ impl KernelState {
             if depth > 64 {
                 return Err(InvocationError::range(0, 64));
             }
-            let root = if depth == 0 {
-                invocation.cap(0)
-            } else {
-                &(*lookup_slot(invocation.cap(0), invocation.word(2), depth, true, false)?).cap
-            };
+            let mut root = invocation.cap(0);
+            if depth != 0 {
+                let index = invocation.word(2);
+                root = &(*capability::lookup_slot(root, index, depth, true, false)?).cap;
+            }
             if root.kind() != CapabilityKind::CNode {
                 return Err(InvocationError::Lookup {
                     source: false,
@@ -178,8 +177,8 @@ impl KernelState {
             let cursor = if reset { 0 } else { cap.untyped_cursor() };
             let (base, total) = cap.untyped_bounds();
             let align = layout.align.max(alignment);
-            let start = align_up(base + cursor, align) - base;
-            let stride = align_up(layout.size, align);
+            let start = moa_align::align_up(base + cursor, align) - base;
+            let stride = moa_align::align_up(layout.size, align);
             let bytes = (count - 1) * stride + layout.size;
             if start > total || bytes > total - start {
                 return Err(InvocationError::argument(ErrorCode::NotEnoughMemory, total - cursor));
@@ -344,7 +343,7 @@ mod tests {
         Refill, SchedulingContext, Tcb, UntypedRegion,
     };
     use crate::kernel::KernelState;
-    use crate::syscall::TcbSlot;
+    use crate::object::TcbSlot;
 
     #[repr(C, align(4096))]
     struct Page([u8; usize::SZ_4K]);

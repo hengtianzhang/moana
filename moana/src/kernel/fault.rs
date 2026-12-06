@@ -6,10 +6,9 @@ use core::ptr;
 use moa_time::TimeNs;
 use moa_uapi::{BreakpointType, FaultLabel, LookupError, MessageInfo};
 
-use super::error::write_lookup_error;
-use super::tcb::sanitize_context;
-use super::{Tcb, TcbSlot, ThreadState};
-use crate::kernel::KernelState;
+use super::KernelState;
+use crate::object::{Tcb, TcbSlot, ThreadState};
+use crate::{object, syscall};
 
 impl KernelState {
     pub(crate) unsafe fn capability_fault<const RAM_BASE: u64>(
@@ -91,6 +90,7 @@ impl KernelState {
         }
     }
 
+    #[moa_sec_macros::trap]
     pub(crate) unsafe fn deliver_fault(sender: *mut Tcb, receiver: *mut Tcb, badge: u64) {
         // SAFETY: 双方是不同的有效线程，接收长度受后备 IPC buffer 的可写性限制。
         unsafe {
@@ -99,6 +99,46 @@ impl KernelState {
             };
             let pc = (*sender).fault_pc;
             let [first, second, third] = (*sender).fault_details;
+            let frame = &mut (*receiver).frame;
+            // 只有能力查找故障和未知系统调用可能用到 IPC buffer。
+            let words = match label {
+                FaultLabel::UserException => {
+                    [pc, (*sender).frame.user.sp, (*sender).frame.user.spsr, first]
+                },
+                FaultLabel::Debug => {
+                    let kind =
+                        BreakpointType::try_from(first).expect("invalid kernel breakpoint type");
+                    [pc, kind.value(), second, third]
+                },
+                FaultLabel::Vm => [pc, first, second, u64::from(third != 0)],
+                FaultLabel::Timeout => {
+                    frame.user.x[..4].copy_from_slice(&[
+                        badge,
+                        MessageInfo::new(label.value(), 2).value(),
+                        first,
+                        second,
+                    ]);
+                    return;
+                },
+                FaultLabel::Capability | FaultLabel::UnknownSyscall => {
+                    Self::deliver_extended_fault(sender, receiver, badge, label);
+                    return;
+                },
+            };
+            frame.user.x[0] = badge;
+            frame.user.x[1] = MessageInfo::new(label.value(), 4).value();
+            frame.user.x[2..6].copy_from_slice(&words);
+        }
+    }
+
+    unsafe fn deliver_extended_fault(
+        sender: *mut Tcb,
+        receiver: *mut Tcb,
+        badge: u64,
+        label: FaultLabel,
+    ) {
+        // SAFETY: 双方是有效的不同线程，IPC buffer 由接收线程的能力保活。
+        unsafe {
             let limit = if (*receiver).ipc_buffer(true).is_null() { 4 } else { 11 };
             (*receiver).frame.user.x[0] = badge;
             let mut count = 0;
@@ -108,60 +148,47 @@ impl KernelState {
                     count += 1;
                 }
             };
-            match label {
-                FaultLabel::Capability => {
-                    write(pc);
-                    write((*sender).fault_address);
-                    write(u64::from((*sender).fault_receive));
-                    write_lookup_error(&(*sender).lookup_fault, write);
-                },
-                FaultLabel::UnknownSyscall => {
-                    let frame = &(*sender).frame;
-                    for &word in &frame.user.x[..9] {
-                        write(word);
-                    }
-                    write(pc);
-                    write(frame.user.sp);
-                },
-                FaultLabel::UserException => {
-                    write(pc);
-                    write((*sender).frame.user.sp);
-                    write((*sender).frame.user.spsr);
-                    write(first);
-                },
-                FaultLabel::Timeout => {
-                    write(first);
-                    write(second);
-                },
-                FaultLabel::Debug => {
-                    let kind =
-                        BreakpointType::try_from(first).expect("invalid kernel breakpoint type");
-                    write(pc);
-                    write(kind.value());
-                    write(second);
-                    write(third);
-                },
-                FaultLabel::Vm => {
-                    write(pc);
-                    write(first);
-                    write(second);
-                    write(u64::from(third != 0));
-                },
+            if label == FaultLabel::Capability {
+                write((*sender).fault_pc);
+                write((*sender).fault_address);
+                write(u64::from((*sender).fault_receive));
+                syscall::write_lookup_error(&(*sender).lookup_fault, write);
+            } else {
+                let frame = &(*sender).frame;
+                for &word in &frame.user.x[..9] {
+                    write(word);
+                }
+                write((*sender).fault_pc);
+                write(frame.user.sp);
             }
             (*receiver).frame.user.x[1] = MessageInfo::new(label.value(), count as u64).value();
         }
     }
 
+    #[moa_sec_macros::trap]
     pub(crate) unsafe fn reply_fault(sender: *mut Tcb, receiver: *mut Tcb) {
         // SAFETY: receiver 正等待故障回复，发送长度和后备 Frame 已经过内核验证。
         unsafe {
-            if MessageInfo::from((*sender).frame.user.x[1]).label() != 0 {
+            let info = MessageInfo::from((*sender).frame.user.x[1]);
+            if info.label() != 0 {
                 return;
             }
             let Some(label) = FaultLabel::try_from((*receiver).fault) else {
                 return;
             };
             (*receiver).frame.user.pc = (*receiver).fault_pc;
+            if info.nr_mrs() != 0 {
+                Self::write_fault_reply(sender, receiver, label);
+            }
+            object::sanitize_context(receiver);
+            (*receiver).fault = 0;
+        }
+    }
+
+    #[cold]
+    unsafe fn write_fault_reply(sender: *mut Tcb, receiver: *mut Tcb, label: FaultLabel) {
+        // SAFETY: 故障线程与回复线程均由当前核保活，读取长度受 IPC buffer 约束。
+        unsafe {
             let count = (*sender).message_length();
             let count = match label {
                 FaultLabel::UnknownSyscall => count.min(11),
@@ -192,8 +219,6 @@ impl KernelState {
                 },
                 _ => {},
             }
-            sanitize_context(receiver);
-            (*receiver).fault = 0;
         }
     }
 
@@ -207,6 +232,7 @@ impl KernelState {
             if !(*thread).reply.is_null() {
                 self.cancel_reply((*thread).reply, false);
             }
+
             (*thread).reply = ptr::null_mut();
             (*thread).fault = 0;
             (*thread).state = ThreadState::Inactive;

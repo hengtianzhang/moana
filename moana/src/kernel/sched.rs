@@ -6,9 +6,9 @@ use core::ptr;
 use moa_time::{NSEC_PER_SEC, Tick, TickRate, TimeNs};
 use moa_uapi::MessageInfo;
 
-use super::{SchedulingContext, Tcb, TcbSlot, ThreadState};
+use super::KernelState;
 use crate::config::KernelConfig;
-use crate::kernel::KernelState;
+use crate::object::{SchedulingContext, Tcb, TcbSlot, ThreadState};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DomainEntry {
@@ -21,7 +21,7 @@ impl DomainEntry {
 }
 
 impl KernelState {
-    pub(super) const fn tick_rate<C: KernelConfig>() -> TickRate {
+    pub(crate) const fn tick_rate<C: KernelConfig>() -> TickRate {
         const { TickRate::new(C::COUNTER_FREQUENCY_HZ).expect("COUNTER_FREQUENCY_HZ must be nonzero") }
     }
 
@@ -303,7 +303,7 @@ mod tests {
 
     use super::{DomainEntry, SchedulingContext, Tcb, ThreadState};
     use crate::kernel::KernelState;
-    use crate::syscall::{
+    use crate::object::{
         Capability, CapabilityKind, CapabilitySlot, Endpoint, Notification, Refill, Reply, TcbSlot,
     };
 

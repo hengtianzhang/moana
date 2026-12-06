@@ -3,10 +3,33 @@
 
 use core::ptr;
 
-use super::queue::{Badge, Ring};
-use super::{Endpoint, InvocationError, Tcb, ThreadState};
+use super::{Tcb, ThreadState};
 use crate::config::KernelConfig;
-use crate::kernel::KernelState;
+use crate::kernel::{Badge, KernelState, Ring, WaitQueue};
+use crate::syscall::InvocationError;
+
+/// 同步会合点，一条按优先级排列的双向等待队列。
+#[repr(C)]
+#[derive(Debug)]
+pub(crate) struct Endpoint {
+    pub(crate) waiters: WaitQueue,
+    pub(crate) sending: bool,
+    pub(super) badges: *mut Tcb,
+}
+
+impl Endpoint {
+    /// 发送线程从队列指针找回 badge 索引，保留完整端点指针的来源。
+    #[inline(always)]
+    pub(crate) const fn wait_queue(endpoint: *mut Self) -> *mut WaitQueue {
+        const { assert!(core::mem::offset_of!(Endpoint, waiters) == 0) };
+        endpoint.cast()
+    }
+
+    /// 构造空端点。
+    pub(crate) const fn new() -> Self {
+        Self { waiters: WaitQueue::EMPTY, sending: false, badges: ptr::null_mut() }
+    }
+}
 
 impl Endpoint {
     /// 每层消耗 badge 的一位，最多走 64 条边。返回命中节点或插入位置。
@@ -23,7 +46,7 @@ impl Endpoint {
         slot
     }
 
-    pub(super) unsafe fn index_sender(&mut self, thread: *mut Tcb, before: *mut Tcb) {
+    pub(crate) unsafe fn index_sender(&mut self, thread: *mut Tcb, before: *mut Tcb) {
         // SAFETY: 主队列中间插入时，before 指向其后首个同 badge 发送者或为空。
         unsafe {
             let slot = self.badge_slot((*thread).send_badge);
@@ -44,7 +67,7 @@ impl Endpoint {
         }
     }
 
-    pub(super) unsafe fn unindex_sender(&mut self, thread: *mut Tcb) {
+    pub(crate) unsafe fn unindex_sender(&mut self, thread: *mut Tcb) {
         // SAFETY: thread 正在此端点等待，树和同 badge 的环均由本核独占。
         unsafe {
             let slot = self.badge_slot((*thread).send_badge);
@@ -140,6 +163,34 @@ mod tests {
 
     use super::{Endpoint, Tcb, ThreadState};
     use crate::kernel::KernelState;
+
+    #[test]
+    fn waiters_keep_fifo_within_each_priority() {
+        let mut kernel = KernelState::test_storage();
+        for state in [ThreadState::Receiving, ThreadState::Sending] {
+            let mut endpoint = Endpoint::new();
+            let mut threads: [Tcb; 7] = array::from_fn(|_| Tcb::STOPPED);
+            let entries = [(100, 2), (40, 1), (130, 1), (130, 1), (115, 2), (10, 1), (130, 2)];
+            // SAFETY: 端点和线程均由本测试独占，队列清空前地址稳定。
+            unsafe {
+                for (thread, (priority, badge)) in threads.iter_mut().zip(entries) {
+                    thread.state = state;
+                    thread.priority = priority;
+                    thread.send_badge = badge;
+                    kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
+                }
+                assert_eq!(endpoint.waiters.tail, &raw mut threads[5]);
+                for i in [2, 3, 6, 4, 0, 1, 5] {
+                    assert_eq!(endpoint.waiters.head, &raw mut threads[i]);
+                    assert!(threads[i].wait_links.previous.is_null());
+                    KernelState::remove_waiter(endpoint.waiters.head);
+                }
+                assert!(endpoint.waiters.head.is_null());
+                assert!(endpoint.waiters.tail.is_null());
+                assert!(endpoint.badges.is_null());
+            }
+        }
+    }
 
     #[test]
     fn cancellation_resumes_after_queue_changes_in_priority_order() {

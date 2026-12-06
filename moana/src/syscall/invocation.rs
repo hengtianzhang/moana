@@ -5,10 +5,9 @@ use core::ptr;
 
 use moa_uapi::{ErrorCode, LookupError, MessageInfo};
 
-use super::capability::{lookup_address, root_lookup};
-use super::ipc::load_word;
-use super::{Capability, CapabilityKind, CapabilitySlot, InvocationError, Tcb, TcbSlot};
-use crate::arch;
+use super::InvocationError;
+use crate::object::{Capability, CapabilityKind, CapabilitySlot, Tcb, TcbSlot};
+use crate::{arch, kernel, object};
 
 #[derive(Debug)]
 pub(crate) struct Invocation {
@@ -22,7 +21,7 @@ pub(crate) struct Invocation {
 
 impl Invocation {
     #[inline(always)]
-    pub(super) unsafe fn decode(
+    pub(crate) unsafe fn decode(
         thread: *mut Tcb,
         slot: *mut CapabilitySlot,
     ) -> Result<Self, (u64, LookupError)> {
@@ -44,12 +43,12 @@ impl Invocation {
                 if !buffer.is_null() {
                     request.length = requested.min(arch::word_to_usize(MessageInfo::MAX_MRS));
                     let root = (*thread).cap(TcbSlot::CSpace);
-                    let lookup = root_lookup(root);
+                    let lookup = object::root_lookup(root);
                     for (index, dest) in request.extra[..count].iter_mut().enumerate() {
-                        let address = load_word(&raw mut (*buffer).caps_or_badges[index]);
+                        let address = kernel::load_word(&raw mut (*buffer).caps_or_badges[index]);
                         *dest = match lookup(address) {
-                            Some(slot) => slot,
-                            None => lookup_address(root, address, false)
+                            Some(slot) => slot.as_ptr(),
+                            None => object::lookup_address(root, address, false)
                                 .map_err(|error| (address, error))?,
                         };
                     }
@@ -79,7 +78,7 @@ impl Invocation {
     }
 
     /// 首个附带能力须为对应的未配置对象。
-    pub(super) unsafe fn unconfigured_cap(
+    pub(crate) unsafe fn unconfigured_cap(
         &self,
         unconfigured: CapabilityKind,
         configured: CapabilityKind,

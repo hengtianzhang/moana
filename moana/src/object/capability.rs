@@ -2,14 +2,14 @@
 //! 内核能力的双字表示及 `CSpace` 查找。
 
 use core::mem::size_of;
-use core::ptr;
+use core::ptr::{self, NonNull};
 
 use moa_sizes::Sizes;
 use moa_types::{newtype, repr_enum};
 use moa_uapi::{CapData, CapRights, LookupError, PhysRange, UntypedOp};
 
-use super::InvocationError;
-use crate::{arch, mmap};
+use crate::arch;
+use crate::syscall::InvocationError;
 
 repr_enum! {
     /// 内核能力种类，不作为用户 ABI 编号。
@@ -120,7 +120,7 @@ pub(crate) struct Capability {
 impl Capability {
     const ADDRESS_MASK: u64 = (1 << 48) - 1;
     const DEVICE_BIT: u64 = 1 << 63;
-    const DIRECT_MAP: u64 = mmap::RAM_VIRT_BASE;
+    const DIRECT_MAP: u64 = arch::RAM_VIRT_BASE;
     const KIND_MASK: u64 = 0x1f << Self::KIND_SHIFT;
     const KIND_SHIFT: u32 = 48;
     /// 空能力的全零表示。
@@ -224,7 +224,7 @@ impl Capability {
 
     /// 同时匹配能力类型的编码和所需的全部权限位。
     #[inline(always)]
-    pub(super) const fn permits(&self, kind: CapabilityKind, rights: CapRights) -> bool {
+    pub(crate) const fn permits(&self, kind: CapabilityKind, rights: CapRights) -> bool {
         let required = rights.value() << Self::RIGHTS_SHIFT;
         let mask = Self::KIND_MASK | required;
         self.meta & mask == (kind.value() << Self::KIND_SHIFT) | required
@@ -232,7 +232,7 @@ impl Capability {
 
     /// 端点允许发送消息并建立 Reply 调用链。
     #[inline(always)]
-    pub(super) const fn can_call_endpoint(&self) -> bool {
+    pub(crate) const fn can_call_endpoint(&self) -> bool {
         self.permits(CapabilityKind::Endpoint, CapRights::WRITE) && can_reply(self.rights())
     }
 
@@ -324,9 +324,9 @@ impl CapabilitySlot {
 
 /// 预解码根节点。每个地址仍须通过 guard 校验才能取得其槽。
 #[inline(always)]
-pub(super) unsafe fn root_lookup(
+pub(crate) unsafe fn root_lookup(
     root: &Capability,
-) -> impl Fn(u64) -> Option<*mut CapabilitySlot> + use<> {
+) -> impl Fn(u64) -> Option<NonNull<CapabilitySlot>> + use<> {
     let radix = root.size_bits();
     let data = CapData::from(root.data());
     let full = root.kind() == CapabilityKind::CNode && radix + data.guard_size() == 64;
@@ -337,8 +337,8 @@ pub(super) unsafe fn root_lookup(
             return None;
         }
         let index = address - (guard << radix);
-        // SAFETY: 调用方保活根节点。去掉已验证的前缀后，下标落在槽表内。
-        Some(unsafe { base.add(arch::word_to_usize(index)) })
+        // SAFETY: 已确认根为存活的 CNode，槽表非空；去掉 guard 后的下标在表内。
+        Some(unsafe { NonNull::new_unchecked(base.add(arch::word_to_usize(index))) })
     }
 }
 
@@ -351,14 +351,14 @@ unsafe fn root_slots<const N: usize>(
     let lookup = unsafe { root_lookup(root) };
     let mut slots = [ptr::null_mut(); N];
     for (slot, &address) in slots.iter_mut().zip(addresses) {
-        *slot = lookup(address)?;
+        *slot = lookup(address)?.as_ptr();
     }
     Some(slots)
 }
 
 /// 从同一 `CSpace` 解析端点和回复能力。一级 `CNode` 共用 radix、guard 和槽表基址。
 #[inline(always)]
-pub(super) unsafe fn lookup_ipc_pair(
+pub(crate) unsafe fn lookup_ipc_pair(
     root: &Capability,
     endpoint: u64,
     reply: u64,
@@ -381,12 +381,12 @@ pub(super) unsafe fn lookup_ipc_pair(
 ///
 /// 查找期间，调用方须保活根节点和可达的能力槽，并保持节点布局不变。
 #[inline(always)]
-pub(super) unsafe fn slot_lookup(root: &Capability) -> impl Fn(u64) -> *mut CapabilitySlot {
+pub(crate) unsafe fn slot_lookup(root: &Capability) -> impl Fn(u64) -> *mut CapabilitySlot {
     // SAFETY: 调用方保证根节点和后备槽有效。
     let lookup = unsafe { root_lookup(root) };
     move |address| {
         // SAFETY: 非一级地址按相同的有效性约束逐层解析。
-        lookup(address).unwrap_or_else(|| unsafe { lookup_nested(root, address) })
+        lookup(address).map_or_else(|| unsafe { lookup_nested(root, address) }, NonNull::as_ptr)
     }
 }
 
@@ -428,20 +428,21 @@ pub(crate) unsafe fn lookup_slot(
 }
 
 /// 解析完整的能力地址。根及其可达槽须在查找期间保持有效。
-pub(super) unsafe fn lookup_address(
+pub(crate) unsafe fn lookup_address(
     root: &Capability,
     address: u64,
     exact: bool,
 ) -> Result<*mut CapabilitySlot, LookupError> {
     // SAFETY: 一级查找和嵌套查找使用同一个有效根。
     unsafe {
-        if let Some([slot]) = root_slots(root, &[address]) {
-            return Ok(slot);
+        if let Some(slot) = root_lookup(root)(address) {
+            return Ok(slot.as_ptr());
         }
         walk_cspace(root, address, 64, exact)
     }
 }
 
+#[inline(never)]
 unsafe fn walk_cspace(
     mut root: &Capability,
     address: u64,
@@ -504,7 +505,7 @@ const _: () = {
 
 /// 允许发送方建立 Reply 调用链的端点权限。
 #[inline(always)]
-pub(super) const fn can_reply(rights: CapRights) -> bool {
+pub(crate) const fn can_reply(rights: CapRights) -> bool {
     rights.intersects(CapRights::GRANT.union(CapRights::GRANT_REPLY))
 }
 
@@ -516,7 +517,7 @@ mod tests {
     use moa_uapi::{CapData, CapRights, ObjectType, PhysRange, UntypedOp};
 
     use super::{Capability, CapabilityKind, CapabilitySlot, UntypedRegion, lookup_ipc_pair};
-    use crate::syscall::{Endpoint, Reply};
+    use crate::object::{Endpoint, Reply};
 
     #[test]
     fn untyped_bounds_survive_cursor_updates_at_both_encoding_limits() {

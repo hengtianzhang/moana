@@ -3,16 +3,14 @@
 
 use core::{ptr, slice};
 
-use moa_align::{align_down, is_aligned};
 use moa_boot::USER_STACK_TOP;
 use moa_uapi::{BreakpointAccess, BreakpointType, CapRights, DebugContextOp, ErrorCode};
 
-use super::{
-    Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, Tcb, TcbSlot,
-};
+use super::{Capability, CapabilityKind, CapabilitySlot, Tcb, TcbSlot};
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::KernelState;
+use crate::syscall::{Invocation, InvocationError};
 
 const STEP_SLOT: usize = 32;
 const SOFTWARE_START: usize = STEP_SLOT + 1;
@@ -107,7 +105,7 @@ impl DebugContext {
             return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
         }
         let (range, value, control) = if kind == BreakpointType::Instruction {
-            if !is_aligned(address, 4) {
+            if !moa_align::is_aligned(address, 4) {
                 return Err(InvocationError::new(ErrorCode::AlignmentError));
             }
             (0..breaks, address, 1 | (2 << 1) | (15 << 5))
@@ -118,12 +116,12 @@ impl DebugContext {
             if BreakpointAccess::try_from(access).is_none() {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 3));
             }
-            if !is_aligned(address, size) {
+            if !moa_align::is_aligned(address, size) {
                 return Err(InvocationError::new(ErrorCode::AlignmentError));
             }
             let byte_select = ((1 << size) - 1) << (address & 7);
             let control = 1 | (2 << 1) | ((access + 1) << 3) | (byte_select << 5);
-            (breaks..self.slots.len(), align_down(address, 8), control)
+            (breaks..self.slots.len(), moa_align::align_down(address, 8), control)
         };
         let index = range
             .into_iter()
@@ -255,7 +253,7 @@ impl KernelState {
         address: u64,
     ) -> Result<u64, InvocationError> {
         request.require(2, 1)?;
-        if !is_aligned(address, 4) {
+        if !moa_align::is_aligned(address, 4) {
             return Err(InvocationError::new(ErrorCode::AlignmentError));
         }
         if address >= USER_STACK_TOP {
@@ -343,7 +341,7 @@ impl KernelState {
         }
     }
 
-    pub(super) unsafe fn invoke_debug<C: KernelConfig, const RAM_BASE: u64>(
+    pub(crate) unsafe fn invoke_debug<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         request: &Invocation,
     ) -> Result<(), InvocationError> {

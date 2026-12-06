@@ -5,15 +5,13 @@ use core::ptr;
 
 use moa_uapi::{CapRights, ErrorCode, FaultLabel, LookupError, MessageInfo, Syscall};
 
-use super::capability::lookup_address;
-use super::ipc::store_word;
-use super::{
-    CapabilityKind, CapabilitySlot, Invocation, InvocationError, Notification, Reply, Tcb, TcbSlot,
-    ThreadState, lookup_slot,
-};
-use crate::arch;
+use super::{Invocation, InvocationError};
 use crate::config::KernelConfig;
 use crate::kernel::KernelState;
+use crate::object::{
+    CapabilityKind, CapabilitySlot, Notification, Reply, Tcb, TcbSlot, ThreadState,
+};
+use crate::{arch, kernel, object};
 
 impl KernelState {
     /// 处理已经保存现场的系统调用，调度出口由目标入口用最新时间完成。
@@ -45,9 +43,13 @@ impl KernelState {
                 },
                 Syscall::ReplyRecvCall => {
                     let reply_address = (*thread).frame.user.x[6];
-                    if let Ok(slot) =
-                        lookup_slot((*thread).cap(TcbSlot::CSpace), reply_address, 64, false, true)
-                        && (*slot).cap.kind() == CapabilityKind::Reply
+                    if let Ok(slot) = object::lookup_slot(
+                        (*thread).cap(TcbSlot::CSpace),
+                        reply_address,
+                        64,
+                        false,
+                        true,
+                    ) && (*slot).cap.kind() == CapabilityKind::Reply
                     {
                         let cap = &(*slot).cap;
                         self.send_reply::<RAM_BASE>(thread, cap.pointer(), cap.rights());
@@ -154,7 +156,8 @@ impl KernelState {
     ) {
         // SAFETY: thread 为入口当前线程，CSpace 和消息缓冲区由已安装能力保活。
         unsafe {
-            let slot = match lookup_address((*thread).cap(TcbSlot::CSpace), address, false) {
+            let slot = match object::lookup_address((*thread).cap(TcbSlot::CSpace), address, false)
+            {
                 Ok(slot) => slot,
                 Err(error) => {
                     if matches!(syscall, Syscall::Send | Syscall::Call) {
@@ -180,19 +183,19 @@ impl KernelState {
         // SAFETY: 调用方已验证目标槽，所引用的对象在调用期间保活。
         unsafe {
             let cap = &(*slot).cap;
-            if cap.kind() == CapabilityKind::Notification && cap.rights().contains(CapRights::WRITE)
-            {
+            let kind = cap.kind();
+            if kind == CapabilityKind::Notification && cap.rights().contains(CapRights::WRITE) {
                 self.send_signal(cap.pointer::<Notification>(), cap.data());
                 return;
             }
-            if cap.kind() == CapabilityKind::IpiSignal {
+            if kind == CapabilityKind::IpiSignal {
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
                 self.signal_ipi::<C>(cap);
                 return;
             }
             if combined
                 && matches!(
-                    cap.kind(),
+                    kind,
                     CapabilityKind::Tcb
                         | CapabilityKind::FpContext
                         | CapabilityKind::DebugContext
@@ -214,7 +217,7 @@ impl KernelState {
                 },
             };
             self.syscall.result_len = 0;
-            let result = match cap.kind() {
+            let result = match kind {
                 CapabilityKind::Endpoint if cap.rights().contains(CapRights::WRITE) => {
                     self.send_ipc::<RAM_BASE>(thread, *cap, blocking, call, donate);
                     return;
@@ -233,9 +236,9 @@ impl KernelState {
                 CapabilityKind::SchedulingContext
                 | CapabilityKind::SchedulingControl
                 | CapabilityKind::DomainControl => self.invoke_sched::<C>(&invocation),
+                CapabilityKind::Frame => self.invoke_frame::<C, RAM_BASE>(&invocation),
                 CapabilityKind::VSpace
                 | CapabilityKind::PageTable
-                | CapabilityKind::Frame
                 | CapabilityKind::AsidControl
                 | CapabilityKind::AsidPool => self.invoke_vm::<C, RAM_BASE>(&invocation),
                 CapabilityKind::IrqControl | CapabilityKind::IrqHandler => {
@@ -315,7 +318,7 @@ impl KernelState {
                 if !buffer.is_null() {
                     let mut dest = (&raw mut (*buffer).msg).cast::<u64>().add(4);
                     for &word in tail {
-                        store_word(dest, word);
+                        kernel::store_word(dest, word);
                         dest = dest.add(1);
                     }
                     delivered = length;
@@ -380,7 +383,7 @@ impl KernelState {
     ) -> Option<*mut CapabilitySlot> {
         // SAFETY: thread 持有有效 CSpace，失败通过自身故障能力处理。
         unsafe {
-            match lookup_address((*thread).cap(TcbSlot::CSpace), address, false) {
+            match object::lookup_address((*thread).cap(TcbSlot::CSpace), address, false) {
                 Ok(slot) => Some(slot),
                 Err(error) => {
                     self.capability_fault::<RAM_BASE>(thread, address, true, error);
@@ -425,7 +428,7 @@ impl KernelState {
     }
 
     /// 已完成一个可独立提交的工作段，检查硬件中断和预算是否需要立即交回调度器。
-    pub(super) fn check_preemption<C: KernelConfig>(
+    pub(crate) fn check_preemption<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
     ) -> Result<(), InvocationError> {
@@ -456,7 +459,7 @@ mod tests {
     use super::{CapabilityKind, CapabilitySlot, Notification, Tcb, ThreadState};
     use crate::arch::TrapFrame;
     use crate::kernel::KernelState;
-    use crate::syscall::{Capability, Refill, SchedulingContext, TcbSlot};
+    use crate::object::{Capability, Refill, SchedulingContext, TcbSlot};
 
     #[test]
     fn resolved_send_waits_for_budget_before_signalling() {

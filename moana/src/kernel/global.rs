@@ -11,7 +11,7 @@ use super::scheduler::{DomainSchedule, ReadyQueues, Scheduler};
 use crate::arch::{DebugSlots, FpOwner};
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use crate::arch::{Gic, Resume, SpiBank};
-use crate::syscall::{AsidPoolEntry, IrqState, SOFTWARE_SLOTS, SoftwareBreakpoint};
+use crate::object::{AsidPoolEntry, IrqState, SOFTWARE_SLOTS, SoftwareBreakpoint};
 
 /// 本核实现的硬件调试槽，以及当前已启用的槽和单步状态。
 #[derive(Debug)]
@@ -141,7 +141,6 @@ impl KernelState {
 const _: () = {
     use core::mem::offset_of;
 
-    use moa_align::is_aligned;
     use moa_sizes::Sizes;
 
     assert!(offset_of!(KernelState, sched.domain) < usize::SZ_64);
@@ -150,9 +149,9 @@ const _: () = {
         offset_of!(KernelState, syscall.result) / usize::SZ_64
             == offset_of!(KernelState, syscall.result_len) / usize::SZ_64
     );
-    assert!(is_aligned(offset_of!(KernelState, ready.bitmap), usize::SZ_32));
-    assert!(is_aligned(offset_of!(KernelState, ready.queues), usize::SZ_16));
-    assert!(is_aligned(offset_of!(KernelState, vm.asid_pools), usize::SZ_16));
+    assert!(moa_align::is_aligned(offset_of!(KernelState, ready.bitmap), usize::SZ_32));
+    assert!(moa_align::is_aligned(offset_of!(KernelState, ready.queues), usize::SZ_16));
+    assert!(moa_align::is_aligned(offset_of!(KernelState, vm.asid_pools), usize::SZ_16));
     assert!(offset_of!(KernelState, vm.asid_pools) < usize::SZ_4K);
 };
 

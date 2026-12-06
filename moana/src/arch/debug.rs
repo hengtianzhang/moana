@@ -4,9 +4,9 @@
 use moa_uapi::BreakpointType;
 
 use super::regs::{self, DebugSlots};
-use crate::kernel::{KERNEL, Tcb};
-use crate::mmap::RAM_VIRT_BASE;
-use crate::syscall::DebugContext;
+use crate::arch::RAM_VIRT_BASE;
+use crate::kernel::KERNEL;
+use crate::object::{DebugContext, Tcb};
 
 #[inline(always)]
 pub(super) unsafe fn restore() {

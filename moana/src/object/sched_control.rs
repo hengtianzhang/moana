@@ -8,13 +8,11 @@ use moa_uapi::{
     DomainControlOp, ErrorCode, SchedContextFlags, SchedContextOp, SchedControlOp, Syscall,
 };
 
-use super::{
-    CapabilityKind, DomainEntry, Invocation, InvocationError, Notification, SchedulingContext, Tcb,
-    ThreadState,
-};
+use super::{CapabilityKind, Notification, SchedulingContext, Tcb, ThreadState};
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::KernelState;
+use crate::kernel::{DomainEntry, KernelState};
+use crate::syscall::{Invocation, InvocationError};
 
 impl KernelState {
     fn nanos_to_ticks<C: KernelConfig>(nanos: TimeNs, round_up: bool) -> Option<u64> {
@@ -348,7 +346,7 @@ mod tests {
 
     use super::{Invocation, InvocationError, SchedulingContext, Tcb, ThreadState};
     use crate::kernel::KernelState;
-    use crate::syscall::{Capability, CapabilityKind, CapabilitySlot, Refill};
+    use crate::object::{Capability, CapabilityKind, CapabilitySlot, Refill};
 
     #[test]
     fn domain_requests_respect_the_local_limit() {

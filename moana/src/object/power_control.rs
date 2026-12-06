@@ -4,10 +4,10 @@
 use moa_boot::PsciFunction;
 use moa_uapi::{CpuState, ErrorCode, PowerControlOp};
 
-use super::{Invocation, InvocationError};
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::KernelState;
+use crate::syscall::{Invocation, InvocationError};
 
 const fn denied() -> InvocationError {
     InvocationError::new(ErrorCode::IllegalOperation)

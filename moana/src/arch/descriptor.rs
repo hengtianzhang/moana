@@ -15,12 +15,12 @@ newtype! {
 
 impl Descriptor {
     /// EL1 可读、可写、可执行的内核镜像块。
-    pub(super) const KERNEL_BLOCK: Self =
+    pub(crate) const KERNEL_BLOCK: Self =
         Self::from(DESC_BLOCK | DESC_AF | DESC_INNER_SHAREABLE | DESC_NORMAL | DESC_UXN);
     /// EL1 可读写的 RAM 线性映射块。
-    pub(super) const RAM_BLOCK: Self = Self::from(Self::KERNEL_BLOCK.value() | DESC_PXN);
+    pub(crate) const RAM_BLOCK: Self = Self::from(Self::KERNEL_BLOCK.value() | DESC_PXN);
     /// EL1 可读写的设备块。
-    pub(super) const DEVICE_BLOCK: Self =
+    pub(crate) const DEVICE_BLOCK: Self =
         Self::from(DESC_BLOCK | DESC_AF | DESC_DEVICE_NGNRE | DESC_PXN | DESC_UXN);
 
     const OUTPUT_MASK: u64 = ((1 << 48) - 1) & !(PAGE_SIZE - 1);
@@ -32,7 +32,7 @@ impl Descriptor {
         Self::from(physical | DESC_TABLE)
     }
 
-    pub(super) const fn with_output(self, physical: u64) -> Self {
+    pub(crate) const fn with_output(self, physical: u64) -> Self {
         Self::from((self.value() & !Self::OUTPUT_MASK) | physical)
     }
 

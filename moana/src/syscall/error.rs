@@ -49,7 +49,7 @@ impl InvocationError {
     }
 }
 
-pub(super) fn write_lookup_error(reason: &LookupError, mut write: impl FnMut(u64)) {
+pub(crate) fn write_lookup_error(reason: &LookupError, mut write: impl FnMut(u64)) {
     match *reason {
         LookupError::InvalidRoot => write(1),
         LookupError::MissingCapability { bits_left } => {

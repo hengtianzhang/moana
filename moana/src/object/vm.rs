@@ -3,21 +3,18 @@
 
 use core::ptr;
 
-use moa_align::{align_down, is_aligned};
 use moa_boot::USER_STACK_TOP as USER_TOP;
 use moa_uapi::{
     AsidControlOp, AsidPoolOp, CapRights, ErrorCode, FrameOp, LookupError, PageTableOp, VSpaceOp,
     VmAttributes,
 };
 
-use super::{
-    AsidPool, AsidPoolEntry, Capability, CapabilityKind, CapabilitySlot, Invocation,
-    InvocationError, Mapping,
-};
+use super::{AsidPool, AsidPoolEntry, Capability, CapabilityKind, CapabilitySlot, Mapping};
 use crate::arch;
+use crate::arch::Descriptor;
 use crate::config::KernelConfig;
 use crate::kernel::KernelState;
-use crate::mmap::Descriptor;
+use crate::syscall::{Invocation, InvocationError};
 
 #[derive(Clone, Copy, Debug)]
 struct Walk {
@@ -111,7 +108,7 @@ impl KernelState {
     }
 
     /// 单条缓存行的操作有界，沿用当前预算截止点及完整的页表权限检查。
-    pub(super) unsafe fn fast_cache_line<C: KernelConfig, const RAM_BASE: u64>(
+    pub(crate) unsafe fn fast_cache_line<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         thread: *mut super::Tcb,
         slot: *mut CapabilitySlot,
@@ -156,8 +153,19 @@ impl KernelState {
         }
     }
 
+    #[inline(always)]
+    pub(crate) fn valid_vspace(&self, cap: &Capability) -> bool {
+        if cap.kind() != CapabilityKind::VSpace {
+            return false;
+        }
+        let mapping = cap.mapping();
+        mapping.vaddr() == 0
+            && mapping.asid() != 0
+            && self.asid_root(mapping.asid()) == cap.pointer::<u64>()
+    }
+
     #[inline]
-    pub(super) fn asid_root(&self, identifier: u16) -> *mut u64 {
+    fn asid_root(&self, identifier: u16) -> *mut u64 {
         let index = usize::from(identifier);
         let entry = &self.vm.asid_pools[index / 512];
         if index % 512 >= entry.initialized {
@@ -167,11 +175,13 @@ impl KernelState {
         unsafe { (*entry.pool).roots[index % 512] }
     }
 
+    #[inline(always)]
     fn root_for_asid(&self, identifier: u16) -> Result<*mut u64, InvocationError> {
         let root = self.asid_root(identifier);
         if root.is_null() { Err(failed_lookup(0)) } else { Ok(root) }
     }
 
+    #[inline(always)]
     fn validate_vspace(&self, cap: &Capability, index: u64) -> Result<*mut u64, InvocationError> {
         if cap.kind() != CapabilityKind::VSpace || cap.mapping().asid() == 0 {
             return Err(invalid_cap(index));
@@ -237,7 +247,7 @@ impl KernelState {
             && found.entry.output() + offset + RAM_BASE == instruction as u64
     }
 
-    unsafe fn invoke_frame<C: KernelConfig, const RAM_BASE: u64>(
+    pub(crate) unsafe fn invoke_frame<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         request: &Invocation,
     ) -> Result<(), InvocationError> {
@@ -303,7 +313,7 @@ impl KernelState {
             let address = request.word(0);
             let bits = cap.size_bits().truncate::<u32>();
             let size = 1u64 << bits;
-            if !is_aligned(address, size) {
+            if !moa_align::is_aligned(address, size) {
                 return Err(InvocationError::new(ErrorCode::AlignmentError));
             }
             // 页或块的大小整除用户窗口，起点已经按该大小对齐。
@@ -387,7 +397,7 @@ impl KernelState {
             }
             let physical = cap.pointer::<u64>() as u64 - RAM_BASE;
             install_entry(found.slot, Descriptor::table(physical));
-            let base = align_down(address, 1u64 << found.bits);
+            let base = moa_align::align_down(address, 1u64 << found.bits);
             (*request.slot).cap = cap.with_mapping(Mapping::new(vspace.mapping().asid(), base));
             Ok(())
         }
@@ -443,7 +453,7 @@ impl KernelState {
                 return Ok(());
             }
             let size = 1u64 << found.bits;
-            let base = align_down(start, size);
+            let base = moa_align::align_down(start, size);
             if end > base + size {
                 return Err(InvocationError::range(base, base + size - 1));
             }
@@ -654,7 +664,7 @@ mod tests {
         Invocation, Mapping, user_range, walk,
     };
     use crate::kernel::KernelState;
-    use crate::syscall::Tcb;
+    use crate::object::Tcb;
 
     #[repr(C, align(4096))]
     struct Table([u64; 512]);

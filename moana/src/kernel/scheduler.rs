@@ -5,7 +5,8 @@ use core::mem;
 
 use moa_boot::BootInfo;
 
-use crate::syscall::{DomainEntry, ReadyQueue, ReleaseQueue};
+use super::DomainEntry;
+use super::queue::{ReadyQueue, ReleaseQueue};
 
 /// 本核调度队列的域容量。
 const MAX_DOMAINS: usize = BootInfo::MAX_DOMAINS as usize;

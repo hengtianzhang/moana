@@ -6,9 +6,10 @@ use core::ptr;
 
 use moa_uapi::{ErrorCode, FpContextOp, UserFpContext};
 
-use super::{CapabilityKind, Invocation, InvocationError, Tcb, ipc};
-use crate::arch;
+use super::{CapabilityKind, Tcb};
 use crate::kernel::KernelState;
+use crate::syscall::{Invocation, InvocationError};
+use crate::{arch, kernel};
 
 /// `AArch64` 用户浮点现场和反向 TCB 绑定。全零表示初始的未绑定对象。
 #[derive(Debug)]
@@ -60,7 +61,7 @@ impl KernelState {
         }
     }
 
-    pub(super) unsafe fn invoke_fp_context(
+    pub(crate) unsafe fn invoke_fp_context(
         &mut self,
         request: &Invocation,
         call: bool,
@@ -103,14 +104,14 @@ impl KernelState {
                         let buffer = (*request.thread).register_buffer(true)?;
                         self.context.fp.snapshot(context);
                         let words = (&raw const (*context).user).cast::<u64>();
-                        ipc::store_registers(buffer, words, start, count);
+                        kernel::store_registers(buffer, words, start, count);
                         return Ok(());
                     }
                     let buffer = (*request.thread).register_buffer(false)?;
                     self.context.fp.detach(context);
                     self.syscall.restore_registers |= (*context).bound == request.thread;
                     let words = (&raw mut (*context).user).cast::<u64>();
-                    ipc::load_registers(buffer, words, start, count);
+                    kernel::load_registers(buffer, words, start, count);
                 },
             }
             Ok(())

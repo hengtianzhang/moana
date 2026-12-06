@@ -5,15 +5,14 @@ use core::ptr;
 
 use moa_uapi::{CapRights, IpcBuffer, MessageInfo};
 
-use super::ipc::{load_word, store_word};
-use super::{CapabilityKind, Endpoint, Tcb, TcbSlot, lookup_slot};
-use crate::arch;
-use crate::kernel::KernelState;
+use super::{KernelState, ipc};
+use crate::object::{CapabilityKind, Endpoint, Tcb, TcbSlot};
+use crate::{arch, object};
 
 impl KernelState {
     /// 只覆盖接收方实际收到的寄存器消息字，保留剩余的寄存器现场。
     #[inline(always)]
-    pub(super) unsafe fn copy_message_registers(sender: *mut Tcb, receiver: *mut Tcb, length: u64) {
+    pub(crate) unsafe fn copy_message_registers(sender: *mut Tcb, receiver: *mut Tcb, length: u64) {
         // SAFETY: 发送方与接收方是不同线程，调用方将长度限制在零至四个字。
         unsafe {
             let src = ptr::addr_of!((*sender).frame.user.x[2]);
@@ -29,7 +28,7 @@ impl KernelState {
     }
 
     #[inline(never)]
-    pub(super) unsafe fn transfer_buffered(
+    pub(crate) unsafe fn transfer_buffered(
         sender: *mut Tcb,
         receiver: *mut Tcb,
         requested: u64,
@@ -57,7 +56,7 @@ impl KernelState {
             for index in 4..arch::word_to_usize(length) {
                 let from = ptr::addr_of_mut!((*source).msg[index]);
                 let to = ptr::addr_of_mut!((*target).msg[index]);
-                store_word(to, load_word(from));
+                ipc::store_word(to, ipc::load_word(from));
             }
         }
         length
@@ -98,10 +97,14 @@ impl KernelState {
             let mut installed = false;
             if !source.is_null() && !target.is_null() && rights.contains(CapRights::GRANT) {
                 for index in 0..arch::word_to_usize(info.extra_caps()) {
-                    let address = load_word(&raw mut (*source).caps_or_badges[index]);
-                    let Ok(slot) =
-                        lookup_slot((*sender).cap(TcbSlot::CSpace), address, 64, false, true)
-                    else {
+                    let address = ipc::load_word(&raw mut (*source).caps_or_badges[index]);
+                    let Ok(slot) = object::lookup_slot(
+                        (*sender).cap(TcbSlot::CSpace),
+                        address,
+                        64,
+                        false,
+                        true,
+                    ) else {
                         break;
                     };
                     let cap = &(*slot).cap;
@@ -109,21 +112,26 @@ impl KernelState {
                         && cap.kind() == CapabilityKind::Endpoint
                         && cap.pointer::<Endpoint>() == endpoint
                     {
-                        store_word(&raw mut (*target).caps_or_badges[index], cap.data());
+                        ipc::store_word(&raw mut (*target).caps_or_badges[index], cap.data());
                         unwrapped |= 1 << index;
                     } else {
                         if installed {
                             break;
                         }
-                        let root = load_word((&raw mut (*target).receive_cnode).cast());
-                        let index = load_word(&raw mut (*target).receive_index);
-                        let depth = load_word(&raw mut (*target).receive_depth);
-                        let Ok(root_slot) =
-                            lookup_slot((*receiver).cap(TcbSlot::CSpace), root, 64, false, false)
-                        else {
+                        let root = ipc::load_word((&raw mut (*target).receive_cnode).cast());
+                        let index = ipc::load_word(&raw mut (*target).receive_index);
+                        let depth = ipc::load_word(&raw mut (*target).receive_depth);
+                        let Ok(root_slot) = object::lookup_slot(
+                            (*receiver).cap(TcbSlot::CSpace),
+                            root,
+                            64,
+                            false,
+                            false,
+                        ) else {
                             break;
                         };
-                        let Ok(dest) = lookup_slot(&(*root_slot).cap, index, depth, true, false)
+                        let Ok(dest) =
+                            object::lookup_slot(&(*root_slot).cap, index, depth, true, false)
                         else {
                             break;
                         };

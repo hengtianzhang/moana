@@ -7,7 +7,7 @@ use moa_uapi::MessageInfo;
 
 use super::{debug, fp, handler};
 use crate::config::KernelConfig;
-use crate::kernel::Tcb;
+use crate::object::Tcb;
 
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
@@ -171,9 +171,8 @@ cfg_select! {
                 "cmp  x8, #{SYSCALL_SEND}",
                 "b.eq {handle_send}",
                 "cmp  x8, #{SYSCALL_REPLY_RECV_CALL}",
-                "mov  x2, x6",
+                "csel x2, x6, x8, eq",
                 "b.eq {handle_reply_recv_call}",
-                "mov  x2, x8",
                 "b    {handle_other_syscall}",
                 ESR_EC_SHIFT = const regs::ESR_EC_SHIFT,
                 ESR_EC_LEL_SVC64 = const regs::ESR_EC_LEL_SVC64,

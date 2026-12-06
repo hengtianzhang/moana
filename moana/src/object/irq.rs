@@ -5,18 +5,17 @@ use core::ptr;
 
 use moa_uapi::{CapRights, ErrorCode, IrqControlOp, IrqHandlerOp};
 
-use super::{
-    Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, Notification, Tcb,
-};
+use super::{Capability, CapabilityKind, CapabilitySlot, Tcb};
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::KernelState;
+use crate::syscall::{Invocation, InvocationError};
 
 #[derive(Debug)]
 pub(crate) struct IrqState {
     /// 自上次交付以来，handler 已经请求 GIC 使能此中断。
-    enabled_by_ack: bool,
-    notification: CapabilitySlot,
+    pub(crate) enabled_by_ack: bool,
+    pub(crate) notification: CapabilitySlot,
 }
 
 impl KernelState {
@@ -42,7 +41,7 @@ impl KernelState {
     }
 
     #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-    pub(super) unsafe fn signal_ipi<C: KernelConfig>(&self, cap: &Capability) {
+    pub(crate) unsafe fn signal_ipi<C: KernelConfig>(&self, cap: &Capability) {
         // SAFETY: 能力持有发放时验证的非空掩码，尾字的有效位均对应已配置的核。
         unsafe {
             for word in 0..self.topology.cpus.len().div_ceil(64) {
@@ -56,7 +55,7 @@ impl KernelState {
         }
     }
 
-    pub(super) unsafe fn send_ipi_to<C: KernelConfig>(&self, cap: &Capability, cpu: usize) {
+    pub(crate) unsafe fn send_ipi_to<C: KernelConfig>(&self, cap: &Capability, cpu: usize) {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 // SAFETY: 调用方从能力的已验证掩码取得目标核编号。
@@ -205,7 +204,7 @@ impl KernelState {
     }
 
     #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-    pub(super) unsafe fn ack_irq<C: KernelConfig>(&mut self, handler: &Capability) {
+    pub(crate) unsafe fn ack_irq<C: KernelConfig>(&mut self, handler: &Capability) {
         // SAFETY: 当前核独占由 handler 保活的 IRQ 状态和对应的 GIC 路由。
         unsafe {
             let state = handler.pointer::<IrqState>();
@@ -233,38 +232,5 @@ impl KernelState {
             self.irq.lines[irq as usize] = ptr::null_mut();
         }
         Ok(())
-    }
-
-    /// 屏蔽已交付中断并发送通知，然后执行 MCS 调度出口。
-    ///
-    /// # Safety
-    ///
-    /// 异常入口已保存当前现场；所有对象、内部能力槽和队列由本核独占。
-    pub(crate) unsafe fn handle_irq<C: KernelConfig, const RAM_BASE: u64>(
-        &mut self,
-        current: *mut Tcb,
-        irq: u32,
-        now: u64,
-    ) -> *mut Tcb {
-        // SAFETY: 入口保证对象有效，通知能力的 MDB 关系保持对象存活。
-        unsafe {
-            self.account::<C, RAM_BASE>(current, now);
-            if let Some(&state) = self.irq.lines.get(irq as usize) {
-                #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-                {
-                    self.irq.gic.mask_irq::<C>(irq, true);
-                }
-                if !state.is_null() {
-                    (*state).enabled_by_ack = false;
-                    let notification = &(*state).notification.cap;
-                    if notification.kind() == CapabilityKind::Notification {
-                        let target = notification.pointer::<Notification>();
-                        let badge = notification.data();
-                        self.send_signal(target, badge);
-                    }
-                }
-            }
-            self.finish_schedule::<C, RAM_BASE>(current, now)
-        }
     }
 }

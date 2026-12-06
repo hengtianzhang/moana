@@ -4,19 +4,191 @@
 use core::ops::Range;
 use core::ptr;
 
-use moa_align::is_aligned;
+use moa_types::repr_enum;
 use moa_uapi::{
-    CapRights, CopyRegistersFlags, ErrorCode, IpcBuffer, ReadRegistersFlags, TcbOp, UserContext,
-    WriteRegistersFlags,
+    CapRights, CopyRegistersFlags, ErrorCode, IpcBuffer, LookupError, ReadRegistersFlags, TcbOp,
+    UserContext, WriteRegistersFlags,
 };
 
-use super::cnode::update_data;
 use super::{
-    Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, Notification, Tcb,
-    TcbSlot, ThreadState, ipc,
+    Capability, CapabilityKind, CapabilitySlot, DebugContext, FpContext, Notification, Reply,
+    SchedulingContext, cnode,
 };
+use crate::arch::TrapFrame;
 use crate::config::KernelConfig;
-use crate::kernel::KernelState;
+use crate::kernel;
+use crate::kernel::{KernelState, ThreadLinks, WaitQueue};
+use crate::syscall::{Invocation, InvocationError};
+
+repr_enum! {
+    /// 线程的内核执行状态。
+    pub(crate) enum ThreadState: u64, start = 0, step = 1 {
+        /// 显式停止或没有可恢复的调用关系。
+        Inactive,
+        /// 可以参与调度，仍须检查 SC 预算。
+        Runnable,
+        /// 等待发送。
+        Sending,
+        /// 等待接收。
+        Receiving,
+        /// 等待通知。
+        Waiting,
+        /// 等待回复。
+        Calling,
+    }
+}
+
+repr_enum! {
+    /// TCB 内部能力槽在连续槽数组中的索引。
+    pub(crate) enum TcbSlot: usize, start = 0, step = 1 {
+        CSpace,
+        VSpace,
+        IpcBuffer,
+        FaultEndpoint,
+        TimeoutEndpoint,
+        DebugEndpoint,
+    }
+}
+
+/// 线程对象，现场和能力直接留在对象内。
+///
+/// 快速路径只访问实际需要的字段，不把整个现场复制为请求对象。
+/// 原始链接由内核独占维护，对象在删除最后一份能力前必须保持地址稳定。
+#[repr(C)]
+#[derive(Debug)]
+pub(crate) struct Tcb {
+    /// 已保存的用户寄存器；PC 是下一条待执行指令。
+    pub(crate) frame: TrapFrame,
+    pub(crate) state: ThreadState,
+    pub(crate) priority: u8,
+    pub(crate) mcp: u8,
+    pub(crate) domain: u8,
+    pub(crate) sc: *mut SchedulingContext,
+    pub(crate) notification: *mut Notification,
+    pub(crate) reply: *mut Reply,
+    /// 当前等待队列。发送线程的指针由 `Endpoint::wait_queue` 从完整端点取得。
+    pub(crate) wait_queue: *mut WaitQueue,
+    pub(crate) wait_links: ThreadLinks,
+    pub(crate) fault: u64,
+    pub(crate) fp: *mut FpContext,
+    /// 本次绑定以来已执行 FP/SIMD 指令，切回线程时需要恢复其硬件现场。
+    pub(crate) fp_used: bool,
+    pub(crate) slots: [CapabilitySlot; TcbSlot::ALL.len()],
+    /// 绑定时计算的内核线性地址，使用前须检查 buffer 槽仍持有相应权限。
+    pub(crate) buffer_ptr: *mut IpcBuffer,
+    pub(crate) ready_links: ThreadLinks,
+    /// 线程已链接到就绪队列或等待补充的同组线程环。
+    pub(crate) queued: bool,
+    pub(crate) release_leader: bool,
+    pub(crate) release_links: ThreadLinks,
+    /// 零表示直接就绪。大于本核已释放时刻表示仍在等待补充。
+    pub(crate) release_at: u64,
+    pub(crate) yield_to: *mut SchedulingContext,
+    pub(crate) yield_reply: bool,
+    pub(crate) debug: *mut DebugContext,
+    pub(crate) fault_address: u64,
+    pub(crate) fault_receive: bool,
+    pub(crate) fault_pc: u64,
+    pub(crate) fault_details: [u64; 3],
+    pub(crate) lookup_fault: LookupError,
+    pub(crate) send_badge: u64,
+    // 同一 badge 的发送者按端点顺序成环，环首同时是按 badge 位查找的树节点。
+    pub(crate) badge_links: ThreadLinks,
+    pub(super) badge_children: [*mut Self; 2],
+    pub(crate) send_rights: u64,
+    pub(crate) send_call: bool,
+    pub(crate) send_donate: bool,
+}
+
+impl Tcb {
+    /// 构造停止的线程，不授予能力、预算或地址空间。
+    pub(crate) const STOPPED: Self = Self {
+        frame: TrapFrame::EMPTY,
+        state: ThreadState::Inactive,
+        priority: 0,
+        mcp: 0,
+        domain: 0,
+        sc: ptr::null_mut(),
+        notification: ptr::null_mut(),
+        reply: ptr::null_mut(),
+        wait_queue: ptr::null_mut(),
+        wait_links: ThreadLinks::EMPTY,
+        fault: 0,
+        fp: ptr::null_mut(),
+        fp_used: false,
+        slots: [const { CapabilitySlot::new(Capability::NULL) }; TcbSlot::ALL.len()],
+        buffer_ptr: ptr::null_mut(),
+        ready_links: ThreadLinks::EMPTY,
+        queued: false,
+        release_leader: false,
+        release_links: ThreadLinks::EMPTY,
+        release_at: 0,
+        yield_to: ptr::null_mut(),
+        yield_reply: false,
+        debug: ptr::null_mut(),
+        fault_address: 0,
+        fault_receive: false,
+        fault_pc: 0,
+        fault_details: [0; 3],
+        lookup_fault: LookupError::InvalidRoot,
+        send_badge: 0,
+        badge_links: ThreadLinks::EMPTY,
+        badge_children: [ptr::null_mut(); 2],
+        send_rights: 0,
+        send_call: false,
+        send_donate: false,
+    };
+
+    #[inline(always)]
+    pub(crate) const fn cap(&self, slot: TcbSlot) -> &Capability {
+        &self.slots[slot.value()].cap
+    }
+
+    /// 读取本核当前 TCB 的指针，空指针表示尚未选中线程。
+    #[inline]
+    pub(crate) fn current() -> *mut Self {
+        cfg_select! {
+            all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+                let tcb: *mut Self;
+                // SAFETY: 内核在 EL1 读取本核的线程指针。
+                unsafe {
+                    core::arch::asm!(
+                        "mrs {}, tpidr_el1",
+                        out(reg) tcb,
+                        options(nomem, nostack, preserves_flags),
+                    );
+                }
+                tcb
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// 设置本核当前 TCB 的指针，传入空指针可清除当前线程。
+    ///
+    /// # Safety
+    /// 调用时须屏蔽异常。选中的 TCB 须由本核独占并保持地址稳定，
+    /// 直到线程再次陷入内核并被换出。返回用户态前须准备好有效的 EL0 现场。
+    #[inline]
+    pub(crate) unsafe fn set_current(tcb: *mut Self) {
+        cfg_select! {
+            all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+                // SAFETY: 调用方保证本核独占线程选择及目标 TCB。
+                unsafe {
+                    core::arch::asm!(
+                        "msr tpidr_el1, {}",
+                        in(reg) tcb,
+                        options(nostack, preserves_flags),
+                    );
+                }
+            }
+            _ => {
+                let _ = tcb;
+                unreachable!()
+            }
+        }
+    }
+}
 
 impl Tcb {
     /// 安装或清空内部 Frame 槽后，记录 IPC buffer 在内核线性映射中的位置。
@@ -192,7 +364,8 @@ impl KernelState {
             if cap.kind() != CapabilityKind::CNode {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
-            let cap = if cnode_data == 0 { cap } else { &update_data(cap, cnode_data, false)? };
+            let cap =
+                if cnode_data == 0 { cap } else { &cnode::update_data(cap, cnode_data, false)? };
             Self::derive_cap::<RAM_BASE>(source, cap)
         }
     }
@@ -277,7 +450,7 @@ impl KernelState {
         if address == 0 {
             return Ok(Capability::NULL);
         }
-        if !is_aligned(address, IpcBuffer::ALIGN as u64) {
+        if !moa_align::is_aligned(address, IpcBuffer::ALIGN as u64) {
             return Err(InvocationError::new(ErrorCode::AlignmentError));
         }
         // SAFETY: source 已由分发解析，即便停用缓冲区也要求该附带槽存在。
@@ -405,7 +578,7 @@ impl KernelState {
             }
             if let Some(buffer) = buffer {
                 let words = (&raw const (*thread).frame.user).cast::<u64>();
-                ipc::store_registers(buffer, words, usize::from(range.start), range.len());
+                kernel::store_registers(buffer, words, usize::from(range.start), range.len());
             }
             Ok(())
         }
@@ -426,7 +599,7 @@ impl KernelState {
             if count != 0 {
                 let buffer = (*request.thread).register_buffer(false)?;
                 let words = (&raw mut (*thread).frame.user).cast::<u64>();
-                ipc::load_registers(buffer, words, usize::from(range.start), count);
+                kernel::load_registers(buffer, words, usize::from(range.start), count);
                 sanitize_context(thread);
             }
             if request.word(0) & WriteRegistersFlags::RESUME_TARGET.value() != 0 {
@@ -520,7 +693,7 @@ const fn needs_context_restore(operation: TcbOp, current: bool) -> bool {
     }
 }
 
-pub(super) unsafe fn sanitize_context(thread: *mut Tcb) {
+pub(crate) unsafe fn sanitize_context(thread: *mut Tcb) {
     // SAFETY: 只允许 EL0 的 NZCV，单步状态由调试控制配置决定。
     unsafe {
         (*thread).frame.user.spsr &= 0xf0000000;

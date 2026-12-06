@@ -3,9 +3,9 @@
 
 use core::ptr;
 
-use super::Tcb;
+use super::KernelState;
 use super::queue::{Ready, Ring};
-use crate::kernel::KernelState;
+use crate::object::Tcb;
 
 impl KernelState {
     pub(super) unsafe fn insert_release(&mut self, thread: *mut Tcb, deadline: u64) {
@@ -105,7 +105,7 @@ mod tests {
 
     use super::Tcb;
     use crate::kernel::KernelState;
-    use crate::syscall::{Refill, SchedulingContext, ThreadState};
+    use crate::object::{Refill, SchedulingContext, ThreadState};
 
     #[test]
     fn simultaneous_refills_append_fifo_and_dispatch_highest_active_priority() {

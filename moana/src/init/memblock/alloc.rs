@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 从本核私有 RAM 中分配启动内存。
 
-use moa_align::{align_down, align_up};
 use moa_uapi::{PhysAddr, PhysRange};
 
 use super::error::{MemBlockError, Result};
@@ -137,11 +136,11 @@ impl Memblock {
         let mut gaps = self.gaps();
         while let Some((gap, i)) = if self.bottom_up { gaps.next() } else { gaps.next_back() } {
             let Some(limit) = gap.end.value().checked_sub(size) else { continue };
-            let last = align_down(limit, align);
+            let last = moa_align::align_down(limit, align);
             if last < gap.start.value() {
                 continue;
             }
-            let first = align_up(gap.start.value(), align);
+            let first = moa_align::align_up(gap.start.value(), align);
             let preferred = if self.bottom_up { first } else { last };
             if !full {
                 return Ok(PhysAddr::from(preferred));

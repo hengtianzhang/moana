@@ -10,10 +10,11 @@ use moa_uapi::{AnyObject, Cap, FaultLabel, MessageInfo, Reply, Syscall, Waitable
 use super::gic::Gic;
 use super::{TrapFrame, debug, fp, mmu, regs, timer, trap};
 use crate::arch;
+use crate::arch::RAM_VIRT_BASE;
 use crate::config::{IrqchipConfig, KernelConfig};
-use crate::kernel::{KERNEL, KernelState, Tcb};
-use crate::mmap::RAM_VIRT_BASE;
-use crate::syscall::{IpcPath, TcbSlot, ThreadState};
+use crate::kernel::{KERNEL, KernelState};
+use crate::object::{Tcb, TcbSlot, ThreadState};
+use crate::syscall::IpcPath;
 
 pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(interrupted: *const TrapFrame) -> ! {
     // SAFETY: IRQ 入口已屏蔽异常，本核独占中断控制器和调度状态。
@@ -121,6 +122,7 @@ unsafe fn slow<C: KernelConfig>(k: &mut KernelState, current: *mut Tcb) -> ! {
     }
 }
 
+#[moa_sec_macros::trap]
 pub(super) extern "C" fn handle_user_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
     if matches!(class, regs::ESR_EC_LEL_DABT | regs::ESR_EC_LEL_IABT) {
         let instruction = u64::from(class == regs::ESR_EC_LEL_IABT);
@@ -319,6 +321,7 @@ fn wait_irq() {
     }
 }
 
+#[moa_sec_macros::trap]
 unsafe fn fault<C: KernelConfig>(label: FaultLabel, details: &[u64; 3]) -> ! {
     unsafe {
         let mut k = KERNEL.fake_lock();

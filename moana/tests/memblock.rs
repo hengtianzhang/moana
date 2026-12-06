@@ -3,7 +3,7 @@
 
 use moa_sizes::Sizes;
 use moa_uapi::{PhysAddr, PhysRange};
-use moana::memblock::{MemBlockError, MemBlockType, Memblock};
+use moana::init::{MemBlockError, MemBlockType, Memblock};
 
 #[test]
 fn finds_the_region_containing_a_physical_address() {

@@ -52,7 +52,7 @@ pub(crate) const fn device_to_phys(virt: u64) -> PhysAddr {
 }
 
 const _: () = {
-    use crate::mmap::{
+    use crate::arch::{
         DEVICE_VIRT_BASE, RAM_VIRT_BASE, device_to_phys, phys_to_device, phys_to_kernel,
         phys_to_virt, virt_to_phys,
     };
