@@ -9,11 +9,11 @@ use moa_uapi::{CapRights, ErrorCode, IpcBuffer, MessageInfo};
 use super::capability::can_reply;
 use super::queue::WaitQueue;
 use super::{
-    Capability, CapabilityKind, Endpoint, InvocationError, KernelEntry, Notification, Reply,
-    SchedulingContext, Tcb, TcbSlot, ThreadState,
+    Capability, CapabilityKind, Endpoint, InvocationError, Notification, Reply, SchedulingContext,
+    Tcb, TcbSlot, ThreadState,
 };
 use crate::arch;
-use crate::config::KernelConfig;
+use crate::kernel::KernelState;
 
 /// 通过接收者或发送者的 Frame 能力访问单个对齐字。共享页可同时被其他核访问。
 #[inline(always)]
@@ -134,9 +134,9 @@ impl Tcb {
     }
 }
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
+impl KernelState {
     /// 投递附带能力时可能更新发送能力所在槽的派生链，进入队列操作前保存能力。
-    pub(crate) unsafe fn send_ipc(
+    pub(crate) unsafe fn send_ipc<const RAM_BASE: u64>(
         &mut self,
         sender: *mut Tcb,
         cap: Capability,
@@ -151,7 +151,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 let receiver = (*endpoint).waiters.head;
                 let reply = (*receiver).reply;
                 Self::remove_waiter(receiver);
-                Self::deliver(sender, receiver, endpoint, cap.data(), cap.rights());
+                Self::deliver::<RAM_BASE>(sender, receiver, endpoint, cap.data(), cap.rights());
                 self.establish_call(sender, receiver, reply, call, donate, cap.rights());
                 (*receiver).state = ThreadState::Runnable;
                 self.enqueue_ready(receiver);
@@ -166,7 +166,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    pub(crate) unsafe fn receive_ipc(
+    pub(crate) unsafe fn receive_ipc<const RAM_BASE: u64>(
         &mut self,
         receiver: *mut Tcb,
         endpoint: *mut Endpoint,
@@ -190,7 +190,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 let sender = (*endpoint).waiters.head;
                 let rights = CapRights::from((*sender).send_rights);
                 Self::remove_waiter(sender);
-                Self::deliver(sender, receiver, endpoint, (*sender).send_badge, rights);
+                Self::deliver::<RAM_BASE>(sender, receiver, endpoint, (*sender).send_badge, rights);
                 self.establish_call(
                     sender,
                     receiver,
@@ -252,7 +252,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    pub(crate) unsafe fn send_reply(
+    pub(crate) unsafe fn send_reply<const RAM_BASE: u64>(
         &mut self,
         sender: *mut Tcb,
         reply: *mut Reply,
@@ -265,7 +265,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 return;
             }
             if (*receiver).fault == 0 {
-                Self::deliver(sender, receiver, ptr::null_mut(), 0, rights);
+                Self::deliver::<RAM_BASE>(sender, receiver, ptr::null_mut(), 0, rights);
             } else {
                 Self::reply_fault(sender, receiver);
             }
@@ -485,46 +485,40 @@ mod tests {
     use moa_uapi::CapRights;
 
     use super::{Endpoint, Notification, Reply, Tcb, ThreadState};
-    use crate::config::KernelConfig;
     use crate::kernel::KernelState;
-    use crate::syscall::{KernelEntry, Refill, SchedulingContext};
+    use crate::syscall::{Refill, SchedulingContext};
 
     #[test]
     fn waiters_keep_fifo_within_each_priority() {
-        fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
-            for state in [ThreadState::Receiving, ThreadState::Sending] {
-                let mut endpoint = Endpoint::new();
-                let mut threads: [Tcb; 7] = array::from_fn(|_| Tcb::STOPPED);
-                let entries = [(100, 2), (40, 1), (130, 1), (130, 1), (115, 2), (10, 1), (130, 2)];
-                // SAFETY: 端点和线程均由本测试独占，队列清空前地址稳定。
-                unsafe {
-                    for (thread, (priority, badge)) in threads.iter_mut().zip(entries) {
-                        thread.state = state;
-                        thread.priority = priority;
-                        thread.send_badge = badge;
-                        kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
-                    }
-                    assert_eq!(endpoint.waiters.tail, &raw mut threads[5]);
-                    for i in [2, 3, 6, 4, 0, 1, 5] {
-                        assert_eq!(endpoint.waiters.head, &raw mut threads[i]);
-                        assert!(threads[i].wait_links.previous.is_null());
-                        KernelEntry::<C, 0>::remove_waiter(endpoint.waiters.head);
-                    }
-                    assert!(endpoint.waiters.head.is_null());
-                    assert!(endpoint.waiters.tail.is_null());
-                    assert!(endpoint.badges.is_null());
+        let mut kernel = KernelState::test_storage();
+        for state in [ThreadState::Receiving, ThreadState::Sending] {
+            let mut endpoint = Endpoint::new();
+            let mut threads: [Tcb; 7] = array::from_fn(|_| Tcb::STOPPED);
+            let entries = [(100, 2), (40, 1), (130, 1), (130, 1), (115, 2), (10, 1), (130, 2)];
+            // SAFETY: 端点和线程均由本测试独占，队列清空前地址稳定。
+            unsafe {
+                for (thread, (priority, badge)) in threads.iter_mut().zip(entries) {
+                    thread.state = state;
+                    thread.priority = priority;
+                    thread.send_badge = badge;
+                    kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
                 }
+                assert_eq!(endpoint.waiters.tail, &raw mut threads[5]);
+                for i in [2, 3, 6, 4, 0, 1, 5] {
+                    assert_eq!(endpoint.waiters.head, &raw mut threads[i]);
+                    assert!(threads[i].wait_links.previous.is_null());
+                    KernelState::remove_waiter(endpoint.waiters.head);
+                }
+                assert!(endpoint.waiters.head.is_null());
+                assert!(endpoint.waiters.tail.is_null());
+                assert!(endpoint.badges.is_null());
             }
         }
-
-        let mut global = KernelState::test_storage();
-        check(KernelState::test_entry(&mut global));
     }
 
     #[test]
     fn notification_reorders_cancels_and_delivers_to_waiters() {
-        let mut global = KernelState::test_storage();
-        let mut kernel = KernelState::test_entry(&mut global);
+        let mut kernel = KernelState::test_storage();
         let mut notification = Notification::new();
         let mut threads: [Tcb; 3] = array::from_fn(|_| Tcb::STOPPED);
         // SAFETY: 本测试独占通知和等待线程，直至最后一个等待者出队。
@@ -532,7 +526,7 @@ mod tests {
             for thread in &mut threads {
                 kernel.receive_signal(thread, &raw mut notification, true);
             }
-            kernel.set_priority(&raw mut threads[2], 10);
+            kernel.set_priority(ptr::null_mut(), &raw mut threads[2], 10);
             assert_eq!(notification.waiters.head, &raw mut threads[2]);
             kernel.cancel_ipc(&raw mut threads[0]);
             assert!(threads[0].wait_queue.is_null());
@@ -557,8 +551,7 @@ mod tests {
         let mut outer = Reply::new();
         let mut inner = Reply::new();
         let mut refills = [Refill::EMPTY; 2];
-        let mut global = KernelState::test_storage();
-        let mut kernel = KernelState::test_entry(&mut global);
+        let mut kernel = KernelState::test_storage();
         // SAFETY: 所有线程、Reply、SC 和数组在整个测试期间独占且地址稳定。
         unsafe {
             let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);

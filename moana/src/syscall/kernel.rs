@@ -1,40 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 一次内核入口的线程选择与就绪队列操作。
 
-use core::marker::PhantomData;
-use core::ops::{Deref, DerefMut};
 use core::ptr;
 
 use moa_align::floor_log2;
-use moa_sync::{FakeLock, FakeLockGuard};
 
 use super::{Tcb, ThreadState};
-use crate::config::KernelConfig;
-use crate::kernel::{KERNEL, KernelState};
-use crate::mmap::RAM_VIRT_BASE;
+use crate::kernel::KernelState;
 
-/// 本次入口独占本核状态。调度器的选择在返回时发布到 `TPIDR_EL1`。
-pub(crate) struct KernelEntry<'a, C, const RAM_BASE: u64 = RAM_VIRT_BASE> {
-    global: FakeLockGuard<'a, KernelState>,
-    pub(super) current: *mut Tcb,
-    config: PhantomData<C>,
-}
-
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    /// # Safety
-    /// 本核已屏蔽异常，且没有其他对全局状态的借用。
-    #[inline]
-    pub(crate) unsafe fn new() -> Self {
-        // SAFETY: 入口独占本核状态，直到交还给异常返回路径。
-        Self { global: unsafe { KERNEL.fake_lock() }, current: Tcb::current(), config: PhantomData }
-    }
-
-    /// 结束本次入口的独占访问，使返回路径可以借用本核状态。
-    #[inline]
-    pub(crate) const fn unlock(self) {
-        FakeLock::fake_unlock(self.global);
-    }
-
+impl KernelState {
     /// 把可运行且具有预算的线程加入本核就绪队列。
     ///
     /// # Safety
@@ -54,11 +28,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     ///
     /// 当前线程及所有就绪队列、SC 链接必须有效且由本核独占。
     /// 调用前应完成时间记账并处理已经到期的补充。
-    pub(crate) unsafe fn schedule(&mut self) -> *mut Tcb {
+    pub(crate) unsafe fn schedule(&mut self, current: *mut Tcb) -> *mut Tcb {
         // SAFETY: 调用方保证当前线程和就绪队列有效，队列更新均在本核执行。
         unsafe {
-            if !self.current.is_null() {
-                let thread = self.current;
+            if !current.is_null() {
+                let thread = current;
                 let sc = (*thread).sc;
                 if !self.sched.reschedule
                     && (*thread).state == ThreadState::Runnable
@@ -77,22 +51,16 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 }
             }
             self.sched.reschedule = false;
-            self.current = ptr::null_mut();
             let domain = usize::from(self.sched.domain);
             if self.sched.ready_groups[domain] != 0 {
                 let group = floor_log2(self.sched.ready_groups[domain]) as usize;
                 let priority = group * 64 + floor_log2(self.ready.bitmap[domain][group]) as usize;
                 let thread = self.ready.queues[domain][priority].head;
                 self.dequeue_ready(thread);
-                self.current = thread;
+                return thread;
             }
         }
-        self.current
-    }
-
-    /// 获取当前选定线程；只返回地址，不创建对其现场的引用。
-    pub(crate) const fn current(&self) -> *mut Tcb {
-        self.current
+        ptr::null_mut()
     }
 
     /// 当前域所有就绪线程的优先级是否不高于指定值。
@@ -163,7 +131,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 return;
             }
             if !(*sc).ready(self.sched.now) {
-                self.refresh_sc(sc);
+                self.queue_refill(thread, sc);
                 return;
             }
             (*thread).queued = true;
@@ -218,100 +186,16 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     }
 }
 
-impl<C, const RAM_BASE: u64> Deref for KernelEntry<'_, C, RAM_BASE> {
-    type Target = KernelState;
-
-    fn deref(&self) -> &Self::Target {
-        &self.global
-    }
-}
-
-impl<C, const RAM_BASE: u64> DerefMut for KernelEntry<'_, C, RAM_BASE> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.global
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use core::marker::PhantomData;
     use core::{array, ptr};
 
-    use moa_boot::{BootConfig, PsciConduit};
-    use moa_cpucap::CpuCap;
-    use moa_sync::FakeLock;
-    use moa_uapi::PhysAddr;
-
-    use super::KernelEntry;
-    use crate::config::{IrqchipConfig, KernelConfig};
     use crate::kernel::KernelState;
     use crate::syscall::{Refill, SchedulingContext, Tcb, ThreadState};
 
-    pub(crate) struct TestBoard<const HZ: u32>;
-
-    impl<const HZ: u32> BootConfig for TestBoard<HZ> {
-        const PA_BITS: u8 = 48;
-        const VA_BITS: u8 = 48;
-        const COUNTER_FREQUENCY_HZ: u32 = HZ;
-        const PSCI_CONDUIT: PsciConduit = PsciConduit::Hvc;
-        const DMA_CACHE_ALIGNMENT: usize = 0;
-        const ASID_BITS: u8 = 8;
-        const ICACHE_LINE_BYTES: u32 = 64;
-        const DCACHE_LINE_BYTES: u32 = 64;
-        const ICACHE_PIPT: bool = false;
-        const ICACHE_MAINTENANCE_STEP_BYTES: u32 = 64;
-        const DCACHE_MAINTENANCE_STEP_BYTES: u32 = 64;
-        const CPU_CAP: CpuCap = CpuCap::NONE;
-    }
-
-    impl<const HZ: u32> KernelConfig for TestBoard<HZ> {
-        const TIMER_INTID: u16 = 27;
-        const IRQCHIP: IrqchipConfig = IrqchipConfig::GicV2 {
-            irq_count: 1020,
-            distributor: PhysAddr::from(0),
-            cpu_interface: PhysAddr::from(0),
-        };
-    }
-
-    impl KernelState {
-        pub(crate) fn test_entry(
-            storage: &mut FakeLock<Self>,
-        ) -> KernelEntry<'_, TestBoard<1_000_000_000>, 0> {
-            Self::test_entry_at(storage)
-        }
-
-        // 宿主测试页表直接使用进程内地址，因此物理地址无需换算。
-        pub(crate) fn test_entry_at<const HZ: u32>(
-            storage: &mut FakeLock<Self>,
-        ) -> KernelEntry<'_, TestBoard<HZ>, 0> {
-            // SAFETY: 测试独占自己的实例，guard 的生命周期受此借用约束。
-            KernelEntry {
-                global: unsafe { storage.fake_lock() },
-                current: ptr::null_mut(),
-                config: PhantomData,
-            }
-        }
-    }
-
-    impl<C: KernelConfig> KernelEntry<'_, C, 0> {
-        /// 设置本次入口的当前线程与已结算时间。
-        ///
-        /// # Safety
-        ///
-        /// 线程、可达能力、队列和 SC 必须地址稳定且由本实例独占。
-        /// 异常入口须已保存完整用户现场，当前线程拥有有效 SC，预算定时器已经设置。
-        /// now 为最近一次记账时刻；同一 SC 的快速移交不要求重新读取计时器或结算预算。
-        /// 当前线程不在就绪队列中，不允许从其他核心进入本实例。
-        pub(crate) unsafe fn set_current(&mut self, thread: *mut Tcb, now: u64) {
-            self.current = thread;
-            self.sched.now = now;
-        }
-    }
-
     #[test]
     fn enqueue_front_preserves_active_and_inactive_domain_order() {
-        let mut global = KernelState::test_storage();
-        let mut kernel = KernelState::test_entry(&mut global);
+        let mut kernel = KernelState::test_storage();
         let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::STOPPED);
         let mut refills = [[Refill::EMPTY; 2]; 5];
         // SAFETY: 所有线程、SC 和补充数组在两个域的队列排空之前保持有效。
@@ -321,7 +205,7 @@ mod tests {
             for (i, thread) in threads.iter_mut().enumerate() {
                 contexts[i].configure_refills(0, 10, 0, 2, false);
                 thread.domain = u8::from(i >= 3);
-                kernel.bind_sc(&raw mut contexts[i], thread);
+                kernel.bind_sc(ptr::null_mut(), &raw mut contexts[i], thread);
                 thread.state = ThreadState::Runnable;
                 kernel.enqueue_front(thread);
             }

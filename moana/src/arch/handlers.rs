@@ -6,7 +6,9 @@ use moa_uapi::{AnyObject, Cap, FaultLabel, MessageInfo, Reply, Syscall, Waitable
 use super::{TrapFrame, debug, dispatch, regs, trap};
 use crate::config::KernelConfig;
 use crate::halt;
-use crate::syscall::{IpcPath, KernelEntry};
+use crate::kernel::{KERNEL, KernelState, Tcb};
+use crate::mmap::RAM_VIRT_BASE;
+use crate::syscall::IpcPath;
 
 pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(interrupted: *const TrapFrame) -> ! {
     unsafe { dispatch::irq::<C>(interrupted) }
@@ -16,9 +18,10 @@ pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(interrupted: *const T
 pub(super) extern "C" fn handle_call<C: KernelConfig>(cap: Cap<AnyObject>, info: MessageInfo) -> ! {
     // SAFETY: SVC 入口已保存用户现场，当前核独占内核状态。
     unsafe {
-        let mut kernel = KernelEntry::<C>::new();
-        let path = kernel.fast_call(cap.value(), info.value());
-        finish_ipc(kernel, &path, Syscall::Call)
+        let mut kernel = KERNEL.fake_lock();
+        let current = Tcb::current();
+        let path = kernel.fast_call::<C, RAM_VIRT_BASE>(current, cap.value(), info.value());
+        finish_ipc::<C>(&mut kernel, current, &path, Syscall::Call)
     }
 }
 
@@ -26,30 +29,32 @@ pub(super) extern "C" fn handle_call<C: KernelConfig>(cap: Cap<AnyObject>, info:
 pub(super) extern "C" fn handle_send<C: KernelConfig>(cap: Cap<AnyObject>) -> ! {
     // SAFETY: SVC 入口已保存用户现场，当前核独占内核状态。
     unsafe {
-        let mut kernel = KernelEntry::<C>::new();
-        let path = kernel.fast_signal(cap.value());
-        finish_ipc(kernel, &path, Syscall::Send)
+        let mut kernel = KERNEL.fake_lock();
+        let current = Tcb::current();
+        let path = kernel.fast_signal::<C>(current, cap.value());
+        finish_ipc::<C>(&mut kernel, current, &path, Syscall::Send)
     }
 }
 
 #[inline(always)]
 unsafe fn finish_ipc<C: KernelConfig>(
-    mut kernel: KernelEntry<'_, C>,
+    kernel: &mut KernelState,
+    current: *mut Tcb,
     path: &IpcPath,
     op: Syscall,
 ) -> ! {
     // SAFETY: 入口持有本核独占状态，能力槽和交接现场由对应的快速路径验证。
     unsafe {
         match *path {
-            IpcPath::Handoff { badge, info, registers } => {
-                dispatch::handoff(kernel, badge, info, registers)
+            IpcPath::Handoff { next, badge, info, registers } => {
+                dispatch::handoff(kernel, next, badge, info, registers)
             },
-            IpcPath::Resume => kernel.return_to_current(),
+            IpcPath::Resume => trap::return_to_current(current),
             IpcPath::Invoke(slot) => {
-                kernel.handle_invocation(slot, op, regs::cntvct_el0());
-                dispatch::finish_syscall(kernel)
+                kernel.handle_invocation::<C, RAM_VIRT_BASE>(current, slot, op, regs::cntvct_el0());
+                dispatch::finish_syscall::<C>(kernel, current)
             },
-            IpcPath::Slow => slow(kernel),
+            IpcPath::Slow => slow::<C>(kernel, current),
         }
     }
 }
@@ -61,12 +66,14 @@ pub(super) extern "C" fn handle_reply_recv_call<C: KernelConfig>(
     reply: Cap<Reply>,
 ) -> ! {
     unsafe {
-        let mut k = KernelEntry::<C>::new();
-        if let Some((info, registers)) = k.fast_reply_recv(src.value(), info.value(), reply.value())
+        let mut k = KERNEL.fake_lock();
+        let current = Tcb::current();
+        if let Some((next, info, registers)) =
+            k.fast_reply_recv(current, src.value(), info.value(), reply.value())
         {
-            dispatch::handoff(k, 0, info, registers)
+            dispatch::handoff(&mut k, next, 0, info, registers)
         }
-        slow(k)
+        slow::<C>(&mut k, current)
     }
 }
 
@@ -77,25 +84,26 @@ pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
 ) -> ! {
     // SAFETY: 只有用户 SVC 入口会分派到此处，现场和对象均由本核独占。
     unsafe {
-        let mut kernel = KernelEntry::<C>::new();
+        let mut kernel = KERNEL.fake_lock();
+        let current = Tcb::current();
         let handled = match Syscall::try_from(number) {
             Some(
                 op @ (Syscall::Recv | Syscall::TryRecv | Syscall::RecvCall | Syscall::TryRecvCall),
-            ) => kernel.fast_receive(cap.value(), op),
-            Some(Syscall::TrySend) => kernel.fast_try_send(cap.value()),
+            ) => kernel.fast_receive(current, cap.value(), op),
+            Some(Syscall::TrySend) => KernelState::fast_try_send(current, cap.value()),
             _ => false,
         };
         if handled {
-            kernel.return_to_current()
+            trap::return_to_current(current)
         }
-        slow(kernel)
+        slow::<C>(&mut kernel, current)
     }
 }
 
-unsafe fn slow<C: KernelConfig>(mut k: KernelEntry<'_, C>) -> ! {
+unsafe fn slow<C: KernelConfig>(k: &mut KernelState, current: *mut Tcb) -> ! {
     unsafe {
-        k.handle_syscall(regs::cntvct_el0());
-        dispatch::finish_syscall(k)
+        k.handle_syscall::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0());
+        dispatch::finish_syscall::<C>(k, current)
     }
 }
 
@@ -114,11 +122,11 @@ fn handle_non_vm_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
     // SAFETY: 用户异常入口已保存整数现场，当前 TCB 始终由本核独占。
     unsafe {
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-        if class == 0x07 && crate::kernel::KERNEL.fake_lock().context.fp.fault() {
+        if class == 0x07 && KERNEL.fake_lock().context.fp.fault() {
             trap::restore_user_context()
         }
         if matches!(class, 0x30 | 0x32 | 0x34 | 0x3c) {
-            if let Some(details) = debug::exception::<C>(class, esr) {
+            if let Some(details) = debug::exception(class, esr) {
                 dispatch::fault::<C>(FaultLabel::Debug, &details);
             }
             trap::restore_user_context()

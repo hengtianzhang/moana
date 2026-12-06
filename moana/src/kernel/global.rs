@@ -183,13 +183,11 @@ pub(crate) static KERNEL: KernelGlobal = KernelGlobal::new();
 
 #[cfg(test)]
 mod tests {
-    use moa_sync::FakeLock;
-
     use super::KernelState;
 
     impl KernelState {
-        pub(crate) const fn test_storage() -> FakeLock<Self> {
-            FakeLock::new(Self::new())
+        pub(crate) const fn test_storage() -> Self {
+            Self::new()
         }
     }
 }

@@ -9,38 +9,42 @@ use moa_uapi::{
 };
 
 use super::{
-    CapabilityKind, DomainEntry, Invocation, InvocationError, KernelEntry, Notification,
-    SchedulingContext, Tcb, ThreadState,
+    CapabilityKind, DomainEntry, Invocation, InvocationError, Notification, SchedulingContext, Tcb,
+    ThreadState,
 };
 use crate::arch;
 use crate::config::KernelConfig;
+use crate::kernel::KernelState;
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    fn nanos_to_ticks(nanos: TimeNs, round_up: bool) -> Option<u64> {
+impl KernelState {
+    fn nanos_to_ticks<C: KernelConfig>(nanos: TimeNs, round_up: bool) -> Option<u64> {
         let ticks = if round_up {
-            Self::TICK_RATE.nanos_to_ticks_ceil(nanos)
+            Self::tick_rate::<C>().nanos_to_ticks_ceil(nanos)
         } else {
-            Self::TICK_RATE.nanos_to_ticks_floor(nanos)
+            Self::tick_rate::<C>().nanos_to_ticks_floor(nanos)
         }?;
         (ticks.value() <= u64::MAX / 4).then_some(ticks.value())
     }
 
-    pub(crate) unsafe fn invoke_sched(
+    pub(crate) unsafe fn invoke_sched<C: KernelConfig>(
         &mut self,
         request: &Invocation,
     ) -> Result<(), InvocationError> {
         // SAFETY: 分发已解析并保活目标能力和附带槽，参数按方法逐项检查。
         unsafe {
             match (*request.slot).cap.kind() {
-                CapabilityKind::SchedulingControl => self.configure_sc(request),
-                CapabilityKind::SchedulingContext => self.invoke_sc(request),
-                CapabilityKind::DomainControl => self.invoke_domain_control(request),
+                CapabilityKind::SchedulingControl => self.configure_sc::<C>(request),
+                CapabilityKind::SchedulingContext => self.invoke_sc::<C>(request),
+                CapabilityKind::DomainControl => self.invoke_domain_control::<C>(request),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             }
         }
     }
 
-    unsafe fn configure_sc(&mut self, request: &Invocation) -> Result<(), InvocationError> {
+    unsafe fn configure_sc<C: KernelConfig>(
+        &mut self,
+        request: &Invocation,
+    ) -> Result<(), InvocationError> {
         if request.label != SchedControlOp::Configure.value() {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
@@ -55,10 +59,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let period_ns = TimeNs::from(request.word(1));
             let extra = request.word(2);
             let minimum = TimeNs::from(NSEC_PER_SEC.div_ceil(u64::from(C::COUNTER_FREQUENCY_HZ)));
-            let maximum = Self::TICK_RATE
+            let maximum = Self::tick_rate::<C>()
                 .ticks_to_nanos_floor(Tick::from(u64::MAX / 4))
                 .unwrap_or(TimeNs::from(u64::MAX));
-            let budget = Self::nanos_to_ticks(budget_ns, false)
+            let budget = Self::nanos_to_ticks::<C>(budget_ns, false)
                 .filter(|ticks| *ticks != 0)
                 .ok_or_else(|| InvocationError::range(minimum.value(), maximum.value()))?;
             if period_ns < budget_ns {
@@ -67,7 +71,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let period = if period_ns == budget_ns {
                 0
             } else {
-                Self::nanos_to_ticks(period_ns, true)
+                Self::nanos_to_ticks::<C>(period_ns, true)
                     .ok_or_else(|| InvocationError::range(budget_ns.value(), maximum.value()))?
             };
             let max_extra = cap.data() - SchedulingContext::MIN_REFILLS;
@@ -90,12 +94,15 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             );
             (*sc).badge = badge;
             (*sc).set_sporadic(flags & SchedContextFlags::SPORADIC.value() != 0);
-            self.refresh_sc(sc);
+            self.refresh_sc(request.thread, sc);
             Ok(())
         }
     }
 
-    unsafe fn invoke_sc(&mut self, request: &Invocation) -> Result<(), InvocationError> {
+    unsafe fn invoke_sc<C: KernelConfig>(
+        &mut self,
+        request: &Invocation,
+    ) -> Result<(), InvocationError> {
         let operation = SchedContextOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 目标种类由外层分发保证，附带能力在使用前检查。
@@ -109,7 +116,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         CapabilityKind::Tcb => {
                             let thread = cap.pointer::<Tcb>();
                             self.check_sc_bind(sc, thread)?;
-                            self.bind_sc(sc, thread);
+                            self.bind_sc(request.thread, sc, thread);
                         },
                         CapabilityKind::Notification => {
                             let notification = cap.pointer::<Notification>();
@@ -163,10 +170,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     }
                 },
                 SchedContextOp::Consumed => {
-                    self.syscall.result[0] = Self::consumed_ns(sc).value();
+                    self.syscall.result[0] = Self::consumed_ns::<C>(sc).value();
                     self.syscall.result_len = 1;
                 },
-                SchedContextOp::YieldTo => self.yield_to(request, sc)?,
+                SchedContextOp::YieldTo => self.yield_to::<C>(request, sc)?,
             }
             Ok(())
         }
@@ -191,15 +198,20 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         Ok(())
     }
 
-    pub(crate) unsafe fn bind_sc(&mut self, sc: *mut SchedulingContext, thread: *mut Tcb) {
+    pub(crate) unsafe fn bind_sc(
+        &mut self,
+        current: *mut Tcb,
+        sc: *mut SchedulingContext,
+        thread: *mut Tcb,
+    ) {
         // SAFETY: 双方已验证无冲突，不改变显式挂起或 IPC 等待状态。
         unsafe {
             (*sc).owner = thread;
             (*thread).sc = sc;
-            if (*sc).sporadic() && thread != self.current {
+            if (*sc).sporadic() && thread != current {
                 (*sc).unblock(self.sched.now);
             }
-            self.refresh_sc(sc);
+            self.refresh_sc(current, sc);
         }
     }
 
@@ -216,7 +228,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    unsafe fn yield_to(
+    unsafe fn yield_to<C: KernelConfig>(
         &mut self,
         request: &Invocation,
         sc: *mut SchedulingContext,
@@ -229,9 +241,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             if !(*sc).yield_from.is_null() {
-                self.complete_yield((*sc).yield_from);
+                self.complete_yield::<C>((*sc).yield_from);
             }
-            self.refresh_sc(sc);
+            self.refresh_sc(request.thread, sc);
             if (*target).state == ThreadState::Runnable
                 && (*sc).ready(self.sched.now)
                 && (*target).domain == self.sched.domain
@@ -246,14 +258,14 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 self.enqueue_front(target);
                 self.sched.reschedule = true;
             } else {
-                self.syscall.result[0] = Self::consumed_ns(sc).value();
+                self.syscall.result[0] = Self::consumed_ns::<C>(sc).value();
                 self.syscall.result_len = 1;
             }
             Ok(())
         }
     }
 
-    unsafe fn invoke_domain_control(
+    unsafe fn invoke_domain_control<C: KernelConfig>(
         &mut self,
         request: &Invocation,
     ) -> Result<(), InvocationError> {
@@ -275,7 +287,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     self.remove_release(thread);
                     self.dequeue_ready(thread);
                     (*thread).domain = domain.truncate();
-                    if pending || thread != self.current {
+                    if pending || thread != request.thread {
                         self.enqueue_ready(thread);
                     }
                 },
@@ -296,7 +308,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     if nanos.value() == 0 && (domain != 0 || index == self.domains.start) {
                         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
                     }
-                    let duration = Self::nanos_to_ticks(nanos, true)
+                    let duration = Self::nanos_to_ticks::<C>(nanos, true)
                         .ok_or_else(|| InvocationError::argument(ErrorCode::InvalidArgument, 2))?;
                     self.domains.entries[index] =
                         DomainEntry { domain: domain.truncate(), duration };
@@ -324,20 +336,23 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
 
 #[cfg(test)]
 mod tests {
+    mod config {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/board.rs"));
+    }
+
     use core::{array, ptr};
 
+    use config::TestBoard;
     use moa_time::TimeNs;
     use moa_uapi::{CapRights, DomainControlOp, ErrorCode, Syscall};
 
     use super::{Invocation, InvocationError, SchedulingContext, Tcb, ThreadState};
-    use crate::config::KernelConfig;
     use crate::kernel::KernelState;
-    use crate::syscall::{Capability, CapabilityKind, CapabilitySlot, KernelEntry, Refill};
+    use crate::syscall::{Capability, CapabilityKind, CapabilitySlot, Refill};
 
     #[test]
     fn domain_requests_respect_the_local_limit() {
-        let mut global = KernelState::test_storage();
-        let mut kernel = KernelState::test_entry(&mut global);
+        let mut kernel = KernelState::test_storage();
         kernel.sched.domain_count = 2;
         let mut caller = Tcb::STOPPED;
         let mut target = Tcb::STOPPED;
@@ -360,10 +375,10 @@ mod tests {
                 extra_count: 1,
             };
             caller.frame.user.x[2] = 1;
-            kernel.invoke_domain_control(&request).unwrap();
+            kernel.invoke_domain_control::<TestBoard>(&request).unwrap();
             caller.frame.user.x[2] = 2;
             assert_eq!(
-                kernel.invoke_domain_control(&request),
+                kernel.invoke_domain_control::<TestBoard>(&request),
                 Err(InvocationError::argument(ErrorCode::InvalidArgument, 0))
             );
             assert_eq!(target.domain, 1);
@@ -372,17 +387,19 @@ mod tests {
             request.length = 3;
             request.extra_count = 0;
             caller.frame.user.x[2..5].copy_from_slice(&[1, 1, 100]);
-            kernel.invoke_domain_control(&request).unwrap();
+            kernel.invoke_domain_control::<TestBoard>(&request).unwrap();
             (*request.thread).frame.user.x[3] = 2;
-            assert_eq!(kernel.invoke_domain_control(&request), Err(InvocationError::range(0, 1)));
+            assert_eq!(
+                kernel.invoke_domain_control::<TestBoard>(&request),
+                Err(InvocationError::range(0, 1))
+            );
             assert_eq!(kernel.domains.entries[1].domain, 1);
         }
     }
 
     #[test]
     fn replacing_a_yield_waiter_leaves_other_contexts_pending() {
-        let mut global = KernelState::test_storage();
-        let mut kernel = KernelState::test_entry(&mut global);
+        let mut kernel = KernelState::test_storage();
         let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::STOPPED);
         let mut refills = [[Refill::EMPTY; 2]; 2];
         // SAFETY: 两个 SC 和全部调用者在延期读取完成前保持地址稳定。
@@ -392,7 +409,7 @@ mod tests {
             for i in 0..2 {
                 contexts[i].configure_refills(0, 10, 0, 2, false);
                 threads[i].state = ThreadState::Runnable;
-                kernel.bind_sc(&raw mut contexts[i], &raw mut threads[i]);
+                kernel.bind_sc(ptr::null_mut(), &raw mut contexts[i], &raw mut threads[i]);
             }
             for (caller, target) in [(2, 0), (3, 1), (4, 0)] {
                 threads[caller].frame.user.x[8] = Syscall::Call.value();
@@ -405,13 +422,13 @@ mod tests {
                     extra_count: 0,
                 };
                 contexts[target].consumed = 7;
-                kernel.yield_to(&request, &raw mut contexts[target]).unwrap();
+                kernel.yield_to::<TestBoard>(&request, &raw mut contexts[target]).unwrap();
             }
             assert_eq!(threads[2].frame.user.x[2], 7);
             assert!(threads[2].yield_to.is_null());
             assert_eq!(kernel.sched.pending_yields, 2);
             kernel.cancel_yield(&raw mut threads[3]);
-            kernel.forget_sc(&raw mut contexts[0]);
+            kernel.forget_sc::<TestBoard>(&raw mut contexts[0]);
             assert_eq!(kernel.sched.pending_yields, 0);
             assert!(contexts.iter().all(|sc| sc.yield_from.is_null()));
         }
@@ -419,28 +436,29 @@ mod tests {
 
     #[test]
     fn sched_durations_round_to_ticks_and_respect_the_refill_limit() {
-        fn nanos_to_ticks<C: KernelConfig>(
-            _kernel: &KernelEntry<'_, C, 0>,
-            nanos: TimeNs,
-            round_up: bool,
-        ) -> Option<u64> {
-            KernelEntry::<C, 0>::nanos_to_ticks(nanos, round_up)
-        }
-
-        let mut global = KernelState::test_storage();
         {
-            let kernel = KernelState::test_entry_at::<62_500_000>(&mut global);
             let narrow = u64::MAX / 62_500_000;
             for nanos in [0, 1, 16, 17, narrow, narrow + 1, u64::MAX] {
-                assert_eq!(nanos_to_ticks(&kernel, TimeNs::from(nanos), false), Some(nanos / 16));
                 assert_eq!(
-                    nanos_to_ticks(&kernel, TimeNs::from(nanos), true),
+                    KernelState::nanos_to_ticks::<TestBoard<62_500_000>>(
+                        TimeNs::from(nanos),
+                        false
+                    ),
+                    Some(nanos / 16)
+                );
+                assert_eq!(
+                    KernelState::nanos_to_ticks::<TestBoard<62_500_000>>(TimeNs::from(nanos), true),
                     Some(nanos.div_ceil(16))
                 );
             }
         }
-        let kernel = KernelState::test_entry(&mut global);
-        assert_eq!(nanos_to_ticks(&kernel, TimeNs::from(u64::MAX / 4), true), Some(u64::MAX / 4));
-        assert_eq!(nanos_to_ticks(&kernel, TimeNs::from(u64::MAX / 4 + 1), false), None);
+        assert_eq!(
+            KernelState::nanos_to_ticks::<TestBoard>(TimeNs::from(u64::MAX / 4), true),
+            Some(u64::MAX / 4)
+        );
+        assert_eq!(
+            KernelState::nanos_to_ticks::<TestBoard>(TimeNs::from(u64::MAX / 4 + 1), false),
+            None
+        );
     }
 }

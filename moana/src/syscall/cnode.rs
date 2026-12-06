@@ -7,11 +7,12 @@ use moa_uapi::{CNodeOp, CapData, CapRights, ErrorCode, LookupError};
 
 use super::queue::WaitQueue;
 use super::{
-    Capability, CapabilityKind, CapabilitySlot, Endpoint, Invocation, InvocationError, KernelEntry,
-    Mapping, Notification, Reply, SchedulingContext, Tcb, TcbSlot, ThreadState, lookup_slot,
+    Capability, CapabilityKind, CapabilitySlot, Endpoint, Invocation, InvocationError, Mapping,
+    Notification, Reply, SchedulingContext, Tcb, TcbSlot, ThreadState, lookup_slot,
 };
 use crate::arch;
 use crate::config::KernelConfig;
+use crate::kernel::KernelState;
 
 impl CapabilitySlot {
     pub(crate) const fn next(&self) -> *mut Self {
@@ -23,8 +24,8 @@ impl CapabilitySlot {
     }
 }
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    pub(crate) unsafe fn derive_cap(
+impl KernelState {
+    pub(crate) unsafe fn derive_cap<const RAM_BASE: u64>(
         slot: *mut CapabilitySlot,
         cap: &Capability,
     ) -> Result<Capability, InvocationError> {
@@ -40,7 +41,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     Err(InvocationError::new(ErrorCode::IllegalOperation))
                 },
                 CapabilityKind::Untyped | CapabilityKind::SharedUntyped
-                    if Self::has_children(slot) =>
+                    if Self::has_children::<RAM_BASE>(slot) =>
                 {
                     Err(InvocationError::new(ErrorCode::RevokeFirst))
                 },
@@ -135,12 +136,12 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    pub(crate) unsafe fn has_children(slot: *mut CapabilitySlot) -> bool {
+    pub(crate) unsafe fn has_children<const RAM_BASE: u64>(slot: *mut CapabilitySlot) -> bool {
         // SAFETY: slot 与相邻 MDB 槽有效。
-        unsafe { !(*slot).next().is_null() && Self::is_parent(slot, (*slot).next()) }
+        unsafe { !(*slot).next().is_null() && Self::is_parent::<RAM_BASE>(slot, (*slot).next()) }
     }
 
-    pub(crate) unsafe fn is_parent(
+    pub(crate) unsafe fn is_parent<const RAM_BASE: u64>(
         parent: *mut CapabilitySlot,
         child: *mut CapabilitySlot,
     ) -> bool {
@@ -156,7 +157,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             }
             if a.is_untyped() {
                 let (start, bytes) = a.untyped_bounds();
-                return Self::object_physical_address(b)
+                return Self::object_physical_address::<RAM_BASE>(b)
                     .is_some_and(|address| address >= start && address - start < bytes);
             }
             if a.kind() != b.kind() || a.address() != b.address() {
@@ -203,7 +204,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    fn object_physical_address(cap: &Capability) -> Option<u64> {
+    fn object_physical_address<const RAM_BASE: u64>(cap: &Capability) -> Option<u64> {
         match cap.kind() {
             CapabilityKind::Untyped | CapabilityKind::SharedUntyped => Some(cap.untyped_bounds().0),
             CapabilityKind::Frame | CapabilityKind::DebugPatch | CapabilityKind::IrqHandler => {
@@ -268,8 +269,8 @@ pub(crate) fn mask_rights(cap: &Capability, rights: CapRights) -> Capability {
     }
 }
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    pub(crate) unsafe fn invoke_cnode(
+impl KernelState {
+    pub(crate) unsafe fn invoke_cnode<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         invocation: &Invocation,
     ) -> Result<(), InvocationError> {
@@ -286,11 +287,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 false,
             )?;
             match op {
-                CNodeOp::Delete => return self.delete_slot(dest),
+                CNodeOp::Delete => return self.delete_slot::<C, RAM_BASE>(invocation.thread, dest),
                 CNodeOp::Revoke => {
-                    while Self::has_children(dest) {
-                        self.delete_slot((*dest).next())?;
-                        self.preemption_point()?;
+                    while Self::has_children::<RAM_BASE>(dest) {
+                        self.delete_slot::<C, RAM_BASE>(invocation.thread, (*dest).next())?;
+                        self.preemption_point::<C>(invocation.thread)?;
                     }
                     return Ok(());
                 },
@@ -300,7 +301,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         return Err(InvocationError::new(ErrorCode::IllegalOperation));
                     }
                     let endpoint = cap.pointer::<Endpoint>();
-                    return self.cancel_badged_sends(endpoint, cap.data());
+                    return self.cancel_badged_sends::<C>(invocation.thread, endpoint, cap.data());
                 },
                 CNodeOp::Rotate => return Self::rotate_invocation(invocation, dest),
                 _ => {},
@@ -323,7 +324,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 if op == CNodeOp::Mint {
                     cap = update_data(&cap, invocation.word(5), false)?;
                 }
-                cap = Self::derive_cap(source, &cap)?;
+                cap = Self::derive_cap::<RAM_BASE>(source, &cap)?;
                 Self::insert_cap(source, dest, cap);
             } else {
                 if op == CNodeOp::Mutate {
@@ -368,16 +369,18 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    pub(crate) unsafe fn delete_slot(
+    pub(crate) unsafe fn delete_slot<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
+        current: *mut Tcb,
         slot: *mut CapabilitySlot,
     ) -> Result<(), InvocationError> {
         // SAFETY: slot 与 MDB 有效，渐进清理把剩余工作保存在 zombie 能力中。
-        unsafe { self.delete_slot_inner(slot, true) }
+        unsafe { self.delete_slot_inner::<C, RAM_BASE>(current, slot, true) }
     }
 
-    unsafe fn delete_slot_inner(
+    unsafe fn delete_slot_inner<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
+        current: *mut Tcb,
         slot: *mut CapabilitySlot,
         immediate: bool,
     ) -> Result<(), InvocationError> {
@@ -390,7 +393,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 }
                 if cap.kind() != CapabilityKind::Zombie {
                     let final_cap = Self::final_cap(slot);
-                    let remainder = self.finalise_cap(slot, &cap, final_cap)?;
+                    let remainder =
+                        self.finalise_cap::<C, RAM_BASE>(current, slot, &cap, final_cap)?;
                     if remainder.kind() == CapabilityKind::Null {
                         Self::empty_slot(slot);
                         return Ok(());
@@ -407,7 +411,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 }
                 if immediate {
                     let last = base.add(arch::word_to_usize(count) - 1);
-                    self.delete_slot_inner(last, false)?;
+                    self.delete_slot_inner::<C, RAM_BASE>(current, last, false)?;
                     if (*slot).cap == zombie {
                         (*slot).cap = zombie.with_data(count - 1);
                     }
@@ -417,13 +421,14 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     }
                     Self::swap_caps(base, slot);
                 }
-                self.preemption_point()?;
+                self.preemption_point::<C>(current)?;
             }
         }
     }
 
-    unsafe fn finalise_cap(
+    unsafe fn finalise_cap<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
+        current: *mut Tcb,
         slot: *mut CapabilitySlot,
         cap: &Capability,
         final_cap: bool,
@@ -450,22 +455,22 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     self.cancel_reply(cap.pointer::<Reply>(), true);
                 },
                 CapabilityKind::SchedulingContext if final_cap => {
-                    self.forget_sc(cap.pointer::<SchedulingContext>());
+                    self.forget_sc::<C>(cap.pointer::<SchedulingContext>());
                 },
                 CapabilityKind::FpContext if final_cap => {
-                    self.detach_fp_context(cap.pointer());
+                    self.detach_fp_context(current, cap.pointer());
                 },
                 CapabilityKind::DebugContext if final_cap => {
-                    self.detach_debug(cap.pointer());
+                    self.detach_debug::<C>(current, cap.pointer());
                 },
-                CapabilityKind::DebugPatch => Self::restore_debug_patch(slot),
+                CapabilityKind::DebugPatch => Self::restore_debug_patch::<C>(slot),
                 CapabilityKind::Tcb if final_cap => {
                     let thread = cap.pointer::<Tcb>();
                     if !(*thread).fp.is_null() {
-                        self.detach_fp_context((*thread).fp);
+                        self.detach_fp_context(current, (*thread).fp);
                     }
                     if !(*thread).debug.is_null() {
-                        self.detach_debug((*thread).debug);
+                        self.detach_debug::<C>(current, (*thread).debug);
                     }
                     self.cancel_ipc(thread);
                     if !(*thread).sc.is_null() {
@@ -498,8 +503,12 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 CapabilityKind::VSpace
                 | CapabilityKind::PageTable
                 | CapabilityKind::Frame
-                | CapabilityKind::AsidPool => self.finalise_vm(slot, cap, final_cap)?,
-                CapabilityKind::IrqHandler if final_cap => self.finalise_irq(cap)?,
+                | CapabilityKind::AsidPool => {
+                    self.finalise_vm::<C, RAM_BASE>(slot, cap, final_cap)?;
+                },
+                CapabilityKind::IrqHandler if final_cap => {
+                    self.finalise_irq::<C, RAM_BASE>(current, cap)?;
+                },
                 _ => {},
             }
             Ok(Capability::NULL)
@@ -536,14 +545,18 @@ unsafe fn require_source(slot: *mut CapabilitySlot) -> Result<(), InvocationErro
 
 #[cfg(test)]
 mod tests {
+    mod config {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/board.rs"));
+    }
+
     use core::{array, ptr};
 
+    use config::TestBoard;
     use moa_uapi::{CapRights, ErrorCode};
 
     use super::{Capability, CapabilityKind, CapabilitySlot, Endpoint, mask_rights, update_data};
-    use crate::config::KernelConfig;
     use crate::kernel::KernelState;
-    use crate::syscall::{KernelEntry, Tcb, TcbSlot};
+    use crate::syscall::{Tcb, TcbSlot};
 
     #[test]
     fn power_derivations_intersect_rights_and_ignore_cap_data() {
@@ -563,117 +576,100 @@ mod tests {
 
     #[test]
     fn revoke_badged_parent_removes_copies_but_preserves_sibling_badge() {
-        fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
-            let mut endpoint = Endpoint::new();
-            let mut slots: [CapabilitySlot; 4] =
-                array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
-            // SAFETY: 独占对象和四个槽地址固定，派生过程维护 MDB。
-            unsafe {
-                let cap = Capability::new(
-                    CapabilityKind::Endpoint,
-                    ptr::from_mut(&mut endpoint) as u64,
-                    0,
-                    CapRights::ALL,
-                    5,
-                    false,
-                );
-                let base = slots.as_mut_ptr();
-                (*base).cap = cap;
-                (*base).next_flags = 3;
-                KernelEntry::<C, 0>::insert_cap(base, base.add(3), cap.with_data(22));
-                KernelEntry::<C, 0>::insert_cap(base, base.add(1), cap.with_data(11));
-                KernelEntry::<C, 0>::insert_cap(base.add(1), base.add(2), cap.with_data(11));
-                assert!(KernelEntry::<C, 0>::has_children(base.add(1)));
-                kernel.delete_slot(base.add(2)).unwrap();
-                assert!(!KernelEntry::<C, 0>::has_children(base.add(1)));
-                assert!(KernelEntry::<C, 0>::has_children(base));
-                assert_eq!((*base.add(3)).cap.data(), 22);
-                assert_eq!(KernelEntry::<C, 0>::derive_cap(base, &cap).unwrap(), cap);
-                assert_eq!(
-                    KernelEntry::<C, 0>::derive_cap(base, &Capability::NULL).unwrap_err().code(),
-                    ErrorCode::IllegalOperation
-                );
-            }
+        let mut kernel = KernelState::test_storage();
+        let mut endpoint = Endpoint::new();
+        let mut slots: [CapabilitySlot; 4] =
+            array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
+        // SAFETY: 独占对象和四个槽地址固定，派生过程维护 MDB。
+        unsafe {
+            let cap = Capability::new(
+                CapabilityKind::Endpoint,
+                ptr::from_mut(&mut endpoint) as u64,
+                0,
+                CapRights::ALL,
+                5,
+                false,
+            );
+            let base = slots.as_mut_ptr();
+            (*base).cap = cap;
+            (*base).next_flags = 3;
+            KernelState::insert_cap(base, base.add(3), cap.with_data(22));
+            KernelState::insert_cap(base, base.add(1), cap.with_data(11));
+            KernelState::insert_cap(base.add(1), base.add(2), cap.with_data(11));
+            assert!(KernelState::has_children::<0>(base.add(1)));
+            kernel.delete_slot::<TestBoard, 0>(ptr::null_mut(), base.add(2)).unwrap();
+            assert!(!KernelState::has_children::<0>(base.add(1)));
+            assert!(KernelState::has_children::<0>(base));
+            assert_eq!((*base.add(3)).cap.data(), 22);
+            assert_eq!(KernelState::derive_cap::<0>(base, &cap).unwrap(), cap);
+            assert_eq!(
+                KernelState::derive_cap::<0>(base, &Capability::NULL).unwrap_err().code(),
+                ErrorCode::IllegalOperation
+            );
         }
-
-        let mut global = KernelState::test_storage();
-        check(KernelState::test_entry(&mut global));
     }
 
     #[test]
     fn deleting_last_tcb_unlinks_fault_endpoint_slots() {
-        fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
-            let mut endpoint = Endpoint::new();
-            let mut thread = Tcb::STOPPED;
-            // SAFETY: 线程和端点在整个删除过程中地址稳定，外部槽保活端点。
-            unsafe {
-                let endpoint_cap = Capability::new(
-                    CapabilityKind::Endpoint,
-                    &raw mut endpoint as u64,
-                    0,
-                    CapRights::ALL,
-                    0,
-                    false,
+        let mut kernel = KernelState::test_storage();
+        let mut endpoint = Endpoint::new();
+        let mut thread = Tcb::STOPPED;
+        // SAFETY: 线程和端点在整个删除过程中地址稳定，外部槽保活端点。
+        unsafe {
+            let endpoint_cap = Capability::new(
+                CapabilityKind::Endpoint,
+                &raw mut endpoint as u64,
+                0,
+                CapRights::ALL,
+                0,
+                false,
+            );
+            let mut source = CapabilitySlot::new(endpoint_cap);
+            let mut tcb = CapabilitySlot::new(Capability::new(
+                CapabilityKind::Tcb,
+                &raw mut thread as u64,
+                0,
+                CapRights::ALL,
+                0,
+                false,
+            ));
+            for index in [TcbSlot::FaultEndpoint, TcbSlot::TimeoutEndpoint, TcbSlot::DebugEndpoint]
+            {
+                KernelState::insert_cap(
+                    &raw mut source,
+                    &raw mut thread.slots[index.value()],
+                    endpoint_cap,
                 );
-                let mut source = CapabilitySlot::new(endpoint_cap);
-                let mut tcb = CapabilitySlot::new(Capability::new(
-                    CapabilityKind::Tcb,
-                    &raw mut thread as u64,
-                    0,
-                    CapRights::ALL,
-                    0,
-                    false,
-                ));
-                for index in
-                    [TcbSlot::FaultEndpoint, TcbSlot::TimeoutEndpoint, TcbSlot::DebugEndpoint]
-                {
-                    KernelEntry::<C, 0>::insert_cap(
-                        &raw mut source,
-                        &raw mut thread.slots[index.value()],
-                        endpoint_cap,
-                    );
-                }
-                kernel.delete_slot(&raw mut tcb).unwrap();
-                assert!(thread.slots.iter().all(|slot| slot.cap == Capability::NULL));
-                assert_eq!(tcb.cap, Capability::NULL);
-                assert_eq!(source.cap, endpoint_cap);
-                assert!(source.next().is_null());
             }
+            kernel.delete_slot::<TestBoard, 0>(ptr::null_mut(), &raw mut tcb).unwrap();
+            assert!(thread.slots.iter().all(|slot| slot.cap == Capability::NULL));
+            assert_eq!(tcb.cap, Capability::NULL);
+            assert_eq!(source.cap, endpoint_cap);
+            assert!(source.next().is_null());
         }
-
-        let mut global = KernelState::test_storage();
-        check(KernelState::test_entry(&mut global));
     }
 
     #[test]
     fn deleting_last_cnode_handles_a_self_referential_slot() {
-        fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
-            let mut slots: [CapabilitySlot; 2] =
-                array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
-            // SAFETY: CNode 存储是两个有效槽，测试结束前全部对象保持稳定。
-            unsafe {
-                let cap = Capability::new(
-                    CapabilityKind::CNode,
-                    slots.as_mut_ptr() as u64,
-                    0,
-                    CapRights::NONE,
-                    1,
-                    false,
-                );
-                let mut external = CapabilitySlot::new(cap);
-                KernelEntry::<C, 0>::move_cap(
-                    ptr::from_mut(&mut external),
-                    slots.as_mut_ptr(),
-                    cap,
-                );
-                kernel.delete_slot(slots.as_mut_ptr()).unwrap();
-                assert_eq!(slots[0].cap, Capability::NULL);
-                assert_eq!(slots[1].cap, Capability::NULL);
-                assert_eq!(external.cap, Capability::NULL);
-            }
+        let mut kernel = KernelState::test_storage();
+        let mut slots: [CapabilitySlot; 2] =
+            array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
+        // SAFETY: CNode 存储是两个有效槽，测试结束前全部对象保持稳定。
+        unsafe {
+            let cap = Capability::new(
+                CapabilityKind::CNode,
+                slots.as_mut_ptr() as u64,
+                0,
+                CapRights::NONE,
+                1,
+                false,
+            );
+            let mut external = CapabilitySlot::new(cap);
+            KernelState::move_cap(ptr::from_mut(&mut external), slots.as_mut_ptr(), cap);
+            kernel.delete_slot::<TestBoard, 0>(ptr::null_mut(), slots.as_mut_ptr()).unwrap();
+            assert_eq!(slots[0].cap, Capability::NULL);
+            assert_eq!(slots[1].cap, Capability::NULL);
+            assert_eq!(external.cap, Capability::NULL);
         }
-
-        let mut global = KernelState::test_storage();
-        check(KernelState::test_entry(&mut global));
     }
 }

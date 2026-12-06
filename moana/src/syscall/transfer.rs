@@ -6,11 +6,11 @@ use core::ptr;
 use moa_uapi::{CapRights, IpcBuffer, MessageInfo};
 
 use super::ipc::{load_word, store_word};
-use super::{CapabilityKind, Endpoint, KernelEntry, Tcb, TcbSlot, lookup_slot};
+use super::{CapabilityKind, Endpoint, Tcb, TcbSlot, lookup_slot};
 use crate::arch;
-use crate::config::KernelConfig;
+use crate::kernel::KernelState;
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
+impl KernelState {
     /// 只覆盖接收方实际收到的寄存器消息字，保留剩余的寄存器现场。
     #[inline(always)]
     pub(super) unsafe fn copy_message_registers(sender: *mut Tcb, receiver: *mut Tcb, length: u64) {
@@ -63,7 +63,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         length
     }
 
-    pub(crate) unsafe fn deliver(
+    pub(crate) unsafe fn deliver<const RAM_BASE: u64>(
         sender: *mut Tcb,
         receiver: *mut Tcb,
         endpoint: *mut Endpoint,
@@ -130,7 +130,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         if (*dest).cap.kind() != CapabilityKind::Null {
                             break;
                         }
-                        let Ok(derived) = Self::derive_cap(slot, cap) else {
+                        let Ok(derived) = Self::derive_cap::<RAM_BASE>(slot, cap) else {
                             break;
                         };
                         Self::insert_cap(slot, dest, derived);

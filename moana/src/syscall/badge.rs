@@ -4,8 +4,9 @@
 use core::ptr;
 
 use super::queue::{Badge, Ring};
-use super::{Endpoint, InvocationError, KernelEntry, Tcb, ThreadState};
+use super::{Endpoint, InvocationError, Tcb, ThreadState};
 use crate::config::KernelConfig;
+use crate::kernel::KernelState;
 
 impl Endpoint {
     /// 每层消耗 badge 的一位，最多走 64 条边。返回命中节点或插入位置。
@@ -81,9 +82,10 @@ impl Endpoint {
     }
 }
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    pub(super) unsafe fn cancel_badged_sends(
+impl KernelState {
+    pub(super) unsafe fn cancel_badged_sends<C: KernelConfig>(
         &mut self,
+        current: *mut Tcb,
         endpoint: *mut Endpoint,
         badge: u64,
     ) -> Result<(), InvocationError> {
@@ -119,7 +121,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 (*thread).badge_links.previous = tail;
                 (*thread).badge_children = (*first).badge_children;
                 *slot = thread;
-                self.check_preemption()?;
+                self.check_preemption::<C>(current)?;
                 first = thread;
             }
         }
@@ -128,17 +130,20 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
 
 #[cfg(test)]
 mod tests {
+    mod config {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/board.rs"));
+    }
+
     use core::{array, ptr};
 
+    use config::TestBoard;
+
     use super::{Endpoint, Tcb, ThreadState};
-    use crate::config::KernelConfig;
     use crate::kernel::KernelState;
-    use crate::syscall::KernelEntry;
 
     #[test]
     fn cancellation_resumes_after_queue_changes_in_priority_order() {
-        let mut global = KernelState::test_storage();
-        let mut kernel = KernelState::test_entry(&mut global);
+        let mut kernel = KernelState::test_storage();
         let mut endpoint = Endpoint::new();
         let mut threads: [Tcb; 32] = array::from_fn(|_| Tcb::STOPPED);
         // SAFETY: 两条队列及所有线程在本测试内地址稳定，线程没有可捐出的 SC。
@@ -149,22 +154,30 @@ mod tests {
                 thread.state = ThreadState::Sending;
                 kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
             }
-            kernel.cancel_badged_sends(&raw mut endpoint, u64::MAX).unwrap();
+            kernel
+                .cancel_badged_sends::<TestBoard>(ptr::null_mut(), &raw mut endpoint, u64::MAX)
+                .unwrap();
             kernel.sched.reschedule = true;
-            assert!(kernel.cancel_badged_sends(&raw mut endpoint, 1).is_err());
+            assert!(
+                kernel
+                    .cancel_badged_sends::<TestBoard>(ptr::null_mut(), &raw mut endpoint, 1)
+                    .is_err()
+            );
             for (i, thread) in threads.iter().enumerate() {
                 assert_eq!(thread.state == ThreadState::Runnable, i % 2 == 0 && i >= 16);
             }
             kernel.suspend_thread(&raw mut threads[14]);
-            kernel.set_priority(&raw mut threads[0], 100);
+            kernel.set_priority(ptr::null_mut(), &raw mut threads[0], 100);
             threads[2].fault = 1;
-            kernel.cancel_badged_sends(&raw mut endpoint, 1).unwrap();
+            kernel.cancel_badged_sends::<TestBoard>(ptr::null_mut(), &raw mut endpoint, 1).unwrap();
             assert_eq!(threads[2].state, ThreadState::Inactive);
             assert_eq!(threads[14].state, ThreadState::Inactive);
             for i in (1..32).step_by(2) {
                 let badge = threads[i].send_badge;
                 assert_eq!(*endpoint.badge_slot(badge), &raw mut threads[i]);
-                kernel.cancel_badged_sends(&raw mut endpoint, badge).unwrap();
+                kernel
+                    .cancel_badged_sends::<TestBoard>(ptr::null_mut(), &raw mut endpoint, badge)
+                    .unwrap();
                 assert!(threads[i].wait_queue.is_null());
             }
             assert!(endpoint.badges.is_null());
@@ -175,29 +188,25 @@ mod tests {
 
     #[test]
     fn leaf_substitution_preserves_long_common_prefix_and_zero_badge() {
-        fn check<C: KernelConfig>(mut kernel: KernelEntry<'_, C, 0>) {
-            let mut endpoint = Endpoint::new();
-            let mut threads: [Tcb; 65] = array::from_fn(|_| Tcb::STOPPED);
-            // SAFETY: 相同低位前缀形成深树，逐个摘除内部节点后重新核对所有存活链接。
-            unsafe {
-                for (i, thread) in threads.iter_mut().enumerate() {
-                    thread.send_badge = if i == 64 { 0 } else { 1 << i };
-                    thread.state = ThreadState::Sending;
-                    kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
-                }
-                kernel.cancel_badged_sends(&raw mut endpoint, 0).unwrap();
-                for i in 0..64 {
-                    KernelEntry::<C, 0>::remove_waiter(&raw mut threads[i]);
-                    assert!((*endpoint.badge_slot(1 << i)).is_null());
-                    for (j, thread) in threads.iter_mut().enumerate().take(64).skip(i + 1) {
-                        assert_eq!(*endpoint.badge_slot(1 << j), ptr::from_mut(thread));
-                    }
-                }
-                assert_eq!(endpoint.waiters.head, &raw mut threads[64]);
+        let mut kernel = KernelState::test_storage();
+        let mut endpoint = Endpoint::new();
+        let mut threads: [Tcb; 65] = array::from_fn(|_| Tcb::STOPPED);
+        // SAFETY: 相同低位前缀形成深树，逐个摘除内部节点后重新核对所有存活链接。
+        unsafe {
+            for (i, thread) in threads.iter_mut().enumerate() {
+                thread.send_badge = if i == 64 { 0 } else { 1 << i };
+                thread.state = ThreadState::Sending;
+                kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
             }
+            kernel.cancel_badged_sends::<TestBoard>(ptr::null_mut(), &raw mut endpoint, 0).unwrap();
+            for i in 0..64 {
+                KernelState::remove_waiter(&raw mut threads[i]);
+                assert!((*endpoint.badge_slot(1 << i)).is_null());
+                for (j, thread) in threads.iter_mut().enumerate().take(64).skip(i + 1) {
+                    assert_eq!(*endpoint.badge_slot(1 << j), ptr::from_mut(thread));
+                }
+            }
+            assert_eq!(endpoint.waiters.head, &raw mut threads[64]);
         }
-
-        let mut global = KernelState::test_storage();
-        check(KernelState::test_entry(&mut global));
     }
 }

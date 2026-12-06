@@ -8,7 +8,6 @@ use moa_uapi::MessageInfo;
 use super::{debug, handlers};
 use crate::config::KernelConfig;
 use crate::kernel::Tcb;
-use crate::syscall::KernelEntry;
 
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
@@ -363,32 +362,28 @@ pub(super) unsafe fn restore_ipc(
     }
 }
 
-impl<C: KernelConfig> KernelEntry<'_, C> {
-    /// 返回被打断的同一 EL0 线程，其栈、TLS、异常返回寄存器、调试及 FP 状态仍在硬件中。
-    #[inline(always)]
-    pub(super) unsafe fn return_to_current(self) -> ! {
-        let thread = self.current();
-        self.unlock();
-        cfg_select! {
-            all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                // SAFETY: 调用方保证返回原线程，现场中的通用寄存器包含本次入口的修改。
-                unsafe {
-                    core::arch::asm!(
-                        "mov sp, {frame}",
-                        "ldr x30, [sp, #{LR}]",
-                        "ldp x0, x1, [sp]",
-                        "ldp x4, x5, [sp, #16 * 2]",
-                        restore_x6_to_x29!(),
-                        "ldp x2, x3, [sp, #16 * 1]",
-                        "eret",
-                        frame = in(reg) &raw mut (*thread).frame,
-                        LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
-                        options(noreturn),
-                    )
-                }
+/// 返回被打断的同一 EL0 线程，其栈、TLS、异常返回寄存器、调试及 FP 状态仍在硬件中。
+#[inline(always)]
+pub(super) unsafe fn return_to_current(thread: *mut Tcb) -> ! {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            // SAFETY: 调用方保证返回原线程，现场中的通用寄存器包含本次入口的修改。
+            unsafe {
+                core::arch::asm!(
+                    "mov sp, {frame}",
+                    "ldr x30, [sp, #{LR}]",
+                    "ldp x0, x1, [sp]",
+                    "ldp x4, x5, [sp, #16 * 2]",
+                    restore_x6_to_x29!(),
+                    "ldp x2, x3, [sp, #16 * 1]",
+                    "eret",
+                    frame = in(reg) &raw mut (*thread).frame,
+                    LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
+                    options(noreturn),
+                )
             }
-            _ => { let _ = thread; unreachable!() }
         }
+        _ => { let _ = thread; unreachable!() }
     }
 }
 

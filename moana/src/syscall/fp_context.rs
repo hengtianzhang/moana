@@ -5,9 +5,9 @@ use core::ptr;
 
 use moa_uapi::{ErrorCode, FpContextOp, UserFpContext};
 
-use super::{CapabilityKind, Invocation, InvocationError, KernelEntry, Tcb, ipc};
+use super::{CapabilityKind, Invocation, InvocationError, Tcb, ipc};
 use crate::arch;
-use crate::config::KernelConfig;
+use crate::kernel::KernelState;
 
 /// `AArch64` 用户浮点现场和反向 TCB 绑定。全零表示初始的未绑定对象。
 #[derive(Debug)]
@@ -41,8 +41,8 @@ const _: () = {
     assert!(size_of::<FpContext>() == 544);
 };
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    pub(super) unsafe fn detach_fp_context(&mut self, context: *mut FpContext) {
+impl KernelState {
+    pub(super) unsafe fn detach_fp_context(&mut self, current: *mut Tcb, context: *mut FpContext) {
         // SAFETY: 调用方保活对象，先收回硬件所有权，再清除双向绑定。
         unsafe {
             let thread = (*context).bound;
@@ -54,7 +54,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             (*thread).fp = ptr::null_mut();
             (*thread).fp_used = false;
             (*context).bound = ptr::null_mut();
-            self.syscall.restore_registers |= thread == self.current;
+            self.syscall.restore_registers |= thread == current;
         }
     }
 
@@ -80,7 +80,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     if (*context).bound.is_null() {
                         return Err(illegal);
                     }
-                    self.detach_fp_context(context);
+                    self.detach_fp_context(request.thread, context);
                 },
                 operation @ (FpContextOp::ReadRegisters | FpContextOp::WriteRegisters) => {
                     request.require(2, 0)?;
@@ -135,8 +135,7 @@ mod tests {
 
     #[test]
     fn only_one_context_can_own_a_binding_and_detach_rearms_first_use() {
-        let mut global = KernelState::test_storage();
-        let mut kernel = KernelState::test_entry(&mut global);
+        let mut kernel = KernelState::test_storage();
         let mut first = Tcb::STOPPED;
         let mut second = Tcb::STOPPED;
         // SAFETY: 全零是 Untyped 创建的有效 FP 上下文。两个对象均由测试独占。
@@ -153,15 +152,13 @@ mod tests {
             assert_eq!(contexts[0].bound, &raw mut first);
             assert_eq!(first.fp, fp);
             assert!(second.fp.is_null() && contexts[1].bound.is_null());
-
-            kernel.set_current(&raw mut first, 0);
             kernel.syscall.restore_registers = false;
             first.fp_used = true;
-            kernel.detach_fp_context(fp);
+            kernel.detach_fp_context(&raw mut first, fp);
             assert!(first.fp.is_null() && !first.fp_used && kernel.syscall.restore_registers);
             FpContext::bind(fp, &raw mut second).unwrap();
             assert_eq!(second.fp, fp);
-            kernel.detach_fp_context(fp);
+            kernel.detach_fp_context(&raw mut first, fp);
         }
     }
 }

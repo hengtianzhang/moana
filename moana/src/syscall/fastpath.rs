@@ -7,36 +7,40 @@ use moa_uapi::{CapRights, FrameOp, MessageInfo, Syscall};
 
 use super::capability::{lookup_ipc_pair, slot_lookup};
 use super::{
-    Capability, CapabilityKind, CapabilitySlot, Endpoint, KernelEntry, Notification, Reply,
-    SchedulingContext, Tcb, TcbSlot, ThreadState,
+    Capability, CapabilityKind, CapabilitySlot, Endpoint, Notification, Reply, SchedulingContext,
+    Tcb, TcbSlot, ThreadState,
 };
 use crate::config::KernelConfig;
+use crate::kernel::KernelState;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum IpcPath {
     Slow,
     Invoke(*mut CapabilitySlot),
     Resume,
-    Handoff { badge: u64, info: MessageInfo, registers: *const Tcb },
+    Handoff { next: *mut Tcb, badge: u64, info: MessageInfo, registers: *const Tcb },
 }
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
+impl KernelState {
     /// 没有线程等待时直接累积通知位。唤醒涉及队列和预算，由慢路径完成。
     #[inline(always)]
-    pub(crate) unsafe fn fast_signal(&mut self, address: u64) -> IpcPath {
+    pub(crate) unsafe fn fast_signal<C: KernelConfig>(
+        &mut self,
+        current: *mut Tcb,
+        address: u64,
+    ) -> IpcPath {
         // SAFETY: 异常入口独占本核，当前线程的 CSpace 保活通知及其绑定。
         unsafe {
-            let lookup = slot_lookup((*self.current).cap(TcbSlot::CSpace));
+            let lookup = slot_lookup((*current).cap(TcbSlot::CSpace));
             let slot = lookup(address);
             if slot.is_null() {
                 return IpcPath::Slow;
             }
             let cap = &(*slot).cap;
-            #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             if cap.kind() == CapabilityKind::IpiSignal && self.topology.cpus.len() <= 64 {
                 let mask = cap.pointer::<u64>().read();
                 if mask.is_power_of_two() {
-                    self.send_ipi_to(cap, mask.trailing_zeros() as usize);
+                    self.send_ipi_to::<C>(cap, mask.trailing_zeros() as usize);
                     return IpcPath::Resume;
                 }
             }
@@ -60,10 +64,10 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
 
     /// 端点没有等待中的接收者时，非阻塞发送可在原线程直接结束。
     #[inline(always)]
-    pub(crate) unsafe fn fast_try_send(&self, address: u64) -> bool {
+    pub(crate) unsafe fn fast_try_send(current: *mut Tcb, address: u64) -> bool {
         // SAFETY: 本核独占已验证的端点，无接收者时没有消息传递或队列更新。
         unsafe {
-            let lookup = slot_lookup((*self.current).cap(TcbSlot::CSpace));
+            let lookup = slot_lookup((*current).cap(TcbSlot::CSpace));
             let Some(slot) = lookup(address).as_ref() else { return false };
             let cap = &slot.cap;
             if cap.kind() != CapabilityKind::Endpoint || !cap.rights().contains(CapRights::WRITE) {
@@ -77,10 +81,14 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     /// 通知可立即消费或非阻塞轮询为空时，当前线程继续使用同一个 SC。
     /// 需要排队、取消旧回复或唤醒发送者时，交给完整 IPC 路径。
     #[inline(always)]
-    pub(crate) unsafe fn fast_receive(&mut self, address: u64, syscall: Syscall) -> bool {
+    pub(crate) unsafe fn fast_receive(
+        &mut self,
+        thread: *mut Tcb,
+        address: u64,
+        syscall: Syscall,
+    ) -> bool {
         // SAFETY: 当前运行线程独占寄存器现场。修改前核对能力与等待对象状态。
         unsafe {
-            let thread = self.current;
             let lookup = slot_lookup((*thread).cap(TcbSlot::CSpace));
             let Some(slot) = lookup(address).as_ref() else { return false };
             let cap = &slot.cap;
@@ -138,10 +146,14 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     /// 当前线程的用户现场须已保存，调度上下文有效且预算定时器已设置。
     /// cap 和 info 来自当前线程的 x0 和 x1。
     #[inline(always)]
-    pub(crate) unsafe fn fast_call(&mut self, cap: u64, info: u64) -> IpcPath {
+    pub(crate) unsafe fn fast_call<C: KernelConfig, const RAM_BASE: u64>(
+        &mut self,
+        sender: *mut Tcb,
+        cap: u64,
+        info: u64,
+    ) -> IpcPath {
         // SAFETY: 入口契约保证所有可达对象有效且本核独占，提交前不修改对象。
         unsafe {
-            let sender = self.current;
             if (*sender).fault != 0 {
                 return IpcPath::Slow;
             }
@@ -159,7 +171,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 if target.kind() == CapabilityKind::IrqHandler
                     && MessageInfo::from(info).label() == moa_uapi::IrqHandlerOp::Ack.value()
                 {
-                    self.ack_irq(target);
+                    self.ack_irq::<C>(target);
                     (*sender).frame.user.x[0] = 0;
                     (*sender).frame.user.x[1] = 0;
                     return IpcPath::Resume;
@@ -172,8 +184,12 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     (*sender).frame.user.x[2] = target.address();
                     return IpcPath::Resume;
                 }
-                #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-                if self.fast_cache_line(sender, slot, target, MessageInfo::from(info)) {
+                if self.fast_cache_line::<C, RAM_BASE>(
+                    sender,
+                    slot,
+                    target,
+                    MessageInfo::from(info),
+                ) {
                     (*sender).frame.user.x[0] = 0;
                     (*sender).frame.user.x[1] = 0;
                     return IpcPath::Resume;
@@ -213,8 +229,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let (info, registers) =
                 Self::handoff_message(sender, receiver, MessageInfo::from(info));
             (*receiver).state = ThreadState::Runnable;
-            self.current = receiver;
-            IpcPath::Handoff { badge, info, registers }
+            IpcPath::Handoff { next: receiver, badge, info, registers }
         }
     }
 
@@ -229,16 +244,16 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     #[inline(always)]
     pub(crate) unsafe fn fast_reply_recv(
         &mut self,
+        server: *mut Tcb,
         cap: u64,
         info: u64,
         reply_cap: u64,
-    ) -> Option<(MessageInfo, *const Tcb)> {
+    ) -> Option<(*mut Tcb, MessageInfo, *const Tcb)> {
         // SAFETY: 入口契约保证对象、ASID 表和队列有效且由本实例独占。
         unsafe {
             if MessageInfo::from(info).extra_caps() != 0 {
                 return None;
             }
-            let server = self.current;
             if (*server).fault != 0 {
                 return None;
             }
@@ -299,8 +314,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             SchedulingContext::handoff(sc, server, caller);
             let (info, registers) = Self::handoff_message(server, caller, MessageInfo::from(info));
             (*caller).state = ThreadState::Runnable;
-            self.current = caller;
-            Some((info, registers))
+            Some((caller, info, registers))
         }
     }
 
@@ -345,6 +359,12 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
 
 #[cfg(test)]
 mod tests {
+    mod config {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/board.rs"));
+    }
+
+    use config::TestBoard;
+
     use crate::kernel::KernelState;
     extern crate std;
 
@@ -450,21 +470,22 @@ mod tests {
         let mut f = Fixture::new();
         let mut pool = AsidPool { roots: [ptr::null_mut(); _] };
         pool.roots[1] = f.root.as_mut_ptr();
-        let mut global = KernelState::test_storage();
-        let mut kernel = KernelState::test_entry(&mut global);
+        let mut kernel = KernelState::test_storage();
         kernel.vm.asid_pools[0] = AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
         // SAFETY: fixture 提供完整有效的队列、能力和 SC，当前线程有足够预算。
         unsafe {
-            kernel.set_current(ptr::from_mut(&mut *f.client), 0);
             let info = MessageInfo::new(9, 2);
             f.server.frame.user.x[..2].copy_from_slice(&[55, 66]);
             f.client.frame.user.x[..2].copy_from_slice(&[11, 22]);
-            assert_eq!(kernel.fast_call(1, info.value()), IpcPath::Handoff {
-                badge: 42,
-                info,
-                registers: &raw const *f.server
-            });
-            assert_eq!(kernel.current(), ptr::from_mut(&mut *f.server));
+            assert_eq!(
+                kernel.fast_call::<TestBoard, 0>(&raw mut *f.client, 1, info.value()),
+                IpcPath::Handoff {
+                    next: &raw mut *f.server,
+                    badge: 42,
+                    info,
+                    registers: &raw const *f.server
+                }
+            );
             assert_eq!(f.client.state, ThreadState::Calling);
             assert!(f.client.sc.is_null());
             assert_eq!(f.server.sc, ptr::from_mut(&mut *f.sc));
@@ -479,10 +500,9 @@ mod tests {
             f.server.frame.user.x[2] = 77;
             let reply = MessageInfo::new(8, 1);
             assert_eq!(
-                kernel.fast_reply_recv(1, reply.value(), 2),
-                Some((reply, &raw const *f.client))
+                kernel.fast_reply_recv(&raw mut *f.server, 1, reply.value(), 2),
+                Some((&raw mut *f.client, reply, &raw const *f.client))
             );
-            assert_eq!(kernel.current(), ptr::from_mut(&mut *f.client));
             assert_eq!(f.client.frame.user.x[..2], [11, 22]);
             assert_eq!(f.client.frame.user.x[2], 77);
             assert_eq!(f.client.frame.user.x[3], 22);
@@ -505,19 +525,18 @@ mod tests {
             let receiver = f.server.frame;
             let mut pool = AsidPool { roots: [ptr::null_mut(); _] };
             pool.roots[1] = f.root.as_mut_ptr();
-            let mut global = KernelState::test_storage();
-            let mut kernel = KernelState::test_entry(&mut global);
+            let mut kernel = KernelState::test_storage();
             kernel.vm.asid_pools[0] =
                 AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
             // SAFETY: fixture 保持完整有效的本核对象关系，源和目标为不同线程。
             let registers = unsafe {
-                kernel.set_current(ptr::from_mut(&mut *f.client), 0);
                 let request = MessageInfo::received(9, 7, 0, length);
-                let IpcPath::Handoff { badge, info, registers } =
-                    kernel.fast_call(1, request.value())
+                let IpcPath::Handoff { next, badge, info, registers } =
+                    kernel.fast_call::<TestBoard, 0>(&raw mut *f.client, 1, request.value())
                 else {
                     panic!();
                 };
+                assert_eq!(next, &raw mut *f.server);
                 assert_eq!(badge, 42);
                 assert_eq!(info, MessageInfo::new(9, length));
                 if length == 4 {
@@ -537,10 +556,8 @@ mod tests {
     #[test]
     fn frame_query_keeps_the_caller_and_checks_extra_caps_before_replying() {
         let mut f = Fixture::new();
-        let mut global = KernelState::test_storage();
-        let mut kernel = KernelState::test_entry(&mut global);
+        let mut kernel = KernelState::test_storage();
         let page = AsidPool { roots: [ptr::null_mut(); _] };
-        let caller = ptr::from_mut(&mut *f.client);
         let mut saved = f.client.frame;
         // SAFETY: 能力引用仍存活的对齐页，线程在测试中独占其寄存器现场。
         unsafe {
@@ -553,20 +570,29 @@ mod tests {
                 false,
             );
             f.slots[1].cap = cap;
-            kernel.set_current(caller, 0);
             let query = FrameOp::GetAddress.value();
             assert_eq!(
-                kernel.fast_call(1, MessageInfo::with_caps(query, 1, 0).value()),
+                kernel.fast_call::<TestBoard, 0>(
+                    &raw mut *f.client,
+                    1,
+                    MessageInfo::with_caps(query, 1, 0).value()
+                ),
                 IpcPath::Invoke(&raw mut f.slots[1])
             );
             assert_eq!(f.client.frame, saved);
-            assert_eq!(kernel.fast_call(1, MessageInfo::new(query, 0).value()), IpcPath::Resume);
+            assert_eq!(
+                kernel.fast_call::<TestBoard, 0>(
+                    &raw mut *f.client,
+                    1,
+                    MessageInfo::new(query, 0).value()
+                ),
+                IpcPath::Resume
+            );
             saved.user.x[0] = 0;
             saved.user.x[1] = MessageInfo::new(0, 1).value();
             saved.user.x[2] = cap.address();
         }
         assert_eq!(f.client.frame, saved);
-        assert_eq!(kernel.current(), caller);
     }
 
     #[test]
@@ -604,20 +630,18 @@ mod tests {
                 f.client.fault = 1;
             }
             let before = f.server.frame;
-            let mut global = KernelState::test_storage();
-            let mut kernel = KernelState::test_entry(&mut global);
+            let mut kernel = KernelState::test_storage();
             kernel.vm.asid_pools[0] =
                 AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
             let info = MessageInfo::with_caps(7, u64::from(condition == 6), 4).value();
             // SAFETY: fixture 的存储和链接有效，只改变快速路径明确检查的条件。
             unsafe {
-                kernel.current = ptr::from_mut(&mut *f.client);
                 let fallback = if condition == 5 {
                     IpcPath::Slow
                 } else {
                     IpcPath::Invoke(&raw mut f.slots[1])
                 };
-                assert_eq!(kernel.fast_call(1, info), fallback);
+                assert_eq!(kernel.fast_call::<TestBoard, 0>(&raw mut *f.client, 1, info), fallback);
             }
             assert_eq!(f.client.state, ThreadState::Runnable);
             assert_eq!(f.server.state, ThreadState::Receiving);
@@ -634,20 +658,22 @@ mod tests {
         let mut f = Fixture::new();
         let mut pool = AsidPool { roots: [ptr::null_mut(); _] };
         pool.roots[1] = f.root.as_mut_ptr();
-        let mut global = KernelState::test_storage();
-        let mut kernel = KernelState::test_entry(&mut global);
+        let mut kernel = KernelState::test_storage();
         kernel.vm.asid_pools[0] = AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
         // SAFETY: fixture 保持所有对象有效；测试只改变链顶标识，不制造悬空指针。
         unsafe {
-            kernel.set_current(ptr::from_mut(&mut *f.client), 0);
             let info = MessageInfo::new(0, 0);
-            assert_eq!(kernel.fast_call(1, info.value()), IpcPath::Handoff {
-                badge: 42,
-                info,
-                registers: &raw const *f.server
-            });
+            assert_eq!(
+                kernel.fast_call::<TestBoard, 0>(&raw mut *f.client, 1, info.value()),
+                IpcPath::Handoff {
+                    next: &raw mut *f.server,
+                    badge: 42,
+                    info,
+                    registers: &raw const *f.server
+                }
+            );
             f.sc.reply = ptr::null_mut();
-            assert_eq!(kernel.fast_reply_recv(1, info.value(), 2), None);
+            assert_eq!(kernel.fast_reply_recv(&raw mut *f.server, 1, info.value(), 2), None);
         }
         assert_eq!(f.server.sc, ptr::from_mut(&mut *f.sc));
         assert!(f.client.sc.is_null());

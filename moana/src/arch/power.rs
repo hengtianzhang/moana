@@ -8,11 +8,13 @@ use moa_uapi::{ErrorCode, PowerControlOp};
 use super::gic::{Gic, LocalState};
 use super::{dispatch, gic, regs, resume};
 use crate::config::{KernelConfig, SuspendState};
-use crate::syscall::{InvocationError, KernelEntry};
+use crate::kernel::{KernelState, Tcb};
+use crate::mmap::RAM_VIRT_BASE;
+use crate::syscall::InvocationError;
 
 /// 在进入固件前按板级退出时延为释放队列和域切换预留时间。
-unsafe fn wake_deadline<C: KernelConfig, const RAM_BASE: u64>(
-    k: &KernelEntry<'_, C, RAM_BASE>,
+unsafe fn wake_deadline(
+    k: &KernelState,
     state: &SuspendState,
 ) -> Result<Option<Tick>, InvocationError> {
     unsafe {
@@ -32,8 +34,9 @@ unsafe fn wake_deadline<C: KernelConfig, const RAM_BASE: u64>(
     }
 }
 
-pub(crate) unsafe fn sleep<C: KernelConfig, const RAM_BASE: u64>(
-    k: &mut KernelEntry<'_, C, RAM_BASE>,
+pub(crate) unsafe fn sleep<C: KernelConfig>(
+    k: &mut KernelState,
+    current: *mut Tcb,
     op: PowerControlOp,
 ) -> Result<(), InvocationError> {
     let denied = InvocationError::new(ErrorCode::IllegalOperation);
@@ -57,7 +60,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig, const RAM_BASE: u64>(
     }
     unsafe {
         let alarm = wake_deadline(k, state)?;
-        let wake = (*k.current()).notification;
+        let wake = (*current).notification;
         if (!wake.is_null() && (*wake).pending) || Gic::pending::<C>() {
             return if offline { Err(busy) } else { Ok(()) };
         }
@@ -122,8 +125,8 @@ pub(crate) unsafe fn sleep<C: KernelConfig, const RAM_BASE: u64>(
             }
         }
         k.sched.now = k.sched.now.saturating_add(paused);
-        k.account(regs::cntvct_el0());
-        dispatch::update_timer(k.next_deadline().as_ref());
+        k.account::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0());
+        dispatch::update_timer(k.next_deadline(current).as_ref());
         k.syscall.restore_registers = true;
         k.sched.reschedule = true;
         result.map(|_| ())

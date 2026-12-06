@@ -10,21 +10,23 @@ use super::gic::Gic;
 use super::timer::{disable_timer, program_timer};
 use super::{TrapFrame, regs, trap, ttbr0_value};
 use crate::config::{IrqchipConfig, KernelConfig};
-use crate::syscall::{KernelEntry, Tcb, TcbSlot, ThreadState};
+use crate::kernel::{KERNEL, KernelState};
+use crate::mmap::RAM_VIRT_BASE;
+use crate::syscall::{Tcb, TcbSlot, ThreadState};
 
 pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
-    let mut kernel = unsafe { KernelEntry::<C>::new() };
+    let mut kernel = unsafe { KERNEL.fake_lock() };
     unsafe {
         kernel.sched.now = regs::cntvct_el0();
         kernel.make_ready(thread);
-        let thread = kernel.schedule();
+        let thread = kernel.schedule(ptr::null_mut());
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
         {
             kernel.context.fp.init_fp();
             kernel.irq.gic.mask_irq::<C>(u32::from(C::TIMER_INTID), false);
         }
-        update_timer(kernel.next_deadline().as_ref());
-        restore(kernel, thread)
+        update_timer(kernel.next_deadline(thread).as_ref());
+        restore::<C>(&mut kernel, thread)
     }
 }
 
@@ -40,17 +42,15 @@ pub(super) unsafe fn update_timer(deadline: Option<&Tick>) {
     }
 }
 
-pub(crate) fn preemption_pending<C: KernelConfig, const RAM_BASE: u64>(
-    kernel: &mut KernelEntry<'_, C, RAM_BASE>,
-) -> bool {
+pub(crate) fn preemption_pending<C: KernelConfig>(kernel: &KernelState, current: *mut Tcb) -> bool {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 此处只检查抢占条件，调用方先记录重试位置，调度出口再投递超时。
-            let deadline = unsafe { kernel.next_deadline() };
+            let deadline = unsafe { kernel.next_deadline(current) };
             Gic::pending::<C>()
                 || deadline.is_some_and(|d| Tick::from(regs::cntvct_el0()) >= d)
         }
-        _ => { let _ = kernel; unreachable!() }
+        _ => { let _ = (kernel, current, &C::IRQCHIP); unreachable!() }
     }
 }
 
@@ -64,43 +64,45 @@ fn acknowledge(config: &IrqchipConfig) -> (u32, u32) {
     }
 }
 
-unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelEntry<'_, C>) -> *mut Tcb {
+unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb) -> *mut Tcb {
     let (ack, irq) = acknowledge(&C::IRQCHIP);
     if irq >= 1020 {
-        return kernel.current();
+        return current;
     }
     unsafe {
         let next = if irq == u32::from(C::TIMER_INTID) {
             disable_timer();
-            kernel.tick(regs::cntvct_el0())
+            kernel.tick::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0())
         } else {
-            kernel.handle_irq(irq, regs::cntvct_el0())
+            kernel.handle_irq::<C, RAM_VIRT_BASE>(current, irq, regs::cntvct_el0())
         };
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
         Gic::end::<C>(ack);
         let _ = ack;
-        update_timer(kernel.next_deadline().as_ref());
+        update_timer(kernel.next_deadline(next).as_ref());
         next
     }
 }
 
 pub(super) unsafe fn irq<C: KernelConfig>(interrupted: *const TrapFrame) -> ! {
     unsafe {
-        let mut kernel = KernelEntry::<C>::new();
-        let next = interrupt(&mut kernel);
+        let mut kernel = KERNEL.fake_lock();
+        let next = interrupt::<C>(&mut kernel, Tcb::current());
         // EL0 向量传入被打断的现场，EL1 向量传入空指针。记账、调度和 EOI 均已完成。
         if !next.is_null() && interrupted == &raw const (*next).frame {
-            kernel.return_to_current()
+            trap::return_to_current(next)
         }
-        restore(kernel, next)
+        restore::<C>(&mut kernel, next)
     }
 }
 
 /// 短调用后仍由原线程运行时，其绝对截止点继续由本核定时器保证。
-pub(super) unsafe fn finish_syscall<C: KernelConfig>(kernel: KernelEntry<'_, C>) -> ! {
+pub(super) unsafe fn finish_syscall<C: KernelConfig>(
+    kernel: &mut KernelState,
+    thread: *mut Tcb,
+) -> ! {
     // SAFETY: 入口已经按当前时间结算预算并保存现场；本核独占所有队列。
     unsafe {
-        let thread = kernel.current();
         if !kernel.sched.reschedule
             && !thread.is_null()
             && (*thread).state == ThreadState::Runnable
@@ -112,70 +114,65 @@ pub(super) unsafe fn finish_syscall<C: KernelConfig>(kernel: KernelEntry<'_, C>)
             && !(*thread).sc.is_null()
             && (*(*thread).sc).ready(kernel.sched.now)
         {
-            let deadline = kernel.next_deadline();
+            let deadline = kernel.next_deadline(thread);
             if deadline.is_none_or(|d| d > Tick::from(kernel.sched.now)) {
                 update_timer(deadline.as_ref());
                 if !kernel.syscall.restore_registers {
-                    kernel.return_to_current()
+                    trap::return_to_current(thread)
                 }
-                restore(kernel, thread);
+                restore::<C>(kernel, thread);
             }
         }
-        finish(kernel)
+        finish::<C>(kernel, thread)
     }
 }
 
-pub(super) unsafe fn finish<C: KernelConfig>(mut kernel: KernelEntry<'_, C>) -> ! {
+pub(super) unsafe fn finish<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb) -> ! {
     unsafe {
-        let next = kernel.finish_schedule(regs::cntvct_el0());
-        update_timer(kernel.next_deadline().as_ref());
-        restore(kernel, next)
+        let next = kernel.finish_schedule::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0());
+        update_timer(kernel.next_deadline(next).as_ref());
+        restore::<C>(kernel, next)
     }
 }
 
-pub(super) unsafe fn restore<C: KernelConfig>(
-    mut kernel: KernelEntry<'_, C>,
-    mut next: *mut Tcb,
-) -> ! {
+pub(super) unsafe fn restore<C: KernelConfig>(kernel: &mut KernelState, mut next: *mut Tcb) -> ! {
     unsafe {
         while next.is_null() {
             Tcb::set_current(ptr::null_mut());
             wait_irq();
-            next = interrupt(&mut kernel);
+            next = interrupt::<C>(kernel, ptr::null_mut());
         }
-        let ttbr = selected_ttbr(&kernel, next);
+        let ttbr = selected_ttbr(kernel, next);
         let install = if kernel.context.active_ttbr0 == ttbr { trap::KEEP_TTBR0 } else { ttbr };
         kernel.context.active_ttbr0 = ttbr;
         if Tcb::current() != next {
             Tcb::set_current(next);
         }
-        kernel.unlock();
         trap::restore_thread(install)
     }
 }
 
 /// 短 IPC 已验证接收方地址空间，双方沿用同一调度上下文和截止点。
 #[inline(always)]
-pub(super) unsafe fn handoff<C: KernelConfig>(
-    mut kernel: KernelEntry<'_, C>,
+pub(super) unsafe fn handoff(
+    kernel: &mut KernelState,
+    next: *mut Tcb,
     badge: u64,
     info: MessageInfo,
     registers: *const Tcb,
 ) -> ! {
     // SAFETY: 快速 IPC 已完成所有权交接，目标不同于发起调用的线程且其 ASID 有效。
     unsafe {
-        let next = kernel.current();
         let cap = (*next).cap(TcbSlot::VSpace);
         let ttbr = ttbr0_value(cap.address(), cap.mapping().asid());
         let install = if kernel.context.active_ttbr0 == ttbr { trap::KEEP_TTBR0 } else { ttbr };
         kernel.context.active_ttbr0 = ttbr;
         Tcb::set_current(next);
-        kernel.unlock();
         trap::restore_ipc(badge, info, install, registers)
     }
 }
 
-unsafe fn selected_ttbr<C: KernelConfig>(kernel: &KernelEntry<'_, C>, thread: *mut Tcb) -> u64 {
+unsafe fn selected_ttbr(kernel: &KernelState, thread: *mut Tcb) -> u64 {
     // SAFETY: 被选中线程在本核存活，页表须仍与其 ASID 关联。
     let cap = unsafe { (*thread).cap(TcbSlot::VSpace) };
     if kernel.valid_vspace(cap) {
@@ -198,12 +195,13 @@ fn wait_irq() {
 
 pub(super) unsafe fn fault<C: KernelConfig>(label: FaultLabel, details: &[u64; 3]) -> ! {
     unsafe {
-        let mut k = KernelEntry::<C>::new();
-        let pc = (*k.current()).frame.fault_ip();
-        k.account(regs::cntvct_el0());
-        if (*k.current()).state == ThreadState::Runnable {
-            k.raise_exception(label, pc, details);
+        let mut k = KERNEL.fake_lock();
+        let current = Tcb::current();
+        let pc = (*current).frame.fault_ip();
+        k.account::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0());
+        if (*current).state == ThreadState::Runnable {
+            k.raise_exception::<RAM_VIRT_BASE>(current, label, pc, details);
         }
-        finish(k)
+        finish::<C>(&mut k, current)
     }
 }

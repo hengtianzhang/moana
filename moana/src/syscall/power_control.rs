@@ -4,9 +4,10 @@
 use moa_boot::PsciFunction;
 use moa_uapi::{CpuState, ErrorCode, PowerControlOp};
 
-use super::{Invocation, InvocationError, KernelEntry};
+use super::{Invocation, InvocationError};
 use crate::arch;
 use crate::config::KernelConfig;
+use crate::kernel::KernelState;
 
 const fn denied() -> InvocationError {
     InvocationError::new(ErrorCode::IllegalOperation)
@@ -23,8 +24,8 @@ const fn finish_cpu_on(status: i32) -> Result<(), InvocationError> {
     }
 }
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    fn cpu_state(&self, cpu: usize) -> Result<CpuState, InvocationError> {
+impl KernelState {
+    fn cpu_state<C: KernelConfig>(&self, cpu: usize) -> Result<CpuState, InvocationError> {
         if cpu == self.topology.cpuid {
             return Ok(CpuState::Online);
         }
@@ -35,7 +36,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         u64::try_from(state).ok().and_then(CpuState::try_from).ok_or_else(denied)
     }
 
-    pub(crate) unsafe fn invoke_power_control(
+    pub(crate) unsafe fn invoke_power_control<C: KernelConfig>(
         &mut self,
         request: &Invocation,
     ) -> Result<(), InvocationError> {
@@ -56,7 +57,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
                 }
                 if op == PowerControlOp::CpuState {
-                    self.syscall.result[0] = self.cpu_state(cpu)?.value();
+                    self.syscall.result[0] = self.cpu_state::<C>(cpu)?.value();
                     self.syscall.result_len = 1;
                 } else {
                     if cpu == self.topology.cpuid {
@@ -90,7 +91,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             | PowerControlOp::SuspendLight => {
                 if op == PowerControlOp::SuspendDeep {
                     for cpu in 0..self.topology.cpus.len() {
-                        if cpu != self.topology.cpuid && self.cpu_state(cpu)? != CpuState::Off {
+                        if cpu != self.topology.cpuid && self.cpu_state::<C>(cpu)? != CpuState::Off
+                        {
                             return Err(InvocationError::new(ErrorCode::ResourceBusy));
                         }
                     }
@@ -99,7 +101,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     // 管理应用负责协调下线顺序。固件中须还能看到另一颗在线的核。
                     let mut online = false;
                     for cpu in 0..self.topology.cpus.len() {
-                        if cpu != self.topology.cpuid && self.cpu_state(cpu)? == CpuState::Online {
+                        if cpu != self.topology.cpuid
+                            && self.cpu_state::<C>(cpu)? == CpuState::Online
+                        {
                             online = true;
                             break;
                         }
@@ -113,7 +117,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     target_os = "none",
                     target_abi = "softfloat"
                 ))]
-                return unsafe { arch::sleep(self, op) };
+                return unsafe { arch::sleep::<C>(self, request.thread, op) };
                 #[cfg(not(all(
                     target_arch = "aarch64",
                     target_os = "none",

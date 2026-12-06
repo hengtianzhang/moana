@@ -6,11 +6,11 @@ use core::ptr;
 use moa_uapi::{CapRights, ErrorCode, IrqControlOp, IrqHandlerOp};
 
 use super::{
-    Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, KernelEntry,
-    Notification, Tcb,
+    Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, Notification, Tcb,
 };
 use crate::arch;
 use crate::config::KernelConfig;
+use crate::kernel::KernelState;
 
 #[derive(Debug)]
 pub(crate) struct IrqState {
@@ -19,8 +19,8 @@ pub(crate) struct IrqState {
     notification: CapabilitySlot,
 }
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    pub(crate) unsafe fn invoke_irq(
+impl KernelState {
+    pub(crate) unsafe fn invoke_irq<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         request: &Invocation,
     ) -> Result<(), InvocationError> {
@@ -29,18 +29,20 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let cap = &(*request.slot).cap;
             match cap.kind() {
                 CapabilityKind::IrqControl => match IrqControlOp::try_from(request.label) {
-                    Some(IrqControlOp::ConfigureHandler) => self.configure_irq_handler(request),
+                    Some(IrqControlOp::ConfigureHandler) => {
+                        self.configure_irq_handler::<C>(request)
+                    },
                     Some(IrqControlOp::ConfigureIpiSignal) => self.configure_ipi_signal(request),
                     None => Err(InvocationError::new(ErrorCode::IllegalOperation)),
                 },
-                CapabilityKind::IrqHandler => self.invoke_irq_handler(request, cap),
+                CapabilityKind::IrqHandler => self.invoke_irq_handler::<C, RAM_BASE>(request, cap),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             }
         }
     }
 
     #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-    pub(super) unsafe fn signal_ipi(&self, cap: &Capability) {
+    pub(super) unsafe fn signal_ipi<C: KernelConfig>(&self, cap: &Capability) {
         // SAFETY: 能力持有发放时验证的非空掩码，尾字的有效位均对应已配置的核。
         unsafe {
             for word in 0..self.topology.cpus.len().div_ceil(64) {
@@ -48,26 +50,30 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 while mask != 0 {
                     let bit = mask.trailing_zeros() as usize;
                     mask &= mask - 1;
-                    self.send_ipi_to(cap, word * 64 + bit);
+                    self.send_ipi_to::<C>(cap, word * 64 + bit);
                 }
             }
         }
     }
 
-    #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-    pub(super) unsafe fn send_ipi_to(&self, cap: &Capability, cpu: usize) {
-        // SAFETY: 调用方从能力的已验证掩码取得目标核编号。
-        unsafe {
-            self.irq.gic.send_ipi::<C>(
-                cap.data().truncate(),
-                self.topology.cpus,
-                cpu,
-                cpu == self.topology.cpuid,
-            );
+    pub(super) unsafe fn send_ipi_to<C: KernelConfig>(&self, cap: &Capability, cpu: usize) {
+        cfg_select! {
+            all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+                // SAFETY: 调用方从能力的已验证掩码取得目标核编号。
+                unsafe {
+                    self.irq.gic.send_ipi::<C>(
+                        cap.data().truncate(),
+                        self.topology.cpus,
+                        cpu,
+                        cpu == self.topology.cpuid,
+                    );
+                }
+            }
+            _ => { let _ = (self, cap, cpu, &C::IRQCHIP); unreachable!() }
         }
     }
 
-    unsafe fn configure_irq_handler(
+    unsafe fn configure_irq_handler<C: KernelConfig>(
         &mut self,
         request: &Invocation,
     ) -> Result<(), InvocationError> {
@@ -150,7 +156,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         Ok(())
     }
 
-    unsafe fn invoke_irq_handler(
+    unsafe fn invoke_irq_handler<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         request: &Invocation,
         handler: &Capability,
@@ -170,11 +176,13 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     {
                         return Err(InvocationError::argument(ErrorCode::InvalidCapability, 1));
                     }
-                    let derived = Self::derive_cap(request.extra[0], notification)?;
-                    self.delete_slot(destination)?;
+                    let derived = Self::derive_cap::<RAM_BASE>(request.extra[0], notification)?;
+                    self.delete_slot::<C, RAM_BASE>(request.thread, destination)?;
                     Self::insert_cap(request.extra[0], destination, derived);
                 },
-                IrqHandlerOp::Clear => self.delete_slot(destination)?,
+                IrqHandlerOp::Clear => {
+                    self.delete_slot::<C, RAM_BASE>(request.thread, destination)?;
+                },
                 IrqHandlerOp::Ack => {
                     #[cfg(all(
                         target_arch = "aarch64",
@@ -182,7 +190,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         target_abi = "softfloat"
                     ))]
                     {
-                        self.ack_irq(handler);
+                        self.ack_irq::<C>(handler);
                     }
                     #[cfg(not(all(
                         target_arch = "aarch64",
@@ -197,7 +205,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     }
 
     #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-    pub(super) unsafe fn ack_irq(&mut self, handler: &Capability) {
+    pub(super) unsafe fn ack_irq<C: KernelConfig>(&mut self, handler: &Capability) {
         // SAFETY: 当前核独占由 handler 保活的 IRQ 状态和对应的 GIC 路由。
         unsafe {
             let state = handler.pointer::<IrqState>();
@@ -208,8 +216,9 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    pub(crate) unsafe fn finalise_irq(
+    pub(crate) unsafe fn finalise_irq<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
+        current: *mut Tcb,
         handler: &Capability,
     ) -> Result<(), InvocationError> {
         let irq = handler.data().truncate::<u32>();
@@ -220,7 +229,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 self.irq.gic.mask_irq::<C>(irq, true);
             }
             let state = handler.pointer::<IrqState>();
-            self.delete_slot(&raw mut (*state).notification)?;
+            self.delete_slot::<C, RAM_BASE>(current, &raw mut (*state).notification)?;
             self.irq.lines[irq as usize] = ptr::null_mut();
         }
         Ok(())
@@ -231,10 +240,15 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     /// # Safety
     ///
     /// 异常入口已保存当前现场；所有对象、内部能力槽和队列由本核独占。
-    pub(crate) unsafe fn handle_irq(&mut self, irq: u32, now: u64) -> *mut Tcb {
+    pub(crate) unsafe fn handle_irq<C: KernelConfig, const RAM_BASE: u64>(
+        &mut self,
+        current: *mut Tcb,
+        irq: u32,
+        now: u64,
+    ) -> *mut Tcb {
         // SAFETY: 入口保证对象有效，通知能力的 MDB 关系保持对象存活。
         unsafe {
-            self.account(now);
+            self.account::<C, RAM_BASE>(current, now);
             if let Some(&state) = self.irq.lines.get(irq as usize) {
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
                 {
@@ -250,7 +264,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     }
                 }
             }
-            self.finish_schedule(now)
+            self.finish_schedule::<C, RAM_BASE>(current, now)
         }
     }
 }

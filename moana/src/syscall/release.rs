@@ -3,11 +3,11 @@
 
 use core::ptr;
 
+use super::Tcb;
 use super::queue::{Ready, Ring};
-use super::{KernelEntry, Tcb};
-use crate::config::KernelConfig;
+use crate::kernel::KernelState;
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
+impl KernelState {
     pub(super) unsafe fn insert_release(&mut self, thread: *mut Tcb, deadline: u64) {
         // SAFETY: thread 尚未排队。同组只有环首进入按截止点排序的双向链。
         unsafe {
@@ -94,8 +94,13 @@ impl Tcb {
 
 #[cfg(test)]
 mod tests {
+    mod config {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/board.rs"));
+    }
+
     use core::{array, ptr};
 
+    use config::TestBoard;
     use moa_time::Tick;
 
     use super::Tcb;
@@ -104,8 +109,7 @@ mod tests {
 
     #[test]
     fn simultaneous_refills_append_fifo_and_dispatch_highest_active_priority() {
-        let mut global = KernelState::test_storage();
-        let mut kernel = KernelState::test_entry(&mut global);
+        let mut kernel = KernelState::test_storage();
         let mut threads: [Tcb; 68] = array::from_fn(|_| Tcb::STOPPED);
         let mut refills = [[Refill::EMPTY; 2]; 68];
         // SAFETY: 各线程独占自己的 SC，所有队列和预算数据在测试结束前地址稳定。
@@ -121,13 +125,13 @@ mod tests {
                 threads[i].domain = u8::from(i == 65);
                 threads[i].priority = if i == 66 { 255 } else { 4 };
                 threads[i].state = ThreadState::Runnable;
-                kernel.bind_sc(&raw mut sc[i], &raw mut threads[i]);
+                kernel.bind_sc(ptr::null_mut(), &raw mut sc[i], &raw mut threads[i]);
             }
-            kernel.set_priority(&raw mut threads[2], 5);
+            kernel.set_priority(ptr::null_mut(), &raw mut threads[2], 5);
             kernel.cancel_ipc(&raw mut threads[1]);
             kernel.unbind_sc_thread(&raw mut sc[32]);
-            assert_eq!(kernel.tick(50), &raw mut threads[66]);
-            assert_eq!(kernel.next_deadline(), Some(Tick::from(51)));
+            assert_eq!(kernel.tick::<TestBoard, 0>(ptr::null_mut(), 50), &raw mut threads[66]);
+            assert_eq!(kernel.next_deadline(&raw mut threads[66]), Some(Tick::from(51)));
             assert_eq!(kernel.ready.queues[1][4].head, &raw mut threads[65]);
             assert_eq!(kernel.ready.queues[0][5].head, &raw mut threads[2]);
             for i in (0..65).filter(|i| ![1, 2, 32].contains(i)) {
@@ -135,7 +139,7 @@ mod tests {
                 kernel.dequeue_ready(&raw mut threads[i]);
             }
             assert!(kernel.ready.queues[0][4].tail.is_null());
-            assert_eq!(kernel.tick(51), &raw mut threads[66]);
+            assert_eq!(kernel.tick::<TestBoard, 0>(&raw mut threads[66], 51), &raw mut threads[66]);
             assert_eq!(kernel.sched.release.head, ptr::null_mut());
             assert_eq!(kernel.ready.queues[0][4].head, &raw mut threads[67]);
         }

@@ -4,9 +4,9 @@
 use moa_uapi::BreakpointType;
 
 use super::regs::{self, DebugSlots};
-use crate::config::KernelConfig;
 use crate::kernel::{KERNEL, Tcb};
-use crate::syscall::{DebugContext, KernelEntry};
+use crate::mmap::RAM_VIRT_BASE;
+use crate::syscall::DebugContext;
 
 #[inline(always)]
 pub(super) unsafe fn restore() {
@@ -101,7 +101,7 @@ unsafe fn load(state: Option<&DebugContext>, slots: u32, breaks: usize, step: bo
 }
 
 /// 识别触发异常的调试槽；多步执行未结束时直接恢复用户现场。
-pub(super) unsafe fn exception<C: KernelConfig>(class: u64, esr: u64) -> Option<[u64; 3]> {
+pub(super) unsafe fn exception(class: u64, esr: u64) -> Option<[u64; 3]> {
     // SAFETY: 入口已经保存当前线程的用户现场，调试状态只在本核修改。
     unsafe {
         let tcb = Tcb::current();
@@ -142,9 +142,7 @@ pub(super) unsafe fn exception<C: KernelConfig>(class: u64, esr: u64) -> Option<
                 (BreakpointType::SingleStep, pc, id)
             },
             _ => {
-                let k = KernelEntry::<C>::new();
-                let id = k.software_breakpoint_id(pc, &*tcb, esr);
-                k.unlock();
+                let id = KERNEL.get().software_breakpoint_id::<RAM_VIRT_BASE>(pc, &*tcb, esr);
                 (BreakpointType::SoftwareBreakRequest, pc, id)
             },
         };

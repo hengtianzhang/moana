@@ -14,12 +14,12 @@ use moa_uapi::{
 use super::boot::boot_table;
 use crate::arch::{self, TrapFrame};
 use crate::config::{KernelConfig, user_hwcap};
-use crate::kernel::KERNEL;
+use crate::kernel::{KERNEL, KernelState};
 use crate::memblock::Memblock;
 use crate::mmap::{RAM_VIRT_BASE, RootPages, init_paging, init_root_vspace, phys_to_virt};
 use crate::syscall::{
     AsidPool, AsidPoolEntry, Capability, CapabilityKind, CapabilitySlot, FpContext, IrqState,
-    KernelEntry, Mapping, Refill, SchedulingContext, Tcb, TcbSlot, ThreadState, UntypedRegion,
+    Mapping, Refill, SchedulingContext, Tcb, TcbSlot, ThreadState, UntypedRegion,
 };
 
 #[moa_sec_macros::init]
@@ -132,7 +132,7 @@ unsafe fn allocate<T>(memblock: &mut Memblock, bytes: u64, align: u64) -> *mut T
 }
 
 #[moa_sec_macros::init]
-unsafe fn root_cnode<C: KernelConfig>(
+unsafe fn root_cnode(
     memblock: &mut Memblock,
     pages: &RootPages,
     mappings: &MappingSlots,
@@ -201,8 +201,8 @@ unsafe fn root_cnode<C: KernelConfig>(
             (InitialCap::IpcBufferFrame, &raw mut (*tcb).slots[TcbSlot::IpcBuffer.value()]),
         ] {
             let source = cnode.add(arch::word_to_usize(slot.value()));
-            let cap = KernelEntry::<C>::derive_cap(source, &(*source).cap).unwrap();
-            KernelEntry::<C>::insert_cap(source, dest, cap);
+            let cap = KernelState::derive_cap::<RAM_VIRT_BASE>(source, &(*source).cap).unwrap();
+            KernelState::insert_cap(source, dest, cap);
         }
 
         (cnode, radix)
@@ -389,7 +389,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         (*tcb).mcp = u8::MAX;
         let stack_base = boot.root_task.stack.base;
         let mappings = MappingSlots::new(&pages, stack_base);
-        let (cnode, radix) = root_cnode::<C>(memblock, &pages, &mappings, tcb, sc, pool);
+        let (cnode, radix) = root_cnode(memblock, &pages, &mappings, tcb, sc, pool);
         mappings.install(&pages, stack_base, cnode);
         (*tcb).set_buffer_address(pages.ipc_address, RAM_VIRT_BASE);
         let info_address =

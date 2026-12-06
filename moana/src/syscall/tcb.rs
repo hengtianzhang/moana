@@ -12,10 +12,11 @@ use moa_uapi::{
 
 use super::cnode::update_data;
 use super::{
-    Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, KernelEntry,
-    Notification, Tcb, TcbSlot, ThreadState, ipc,
+    Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, Notification, Tcb,
+    TcbSlot, ThreadState, ipc,
 };
 use crate::config::KernelConfig;
+use crate::kernel::KernelState;
 
 impl Tcb {
     /// 安装或清空内部 Frame 槽后，记录 IPC buffer 在内核线性映射中的位置。
@@ -30,8 +31,8 @@ impl Tcb {
     }
 }
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    pub(crate) unsafe fn invoke_tcb(
+impl KernelState {
+    pub(crate) unsafe fn invoke_tcb<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         request: &Invocation,
         call: bool,
@@ -44,34 +45,41 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             self.syscall.restore_registers |=
                 needs_context_restore(operation, thread == request.thread);
             match operation {
-                TcbOp::Configure => self.configure_thread(request, thread)?,
-                TcbOp::SetCNode => self.set_cnode(request, thread)?,
-                TcbOp::SetVSpace => self.set_vspace(request, thread)?,
+                TcbOp::Configure => self.configure_thread::<C, RAM_BASE>(request, thread)?,
+                TcbOp::SetCNode => self.set_cnode::<C, RAM_BASE>(request, thread)?,
+                TcbOp::SetVSpace => self.set_vspace::<C, RAM_BASE>(request, thread)?,
                 TcbOp::SetIpcBuffer => {
                     request.require(1, 1)?;
                     let address = request.word(0);
-                    let cap = Self::buffer_cap(request.extra[0], address)?;
-                    self.replace_ipc_buffer(thread, request.extra[0], &cap, address)?;
+                    let cap = Self::buffer_cap::<RAM_BASE>(request.extra[0], address)?;
+                    self.replace_ipc_buffer::<C, RAM_BASE>(
+                        request.thread,
+                        thread,
+                        request.extra[0],
+                        &cap,
+                        address,
+                    )?;
                 },
                 TcbOp::SetPriority | TcbOp::SetMcPriority => {
                     request.require(1, 1)?;
                     let priority = Self::authorized_priority(request.cap(0), request.word(0))?;
                     if operation == TcbOp::SetPriority {
-                        self.set_priority(thread, priority);
+                        self.set_priority(request.thread, thread, priority);
                     } else {
                         (*thread).mcp = priority;
                     }
                 },
                 TcbOp::SetFaultEndpoint | TcbOp::SetTimeoutEndpoint | TcbOp::SetDebugEndpoint => {
                     request.require(0, 1)?;
-                    let cap = Self::fault_endpoint_cap(request.extra[0])?;
+                    let cap = Self::fault_endpoint_cap::<RAM_BASE>(request.extra[0])?;
                     let slot = match operation {
                         TcbOp::SetFaultEndpoint => TcbSlot::FaultEndpoint,
                         TcbOp::SetTimeoutEndpoint => TcbSlot::TimeoutEndpoint,
                         TcbOp::SetDebugEndpoint => TcbSlot::DebugEndpoint,
                         _ => unreachable!(),
                     };
-                    self.replace_thread_cap(
+                    self.replace_thread_cap::<C, RAM_BASE>(
+                        request.thread,
                         ptr::addr_of_mut!((*thread).slots[slot.value()]),
                         request.extra[0],
                         &cap,
@@ -81,7 +89,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 TcbOp::WriteRegisters => self.write_registers(request, thread)?,
                 TcbOp::CopyRegisters => self.copy_registers(request, thread)?,
                 TcbOp::Suspend => self.suspend_thread(thread),
-                TcbOp::Resume => self.resume_thread(thread),
+                TcbOp::Resume => self.resume_thread(request.thread, thread),
                 TcbOp::BindNotification => {
                     request.require(0, 1)?;
                     let cap = request.cap(0);
@@ -111,7 +119,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    unsafe fn configure_thread(
+    unsafe fn configure_thread<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         request: &Invocation,
         thread: *mut Tcb,
@@ -128,17 +136,24 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let sp = request.word(2);
             let pc = request.word(3);
             let arg0 = request.word(4);
-            let cnode = Self::cnode_cap(cnode_source, cnode_data)?;
-            let vspace = Self::vspace_cap(vspace_source)?;
-            let buffer = Self::buffer_cap(buffer_source, ipc_buffer)?;
+            let cnode = Self::cnode_cap::<RAM_BASE>(cnode_source, cnode_data)?;
+            let vspace = Self::vspace_cap::<RAM_BASE>(vspace_source)?;
+            let buffer = Self::buffer_cap::<RAM_BASE>(buffer_source, ipc_buffer)?;
 
-            self.replace_thread_cap(
+            self.replace_thread_cap::<C, RAM_BASE>(
+                request.thread,
                 &raw mut (*thread).slots[TcbSlot::CSpace.value()],
                 cnode_source,
                 &cnode,
             )?;
-            self.replace_vspace(thread, vspace_source, &vspace)?;
-            self.replace_ipc_buffer(thread, buffer_source, &buffer, ipc_buffer)?;
+            self.replace_vspace::<C, RAM_BASE>(request.thread, thread, vspace_source, &vspace)?;
+            self.replace_ipc_buffer::<C, RAM_BASE>(
+                request.thread,
+                thread,
+                buffer_source,
+                &buffer,
+                ipc_buffer,
+            )?;
             let user = &mut (*thread).frame.user;
             user.sp = sp;
             user.pc = pc;
@@ -148,7 +163,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    unsafe fn set_cnode(
+    unsafe fn set_cnode<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         request: &Invocation,
         thread: *mut Tcb,
@@ -157,12 +172,17 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         // SAFETY: 分发已解析源槽，内部 CSpace 槽使用单独派生的能力。
         unsafe {
             let source = request.extra[0];
-            let cap = Self::cnode_cap(source, request.word(0))?;
-            self.replace_thread_cap(&raw mut (*thread).slots[TcbSlot::CSpace.value()], source, &cap)
+            let cap = Self::cnode_cap::<RAM_BASE>(source, request.word(0))?;
+            self.replace_thread_cap::<C, RAM_BASE>(
+                request.thread,
+                &raw mut (*thread).slots[TcbSlot::CSpace.value()],
+                source,
+                &cap,
+            )
         }
     }
 
-    unsafe fn cnode_cap(
+    unsafe fn cnode_cap<const RAM_BASE: u64>(
         source: *mut CapabilitySlot,
         cnode_data: u64,
     ) -> Result<Capability, InvocationError> {
@@ -173,11 +193,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             let cap = if cnode_data == 0 { cap } else { &update_data(cap, cnode_data, false)? };
-            Self::derive_cap(source, cap)
+            Self::derive_cap::<RAM_BASE>(source, cap)
         }
     }
 
-    unsafe fn set_vspace(
+    unsafe fn set_vspace<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         request: &Invocation,
         thread: *mut Tcb,
@@ -186,24 +206,27 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         // SAFETY: 分发已解析源槽，派生阶段校验 VSpace 已分配 ASID。
         unsafe {
             let source = request.extra[0];
-            let cap = Self::vspace_cap(source)?;
-            self.replace_vspace(thread, source, &cap)
+            let cap = Self::vspace_cap::<RAM_BASE>(source)?;
+            self.replace_vspace::<C, RAM_BASE>(request.thread, thread, source, &cap)
         }
     }
 
-    unsafe fn vspace_cap(source: *mut CapabilitySlot) -> Result<Capability, InvocationError> {
+    unsafe fn vspace_cap<const RAM_BASE: u64>(
+        source: *mut CapabilitySlot,
+    ) -> Result<Capability, InvocationError> {
         // SAFETY: 源槽已经过调用者的 CSpace 查找。
         unsafe {
             let cap = &(*source).cap;
             if cap.kind() != CapabilityKind::VSpace {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
-            Self::derive_cap(source, cap)
+            Self::derive_cap::<RAM_BASE>(source, cap)
         }
     }
 
-    unsafe fn replace_vspace(
+    unsafe fn replace_vspace<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
+        current: *mut Tcb,
         thread: *mut Tcb,
         source: *mut CapabilitySlot,
         cap: &Capability,
@@ -213,20 +236,22 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let old_vspace = (*thread).cap(TcbSlot::VSpace);
             let changed = old_vspace.address() != cap.address()
                 || old_vspace.mapping().asid() != cap.mapping().asid();
-            self.replace_thread_cap(
+            self.replace_thread_cap::<C, RAM_BASE>(
+                current,
                 &raw mut (*thread).slots[TcbSlot::VSpace.value()],
                 source,
                 cap,
             )?;
             if changed && !(*thread).debug.is_null() {
-                self.clear_software_breakpoints((*thread).debug);
+                self.clear_software_breakpoints::<C>((*thread).debug);
             }
             Ok(())
         }
     }
 
-    unsafe fn replace_ipc_buffer(
+    unsafe fn replace_ipc_buffer<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
+        current: *mut Tcb,
         thread: *mut Tcb,
         source: *mut CapabilitySlot,
         cap: &Capability,
@@ -234,7 +259,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     ) -> Result<(), InvocationError> {
         // SAFETY: 目标 TCB 有效，源槽、派生能力和地址已经校验。
         unsafe {
-            self.replace_thread_cap(
+            self.replace_thread_cap::<C, RAM_BASE>(
+                current,
                 &raw mut (*thread).slots[TcbSlot::IpcBuffer.value()],
                 source,
                 cap,
@@ -244,7 +270,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    unsafe fn buffer_cap(
+    unsafe fn buffer_cap<const RAM_BASE: u64>(
         source: *mut CapabilitySlot,
         address: u64,
     ) -> Result<Capability, InvocationError> {
@@ -260,11 +286,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if cap.kind() != CapabilityKind::Frame || cap.device() {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
-            Self::derive_cap(source, cap)
+            Self::derive_cap::<RAM_BASE>(source, cap)
         }
     }
 
-    unsafe fn fault_endpoint_cap(
+    unsafe fn fault_endpoint_cap<const RAM_BASE: u64>(
         source: *mut CapabilitySlot,
     ) -> Result<Capability, InvocationError> {
         // SAFETY: 验证能力类型、权限并派生后才允许进入线程内部槽。
@@ -276,19 +302,20 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if !cap.can_call_endpoint() {
                 return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
             }
-            Self::derive_cap(source, cap)
+            Self::derive_cap::<RAM_BASE>(source, cap)
         }
     }
 
-    unsafe fn replace_thread_cap(
+    unsafe fn replace_thread_cap<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
+        current: *mut Tcb,
         destination: *mut CapabilitySlot,
         source: *mut CapabilitySlot,
         cap: &Capability,
     ) -> Result<(), InvocationError> {
         // SAFETY: 目标为内部槽；删除旧引用后重新核对源，避免级联删除造成悬空能力。
         unsafe {
-            self.delete_slot(destination)?;
+            self.delete_slot::<C, RAM_BASE>(current, destination)?;
             if cap.kind() != CapabilityKind::Null {
                 if (*source).cap.kind() != cap.kind() || (*source).cap.address() != cap.address() {
                     return Err(InvocationError::new(ErrorCode::IllegalOperation));
@@ -314,7 +341,12 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         Ok(value.truncate())
     }
 
-    pub(crate) unsafe fn set_priority(&mut self, thread: *mut Tcb, priority: u8) {
+    pub(crate) unsafe fn set_priority(
+        &mut self,
+        current: *mut Tcb,
+        thread: *mut Tcb,
+        priority: u8,
+    ) {
         // SAFETY: 必须在改变优先级之前，从使用旧优先级索引的队列摘除。
         unsafe {
             let pending = (*thread).release_at > self.sched.released_through;
@@ -328,7 +360,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if !queue.is_null() {
                 self.append_waiter(queue, thread);
             }
-            if pending || thread != self.current {
+            if pending || thread != current {
                 self.enqueue_ready(thread);
             }
         }
@@ -399,7 +431,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             }
             if request.word(0) & WriteRegistersFlags::RESUME_TARGET.value() != 0 {
                 self.syscall.restore_registers = true;
-                self.resume_thread(thread);
+                self.resume_thread(request.thread, thread);
             }
             Ok(())
         }
@@ -430,7 +462,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 sanitize_context(thread);
             }
             if flags.contains(CopyRegistersFlags::RESUME_TARGET) {
-                self.resume_thread(thread);
+                self.resume_thread(request.thread, thread);
             }
             Ok(())
         }
@@ -450,7 +482,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    pub(crate) unsafe fn resume_thread(&mut self, thread: *mut Tcb) {
+    pub(crate) unsafe fn resume_thread(&mut self, current: *mut Tcb, thread: *mut Tcb) {
         // SAFETY: 不重复重启运行中的线程；取消阻塞后重新执行对应用户指令。
         unsafe {
             if (*thread).state == ThreadState::Runnable {
@@ -459,7 +491,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             self.suspend_thread(thread);
             (*thread).state = ThreadState::Runnable;
             let sc = (*thread).sc;
-            if !sc.is_null() && (*sc).sporadic() && thread != self.current {
+            if !sc.is_null() && (*sc).sporadic() && thread != current {
                 (*sc).unblock(self.sched.now);
             }
             self.enqueue_ready(thread);

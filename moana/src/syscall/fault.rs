@@ -8,11 +8,11 @@ use moa_uapi::{BreakpointType, FaultLabel, LookupError, MessageInfo};
 
 use super::error::write_lookup_error;
 use super::tcb::sanitize_context;
-use super::{KernelEntry, Tcb, TcbSlot, ThreadState};
-use crate::config::KernelConfig;
+use super::{Tcb, TcbSlot, ThreadState};
+use crate::kernel::KernelState;
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
-    pub(crate) unsafe fn capability_fault(
+impl KernelState {
+    pub(crate) unsafe fn capability_fault<const RAM_BASE: u64>(
         &mut self,
         thread: *mut Tcb,
         address: u64,
@@ -26,7 +26,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             (*thread).fault_address = address;
             (*thread).fault_receive = receive;
             (*thread).lookup_fault = lookup;
-            self.send_fault(thread, FaultLabel::Capability);
+            self.send_fault::<RAM_BASE>(thread, FaultLabel::Capability);
         }
     }
 
@@ -35,23 +35,23 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
     /// # Safety
     ///
     /// 当前线程和全部内核对象必须有效且独占，现场须已保存。
-    pub(crate) unsafe fn raise_exception(
+    pub(crate) unsafe fn raise_exception<const RAM_BASE: u64>(
         &mut self,
+        thread: *mut Tcb,
         label: FaultLabel,
         pc: u64,
         details: &[u64; 3],
     ) {
         // SAFETY: 调用方保证当前线程有效，故障发送只使用已安装并保活的能力。
         unsafe {
-            let thread = self.current;
             (*thread).fault = label.value();
             (*thread).fault_pc = pc;
             (*thread).fault_details = *details;
-            self.send_fault(thread, label);
+            self.send_fault::<RAM_BASE>(thread, label);
         }
     }
 
-    pub(crate) unsafe fn raise_timeout(
+    pub(crate) unsafe fn raise_timeout<const RAM_BASE: u64>(
         &mut self,
         thread: *mut Tcb,
         badge: u64,
@@ -62,11 +62,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             (*thread).fault = FaultLabel::Timeout.value();
             (*thread).fault_pc = (*thread).frame.user.pc;
             (*thread).fault_details = [badge, consumed_ns.value(), 0];
-            self.send_fault(thread, FaultLabel::Timeout);
+            self.send_fault::<RAM_BASE>(thread, FaultLabel::Timeout);
         }
     }
 
-    unsafe fn send_fault(&mut self, thread: *mut Tcb, label: FaultLabel) {
+    unsafe fn send_fault<const RAM_BASE: u64>(&mut self, thread: *mut Tcb, label: FaultLabel) {
         // SAFETY: 内部端点能力已在能力派生链中保活。
         unsafe {
             let cap = match label {
@@ -86,7 +86,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 self.dequeue_ready(thread);
                 return;
             }
-            self.send_ipc(thread, *cap, true, true, label != FaultLabel::Timeout);
+            self.send_ipc::<RAM_BASE>(thread, *cap, true, true, label != FaultLabel::Timeout);
             self.sched.reschedule = true;
         }
     }

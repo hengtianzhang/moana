@@ -8,11 +8,11 @@ use moa_boot::USER_STACK_TOP;
 use moa_uapi::{BreakpointAccess, BreakpointType, CapRights, DebugContextOp, ErrorCode};
 
 use super::{
-    Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, KernelEntry, Tcb,
-    TcbSlot,
+    Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, Tcb, TcbSlot,
 };
 use crate::arch;
 use crate::config::KernelConfig;
+use crate::kernel::KernelState;
 
 const STEP_SLOT: usize = 32;
 const SOFTWARE_START: usize = STEP_SLOT + 1;
@@ -162,7 +162,7 @@ impl DebugContext {
     }
 }
 
-impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
+impl KernelState {
     fn breakpoint_index(&self, context: &DebugContext, id: u64) -> Result<usize, InvocationError> {
         let index = (id % ID_SLOTS) as usize;
         let live_id = match index {
@@ -180,7 +180,12 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         Ok(index)
     }
 
-    pub(crate) fn software_breakpoint_id(&self, address: u64, thread: &Tcb, esr: u64) -> u64 {
+    pub(crate) fn software_breakpoint_id<const RAM_BASE: u64>(
+        &self,
+        address: u64,
+        thread: &Tcb,
+        esr: u64,
+    ) -> u64 {
         if esr & u64::from(u16::MAX) != u64::from(SOFTWARE_BRK_IMM) {
             return 0;
         }
@@ -192,12 +197,12 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     && patch.address == address
                     && patch.vspace == vspace.address()
                     && patch.owner == thread.debug
-                    && self.debug_code_matches(vspace, address, patch.instruction)
+                    && self.debug_code_matches::<RAM_BASE>(vspace, address, patch.instruction)
             })
             .map_or(0, |patch| patch.id)
     }
 
-    pub(super) unsafe fn restore_debug_patch(pin: *mut CapabilitySlot) {
+    pub(super) unsafe fn restore_debug_patch<C: KernelConfig>(pin: *mut CapabilitySlot) {
         // SAFETY: 内部能力槽位于 SoftwareBreakpoint 起始处，且保活目标 Frame。
         unsafe {
             let patch = &mut *pin.cast::<SoftwareBreakpoint>();
@@ -209,34 +214,41 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    pub(super) unsafe fn clear_software_breakpoints(&mut self, context: *mut DebugContext) {
+    pub(super) unsafe fn clear_software_breakpoints<C: KernelConfig>(
+        &mut self,
+        context: *mut DebugContext,
+    ) {
         // SAFETY: 上下文尚存活，各非空槽对应一个有效的内部 Frame 引用。
         unsafe {
             for patch in &mut self.software_breakpoints {
                 if patch.id != 0 && patch.owner == context {
                     let pin = ptr::from_mut(patch).cast::<CapabilitySlot>();
-                    Self::restore_debug_patch(pin);
+                    Self::restore_debug_patch::<C>(pin);
                     Self::empty_slot(pin);
                 }
             }
         }
     }
 
-    pub(super) unsafe fn detach_debug(&mut self, context: *mut DebugContext) {
+    pub(super) unsafe fn detach_debug<C: KernelConfig>(
+        &mut self,
+        current: *mut Tcb,
+        context: *mut DebugContext,
+    ) {
         // SAFETY: 对象和已绑定的线程由本核保活，双方的链接在同一入口清除。
         unsafe {
-            self.clear_software_breakpoints(context);
+            self.clear_software_breakpoints::<C>(context);
             let thread = (*context).bound;
             if !thread.is_null() {
                 (*thread).debug = ptr::null_mut();
                 (*thread).frame.set_single_step(false);
                 (*context).bound = ptr::null_mut();
-                self.syscall.restore_registers |= thread == self.current;
+                self.syscall.restore_registers |= thread == current;
             }
         }
     }
 
-    unsafe fn set_software_breakpoint(
+    unsafe fn set_software_breakpoint<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         state: &mut DebugContext,
         request: &Invocation,
@@ -255,7 +267,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 state.bound.as_ref().ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
             let vspace = thread.cap(TcbSlot::VSpace);
             let frame = request.cap(0);
-            let instruction = self.debug_instruction(vspace, frame, address)?;
+            let instruction = self.debug_instruction::<RAM_BASE>(vspace, frame, address)?;
             let original = instruction.read_volatile();
             if original == SOFTWARE_BRK
                 || self
@@ -296,7 +308,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
     }
 
-    unsafe fn set_breakpoint(
+    unsafe fn set_breakpoint<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         state: &mut DebugContext,
         request: &Invocation,
@@ -325,13 +337,13 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     Ok(state.step_id)
                 },
                 BreakpointType::SoftwareBreakRequest => {
-                    self.set_software_breakpoint(state, request, argument)
+                    self.set_software_breakpoint::<C, RAM_BASE>(state, request, argument)
                 },
             }
         }
     }
 
-    pub(super) unsafe fn invoke_debug(
+    pub(super) unsafe fn invoke_debug<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         request: &Invocation,
     ) -> Result<(), InvocationError> {
@@ -360,11 +372,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     if state.bound.is_null() {
                         return Err(illegal);
                     }
-                    self.detach_debug(context);
+                    self.detach_debug::<C>(request.thread, context);
                     return Ok(());
                 },
                 DebugContextOp::SetBreakpoint => {
-                    let id = self.set_breakpoint(state, request, breaks)?;
+                    let id = self.set_breakpoint::<C, RAM_BASE>(state, request, breaks)?;
                     self.syscall.result[0] = id;
                     self.syscall.result_len = 1;
                 },
@@ -392,7 +404,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         SOFTWARE_START.. => {
                             let patch = &mut self.software_breakpoints[index - SOFTWARE_START];
                             let pin = ptr::from_mut(patch).cast::<CapabilitySlot>();
-                            Self::restore_debug_patch(pin);
+                            Self::restore_debug_patch::<C>(pin);
                             Self::empty_slot(pin);
                         },
                         _ => {
@@ -404,7 +416,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             }
             if let Some(thread) = state.bound.as_mut() {
                 thread.frame.set_single_step(state.single_step != 0);
-                self.syscall.restore_registers |= ptr::eq(thread, self.current);
+                self.syscall.restore_registers |= ptr::eq(thread, request.thread);
             }
             Ok(())
         }
