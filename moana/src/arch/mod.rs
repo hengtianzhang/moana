@@ -4,8 +4,7 @@ mod cache;
 mod debug;
 mod dispatch;
 mod entry;
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-mod fp_context;
+mod fp;
 mod frame;
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 mod gic;
@@ -27,8 +26,7 @@ pub(crate) use cache::{
 pub(crate) use debug::reset_debug;
 pub(crate) use dispatch::{begin, preemption_pending};
 pub use entry::__entry;
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-pub(crate) use fp_context::FpOwner;
+pub(crate) use fp::FpOwner;
 pub(crate) use frame::TrapFrame;
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 pub(crate) use gic::{Gic, SpiBank};

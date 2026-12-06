@@ -49,7 +49,6 @@ impl KernelState {
             if thread.is_null() {
                 return;
             }
-            #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             self.context.fp.detach(context);
             (*thread).fp = ptr::null_mut();
             (*thread).fp_used = false;
@@ -99,22 +98,12 @@ impl KernelState {
                             return Ok(());
                         }
                         let buffer = (*request.thread).register_buffer(true)?;
-                        #[cfg(all(
-                            target_arch = "aarch64",
-                            target_os = "none",
-                            target_abi = "softfloat"
-                        ))]
                         self.context.fp.snapshot(context);
                         let words = (&raw const (*context).user).cast::<u64>();
                         ipc::store_registers(buffer, words, start, count);
                         return Ok(());
                     }
                     let buffer = (*request.thread).register_buffer(false)?;
-                    #[cfg(all(
-                        target_arch = "aarch64",
-                        target_os = "none",
-                        target_abi = "softfloat"
-                    ))]
                     self.context.fp.detach(context);
                     self.syscall.restore_registers |= (*context).bound == request.thread;
                     let words = (&raw mut (*context).user).cast::<u64>();

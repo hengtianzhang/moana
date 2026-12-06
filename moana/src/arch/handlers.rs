@@ -3,7 +3,7 @@
 
 use moa_uapi::{AnyObject, Cap, FaultLabel, MessageInfo, Reply, Syscall, Waitable};
 
-use super::{TrapFrame, debug, dispatch, regs, trap};
+use super::{TrapFrame, debug, dispatch, fp, regs, trap};
 use crate::config::KernelConfig;
 use crate::halt;
 use crate::kernel::{KERNEL, KernelState, Tcb};
@@ -122,8 +122,7 @@ fn handle_non_vm_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
     // SAFETY: 用户异常入口已保存整数现场，当前 TCB 始终由本核独占。
     unsafe {
         match class {
-            #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-            0x07 if KERNEL.fake_lock().context.fp.fault() => {},
+            0x07 if fp::exception() => {},
             0x30 | 0x32 | 0x34 | 0x3c => {
                 if let Some(details) = debug::exception(class, esr) {
                     dispatch::fault::<C>(FaultLabel::Debug, &details);

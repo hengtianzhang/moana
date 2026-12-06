@@ -20,11 +20,9 @@ pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
         kernel.sched.now = regs::cntvct_el0();
         kernel.make_ready(thread);
         let thread = kernel.schedule(ptr::null_mut());
+        kernel.context.fp.init_fp();
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-        {
-            kernel.context.fp.init_fp();
-            kernel.irq.gic.mask_irq::<C>(u32::from(C::TIMER_INTID), false);
-        }
+        kernel.irq.gic.mask_irq::<C>(u32::from(C::TIMER_INTID), false);
         update_timer(kernel.next_deadline(thread).as_ref());
         dispatch::<C>(&mut kernel, thread)
     }

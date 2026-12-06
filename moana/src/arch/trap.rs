@@ -5,7 +5,7 @@
 
 use moa_uapi::MessageInfo;
 
-use super::{debug, handlers};
+use super::{debug, fp, handlers};
 use crate::config::KernelConfig;
 use crate::kernel::Tcb;
 
@@ -18,7 +18,6 @@ cfg_select! {
         use super::frame::TrapFrame;
         use super::regs;
         use crate::halt;
-        use crate::kernel::KERNEL;
 
         macro_rules! kernel_stack {
             () => {
@@ -307,8 +306,7 @@ pub(super) const KEEP_TTBR0: u64 = 1;
 unsafe fn prepare_fp_and_debug() {
     // SAFETY: 被选中线程独占寄存器现场，返回前恢复本核扩展状态。
     unsafe {
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-        KERNEL.fake_lock().context.fp.prepare();
+        fp::restore();
         debug::restore();
     }
 }
@@ -321,7 +319,7 @@ pub(super) unsafe fn return_to_user(ttbr: u64) -> ! {
     unsafe { prepare_fp_and_debug() };
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 被选中线程的返回现场已就绪。
+            // SAFETY: 被选中线程的返回现场已就绪，本核屏蔽异常直至 ERET。
             unsafe {
                 __return_to_user(&raw mut (*Tcb::current()).frame, ttbr)
             }

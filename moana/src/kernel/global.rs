@@ -8,9 +8,9 @@ use moa_sync::FakeLock;
 use moa_uapi::PhysRange;
 
 use super::scheduler::{DomainSchedule, ReadyQueues, Scheduler};
-use crate::arch::DebugSlots;
+use crate::arch::{DebugSlots, FpOwner};
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-use crate::arch::{FpOwner, Gic, Resume, SpiBank};
+use crate::arch::{Gic, Resume, SpiBank};
 use crate::syscall::{AsidPoolEntry, IrqState, SOFTWARE_SLOTS, SoftwareBreakpoint};
 
 /// 本核实现的硬件调试槽，以及当前已启用的槽和单步状态。
@@ -26,7 +26,6 @@ pub(crate) struct DebugRegisters {
 #[repr(C)]
 pub(crate) struct CpuContext {
     pub(crate) active_ttbr0: u64,
-    #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
     pub(crate) fp: FpOwner,
     pub(crate) debug: DebugRegisters,
 }
@@ -105,7 +104,6 @@ impl KernelState {
         Self {
             context: CpuContext {
                 active_ttbr0: 0,
-                #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
                 fp: FpOwner::new(),
                 debug: DebugRegisters { slots: 0, slot_counts: DebugSlots::NONE, step: false },
             },

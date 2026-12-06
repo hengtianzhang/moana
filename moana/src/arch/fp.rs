@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 惰性 FP 所有者切换；内核自身使用 softfloat。
 
-use core::arch::asm;
-use core::mem::offset_of;
 use core::ptr;
 
-use crate::kernel::Tcb;
+use crate::kernel::{KERNEL, Tcb};
 use crate::syscall::FpContext;
 
 #[derive(Debug)]
@@ -23,7 +21,8 @@ impl FpOwner {
     pub(crate) unsafe fn init_fp(&mut self) {
         // SAFETY: 本核独占初始化，内核使用 softfloat，在 ISB 后才允许访问 Q 寄存器。
         unsafe {
-            asm!("msr cpacr_el1, {}", "isb", in(reg) 1u64 << 20, options(nostack));
+            write_access(1);
+            moa_barrier::context_sync();
             self.access = 1;
         }
     }
@@ -33,7 +32,7 @@ impl FpOwner {
         unsafe {
             if self.access != access {
                 // 两种状态都允许 EL1 访问 FP。EL0 权限变化由 ERET 的上下文同步生效。
-                asm!("msr cpacr_el1, {}", in(reg) access << 20, options(nostack, preserves_flags));
+                write_access(access);
                 self.access = access;
             }
         }
@@ -52,35 +51,7 @@ impl FpOwner {
     pub(crate) unsafe fn snapshot(&self, context: *mut FpContext) {
         if self.owner == context {
             // SAFETY: 调用者保活上下文，内核独占本核，保存现场不改变硬件所有权。
-            unsafe { Self::save(context) };
-        }
-    }
-
-    #[inline(always)]
-    pub(super) unsafe fn prepare(&mut self) {
-        // SAFETY: IRQ 关闭，线程地址稳定；仅硬件所有者可直接使用 FP。
-        unsafe {
-            let thread = Tcb::current();
-            if (*thread).fp_used {
-                self.acquire((*thread).fp);
-            } else {
-                self.set_access(1);
-            }
-        }
-    }
-
-    #[inline(always)]
-    pub(super) unsafe fn fault(&mut self) -> bool {
-        // SAFETY: FP 异常来自当前 EL0 线程，绑定只在本核修改。
-        unsafe {
-            let thread = Tcb::current();
-            let context = (*thread).fp;
-            if context.is_null() {
-                return false;
-            }
-            self.acquire(context);
-            (*thread).fp_used = true;
-            true
+            unsafe { save(context) };
         }
     }
 
@@ -100,7 +71,73 @@ impl FpOwner {
         // SAFETY: 内核使用 softfloat，保存旧现场后才覆盖硬件寄存器。
         unsafe {
             self.save_owner();
-            asm!(
+            load(context);
+            self.owner = context;
+        }
+    }
+
+    /// 将硬件寄存器写回其所属的 FP 上下文，释放本核硬件所有权。
+    pub(super) unsafe fn save_owner(&mut self) {
+        if !self.owner.is_null() {
+            // SAFETY: 硬件所有者非空且仍存活，内核以 softfloat 运行。
+            unsafe { save(self.owner) };
+        }
+        self.owner = ptr::null_mut();
+    }
+}
+
+#[inline(always)]
+pub(super) unsafe fn restore() {
+    // SAFETY: IRQ 关闭，线程地址稳定；仅硬件所有者可直接使用 FP。
+    unsafe {
+        let mut kernel = KERNEL.fake_lock();
+        let fp = &mut kernel.context.fp;
+        let thread = Tcb::current();
+        if (*thread).fp_used {
+            fp.acquire((*thread).fp);
+        } else {
+            fp.set_access(1);
+        }
+    }
+}
+
+#[inline(always)]
+pub(super) unsafe fn exception() -> bool {
+    // SAFETY: FP 异常来自当前 EL0 线程，绑定只在本核修改。
+    unsafe {
+        let thread = Tcb::current();
+        let context = (*thread).fp;
+        if context.is_null() {
+            return false;
+        }
+        KERNEL.fake_lock().context.fp.acquire(context);
+        (*thread).fp_used = true;
+        true
+    }
+}
+
+#[inline(always)]
+unsafe fn write_access(access: u64) {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            // SAFETY: 调用者独占本核 FP 状态，access 是 CPACR_EL1 的 FPEN 字段值。
+            unsafe {
+                core::arch::asm!("msr cpacr_el1, {}", in(reg) access << 20, options(nostack, preserves_flags));
+            }
+        }
+        _ => { let _ = access; unreachable!() }
+    }
+}
+
+#[inline(always)]
+unsafe fn load(context: *mut FpContext) {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            use core::mem::offset_of;
+
+            // SAFETY: 调用者已保存旧所有者，目标上下文在恢复期间可读。
+            unsafe {
+                core::arch::asm!(
                     ".arch armv8-a",
                     "ldp q0, q1, [{base}, #0]",
                     "ldp q2, q3, [{base}, #32]",
@@ -126,25 +163,22 @@ impl FpOwner {
                     fpsr = const offset_of!(FpContext, user.fpsr),
                     fpcr = const offset_of!(FpContext, user.fpcr),
                     options(nostack),
-            );
-            self.owner = context;
+                );
+            }
         }
+        _ => { let _ = context; unreachable!() }
     }
+}
 
-    /// 将硬件寄存器写回其所属的 FP 上下文，释放本核硬件所有权。
-    pub(super) unsafe fn save_owner(&mut self) {
-        if !self.owner.is_null() {
-            // SAFETY: 硬件所有者非空且仍存活，内核以 softfloat 运行。
-            unsafe { Self::save(self.owner) };
-        }
-        self.owner = ptr::null_mut();
-    }
+#[inline(always)]
+unsafe fn save(context: *mut FpContext) {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            use core::mem::offset_of;
 
-    #[inline(always)]
-    unsafe fn save(context: *mut FpContext) {
-        // SAFETY: 调用者保证上下文属于本核硬件所有者且可写。
-        unsafe {
-            asm!(
+            // SAFETY: 调用者保活当前硬件所有者的上下文并保证独占写入。
+            unsafe {
+                core::arch::asm!(
                     ".arch armv8-a",
                     "stp q0, q1, [{base}, #0]",
                     "stp q2, q3, [{base}, #32]",
@@ -170,7 +204,9 @@ impl FpOwner {
                     fpsr = const offset_of!(FpContext, user.fpsr),
                     fpcr = const offset_of!(FpContext, user.fpcr),
                     options(nostack),
-            );
+                );
+            }
         }
+        _ => { let _ = context; unreachable!() }
     }
 }
