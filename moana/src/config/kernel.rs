@@ -7,7 +7,7 @@ use moa_sizes::Sizes;
 use moa_uapi::{PhysAddr, PhysRange};
 
 use super::{cpucap, psci};
-use crate::halt;
+use crate::arch;
 
 /// 板型的中断控制器类型和寄存器布局。
 /// 内核根据控制器版本和寄存器布局确定需要以 `Device` 属性映射的物理区间。
@@ -120,5 +120,5 @@ pub(crate) fn check_kernel_config<C: KernelConfig>(bootinfo: &BootInfo) {
         return;
     };
     bootinfo.report_kernel_status(status);
-    halt::halt();
+    arch::__halt();
 }

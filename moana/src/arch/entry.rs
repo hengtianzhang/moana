@@ -5,7 +5,7 @@ use super::trap::vector;
 use crate::config::KernelConfig;
 use crate::init::start_kernel;
 
-/// 由 `#[moana::runtime]` 生成的 `_head` 跳入，接管本核栈和异常向量，
+/// 由 `#[moana::runtime]` 生成的 `_head` 跳入，先置位 DAIF，再接管本核栈和异常向量，
 /// 然后校验启动信息并切换 `TTBR0_EL1`。
 ///
 /// # Safety
@@ -26,24 +26,25 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
             use moa_boot::{BootInfo, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus};
 
             use super::regs;
-            use crate::halt;
+            use crate::arch;
 
             #[moa_sec_macros::init]
             extern "C" fn validate_bootinfo(bootinfo: &BootInfo) -> &BootInfo {
                 if bootinfo.magic != BootInfo::MAGIC {
                     bootinfo.report_kernel_status(KernelBootStatus::INVALID_BOOTINFO_MAGIC);
-                    halt::halt();
+                    arch::__halt();
                 }
                 let len = u64::from(bootinfo.byte_len);
                 let addr = ptr::from_ref(bootinfo).addr() as u64;
                 if len > KERNEL_OFFSET || addr != KERNEL_LINK_BASE - len {
                     bootinfo.report_kernel_status(KernelBootStatus::INVALID_BOOTINFO_LAYOUT);
-                    halt::halt();
+                    arch::__halt();
                 }
                 bootinfo
             }
 
             core::arch::naked_asm!(
+                "msr daifset, #0xf",
                 "msr tpidr_el1, xzr",
                 "mov x29, #0",
                 "mov x30, #0",

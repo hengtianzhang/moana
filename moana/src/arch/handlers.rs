@@ -4,8 +4,8 @@
 use moa_uapi::{AnyObject, Cap, FaultLabel, MessageInfo, Reply, Syscall, Waitable};
 
 use super::{TrapFrame, debug, dispatch, fp, mmu, regs, trap};
+use crate::arch;
 use crate::config::KernelConfig;
-use crate::halt;
 use crate::kernel::{KERNEL, KernelState, Tcb};
 use crate::mmap::RAM_VIRT_BASE;
 use crate::syscall::IpcPath;
@@ -136,7 +136,7 @@ fn handle_non_vm_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
 
 pub(super) extern "C" fn handle_user_serror() -> ! {
     if !regs::serror_can_resume() {
-        halt::halt();
+        arch::__halt();
     }
     // SAFETY: EL0 异常入口已屏蔽异常并保存当前线程的现场。
     unsafe { trap::return_to_user(mmu::KEEP_VSPACE) }

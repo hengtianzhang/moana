@@ -5,10 +5,10 @@ use moa_uapi::BootTable;
 
 use super::memory::init_memblock;
 use super::root;
+use crate::arch;
 use crate::config::{KernelConfig, check_kernel_config};
 use crate::kernel::KERNEL;
 use crate::memblock::Memblock;
-use crate::{arch, halt};
 
 /// 本核的 Rust 启动入口，接收加载器通过 `x0` 传入的启动信息。
 #[doc(hidden)]
@@ -17,7 +17,7 @@ pub(crate) extern "Rust" fn start_kernel<C: KernelConfig>(bootinfo: &BootInfo) -
     check_kernel_config::<C>(bootinfo);
     if !(1..=BootInfo::MAX_DOMAINS).contains(&bootinfo.domain_count) {
         bootinfo.report_kernel_status(KernelBootStatus::INVALID_DOMAIN_COUNT);
-        halt::halt();
+        arch::__halt();
     }
 
     {
@@ -35,7 +35,7 @@ pub(crate) extern "Rust" fn start_kernel<C: KernelConfig>(bootinfo: &BootInfo) -
     // SAFETY: 汇编入口传入加载器的启动信息，尾随表在初始化期间保持有效。
     let Ok(image) = (unsafe { init_memblock::<C>(&mut memblock, bootinfo) }) else {
         bootinfo.report_kernel_status(KernelBootStatus::MEMBLOCK_FAILED);
-        halt::halt();
+        arch::__halt();
     };
     bootinfo.report_kernel_status(KernelBootStatus::ACK);
 
