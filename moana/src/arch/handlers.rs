@@ -44,7 +44,7 @@ unsafe fn finish_ipc<C: KernelConfig>(
             IpcPath::Handoff { badge, info, registers } => {
                 dispatch::handoff(kernel, badge, info, registers)
             },
-            IpcPath::Resume => kernel.resume_current(),
+            IpcPath::Resume => kernel.return_to_current(),
             IpcPath::Invoke(slot) => {
                 kernel.handle_invocation(slot, op, regs::cntvct_el0());
                 dispatch::finish_syscall(kernel)
@@ -86,7 +86,7 @@ pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
             _ => false,
         };
         if handled {
-            kernel.resume_current()
+            kernel.return_to_current()
         }
         slow(kernel)
     }

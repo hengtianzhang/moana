@@ -90,7 +90,7 @@ pub(super) unsafe fn irq<C: KernelConfig>(interrupted: *const TrapFrame) -> ! {
         let next = interrupt(&mut kernel);
         // EL0 向量传入被打断的现场，EL1 向量传入空指针。记账、调度和 EOI 均已完成。
         if !next.is_null() && interrupted == &raw const (*next).frame {
-            kernel.resume_current()
+            kernel.return_to_current()
         }
         restore(kernel, next)
     }
@@ -116,7 +116,7 @@ pub(super) unsafe fn finish_syscall<C: KernelConfig>(kernel: KernelEntry<'_, C>)
             if deadline.is_none_or(|d| d > Tick::from(kernel.sched.now)) {
                 update_timer(deadline.as_ref());
                 if !kernel.syscall.restore_registers {
-                    kernel.resume_current()
+                    kernel.return_to_current()
                 }
                 restore(kernel, thread);
             }

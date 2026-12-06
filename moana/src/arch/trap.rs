@@ -227,28 +227,29 @@ cfg_select! {
         }
 
         unsafe extern "C" {
-            fn eret_ipc(
+            fn return_to_ipc(
                 badge: u64,
                 info: MessageInfo,
                 registers: *const TrapFrame,
                 ttbr: u64,
                 frame: *mut TrapFrame,
             ) -> !;
-            fn eret_thread(frame: *mut TrapFrame, ttbr: u64) -> !;
+
+            fn return_to_user(frame: *mut TrapFrame, ttbr: u64) -> !;
         }
 
         core::arch::global_asm!(r#"
         .pushsection ".trap.text", "ax"
-        .global eret_thread; .type eret_thread, @function
-        eret_thread:
+        .global return_to_user; .type return_to_user, @function
+        return_to_user:
             mov x3, x1
             mov x2, x0
             mov x4, x0
             ldp x0, x1, [x2]
 
-        .global eret_ipc; .type eret_ipc, @function
-        eret_ipc:
-            // x2 指向返回消息字，x3 为 TTBR0，x4 为接收方现场。
+        .global return_to_ipc; .type return_to_ipc, @function
+        return_to_ipc:
+            // 从 x2 指向的现场恢复 x2 至 x5，x3 为 TTBR0 参数，x4 指向目标线程现场。
             mov sp, x4
             ldp x30, x9, [sp, #{LR}]
             ldp x10, x11, [sp, #{ELR_EL1}]
@@ -268,8 +269,8 @@ cfg_select! {
         2:
             ldp x2, x3, [x2, #16 * 1]
             eret
-        .size eret_ipc, . - eret_ipc
-        .size eret_thread, . - eret_thread
+        .size return_to_ipc, . - return_to_ipc
+        .size return_to_user, . - return_to_user
 
             .popsection
             "#,
@@ -328,7 +329,7 @@ pub(super) unsafe fn restore_thread(ttbr: u64) -> ! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 被选中线程的返回现场已就绪。
             unsafe {
-                eret_thread(&raw mut (*Tcb::current()).frame, ttbr)
+                return_to_user(&raw mut (*Tcb::current()).frame, ttbr)
             }
         }
         _ => { let _ = ttbr; unreachable!() }
@@ -349,7 +350,13 @@ pub(super) unsafe fn restore_ipc(
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 本核已提交 IPC 并选中接收线程，直至 ERET 都屏蔽异常。
             unsafe {
-                eret_ipc(badge, info, &raw const (*registers).frame, ttbr, &raw mut (*Tcb::current()).frame)
+                return_to_ipc(
+                    badge,
+                    info,
+                    &raw const (*registers).frame,
+                    ttbr,
+                    &raw mut (*Tcb::current()).frame,
+                )
             }
         }
         _ => { let _ = (badge, info, ttbr, registers); unreachable!() }
@@ -359,7 +366,7 @@ pub(super) unsafe fn restore_ipc(
 impl<C: KernelConfig> KernelEntry<'_, C> {
     /// 返回被打断的同一 EL0 线程，其栈、TLS、异常返回寄存器、调试及 FP 状态仍在硬件中。
     #[inline(always)]
-    pub(super) unsafe fn resume_current(self) -> ! {
+    pub(super) unsafe fn return_to_current(self) -> ! {
         let thread = self.current();
         self.unlock();
         cfg_select! {
