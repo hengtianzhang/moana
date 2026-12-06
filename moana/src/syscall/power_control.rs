@@ -5,6 +5,7 @@ use moa_boot::PsciFunction;
 use moa_uapi::{CpuState, ErrorCode, PowerControlOp};
 
 use super::{Invocation, InvocationError, KernelEntry};
+use crate::arch;
 use crate::config::KernelConfig;
 
 const fn denied() -> InvocationError {
@@ -50,8 +51,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         }
         match op {
             PowerControlOp::CpuState | PowerControlOp::Online => {
-                let cpu = usize::try_from(unsafe { request.word(0) })
-                    .map_err(|_| InvocationError::argument(ErrorCode::InvalidArgument, 0))?;
+                let cpu = arch::word_to_usize(unsafe { request.word(0) });
                 if cpu >= self.topology.cpus.len() {
                     return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
                 }
@@ -113,7 +113,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     target_os = "none",
                     target_abi = "softfloat"
                 ))]
-                return unsafe { crate::arch::sleep(self, op) };
+                return unsafe { arch::sleep(self, op) };
                 #[cfg(not(all(
                     target_arch = "aarch64",
                     target_os = "none",

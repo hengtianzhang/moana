@@ -168,9 +168,10 @@ pub(super) unsafe fn decode_error4<T>(
     Err(error_from_status(info, |code| {
         let count = info.nr_mrs();
         match code {
-            ErrorCode::FailedLookup if count >= 2 => {
-                let words = usize::try_from(count - 1).unwrap();
-                let reason = decode_lookup(words, mr1, mr2, mr3, || {
+            ErrorCode::FailedLookup
+                if lookup_words(mr1).is_some_and(|words| count > words as u64) =>
+            {
+                let reason = decode_lookup(mr1, mr2, mr3, || {
                     // SAFETY: 仅五字 guard 回复读取 MR4，调用者保证缓冲区有效。
                     unsafe { (*ipc_buffer()).mr(4) }
                 });
@@ -233,23 +234,17 @@ pub(crate) const fn lookup_words(tag: u64) -> Option<usize> {
     }
 }
 
+/// 调用方已按编号验证消息长度，只有 guard 不匹配才读取末尾的位数字段。
 pub(crate) fn decode_lookup(
-    words: usize,
     tag: u64,
     bits_left: u64,
     detail: u64,
     guard_bits: impl FnOnce() -> u64,
 ) -> Option<LookupError> {
     fn bits(value: u64) -> Option<u8> {
-        match u8::try_from(value) {
-            Ok(bits @ 0..=64) => Some(bits),
-            _ => None,
-        }
+        (value <= 64).then_some(value.truncate())
     }
 
-    if words < lookup_words(tag)? {
-        return None;
-    }
     match tag {
         1 => Some(LookupError::InvalidRoot),
         2 => Some(LookupError::MissingCapability { bits_left: bits(bits_left)? }),
@@ -365,7 +360,7 @@ mod tests {
         buffer.set_mr(4, 64);
         let before = buffer.msg;
         let kind = 4;
-        let reason = decode_lookup(4, kind, 64, u64::MAX, || buffer.mr(4));
+        let reason = decode_lookup(kind, 64, u64::MAX, || buffer.mr(4));
         assert_eq!(buffer.msg, before);
         buffer.msg.fill(0);
         assert_eq!(
@@ -374,7 +369,7 @@ mod tests {
         );
         for guard_bits in [65, 256, u64::MAX] {
             buffer.set_mr(4, guard_bits);
-            assert_eq!(decode_lookup(4, kind, 64, 0, || buffer.mr(4)), None);
+            assert_eq!(decode_lookup(kind, 64, 0, || buffer.mr(4)), None);
             assert_eq!(buffer.mr(4), guard_bits);
         }
     }

@@ -5,6 +5,7 @@
 use moa_sizes::Sizes;
 use moa_uapi::PhysAddr;
 
+use crate::arch;
 use crate::kernel::KERNEL;
 
 /// Device 映射中物理地址零对应的虚拟地址。
@@ -40,8 +41,8 @@ pub(crate) const fn virt_to_phys(virt: u64) -> PhysAddr {
 
 /// 将 MMIO 物理地址换算为设备窗口虚拟地址。
 #[inline]
-pub(crate) const fn phys_to_device(phys: PhysAddr) -> u64 {
-    DEVICE_VIRT_BASE + phys.value()
+pub(crate) const fn phys_to_device(phys: PhysAddr) -> usize {
+    arch::word_to_usize(DEVICE_VIRT_BASE + phys.value())
 }
 
 /// 将设备窗口内的虚拟地址还原为 MMIO 物理地址。
@@ -59,7 +60,7 @@ const _: () = {
     let _: fn(PhysAddr) -> u64 = phys_to_kernel;
     let last = PhysAddr::from(u64::SZ_64T - 1);
     assert!(device_to_phys(DEVICE_VIRT_BASE).value() == 0);
-    assert!(phys_to_device(last) == RAM_VIRT_BASE - 1);
+    assert!(phys_to_device(last) as u64 == RAM_VIRT_BASE - 1);
     assert!(virt_to_phys(RAM_VIRT_BASE).value() == 0);
     assert!(phys_to_virt(last) == RAM_VIRT_BASE + last.value());
 };

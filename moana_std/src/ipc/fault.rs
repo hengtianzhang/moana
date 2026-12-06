@@ -64,7 +64,7 @@ fn decode_fault(
 ) -> Result<Fault, FaultDecodeError> {
     let label =
         FaultLabel::try_from(info.label()).ok_or(FaultDecodeError::UnknownLabel(info.label()))?;
-    let count = usize::try_from(info.nr_mrs()).map_err(|_| FaultDecodeError::InvalidPayload)?;
+    let count = usize::from(info.nr_mrs().truncate::<u8>());
     if count > MAX_FAULT_MRS || info.extra_caps() != 0 || info.caps_unwrapped() != 0 {
         return Err(FaultDecodeError::InvalidPayload);
     }
@@ -87,7 +87,6 @@ fn decode_fault(
             let length = lookup_words(kind).ok_or(FaultDecodeError::InvalidPayload)?;
             require(3 + length)?;
             let reason = decode_lookup(
-                length,
                 kind,
                 if length >= 2 { read(4) } else { 0 },
                 if length >= 3 { read(5) } else { 0 },

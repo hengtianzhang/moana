@@ -86,7 +86,7 @@ impl PageTables<'_> {
             let leaf = if SIZE == PMD_SIZE { self.child(pud, virt, PUD_SIZE)? } else { pud };
             let first = index(virt, SIZE);
             let count = (range.end.value() - phys).div_ceil(SIZE).min((PT_ENTRIES - first) as u64);
-            for i in first..first + usize::try_from(count).unwrap() {
+            for i in first..first + arch::word_to_usize(count) {
                 let slot = (leaf.value() as *mut u64).wrapping_add(i);
                 // SAFETY: 目标槽位于独占叶表内。同窗口内重合的物理块生成相同的描述符。
                 unsafe { slot.write_volatile(block.with_output(phys).value()) };
@@ -209,8 +209,8 @@ pub(crate) unsafe fn init_root_vspace(
 }
 
 #[inline]
-fn index(virt: u64, coverage: u64) -> usize {
-    usize::try_from((virt / coverage) % PT_ENTRIES as u64).unwrap()
+const fn index(virt: u64, coverage: u64) -> usize {
+    arch::word_to_usize(virt / coverage) % PT_ENTRIES
 }
 
 /// # Safety

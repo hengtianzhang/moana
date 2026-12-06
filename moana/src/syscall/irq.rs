@@ -9,6 +9,7 @@ use super::{
     Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, KernelEntry,
     Notification, Tcb,
 };
+use crate::arch;
 use crate::config::KernelConfig;
 
 #[derive(Debug)]
@@ -58,7 +59,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         // SAFETY: 调用方从能力的已验证掩码取得目标核编号。
         unsafe {
             self.irq.gic.send_ipi::<C>(
-                u8::try_from(cap.data()).unwrap(),
+                cap.data().truncate(),
                 self.topology.cpus,
                 cpu,
                 cpu == self.topology.cpuid,
@@ -81,7 +82,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if number >= u64::from(C::IRQCHIP.irq_count()) {
                 return Err(InvocationError::range(0, u64::from(C::IRQCHIP.irq_count()) - 1));
             }
-            let index = usize::try_from(number).unwrap();
+            let index = arch::word_to_usize(number);
             if index == usize::from(C::TIMER_INTID)
                 || (index >= 32 && !self.irq.spi_is_routed(index))
                 || !self.irq.lines[index].is_null()
@@ -201,7 +202,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         unsafe {
             let state = handler.pointer::<IrqState>();
             if !(*state).enabled_by_ack {
-                self.irq.gic.mask_irq::<C>(u32::try_from(handler.data()).unwrap(), false);
+                self.irq.gic.mask_irq::<C>(handler.data().truncate(), false);
                 (*state).enabled_by_ack = true;
             }
         }
@@ -211,16 +212,16 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         &mut self,
         handler: &Capability,
     ) -> Result<(), InvocationError> {
-        let irq = usize::try_from(handler.data()).unwrap();
+        let irq = handler.data().truncate::<u32>();
         // SAFETY: 最后一份 handler 删除时，本核独占归属表和对应的通知槽。
         unsafe {
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             {
-                self.irq.gic.mask_irq::<C>(u32::try_from(irq).unwrap(), true);
+                self.irq.gic.mask_irq::<C>(irq, true);
             }
             let state = handler.pointer::<IrqState>();
             self.delete_slot(&raw mut (*state).notification)?;
-            self.irq.lines[irq] = ptr::null_mut();
+            self.irq.lines[irq as usize] = ptr::null_mut();
         }
         Ok(())
     }
@@ -234,7 +235,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         // SAFETY: 入口保证对象有效，通知能力的 MDB 关系保持对象存活。
         unsafe {
             self.account(now);
-            if let Some(&state) = self.irq.lines.get(usize::try_from(irq).unwrap()) {
+            if let Some(&state) = self.irq.lines.get(irq as usize) {
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
                 {
                     self.irq.gic.mask_irq::<C>(irq, true);

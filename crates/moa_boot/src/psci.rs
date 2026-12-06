@@ -59,8 +59,7 @@ impl PsciConduit {
     pub unsafe fn validate_version(self) -> Result<u32, i32> {
         // SAFETY: 调用方已选择有效通道，PSCI_VERSION 无参数。
         let version = unsafe { self.invoke(PsciFunction::Version, 0, 0, 0) };
-        let encoded = u32::try_from(version).map_err(|_| version)?;
-        if version >= PSCI_0_2 { Ok(encoded) } else { Err(version) }
+        if version >= PSCI_0_2 { Ok(version.cast_unsigned()) } else { Err(version) }
     }
 
     /// 通过板型指定的通道执行 PSCI 操作。

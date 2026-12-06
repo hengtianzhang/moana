@@ -38,6 +38,7 @@
 //! 调用者须维护正在执行的 Rust 程序所需的内存、引用及线程上下文不变量。
 
 #![no_std]
+#![feature(integer_widen_truncate)]
 #![feature(linkage, macro_metavar_expr_concat, never_type, thread_local)]
 
 mod panic;

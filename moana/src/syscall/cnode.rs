@@ -10,6 +10,7 @@ use super::{
     Capability, CapabilityKind, CapabilitySlot, Endpoint, Invocation, InvocationError, KernelEntry,
     Mapping, Notification, Reply, SchedulingContext, Tcb, TcbSlot, ThreadState, lookup_slot,
 };
+use crate::arch;
 use crate::config::KernelConfig;
 
 impl CapabilitySlot {
@@ -261,7 +262,7 @@ pub(crate) fn mask_rights(cap: &Capability, rights: CapRights) -> Capability {
             cap.address(),
             cap.data(),
             reduced,
-            u8::try_from(cap.size_bits()).unwrap(),
+            cap.size_bits().truncate(),
             cap.device(),
         )
     }
@@ -405,7 +406,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     return Ok(());
                 }
                 if immediate {
-                    let last = base.add(usize::try_from(count).unwrap() - 1);
+                    let last = base.add(arch::word_to_usize(count) - 1);
                     self.delete_slot_inner(last, false)?;
                     if (*slot).cap == zombie {
                         (*slot).cap = zombie.with_data(count - 1);
@@ -480,7 +481,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         (&raw mut (*thread).slots).cast::<CapabilitySlot>() as u64,
                         TcbSlot::ALL.len() as u64,
                         CapRights::NONE,
-                        u8::try_from(cap.size_bits()).unwrap(),
+                        cap.size_bits().truncate(),
                         false,
                     ));
                 },
@@ -490,7 +491,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                         cap.address(),
                         1 << cap.size_bits(),
                         CapRights::NONE,
-                        u8::try_from(cap.size_bits()).unwrap(),
+                        cap.size_bits().truncate(),
                         false,
                     ));
                 },

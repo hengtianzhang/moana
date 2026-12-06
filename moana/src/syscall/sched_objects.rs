@@ -12,6 +12,7 @@ use super::{
     CapabilityKind, DomainEntry, Invocation, InvocationError, KernelEntry, Notification,
     SchedulingContext, Tcb, ThreadState,
 };
+use crate::arch;
 use crate::config::KernelConfig;
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
@@ -84,7 +85,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 self.sched.now,
                 budget,
                 period,
-                usize::try_from(extra + SchedulingContext::MIN_REFILLS).unwrap(),
+                arch::word_to_usize(extra + SchedulingContext::MIN_REFILLS),
                 preserve,
             );
             (*sc).badge = badge;
@@ -273,17 +274,17 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     let pending = (*thread).release_at > self.sched.released_through;
                     self.remove_release(thread);
                     self.dequeue_ready(thread);
-                    (*thread).domain = u8::try_from(domain).unwrap();
+                    (*thread).domain = domain.truncate();
                     if pending || thread != self.current {
                         self.enqueue_ready(thread);
                     }
                 },
                 DomainControlOp::ScheduleConfigure => {
                     request.require(3, 0)?;
-                    let index = request.word(0);
+                    let index = arch::word_to_usize(request.word(0));
                     let domain = request.word(1);
                     let nanos = TimeNs::from(request.word(2));
-                    if index >= (self.domains.entries.len() - 1) as u64 {
+                    if index >= self.domains.entries.len() - 1 {
                         return Err(InvocationError::range(
                             0,
                             (self.domains.entries.len() - 2) as u64,
@@ -292,30 +293,28 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     if domain >= domain_count {
                         return Err(InvocationError::range(0, domain_count - 1));
                     }
-                    if nanos.value() == 0
-                        && (domain != 0 || usize::try_from(index).unwrap() == self.domains.start)
-                    {
+                    if nanos.value() == 0 && (domain != 0 || index == self.domains.start) {
                         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
                     }
                     let duration = Self::nanos_to_ticks(nanos, true)
                         .ok_or_else(|| InvocationError::argument(ErrorCode::InvalidArgument, 2))?;
-                    self.domains.entries[usize::try_from(index).unwrap()] =
-                        DomainEntry { domain: u8::try_from(domain).unwrap(), duration };
+                    self.domains.entries[index] =
+                        DomainEntry { domain: domain.truncate(), duration };
                 },
                 DomainControlOp::ScheduleSetStart => {
                     request.require(1, 0)?;
-                    let index = request.word(0);
-                    if index >= self.domains.entries.len() as u64 {
+                    let index = arch::word_to_usize(request.word(0));
+                    if index >= self.domains.entries.len() {
                         return Err(InvocationError::range(
                             0,
                             (self.domains.entries.len() - 1) as u64,
                         ));
                     }
-                    if self.domains.entries[usize::try_from(index).unwrap()].duration == 0 {
+                    if self.domains.entries[index].duration == 0 {
                         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
                     }
-                    self.domains.start = usize::try_from(index).unwrap();
-                    self.switch_domain(usize::try_from(index).unwrap());
+                    self.domains.start = index;
+                    self.switch_domain(index);
                 },
             }
             Ok(())

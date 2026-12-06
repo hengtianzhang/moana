@@ -13,6 +13,7 @@ use super::{
     Invocation, InvocationError, IrqState, KernelEntry, Notification, Refill, Reply,
     SchedulingContext, Tcb, UntypedRegion, lookup_slot,
 };
+use crate::arch;
 use crate::config::KernelConfig;
 
 struct ObjectLayout {
@@ -94,8 +95,7 @@ impl ObjectLayout {
             return Err(InvocationError::range(0, u64::from(ObjectType::MAX_SIZE_BITS)));
         }
         let size = 1 << bits;
-        let cap_bits =
-            u8::try_from(if ty == ObjectType::CNode { object_arg } else { bits }).unwrap();
+        let cap_bits = if ty == ObjectType::CNode { object_arg } else { bits }.truncate();
         Ok(Self { size, align: size, cap_bits })
     }
 }
@@ -167,9 +167,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 return Err(InvocationError::range(1, slots - offset));
             }
             for index in offset..offset + count {
-                if (*root.pointer::<CapabilitySlot>().add(usize::try_from(index).unwrap()))
-                    .cap
-                    .kind()
+                if (*root.pointer::<CapabilitySlot>().add(arch::word_to_usize(index))).cap.kind()
                     != CapabilityKind::Null
                 {
                     return Err(InvocationError::new(ErrorCode::DeleteFirst));
@@ -193,7 +191,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 let physical = base + start + index * stride;
                 let created = Self::create_object(ty, physical, &layout, &cap);
                 let dest =
-                    root.pointer::<CapabilitySlot>().add(usize::try_from(offset + index).unwrap());
+                    root.pointer::<CapabilitySlot>().add(arch::word_to_usize(offset + index));
                 Self::insert_cap(invocation.slot, dest, created);
             }
             (*invocation.slot).cap = cap.with_untyped_cursor(next);
@@ -223,7 +221,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     let chunk = remaining.min(u64::SZ_4K);
                     remaining -= chunk;
                     ptr::write_bytes(
-                        address.add(usize::try_from(remaining).unwrap()),
+                        address.add(arch::word_to_usize(remaining)),
                         0,
                         chunk as usize,
                     );
@@ -235,7 +233,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 while region.initialized < next {
                     let chunk = (next - region.initialized).min(u64::SZ_4K);
                     ptr::write_bytes(
-                        address.add(usize::try_from(region.initialized).unwrap()),
+                        address.add(arch::word_to_usize(region.initialized)),
                         0,
                         chunk as usize,
                     );
@@ -278,7 +276,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 },
                 ObjectType::SchedContext => {
                     let refills = (address as *mut SchedulingContext).add(1).cast::<Refill>();
-                    let capacity = (usize::try_from(layout.size).unwrap()
+                    let capacity = (arch::word_to_usize(layout.size)
                         - size_of::<SchedulingContext>())
                         / size_of::<Refill>();
                     ptr::write(
@@ -297,7 +295,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 ObjectType::DebugContext => {
                     DebugContext::init(
                         address as *mut DebugContext,
-                        usize::try_from(layout.size).unwrap(),
+                        arch::word_to_usize(layout.size),
                     );
                     CapabilityKind::DebugContext
                 },

@@ -7,6 +7,7 @@ use moa_uapi::{ErrorCode, FpContextOp, UserFpContext};
 
 use super::ipc::load_word;
 use super::{CapabilityKind, Invocation, InvocationError, KernelEntry, Tcb};
+use crate::arch;
 use crate::config::KernelConfig;
 
 /// `AArch64` 用户浮点现场和反向 TCB 绑定。全零表示初始的未绑定对象。
@@ -91,8 +92,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     if count == 0 || count > UserFpContext::WORDS - start {
                         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
                     }
-                    let start = usize::try_from(start).unwrap();
-                    let count = usize::try_from(count).unwrap();
+                    let start = arch::word_to_usize(start);
+                    let count = arch::word_to_usize(count);
                     if operation == FpContextOp::ReadRegisters {
                         #[cfg(all(
                             target_arch = "aarch64",

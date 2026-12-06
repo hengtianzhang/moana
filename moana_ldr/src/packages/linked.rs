@@ -33,13 +33,8 @@ impl BootPackages {
                 }
 
                 unsafe fn package_bytes(start: *const u8, end: *const u8) -> &'static [u8] {
-                    let len = end.addr().checked_sub(start.addr()).expect("invalid boot package bounds");
-                    if len == 0 {
-                        return &[];
-                    }
-                    assert!(isize::try_from(len).is_ok(), "boot package exceeds maximum slice length");
-                    // SAFETY: 调用方保证整个范围属于镜像中的一个只读字节数组。
-                    unsafe { slice::from_raw_parts(start, len) }
+                    // SAFETY: 两个链接符号按顺序位于入口段之后，包的全部字节在镜像内。
+                    unsafe { slice::from_raw_parts(start, end.addr() - start.addr()) }
                 }
 
                 // SAFETY: 链接脚本保证包的字节范围，且进入 Rust 前已加载这两个包。

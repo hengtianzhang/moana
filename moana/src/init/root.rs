@@ -109,7 +109,7 @@ impl MappingSlots {
                 };
                 let mapping = Mapping::new(ROOT_ASID, address);
                 let cap = Capability::new(kind, object, mapping.value(), CapRights::ALL, 12, false);
-                cnode.add(usize::try_from(*slot).unwrap()).write(CapabilitySlot::new(cap));
+                cnode.add(arch::word_to_usize(*slot)).write(CapabilitySlot::new(cap));
                 *slot += 1;
             });
         }
@@ -126,7 +126,7 @@ unsafe fn allocate<T>(memblock: &mut Memblock, bytes: u64, align: u64) -> *mut T
     let address = phys_to_virt(pa);
     // SAFETY: 调用方已安装 RAM 窗口，本核独占 memblock 分配的字节。
     unsafe {
-        ptr::write_bytes(address as *mut u8, 0, usize::try_from(bytes).unwrap());
+        ptr::write_bytes(address as *mut u8, 0, arch::word_to_usize(bytes));
     }
     address as *mut T
 }
@@ -145,10 +145,10 @@ unsafe fn root_cnode<C: KernelConfig>(
         let first_slot = mappings.page_tables.end;
         // 分配根 CNode 和内核区间表各可能分割一个区间，另留用户槽。
         let grants = memory_regions(memblock, |_, _, _| {}) + 2;
-        let slots = (usize::try_from(first_slot).unwrap() + grants + 256).next_power_of_two();
+        let slots = (arch::word_to_usize(first_slot) + grants + 256).next_power_of_two();
         let bytes = (slots * size_of::<CapabilitySlot>()) as u64;
         let cnode = allocate::<CapabilitySlot>(memblock, bytes, bytes);
-        let radix = u8::try_from(floor_log2(slots)).unwrap();
+        let radix = floor_log2(slots).truncate();
         let root_cap = Capability::new(
             CapabilityKind::CNode,
             cnode as u64,
@@ -158,7 +158,7 @@ unsafe fn root_cnode<C: KernelConfig>(
             false,
         );
         cnode
-            .add(usize::try_from(InitialCap::RootCNode.value()).unwrap())
+            .add(arch::word_to_usize(InitialCap::RootCNode.value()))
             .write(CapabilitySlot::new(root_cap));
         for (slot, kind, address, data, bits) in [
             (InitialCap::RootFpContext, CapabilityKind::FpContext, (*tcb).fp as u64, 0, 0),
@@ -191,7 +191,7 @@ unsafe fn root_cnode<C: KernelConfig>(
                 12,
             ),
         ] {
-            cnode.add(usize::try_from(slot.value()).unwrap()).write(CapabilitySlot::new(
+            cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(
                 Capability::new(kind, address, data, CapRights::ALL, bits, false),
             ));
         }
@@ -200,7 +200,7 @@ unsafe fn root_cnode<C: KernelConfig>(
             (InitialCap::RootVSpace, &raw mut (*tcb).slots[TcbSlot::VSpace.value()]),
             (InitialCap::IpcBufferFrame, &raw mut (*tcb).slots[TcbSlot::IpcBuffer.value()]),
         ] {
-            let source = cnode.add(usize::try_from(slot.value()).unwrap());
+            let source = cnode.add(arch::word_to_usize(slot.value()));
             let cap = KernelEntry::<C>::derive_cap(source, &(*source).cap).unwrap();
             KernelEntry::<C>::insert_cap(source, dest, cap);
         }
@@ -255,7 +255,7 @@ unsafe fn publish_regions<C: KernelConfig>(
                 CapabilityKind::Untyped
             };
             assert!(next < 1 << radix);
-            cnode.add(usize::try_from(next).unwrap()).write(CapabilitySlot::new(Capability::new(
+            cnode.add(arch::word_to_usize(next)).write(CapabilitySlot::new(Capability::new(
                 capability_kind,
                 descriptor as u64,
                 0,
@@ -274,12 +274,12 @@ unsafe fn publish_regions<C: KernelConfig>(
             ipc_buffer: pages.ipc_address as *mut IpcBuffer,
             stack_base: boot.root_task.stack.base,
             memory: BootTable {
-                offset: u32::try_from(records.addr() - info.addr()).unwrap(),
-                count: u32::try_from(regions).unwrap(),
+                offset: (size_of::<RootBootInfo>() as u64).truncate(),
+                count: (regions as u64).truncate(),
             },
             spi_intids: BootTable {
-                offset: u32::try_from(spi.addr() - info.addr()).unwrap(),
-                count: u32::try_from(spis.len()).unwrap(),
+                offset: ((spi.addr() - info.addr()) as u64).truncate(),
+                count: boot.spi_intids.count,
             },
             cpu_count: u64::from(boot.cpus.count),
             app_package: boot.app_package,

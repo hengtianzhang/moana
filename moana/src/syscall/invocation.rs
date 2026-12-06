@@ -8,6 +8,7 @@ use moa_uapi::{ErrorCode, LookupError, MessageInfo};
 use super::capability::{lookup_address, root_lookup};
 use super::ipc::load_word;
 use super::{Capability, CapabilityKind, CapabilitySlot, InvocationError, Tcb, TcbSlot};
+use crate::arch;
 
 #[derive(Debug)]
 pub(crate) struct Invocation {
@@ -28,20 +29,20 @@ impl Invocation {
         // SAFETY: 分发入口保活调用线程及服务槽，用户消息经可读 Frame 能力访问。
         unsafe {
             let info = MessageInfo::from((*thread).frame.user.x[1]);
-            let requested = info.nr_mrs();
-            let count = usize::try_from(info.extra_caps()).unwrap();
+            let requested = arch::word_to_usize(info.nr_mrs());
+            let count = arch::word_to_usize(info.extra_caps());
             let mut request = Self {
                 thread,
                 slot,
                 label: info.label(),
-                length: usize::try_from(requested.min(4)).unwrap(),
+                length: requested.min(4),
                 extra: [ptr::null_mut(); 3],
                 extra_count: 0,
             };
             if requested > 4 || count != 0 {
                 let buffer = (*thread).ipc_buffer(false);
                 if !buffer.is_null() {
-                    request.length = usize::try_from(requested.min(MessageInfo::MAX_MRS)).unwrap();
+                    request.length = requested.min(arch::word_to_usize(MessageInfo::MAX_MRS));
                     let root = (*thread).cap(TcbSlot::CSpace);
                     let lookup = root_lookup(root);
                     for (index, dest) in request.extra[..count].iter_mut().enumerate() {

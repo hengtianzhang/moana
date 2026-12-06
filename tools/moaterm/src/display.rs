@@ -73,7 +73,7 @@ impl Display {
         let multi = MultiProgress::new();
         let chars = if unicode { "━╸─" } else { "=> " };
         let overall = multi.add(
-            ProgressBar::new(u64::try_from(total).unwrap_or(u64::MAX)).with_style(
+            ProgressBar::new(total as u64).with_style(
                 ProgressStyle::with_template("  {bar:32.cyan/blue} {pos}/{len}")
                     .expect("valid progress template")
                     .progress_chars(chars),

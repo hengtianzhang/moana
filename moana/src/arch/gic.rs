@@ -14,16 +14,16 @@ use crate::config::{IrqchipConfig, KernelConfig};
 use crate::mmap::phys_to_device;
 
 #[inline]
-fn distributor<C: KernelConfig>() -> usize {
+const fn distributor<C: KernelConfig>() -> usize {
     let (IrqchipConfig::GicV2 { distributor, .. } | IrqchipConfig::GicV3 { distributor, .. }) =
         C::IRQCHIP;
-    usize::try_from(phys_to_device(distributor)).unwrap()
+    phys_to_device(distributor)
 }
 
 #[inline]
-fn cpu_interface<C: KernelConfig>() -> usize {
+const fn cpu_interface<C: KernelConfig>() -> usize {
     let IrqchipConfig::GicV2 { cpu_interface, .. } = C::IRQCHIP else { unreachable!() };
-    usize::try_from(phys_to_device(cpu_interface)).unwrap()
+    phys_to_device(cpu_interface)
 }
 
 // GICD 与 GICR 的 SGI 帧使用相同的组、优先级、使能和触发配置偏移。
@@ -68,8 +68,8 @@ impl Gic {
                     let affinity = cpus[cpuid].affinity;
                     let affinity = (affinity >> 32) << 24 | (affinity & 0xff_ffff);
                     'regions: for range in redistributors {
-                        let mut addr = usize::try_from(phys_to_device(range.start)).unwrap();
-                        let end = usize::try_from(phys_to_device(range.end)).unwrap();
+                        let mut addr = phys_to_device(range.start);
+                        let end = phys_to_device(range.end);
                         while end.saturating_sub(addr) >= usize::SZ_128K {
                             let typer = readq_relaxed(addr + 8);
                             if typer >> 32 == affinity {
@@ -164,14 +164,14 @@ impl Gic {
         unsafe {
             match *config {
                 IrqchipConfig::GicV2 { cpu_interface, .. } => {
-                    let base = usize::try_from(phys_to_device(cpu_interface)).unwrap();
+                    let base = phys_to_device(cpu_interface);
                     let ack = readl_relaxed(base + 0xc);
                     (ack, ack & 1023)
                 },
                 IrqchipConfig::GicV3 { .. } => {
                     let ack: u64;
                     asm!("mrs {}, icc_iar1_el1", out(reg) ack, options(nostack));
-                    let irq = u32::try_from(ack & 0xff_ffff).unwrap();
+                    let irq = (ack & 0xff_ffff) as u32;
                     (irq, irq)
                 },
             }
@@ -187,7 +187,7 @@ impl Gic {
             } else {
                 let irq: u64;
                 asm!("mrs {irq}, icc_hppir1_el1", irq = out(reg) irq, options(nostack));
-                u32::try_from(irq & 0xffffff).unwrap()
+                (irq & 0xff_ffff) as u32
             }
         };
         irq < 1020
@@ -205,7 +205,7 @@ impl Gic {
         }
     }
 
-    fn local_base<C: KernelConfig>(&self) -> usize {
+    const fn local_base<C: KernelConfig>(&self) -> usize {
         if matches!(C::IRQCHIP, IrqchipConfig::GicV2 { .. }) {
             distributor::<C>()
         } else {
@@ -424,10 +424,7 @@ pub(super) unsafe fn distributor_restore<C: KernelConfig>(banks: &[SpiBank], con
                 if matches!(C::IRQCHIP, IrqchipConfig::GicV3 { .. }) {
                     writeq_relaxed(base + GICD_IROUTER + (irq + j) * 8, bank.routes[j]);
                 } else {
-                    writeb_relaxed(
-                        base + GICD_ITARGETSR + irq + j,
-                        u8::try_from(bank.routes[j]).unwrap(),
-                    );
+                    writeb_relaxed(base + GICD_ITARGETSR + irq + j, bank.routes[j].truncate());
                 }
             }
             writel_relaxed(base + ICENABLER + irq / 8, !bank.enabled);

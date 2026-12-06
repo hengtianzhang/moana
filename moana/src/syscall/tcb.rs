@@ -319,7 +319,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         if value > u64::from(maximum) {
             return Err(InvocationError::range(0, u64::from(maximum)));
         }
-        Ok(u8::try_from(value).unwrap())
+        Ok(value.truncate())
     }
 
     pub(crate) unsafe fn set_priority(&mut self, thread: *mut Tcb, priority: u8) {
@@ -355,7 +355,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         if count > UserContext::WORDS - start {
             return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
         }
-        Ok(u8::try_from(start).unwrap()..u8::try_from(start + count).unwrap())
+        Ok(start.truncate()..(start + count).truncate())
     }
 
     unsafe fn read_registers(

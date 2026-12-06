@@ -7,6 +7,7 @@ use moa_uapi::{CapRights, IpcBuffer, MessageInfo};
 
 use super::ipc::{load_word, store_word};
 use super::{CapabilityKind, Endpoint, KernelEntry, Tcb, TcbSlot, lookup_slot};
+use crate::arch;
 use crate::config::KernelConfig;
 
 impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
@@ -53,7 +54,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         let length = requested.min(limit);
         // SAFETY: 消息区已按能力验证，按字访问允许共享 Frame 及别名。
         unsafe {
-            for index in 4..usize::try_from(length).unwrap() {
+            for index in 4..arch::word_to_usize(length) {
                 let from = ptr::addr_of_mut!((*source).msg[index]);
                 let to = ptr::addr_of_mut!((*target).msg[index]);
                 store_word(to, load_word(from));
@@ -96,7 +97,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let mut processed = 0;
             let mut installed = false;
             if !source.is_null() && !target.is_null() && rights.contains(CapRights::GRANT) {
-                for index in 0..usize::try_from(info.extra_caps()).unwrap() {
+                for index in 0..arch::word_to_usize(info.extra_caps()) {
                     let address = load_word(&raw mut (*source).caps_or_badges[index]);
                     let Ok(slot) =
                         lookup_slot((*sender).cap(TcbSlot::CSpace), address, 64, false, true)

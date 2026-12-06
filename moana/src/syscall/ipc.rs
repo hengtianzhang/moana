@@ -12,6 +12,7 @@ use super::{
     Capability, CapabilityKind, Endpoint, KernelEntry, Notification, Reply, SchedulingContext, Tcb,
     TcbSlot, ThreadState,
 };
+use crate::arch;
 use crate::config::KernelConfig;
 
 /// 通过接收者或发送者的 Frame 能力访问单个对齐字。共享页可同时被其他核访问。
@@ -75,12 +76,16 @@ impl Tcb {
     }
 
     pub(crate) fn message_length(&self) -> usize {
-        let length = MessageInfo::from(self.frame.user.x[1]).nr_mrs();
+        let length = arch::word_to_usize(MessageInfo::from(self.frame.user.x[1]).nr_mrs());
         if length <= 4 {
-            return usize::try_from(length).unwrap();
+            return length;
         }
-        let max = if self.ipc_buffer(false).is_null() { 4 } else { MessageInfo::MAX_MRS };
-        usize::try_from(length.min(max)).unwrap()
+        let max = if self.ipc_buffer(false).is_null() {
+            4
+        } else {
+            arch::word_to_usize(MessageInfo::MAX_MRS)
+        };
+        length.min(max)
     }
 }
 

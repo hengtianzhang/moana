@@ -38,7 +38,7 @@ pub(crate) use mmu::{pte_sync, switch_ttbr0};
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 pub(crate) use power::sleep;
 pub(crate) use regs::{
-    Ctr, DebugSlots, Isar0, Pfr0, asid_bits, cntvct_el0 as counter, read_debug_slots,
+    Ctr, DebugSlots, Isar0, Pfr0, asid_bits, cntvct_el0 as counter, read_debug_slots, word_to_usize,
 };
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 pub use resume::__resume;

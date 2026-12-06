@@ -210,8 +210,7 @@ impl<'a> Elf64<'a> {
         {
             return Err(ElfError::BadHeader);
         }
-        let table_len =
-            usize::from(phnum).checked_mul(PROGRAM_HEADER_SIZE).ok_or(ElfError::Truncated)?;
+        let table_len = usize::from(phnum) * PROGRAM_HEADER_SIZE;
         let table_end = phoff.checked_add(table_len).ok_or(ElfError::Truncated)?;
         let table = bytes.get(phoff..table_end).ok_or(ElfError::Truncated)?;
         let (headers, _) = table.as_chunks();

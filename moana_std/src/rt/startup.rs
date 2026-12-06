@@ -44,36 +44,29 @@ unsafe extern "C" {
     static __fini_array_end: ArrayFn;
 }
 
-/// 按表中顺序执行 `.init_array`。
+/// 正序执行构造表，或逆序执行析构表。
 ///
 /// # Safety
-/// 镜像须已映射并完成全局数据初始化，当前线程须已安装 TLS。
+/// 镜像和 TLS 须已就绪；执行析构表时，用户入口须已正常返回。
 #[inline(always)]
-unsafe fn run_init_array() {
-    let mut next = &raw const __init_array_start;
-    let end = &raw const __init_array_end;
-    while next < end {
-        // SAFETY: 链接器保留并对齐构造函数表，next 指向表中的有效项。
+unsafe fn run_array<const REVERSE: bool>() {
+    let (mut start, mut end) = if REVERSE {
+        (&raw const __fini_array_start, &raw const __fini_array_end)
+    } else {
+        (&raw const __init_array_start, &raw const __init_array_end)
+    };
+    while start < end {
+        // SAFETY: 非空区间的两个游标均在表内或排他末端，取出的表项有效且可调用。
         unsafe {
-            next.read()();
-            next = next.add(1);
-        }
-    }
-}
-
-/// 逆序执行 `.fini_array`。
-///
-/// # Safety
-/// 用户入口须已正常返回，镜像和当前线程的 TLS 须仍有效。
-#[inline(always)]
-unsafe fn run_fini_array() {
-    let start = &raw const __fini_array_start;
-    let mut next = &raw const __fini_array_end;
-    while start < next {
-        // SAFETY: 链接器保留并对齐析构表，回退后 next 指向表中的有效项。
-        unsafe {
-            next = next.sub(1);
-            next.read()();
+            let slot = if REVERSE {
+                end = end.sub(1);
+                end
+            } else {
+                let slot = start;
+                start = start.add(1);
+                slot
+            };
+            slot.read()();
         }
     }
 }
@@ -87,12 +80,12 @@ unsafe fn run_fini_array() {
 /// 从进入本函数起，线程须保持 TP 不变。
 #[doc(hidden)]
 pub unsafe extern "C" fn __start(argument: usize) -> ! {
-    // SAFETY: 入口汇编已安装 TLS，镜像已映射并完成全局数据初始化。
-    unsafe { run_init_array() };
+    // SAFETY: 构造表已由链接器排好序，镜像和 TLS 已就绪。
+    unsafe { run_array::<false>() };
     // SAFETY: main 宏生成了正确签名的入口包装，运行时初始化已完成。
     let code = unsafe { __moana_user_main(argument) }.value();
-    // SAFETY: 用户入口已正常返回，镜像和 TLS 仍有效。
-    unsafe { run_fini_array() };
+    // SAFETY: 用户入口已正常返回，镜像中的析构表和 TLS 仍有效。
+    unsafe { run_array::<true>() };
     // SAFETY: 退出宏导出的强符号或下方默认弱符号均遵循此 ABI，且不返回。
     unsafe { __moana_user_exit(code) }
 }

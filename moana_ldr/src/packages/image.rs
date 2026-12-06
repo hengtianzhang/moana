@@ -84,7 +84,8 @@ pub(super) fn root_layout(elf: &Elf64<'_>, limit: u64) -> (Range<u64>, RootTaskS
 
 /// 将首个用户任务的各段装入物理区间，直接填写交接页内的段记录。
 /// # Safety
-/// 调用方须保证目标范围恒等映射、可写、独占，并与源映像及交接页分开。
+/// 虚拟基址和物理基址须按页对齐。目标页须恒等映射、可写、独占，
+/// 并与源映像及交接页分开。
 pub(super) unsafe fn load_root(
     elf: &Elf64<'_>,
     virtual_base: u64,
@@ -92,17 +93,17 @@ pub(super) unsafe fn load_root(
     image: &mut RootTaskImage,
 ) {
     for segment in elf.load_segments() {
-        let pages = root_pages(&segment);
         let paddr = physical_base + (segment.vaddr() - virtual_base);
-        let before = segment.vaddr() - pages.start;
-        let after = pages.end - (segment.vaddr() + segment.memsz());
-        let leading = usize::try_from(before).expect("root task leading page padding");
-        let trailing = usize::try_from(after).expect("root task trailing page padding");
+        let end = paddr + segment.memsz();
+        let page_start = align_down(paddr, PAGE_SIZE) as *mut u8;
+        let page_end = align_up(end, PAGE_SIZE) as *mut u8;
+        let start = paddr as *mut u8;
+        let end = end as *mut u8;
         // SAFETY: 调用方保证完整的页范围可写且不与任何其他映像重叠。
         unsafe {
-            ptr::write_bytes((paddr - before) as *mut u8, 0, leading);
+            ptr::write_bytes(page_start, 0, start.addr() - page_start.addr());
             load_segment(&segment, paddr);
-            ptr::write_bytes((paddr + segment.memsz()) as *mut u8, 0, trailing);
+            ptr::write_bytes(end, 0, page_end.addr() - end.addr());
         }
         let region = ImageRegion {
             paddr: PhysAddr::from(paddr),

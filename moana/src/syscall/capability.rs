@@ -9,7 +9,7 @@ use moa_types::{newtype, repr_enum};
 use moa_uapi::{CapData, CapRights, LookupError, PhysRange, UntypedOp};
 
 use super::InvocationError;
-use crate::mmap;
+use crate::{arch, mmap};
 
 repr_enum! {
     /// 内核能力种类，不作为用户 ABI 编号。
@@ -141,7 +141,7 @@ impl Capability {
         let (bits, data) = if size <= UntypedOp::MAX_EXACT_SIZE {
             (Self::EXACT_UNTYPED, (size / u64::SZ_8) << u32::BITS)
         } else {
-            (u8::try_from(size.trailing_zeros()).unwrap(), 0)
+            (size.trailing_zeros().truncate(), 0)
         };
         // SAFETY: 范围已由 Retype 验证，内存类型和设备属性沿用父能力。
         unsafe { Self::new(parent.kind(), physical, data, CapRights::ALL, bits, parent.device()) }
@@ -338,7 +338,7 @@ pub(super) unsafe fn root_lookup(
         }
         let index = address - (guard << radix);
         // SAFETY: 调用方保活根节点。去掉已验证的前缀后，下标落在槽表内。
-        Some(unsafe { base.add(usize::try_from(index).unwrap()) })
+        Some(unsafe { base.add(arch::word_to_usize(index)) })
     }
 }
 
@@ -461,23 +461,19 @@ unsafe fn walk_cspace(
                 && (address >> (remaining - guard_bits)) & mask(guard_bits) != data.guard())
         {
             return Err(LookupError::GuardMismatch {
-                bits_left: u8::try_from(remaining).unwrap(),
-                guard_bits: u8::try_from(guard_bits).unwrap(),
+                bits_left: remaining.truncate(),
+                guard_bits: guard_bits.truncate(),
                 guard: data.guard(),
             });
         }
         if radix == 0 || guard_bits + radix > remaining {
             return Err(LookupError::DepthMismatch {
-                bits_left: u8::try_from(remaining).unwrap(),
-                required_bits: u8::try_from(guard_bits + radix).unwrap(),
+                bits_left: remaining.truncate(),
+                required_bits: (guard_bits + radix).truncate(),
             });
         }
         remaining -= guard_bits + radix;
-        let index = (address >> remaining) & mask(radix);
-        let index = usize::try_from(index).map_err(|_| LookupError::DepthMismatch {
-            bits_left: u8::try_from(remaining).unwrap(),
-            required_bits: u8::try_from(radix).unwrap(),
-        })?;
+        let index = arch::word_to_usize((address >> remaining) & mask(radix));
         // SAFETY: radix 限制槽下标，CNode 存储的有效性由调用方保证。
         let slot = unsafe { root.pointer::<CapabilitySlot>().add(index) };
         if remaining == 0 {
@@ -488,7 +484,7 @@ unsafe fn walk_cspace(
         if root.kind() != CapabilityKind::CNode {
             if exact {
                 return Err(LookupError::DepthMismatch {
-                    bits_left: u8::try_from(remaining).unwrap(),
+                    bits_left: remaining.truncate(),
                     required_bits: 0,
                 });
             }

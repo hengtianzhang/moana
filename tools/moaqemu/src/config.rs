@@ -157,9 +157,8 @@ impl Qemu {
         {
             return Err(QemuError::MemoryRange);
         }
-        let ram_end = u64::try_from(self.memory_mib.max)
-            .ok()
-            .and_then(|mib| mib.checked_mul(u64::SZ_1M))
+        let ram_end = (self.memory_mib.max as u64)
+            .checked_mul(u64::SZ_1M)
             .and_then(|bytes| bytes.checked_add(RAM_BASE))
             .ok_or(QemuError::MemoryRange)?;
         if ram_end > 1u64 << core.parameters.pa_bits

@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 内核使用的 `AArch64` 系统寄存器和字段。
 
+/// 将 `AArch64` 的 64 位字用作本机地址、下标或长度。
+#[inline(always)]
+pub(crate) const fn word_to_usize(word: u64) -> usize {
+    usize::from_ne_bytes(word.to_ne_bytes())
+}
+
 /// `SPSR_EL1.SS` 控制返回用户态时的软件单步状态。
 pub(super) const SPSR_SS: u64 = 1 << 21;
 

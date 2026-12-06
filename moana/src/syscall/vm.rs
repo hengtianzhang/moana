@@ -15,7 +15,6 @@ use super::{
     InvocationError, KernelEntry, Mapping,
 };
 use crate::arch;
-use crate::arch::clear_page;
 use crate::config::KernelConfig;
 use crate::mmap::Descriptor;
 
@@ -38,8 +37,6 @@ impl Walk {
             ptr::write_volatile(self.slot, 0);
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             {
-                use crate::arch;
-
                 if self.leaf() {
                     arch::tlb_invalidate_asid_va(asid, address);
                 } else {
@@ -56,7 +53,7 @@ const fn invalid_cap(index: u64) -> InvocationError {
 }
 
 fn failed_lookup(bits: u32) -> InvocationError {
-    let bits_left = u8::try_from(bits).unwrap();
+    let bits_left = bits.truncate();
     InvocationError::Lookup { source: false, reason: LookupError::MissingCapability { bits_left } }
 }
 
@@ -68,7 +65,7 @@ const fn user_range(start: u64, end: u64) -> bool {
 unsafe fn walk(root: *mut u64, address: u64, offset: u64, stop: u32) -> Walk {
     let mut table = root;
     for bits in [39, 30, 21, 12] {
-        let index = usize::try_from((address >> bits) & 511).unwrap();
+        let index = ((address >> bits) & 511) as usize;
         // SAFETY: 根表由 ASID 登记保证有效，表描述符仅由内核建立且指向完整页表。
         unsafe {
             let slot = table.add(index);
@@ -88,8 +85,6 @@ unsafe fn install_entry(slot: *mut u64, descriptor: Descriptor) {
         ptr::write_volatile(slot, descriptor.value());
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
         {
-            use crate::arch;
-
             arch::pte_sync();
         }
     }
@@ -297,7 +292,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let vspace = request.cap(0);
             let root = self.validate_vspace(vspace, 1)?;
             let address = request.word(0);
-            let bits = u32::try_from(cap.size_bits()).unwrap();
+            let bits = cap.size_bits().truncate::<u32>();
             let size = 1u64 << bits;
             if !is_aligned(address, size) {
                 return Err(InvocationError::new(ErrorCode::AlignmentError));
@@ -371,14 +366,14 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             let vspace = request.cap(0);
             let root = self.validate_vspace(vspace, 1)?;
             let address = request.word(0);
-            if !address.checked_add(1).is_some_and(|end| user_range(address, end)) {
+            if address >= USER_TOP {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
             }
             let found = walk(root, address, RAM_BASE, 12);
             if found.bits == 12 || found.entry.valid() {
                 return Err(InvocationError::new(ErrorCode::DeleteFirst));
             }
-            let physical = (cap.pointer::<u64>() as u64).wrapping_sub(RAM_BASE);
+            let physical = cap.pointer::<u64>() as u64 - RAM_BASE;
             install_entry(found.slot, Descriptor::table(physical));
             let base = align_down(address, 1u64 << found.bits);
             (*request.slot).cap = cap.with_mapping(Mapping::new(vspace.mapping().asid(), base));
@@ -391,7 +386,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
         unsafe {
             if let Ok(root) = self.root_for_asid(cap.mapping().asid()) {
                 let address = cap.mapping().vaddr();
-                let physical = (cap.pointer::<u64>() as u64).wrapping_sub(RAM_BASE);
+                let physical = cap.pointer::<u64>() as u64 - RAM_BASE;
                 for stop in [39, 30, 21] {
                     let found = walk(root, address, RAM_BASE, stop);
                     if found.bits == stop
@@ -403,7 +398,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     }
                 }
             }
-            clear_page(cap.pointer());
+            arch::clear_page(cap.pointer());
         }
     }
 
@@ -507,7 +502,7 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 .position(|entry| entry.pool.is_null())
                 .ok_or(InvocationError::new(ErrorCode::DeleteFirst))?;
             let pool = cap.pointer::<AsidPool>();
-            let base = u64::try_from(pool_index * 512).unwrap();
+            let base = (pool_index * 512) as u64;
             let cap = Capability::new(
                 CapabilityKind::AsidPool,
                 pool as u64,
@@ -537,8 +532,8 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             if vspace.kind() != CapabilityKind::VSpace || vspace.mapping().asid() != 0 {
                 return Err(invalid_cap(1));
             }
-            let base = usize::try_from(cap.data()).map_err(|_| invalid_cap(0))?;
-            if base >= 1usize << C::ASID_BITS || base % 512 != 0 {
+            let base = arch::word_to_usize(cap.data());
+            if base >= 1usize << C::ASID_BITS || !base.is_multiple_of(512) {
                 return Err(invalid_cap(0));
             }
             let entry = &mut self.vm.asid_pools[base / 512];
@@ -549,11 +544,11 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                 return Err(invalid_cap(0));
             }
             let first = usize::from(base == 0);
-            let end = (1usize << C::ASID_BITS).saturating_sub(base).min(512);
+            let end = ((1usize << C::ASID_BITS) - base).min(512);
             let available = entry
                 .assign(first, end, vspace.pointer())
                 .ok_or(InvocationError::new(ErrorCode::DeleteFirst))?;
-            let number = u16::try_from(base + available).unwrap();
+            let number = (base + available).truncate();
             (*request.extra[0]).cap = vspace.with_mapping(Mapping::new(number, 0));
             Ok(())
         }
@@ -570,8 +565,6 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
             (*pool).roots[index % 512] = ptr::null_mut();
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             {
-                use crate::arch;
-
                 arch::tlb_invalidate_asid(identifier);
             }
         }
@@ -597,21 +590,22 @@ impl<C: KernelConfig, const RAM_BASE: u64> KernelEntry<'_, C, RAM_BASE> {
                     self.delete_asid(cap.mapping().asid(), cap.pointer::<u64>());
                 },
                 CapabilityKind::AsidPool if final_cap => {
-                    let base = usize::try_from(cap.data()).map_err(|_| invalid_cap(0))?;
-                    if base >= 1usize << C::ASID_BITS || base % 512 != 0 {
+                    let base = arch::word_to_usize(cap.data());
+                    if base >= 1usize << C::ASID_BITS || !base.is_multiple_of(512) {
                         return Err(invalid_cap(0));
                     }
                     let pool = cap.pointer::<AsidPool>();
-                    let entry = &self.vm.asid_pools[base / 512];
+                    let pool_index = base / 512;
+                    let entry = &self.vm.asid_pools[pool_index];
                     if entry.pool == pool {
                         for index in 0..entry.initialized {
                             let root = (*pool).roots[index];
                             if !root.is_null() {
-                                let identifier = u16::try_from(base + index).unwrap();
+                                let identifier = (base + index).truncate();
                                 self.delete_asid(identifier, root);
                             }
                         }
-                        self.vm.asid_pools[base / 512] = AsidPoolEntry::EMPTY;
+                        self.vm.asid_pools[pool_index] = AsidPoolEntry::EMPTY;
                     }
                 },
                 _ => {},
