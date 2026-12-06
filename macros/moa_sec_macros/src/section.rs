@@ -32,10 +32,17 @@ pub(crate) const HEAD: FnSection = FnSection {
     public_visibility: PublicVisibility::UnsafeOnly,
 };
 
+pub(crate) const TRAP_HEAD: FnSection = FnSection {
+    macro_name: "trap_head",
+    section: ".trap.head",
+    inline_never: false,
+    public_visibility: PublicVisibility::Forbidden,
+};
+
 pub(crate) const TRAP: FnSection = FnSection {
     macro_name: "trap",
     section: ".trap.text",
-    inline_never: true,
+    inline_never: false,
     public_visibility: PublicVisibility::Forbidden,
 };
 
@@ -152,7 +159,9 @@ mod tests {
     use quote::{ToTokens, quote};
     use syn::{ItemFn, ItemStatic, parse2};
 
-    use super::{FnSection, HEAD, INIT, INIT_DATA, INIT_RODATA, TRAP, expand_fn, expand_static};
+    use super::{
+        FnSection, HEAD, INIT, INIT_DATA, INIT_RODATA, TRAP, TRAP_HEAD, expand_fn, expand_static,
+    };
 
     /// 去除空白后的 token 文本，避免依赖 `proc_macro2` 的空格输出格式。
     fn compact(tokens: impl ToTokens) -> String {
@@ -190,16 +199,23 @@ mod tests {
     }
 
     #[test]
-    fn trap_and_init_force_inline_never() {
-        assert_eq!(
-            fn_attrs(
-                &TRAP,
+    fn trap_sections_preserve_naked_without_adding_inline() {
+        for (spec, section) in [(&TRAP_HEAD, ".trap.head"), (&TRAP, ".trap.text")] {
+            let attrs = fn_attrs(
+                spec,
                 quote!(
-                    fn handler() {}
-                )
-            ),
-            [section_attr(".trap.text", true)]
-        );
+                    #[unsafe(naked)]
+                    unsafe extern "C" fn entry() -> ! {
+                        core::arch::naked_asm!("eret")
+                    }
+                ),
+            );
+            assert_eq!(attrs, [compact(quote!(#[unsafe(naked)])), section_attr(section, false)]);
+        }
+    }
+
+    #[test]
+    fn init_forces_inline_never() {
         assert_eq!(
             fn_attrs(
                 &INIT,
@@ -213,7 +229,7 @@ mod tests {
 
     #[test]
     fn head_and_trap_restrict_public_functions() {
-        for spec in [&HEAD, &TRAP] {
+        for spec in [&HEAD, &TRAP_HEAD, &TRAP] {
             let error = fn_error(
                 spec,
                 TokenStream::new(),
@@ -235,14 +251,16 @@ mod tests {
                 pub unsafe extern "C" fn entry() {}
             ),
         );
-        let error = fn_error(
-            &TRAP,
-            TokenStream::new(),
-            quote!(
-                pub unsafe extern "C" fn handler() {}
-            ),
-        );
-        assert!(error.contains("is not allowed on pub functions"), "{error}");
+        for spec in [&TRAP_HEAD, &TRAP] {
+            let error = fn_error(
+                spec,
+                TokenStream::new(),
+                quote!(
+                    pub unsafe extern "C" fn handler() {}
+                ),
+            );
+            assert!(error.contains("is not allowed on pub functions"), "{error}");
+        }
         fn_attrs(
             &INIT,
             quote!(
@@ -252,16 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn forced_inline_never_rejects_existing_inline() {
-        let error = fn_error(
-            &TRAP,
-            TokenStream::new(),
-            quote!(
-                #[inline]
-                fn f() {}
-            ),
-        );
-        assert!(error.contains("already forces #[inline(never)]"), "{error}");
+    fn init_rejects_existing_inline() {
         let error = fn_error(
             &INIT,
             TokenStream::new(),
@@ -275,7 +284,7 @@ mod tests {
 
     #[test]
     fn function_macros_reject_arguments() {
-        for spec in [&HEAD, &TRAP, &INIT] {
+        for spec in [&HEAD, &TRAP_HEAD, &TRAP, &INIT] {
             fn_error(
                 spec,
                 quote!(arg),

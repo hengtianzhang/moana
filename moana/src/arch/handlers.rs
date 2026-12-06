@@ -12,50 +12,42 @@ pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(interrupted: *const T
     unsafe { dispatch::irq::<C>(interrupted) }
 }
 
-pub(super) extern "C" fn handle_data_fault<C: KernelConfig>() -> ! {
-    unsafe { dispatch::fault::<C>(FaultLabel::Vm, &[regs::far_el1(), regs::esr_el1(), 0]) }
-}
-
-pub(super) extern "C" fn handle_instruction_fault<C: KernelConfig>() -> ! {
-    unsafe { dispatch::fault::<C>(FaultLabel::Vm, &[regs::far_el1(), regs::esr_el1(), 1]) }
-}
-
 #[moa_sec_macros::trap]
-pub(super) extern "C" fn handle_syscall_fastpath_call<C: KernelConfig>(
-    cap: Cap<AnyObject>,
-    info: MessageInfo,
-) -> ! {
+pub(super) extern "C" fn handle_call<C: KernelConfig>(cap: Cap<AnyObject>, info: MessageInfo) -> ! {
+    // SAFETY: SVC 入口已保存用户现场，当前核独占内核状态。
     unsafe {
-        let mut k = KernelEntry::<C>::new();
-        match k.fast_call(cap.value(), info.value()) {
-            IpcPath::Handoff { badge, info, registers } => {
-                dispatch::handoff(k, badge, info, registers)
-            },
-            IpcPath::Resume => k.resume_current(),
-            IpcPath::Invoke(slot) => {
-                k.handle_invocation(slot, Syscall::Call, regs::cntvct_el0());
-                dispatch::finish_syscall(k)
-            },
-            IpcPath::Slow => slow(k),
-        }
+        let mut kernel = KernelEntry::<C>::new();
+        let path = kernel.fast_call(cap.value(), info.value());
+        finish_ipc(kernel, &path, Syscall::Call)
     }
 }
 
 #[moa_sec_macros::trap]
-pub(super) extern "C" fn handle_syscall_fastpath_signal<C: KernelConfig>(
-    cap: Cap<AnyObject>,
-    _info: MessageInfo,
-) -> ! {
+pub(super) extern "C" fn handle_send<C: KernelConfig>(cap: Cap<AnyObject>) -> ! {
+    // SAFETY: SVC 入口已保存用户现场，当前核独占内核状态。
     unsafe {
         let mut kernel = KernelEntry::<C>::new();
-        match kernel.fast_signal(cap.value()) {
-            IpcPath::Resume => kernel.resume_current(),
-            IpcPath::Invoke(slot) => {
-                kernel.handle_invocation(slot, Syscall::Send, regs::cntvct_el0());
-                dispatch::finish_syscall(kernel)
-            },
+        let path = kernel.fast_signal(cap.value());
+        finish_ipc(kernel, &path, Syscall::Send)
+    }
+}
+
+#[inline(always)]
+unsafe fn finish_ipc<C: KernelConfig>(
+    mut kernel: KernelEntry<'_, C>,
+    path: &IpcPath,
+    op: Syscall,
+) -> ! {
+    // SAFETY: 入口持有本核独占状态，能力槽和交接现场由对应的快速路径验证。
+    unsafe {
+        match *path {
             IpcPath::Handoff { badge, info, registers } => {
                 dispatch::handoff(kernel, badge, info, registers)
+            },
+            IpcPath::Resume => kernel.resume_current(),
+            IpcPath::Invoke(slot) => {
+                kernel.handle_invocation(slot, op, regs::cntvct_el0());
+                dispatch::finish_syscall(kernel)
             },
             IpcPath::Slow => slow(kernel),
         }
@@ -63,7 +55,7 @@ pub(super) extern "C" fn handle_syscall_fastpath_signal<C: KernelConfig>(
 }
 
 #[moa_sec_macros::trap]
-pub(super) extern "C" fn handle_syscall_fastpath_reply_recv_call<C: KernelConfig>(
+pub(super) extern "C" fn handle_reply_recv_call<C: KernelConfig>(
     src: Cap<Waitable>,
     info: MessageInfo,
     reply: Cap<Reply>,
@@ -78,7 +70,7 @@ pub(super) extern "C" fn handle_syscall_fastpath_reply_recv_call<C: KernelConfig
     }
 }
 
-pub(super) extern "C" fn handle_syscall_slowpath<C: KernelConfig>(
+pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
     cap: Cap<AnyObject>,
     _info: MessageInfo,
     number: u64,
@@ -107,9 +99,18 @@ unsafe fn slow<C: KernelConfig>(mut k: KernelEntry<'_, C>) -> ! {
     }
 }
 
-pub(super) extern "C" fn handle_user_exception<C: KernelConfig>() -> ! {
-    let esr = regs::esr_el1();
-    let class = esr >> regs::ESR_EC_SHIFT;
+pub(super) extern "C" fn handle_user_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
+    if matches!(class, regs::ESR_EC_LEL_DABT | regs::ESR_EC_LEL_IABT) {
+        let instruction = u64::from(class == regs::ESR_EC_LEL_IABT);
+        // SAFETY: 异常入口已保存当前线程的现场，FAR 和 ESR 来自同一次中止。
+        unsafe { dispatch::fault::<C>(FaultLabel::Vm, &[regs::far_el1(), esr, instruction]) }
+    }
+    handle_non_vm_exception::<C>(class, esr)
+}
+
+// 浮点和调试异常需要额外的现场处理，避免在 VM 故障路径上为其保存寄存器。
+#[inline(never)]
+fn handle_non_vm_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
     // SAFETY: 用户异常入口已保存整数现场，当前 TCB 始终由本核独占。
     unsafe {
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]

@@ -21,37 +21,6 @@ cfg_select! {
         use crate::halt;
         use crate::kernel::KERNEL;
 
-        // x0 至 x5 由各返回入口准备，此处恢复其余通用寄存器。
-        macro_rules! restore_x6_to_x29 {
-            () => {
-                r"
-                ldp x6,  x7,  [sp, #16 * 3]
-                ldp x8,  x9,  [sp, #16 * 4]
-                ldp x10, x11, [sp, #16 * 5]
-                ldp x12, x13, [sp, #16 * 6]
-                ldp x14, x15, [sp, #16 * 7]
-                ldp x16, x17, [sp, #16 * 8]
-                ldp x18, x19, [sp, #16 * 9]
-                ldp x20, x21, [sp, #16 * 10]
-                ldp x22, x23, [sp, #16 * 11]
-                ldp x24, x25, [sp, #16 * 12]
-                ldp x26, x27, [sp, #16 * 13]
-                ldp x28, x29, [sp, #16 * 14]
-                "
-            };
-        }
-
-        unsafe extern "C" {
-            fn eret_ipc(
-                badge: u64,
-                info: MessageInfo,
-                registers: *const TrapFrame,
-                ttbr: u64,
-                frame: *mut TrapFrame,
-            ) -> !;
-            fn eret_thread(frame: *mut TrapFrame, ttbr: u64) -> !;
-        }
-
         macro_rules! kernel_stack {
             () => {
                 r"
@@ -93,8 +62,28 @@ cfg_select! {
             };
         }
 
-        #[unsafe(naked)]
-        #[unsafe(link_section = ".trap.head")]
+        // x0 至 x5 由各返回入口准备，此处恢复其余通用寄存器。
+        macro_rules! restore_x6_to_x29 {
+            () => {
+                r"
+                ldp x6,  x7,  [sp, #16 * 3]
+                ldp x8,  x9,  [sp, #16 * 4]
+                ldp x10, x11, [sp, #16 * 5]
+                ldp x12, x13, [sp, #16 * 6]
+                ldp x14, x15, [sp, #16 * 7]
+                ldp x16, x17, [sp, #16 * 8]
+                ldp x18, x19, [sp, #16 * 9]
+                ldp x20, x21, [sp, #16 * 10]
+                ldp x22, x23, [sp, #16 * 11]
+                ldp x24, x25, [sp, #16 * 12]
+                ldp x26, x27, [sp, #16 * 13]
+                ldp x28, x29, [sp, #16 * 14]
+                "
+            };
+        }
+
+        #[moa_sec_macros::naked]
+        #[moa_sec_macros::trap_head]
         pub(super) unsafe extern "C" fn vector<C: KernelConfig>() -> ! {
             core::arch::naked_asm!(
             // 异常向量表
@@ -142,8 +131,8 @@ cfg_select! {
             );
         }
 
-        #[unsafe(naked)]
-        #[unsafe(link_section = ".trap.text")]
+        #[moa_sec_macros::naked]
+        #[moa_sec_macros::trap]
         unsafe extern "C" fn invalid_trap() -> ! {
             core::arch::naked_asm!(
                 kernel_stack!(),
@@ -152,8 +141,8 @@ cfg_select! {
             );
         }
 
-        #[unsafe(naked)]
-        #[unsafe(link_section = ".trap.text")]
+        #[moa_sec_macros::naked]
+        #[moa_sec_macros::trap]
         unsafe extern "C" fn kernel_irq<C: KernelConfig>() -> ! {
             core::arch::naked_asm!(
                 "mov x0, xzr",
@@ -163,8 +152,8 @@ cfg_select! {
             );
         }
 
-        #[unsafe(naked)]
-        #[unsafe(link_section = ".trap.text")]
+        #[moa_sec_macros::naked]
+        #[moa_sec_macros::trap]
         unsafe extern "C" fn user_sync<C: KernelConfig>() -> ! {
             core::arch::naked_asm!(
                 kernel_enter!(),
@@ -174,27 +163,23 @@ cfg_select! {
                 "b.eq 2f",
                 "stp x22, x21, [sp, #{FAULT_IP}]",
                 kernel_stack!(),
-                "cmp  w24, #{ESR_EC_LEL_DABT}",
-                "b.eq {handle_data_fault}",
-                "cmp  w24, #{ESR_EC_LEL_IABT}",
-                "b.eq {handle_instruction_fault}",
+                "mov  x0, x24",
+                "mov  x1, x25",
                 "b    {handle_user_exception}",
                 "2:", // SVC64
                 "sub  x22, x22, #4",
                 "stp  x22, x21, [sp, #{FAULT_IP}]",
                 kernel_stack!(),
                 "cmp  x8, #{SYSCALL_CALL}",
-                "b.eq {handle_syscall_fastpath_call}",
+                "b.eq {handle_call}",
                 "cmp  x8, #{SYSCALL_SEND}",
-                "b.eq {handle_syscall_fastpath_signal}",
+                "b.eq {handle_send}",
                 "cmp  x8, #{SYSCALL_REPLY_RECV_CALL}",
                 "mov  x2, x6",
-                "b.eq {handle_syscall_fastpath_reply_recv_call}",
+                "b.eq {handle_reply_recv_call}",
                 "mov  x2, x8",
-                "b    {handle_syscall_slowpath}",
+                "b    {handle_other_syscall}",
                 ESR_EC_SHIFT = const regs::ESR_EC_SHIFT,
-                ESR_EC_LEL_DABT = const regs::ESR_EC_LEL_DABT,
-                ESR_EC_LEL_IABT = const regs::ESR_EC_LEL_IABT,
                 ESR_EC_LEL_SVC64 = const regs::ESR_EC_LEL_SVC64,
                 SYSCALL_CALL = const Syscall::Call.value(),
                 SYSCALL_SEND = const Syscall::Send.value(),
@@ -202,18 +187,16 @@ cfg_select! {
                 FAULT_IP = const TrapFrame::FAULT_IP,
                 LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
                 ELR_EL1 = const offset_of!(TrapFrame, user.pc),
-                handle_data_fault = sym handlers::handle_data_fault::<C>,
-                handle_instruction_fault = sym handlers::handle_instruction_fault::<C>,
                 handle_user_exception = sym handlers::handle_user_exception::<C>,
-                handle_syscall_fastpath_call = sym handlers::handle_syscall_fastpath_call::<C>,
-                handle_syscall_fastpath_signal = sym handlers::handle_syscall_fastpath_signal::<C>,
-                handle_syscall_fastpath_reply_recv_call = sym handlers::handle_syscall_fastpath_reply_recv_call::<C>,
-                handle_syscall_slowpath = sym handlers::handle_syscall_slowpath::<C>,
+                handle_call = sym handlers::handle_call::<C>,
+                handle_send = sym handlers::handle_send::<C>,
+                handle_reply_recv_call = sym handlers::handle_reply_recv_call::<C>,
+                handle_other_syscall = sym handlers::handle_other_syscall::<C>,
             );
         }
 
-        #[unsafe(naked)]
-        #[unsafe(link_section = ".trap.text")]
+        #[moa_sec_macros::naked]
+        #[moa_sec_macros::trap]
         unsafe extern "C" fn user_irq<C: KernelConfig>() -> ! {
             core::arch::naked_asm!(
                 kernel_enter!(),
@@ -228,8 +211,8 @@ cfg_select! {
             );
         }
 
-        #[unsafe(naked)]
-        #[unsafe(link_section = ".trap.text")]
+        #[moa_sec_macros::naked]
+        #[moa_sec_macros::trap]
         unsafe extern "C" fn user_error() -> ! {
             core::arch::naked_asm!(
                 kernel_enter!(),
@@ -241,6 +224,17 @@ cfg_select! {
                 ELR_EL1 = const offset_of!(TrapFrame, user.pc),
                 handle_user_serror = sym handlers::handle_user_serror,
             );
+        }
+
+        unsafe extern "C" {
+            fn eret_ipc(
+                badge: u64,
+                info: MessageInfo,
+                registers: *const TrapFrame,
+                ttbr: u64,
+                frame: *mut TrapFrame,
+            ) -> !;
+            fn eret_thread(frame: *mut TrapFrame, ttbr: u64) -> !;
         }
 
         core::arch::global_asm!(r#"
@@ -290,13 +284,11 @@ cfg_select! {
         pub(super) unsafe extern "C" fn vector<C: KernelConfig>() -> ! {
             let _ = (
                 handlers::handle_interrupt::<C>,
-                handlers::handle_data_fault::<C>,
-                handlers::handle_instruction_fault::<C>,
                 handlers::handle_user_exception::<C>,
-                handlers::handle_syscall_fastpath_call::<C>,
-                handlers::handle_syscall_fastpath_signal::<C>,
-                handlers::handle_syscall_fastpath_reply_recv_call::<C>,
-                handlers::handle_syscall_slowpath::<C>,
+                handlers::handle_call::<C>,
+                handlers::handle_send::<C>,
+                handlers::handle_reply_recv_call::<C>,
+                handlers::handle_other_syscall::<C>,
                 handlers::handle_user_serror,
             );
             unreachable!()
