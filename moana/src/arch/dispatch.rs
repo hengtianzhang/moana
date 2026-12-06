@@ -26,7 +26,7 @@ pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
             kernel.irq.gic.mask_irq::<C>(u32::from(C::TIMER_INTID), false);
         }
         update_timer(kernel.next_deadline(thread).as_ref());
-        restore::<C>(&mut kernel, thread)
+        dispatch::<C>(&mut kernel, thread)
     }
 }
 
@@ -92,7 +92,7 @@ pub(super) unsafe fn irq<C: KernelConfig>(interrupted: *const TrapFrame) -> ! {
         if !next.is_null() && interrupted == &raw const (*next).frame {
             trap::return_to_current(next)
         }
-        restore::<C>(&mut kernel, next)
+        dispatch::<C>(&mut kernel, next)
     }
 }
 
@@ -120,7 +120,7 @@ pub(super) unsafe fn finish_syscall<C: KernelConfig>(
                 if !kernel.syscall.restore_registers {
                     trap::return_to_current(thread)
                 }
-                restore::<C>(kernel, thread);
+                dispatch::<C>(kernel, thread);
             }
         }
         finish::<C>(kernel, thread)
@@ -131,11 +131,12 @@ pub(super) unsafe fn finish<C: KernelConfig>(kernel: &mut KernelState, current: 
     unsafe {
         let next = kernel.finish_schedule::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0());
         update_timer(kernel.next_deadline(next).as_ref());
-        restore::<C>(kernel, next)
+        dispatch::<C>(kernel, next)
     }
 }
 
-pub(super) unsafe fn restore<C: KernelConfig>(kernel: &mut KernelState, mut next: *mut Tcb) -> ! {
+/// 无可运行线程时等待中断，然后安装所选线程及其地址空间。
+unsafe fn dispatch<C: KernelConfig>(kernel: &mut KernelState, mut next: *mut Tcb) -> ! {
     unsafe {
         while next.is_null() {
             Tcb::set_current(ptr::null_mut());
@@ -148,7 +149,7 @@ pub(super) unsafe fn restore<C: KernelConfig>(kernel: &mut KernelState, mut next
         if Tcb::current() != next {
             Tcb::set_current(next);
         }
-        trap::restore_thread(install)
+        trap::return_to_user(install)
     }
 }
 
@@ -168,7 +169,7 @@ pub(super) unsafe fn handoff(
         let install = if kernel.context.active_ttbr0 == ttbr { trap::KEEP_TTBR0 } else { ttbr };
         kernel.context.active_ttbr0 = ttbr;
         Tcb::set_current(next);
-        trap::restore_ipc(badge, info, install, registers)
+        trap::return_to_ipc(badge, info, install, registers)
     }
 }
 

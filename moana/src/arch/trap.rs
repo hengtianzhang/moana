@@ -226,28 +226,32 @@ cfg_select! {
         }
 
         unsafe extern "C" {
-            fn return_to_ipc(
+            fn __return_to_user(frame: *mut TrapFrame, ttbr: u64) -> !;
+
+            fn __return_to_ipc(
                 badge: u64,
                 info: MessageInfo,
                 registers: *const TrapFrame,
                 ttbr: u64,
                 frame: *mut TrapFrame,
             ) -> !;
-
-            fn return_to_user(frame: *mut TrapFrame, ttbr: u64) -> !;
         }
 
         core::arch::global_asm!(r#"
         .pushsection ".trap.text", "ax"
-        .global return_to_user; .type return_to_user, @function
-        return_to_user:
+        .global __return_to_user
+        .hidden __return_to_user
+        .type __return_to_user, @function
+        __return_to_user:
             mov x3, x1
             mov x2, x0
             mov x4, x0
             ldp x0, x1, [x2]
 
-        .global return_to_ipc; .type return_to_ipc, @function
-        return_to_ipc:
+        .global __return_to_ipc
+        .hidden __return_to_ipc
+        .type __return_to_ipc, @function
+        __return_to_ipc:
             // 从 x2 指向的现场恢复 x2 至 x5，x3 为 TTBR0 参数，x4 指向目标线程现场。
             mov sp, x4
             ldp x30, x9, [sp, #{LR}]
@@ -268,8 +272,8 @@ cfg_select! {
         2:
             ldp x2, x3, [x2, #16 * 1]
             eret
-        .size return_to_ipc, . - return_to_ipc
-        .size return_to_user, . - return_to_user
+        .size __return_to_ipc, . - __return_to_ipc
+        .size __return_to_user, . - __return_to_user
 
             .popsection
             "#,
@@ -299,18 +303,8 @@ cfg_select! {
 // 本核 TTBR0 的 CnP 位始终为零，以最低位表示返回时沿用原地址空间。
 pub(super) const KEEP_TTBR0: u64 = 1;
 
-/// 恢复当前线程并返回 EL0，保留其现场地址作为下次异常入口的 `SP_EL1`。
-///
-/// # Safety
-/// 须在屏蔽异常的 `EL1h` 调用。已选线程的 EL0 现场和地址空间须已就绪。
-#[moa_sec_macros::trap]
-pub(crate) unsafe fn restore_user_context() -> ! {
-    // SAFETY: 调用者已选中有完整现场的用户线程。
-    unsafe { restore_thread(KEEP_TTBR0) }
-}
-
 #[inline(always)]
-unsafe fn prepare_thread() {
+unsafe fn prepare_fp_and_debug() {
     // SAFETY: 被选中线程独占寄存器现场，返回前恢复本核扩展状态。
     unsafe {
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
@@ -319,37 +313,39 @@ unsafe fn prepare_thread() {
     }
 }
 
-/// 恢复调度器选中的线程，调用者已将其地址写入 `TPIDR_EL1`。
+/// 从 `TPIDR_EL1` 所指线程的完整现场返回 EL0。
+/// 传入目标 TTBR0 值，或用 [`KEEP_TTBR0`] 沿用已安装的地址空间。
 #[moa_sec_macros::trap]
-pub(super) unsafe fn restore_thread(ttbr: u64) -> ! {
+pub(super) unsafe fn return_to_user(ttbr: u64) -> ! {
     // SAFETY: 调用者已选中线程，本核屏蔽异常直至 ERET。
-    unsafe { prepare_thread() };
+    unsafe { prepare_fp_and_debug() };
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 被选中线程的返回现场已就绪。
             unsafe {
-                return_to_user(&raw mut (*Tcb::current()).frame, ttbr)
+                __return_to_user(&raw mut (*Tcb::current()).frame, ttbr)
             }
         }
         _ => { let _ = ttbr; unreachable!() }
     }
 }
 
-/// 快速交接时直接用 x0、x1 返回 badge 和消息头。
+/// 快速 IPC 交接后返回目标线程。x0、x1 取 badge 和消息头，
+/// x2 至 x5 取自 `registers`，其余现场取自 `TPIDR_EL1` 所指线程。
 #[inline(always)]
-pub(super) unsafe fn restore_ipc(
+pub(super) unsafe fn return_to_ipc(
     badge: u64,
     info: MessageInfo,
     ttbr: u64,
     registers: *const Tcb,
 ) -> ! {
     // SAFETY: 调用者已选中线程，本核屏蔽异常直至 ERET。
-    unsafe { prepare_thread() };
+    unsafe { prepare_fp_and_debug() };
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 本核已提交 IPC 并选中接收线程，直至 ERET 都屏蔽异常。
             unsafe {
-                return_to_ipc(
+                __return_to_ipc(
                     badge,
                     info,
                     &raw const (*registers).frame,
@@ -364,7 +360,7 @@ pub(super) unsafe fn restore_ipc(
 
 /// 返回被打断的同一 EL0 线程，其栈、TLS、异常返回寄存器、调试及 FP 状态仍在硬件中。
 #[inline(always)]
-pub(super) unsafe fn return_to_current(thread: *mut Tcb) -> ! {
+pub(super) unsafe fn return_to_current(current: *mut Tcb) -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 调用方保证返回原线程，现场中的通用寄存器包含本次入口的修改。
@@ -377,13 +373,13 @@ pub(super) unsafe fn return_to_current(thread: *mut Tcb) -> ! {
                     restore_x6_to_x29!(),
                     "ldp x2, x3, [sp, #16 * 1]",
                     "eret",
-                    frame = in(reg) &raw mut (*thread).frame,
+                    frame = in(reg) &raw mut (*current).frame,
                     LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
                     options(noreturn),
                 )
             }
         }
-        _ => { let _ = thread; unreachable!() }
+        _ => { let _ = current; unreachable!() }
     }
 }
 

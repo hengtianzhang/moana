@@ -121,18 +121,18 @@ pub(super) extern "C" fn handle_user_exception<C: KernelConfig>(class: u64, esr:
 fn handle_non_vm_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
     // SAFETY: 用户异常入口已保存整数现场，当前 TCB 始终由本核独占。
     unsafe {
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-        if class == 0x07 && KERNEL.fake_lock().context.fp.fault() {
-            trap::restore_user_context()
+        match class {
+            #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+            0x07 if KERNEL.fake_lock().context.fp.fault() => {},
+            0x30 | 0x32 | 0x34 | 0x3c => {
+                if let Some(details) = debug::exception(class, esr) {
+                    dispatch::fault::<C>(FaultLabel::Debug, &details);
+                }
+            },
+            _ => dispatch::fault::<C>(FaultLabel::UserException, &[esr, 0, 0]),
         }
-        if matches!(class, 0x30 | 0x32 | 0x34 | 0x3c) {
-            if let Some(details) = debug::exception(class, esr) {
-                dispatch::fault::<C>(FaultLabel::Debug, &details);
-            }
-            trap::restore_user_context()
-        }
+        trap::return_to_user(trap::KEEP_TTBR0)
     }
-    unsafe { dispatch::fault::<C>(FaultLabel::UserException, &[esr, 0, 0]) }
 }
 
 pub(super) extern "C" fn handle_user_serror() -> ! {
@@ -140,5 +140,5 @@ pub(super) extern "C" fn handle_user_serror() -> ! {
         halt::halt();
     }
     // SAFETY: EL0 异常入口已屏蔽异常并保存当前线程的现场。
-    unsafe { trap::restore_user_context() }
+    unsafe { trap::return_to_user(trap::KEEP_TTBR0) }
 }
