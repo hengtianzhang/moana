@@ -11,8 +11,6 @@ use crate::kernel::Tcb;
 
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-        use core::mem::offset_of;
-
         use moa_uapi::Syscall;
 
         use super::frame::TrapFrame;
@@ -183,8 +181,8 @@ cfg_select! {
                 SYSCALL_SEND = const Syscall::Send.value(),
                 SYSCALL_REPLY_RECV_CALL = const Syscall::ReplyRecvCall.value(),
                 FAULT_IP = const TrapFrame::FAULT_IP,
-                LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
-                ELR_EL1 = const offset_of!(TrapFrame, user.pc),
+                LR = const TrapFrame::LR,
+                ELR_EL1 = const TrapFrame::PC,
                 handle_user_exception = sym handlers::handle_user_exception::<C>,
                 handle_call = sym handlers::handle_call::<C>,
                 handle_send = sym handlers::handle_send::<C>,
@@ -203,8 +201,8 @@ cfg_select! {
                 kernel_stack!(),
                 "b   {handle_interrupt}",
                 FAULT_IP = const TrapFrame::FAULT_IP,
-                LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
-                ELR_EL1 = const offset_of!(TrapFrame, user.pc),
+                LR = const TrapFrame::LR,
+                ELR_EL1 = const TrapFrame::PC,
                 handle_interrupt = sym handlers::handle_interrupt::<C>,
             );
         }
@@ -218,8 +216,8 @@ cfg_select! {
                 kernel_stack!(),
                 "b   {handle_user_serror}",
                 FAULT_IP = const TrapFrame::FAULT_IP,
-                LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
-                ELR_EL1 = const offset_of!(TrapFrame, user.pc),
+                LR = const TrapFrame::LR,
+                ELR_EL1 = const TrapFrame::PC,
                 handle_user_serror = sym handlers::handle_user_serror,
             );
         }
@@ -277,9 +275,9 @@ cfg_select! {
             .popsection
             "#,
 
-            LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
-            ELR_EL1 = const offset_of!(TrapFrame, user.pc),
-            TPIDR_EL0 = const offset_of!(TrapFrame, user.tpidr_el0),
+            LR = const TrapFrame::LR,
+            ELR_EL1 = const TrapFrame::PC,
+            TPIDR_EL0 = const TrapFrame::TPIDR_EL0,
             KEEP_VSPACE_BIT = const mmu::KEEP_VSPACE.trailing_zeros(),
         );
     }
@@ -370,7 +368,7 @@ pub(super) unsafe fn return_to_current(current: *mut Tcb) -> ! {
                     "ldp x2, x3, [sp, #16 * 1]",
                     "eret",
                     frame = in(reg) &raw mut (*current).frame,
-                    LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
+                    LR = const TrapFrame::LR,
                     options(noreturn),
                 )
             }

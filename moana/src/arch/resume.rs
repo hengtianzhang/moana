@@ -25,10 +25,16 @@ cfg_select! {
         }
 
         impl Resume {
+            const TTBR1: usize = offset_of!(Self, ttbr1);
+            const STACK: usize = offset_of!(Self, stack);
+
             pub(crate) const fn new() -> Self {
                 Self { idmap: 0, tcr: 0, ttbr1: 0, sctlr: 0, stack: 0 }
             }
         }
+
+        // TTBR1 和 SCTLR 由同一条 STP 保存、同一条 LDP 恢复。
+        const _: () = assert!(offset_of!(Resume, sctlr) == Resume::TTBR1 + size_of::<u64>());
 
         pub(super) unsafe fn transition<C: KernelConfig>(
             context: &mut Resume,
@@ -101,8 +107,8 @@ cfg_select! {
                 ret
             ",
                 TCR = const offset_of!(Resume, tcr),
-                TTBR1 = const offset_of!(Resume, ttbr1),
-                STACK = const offset_of!(Resume, stack),
+                TTBR1 = const Resume::TTBR1,
+                STACK = const Resume::STACK,
             );
         }
 
@@ -206,9 +212,9 @@ cfg_select! {
                     RESUME_OFFSET = const offset_of!(KernelState, power.resume),
                     GICV3 = const matches!(<$config>::IRQCHIP, IrqchipConfig::GicV3 { .. }) as u8,
                     MAIR_ATTR = const MAIR_ATTR,
-                    TTBR1 = const offset_of!(Resume, ttbr1),
+                    TTBR1 = const Resume::TTBR1,
                     SCTLR = const offset_of!(Resume, sctlr),
-                    STACK = const offset_of!(Resume, stack),
+                    STACK = const Resume::STACK,
                 )
             };
         }

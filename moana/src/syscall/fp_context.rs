@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 可独立创建、绑定和转交的 FP/SIMD 寄存器现场。
 
+use core::mem::offset_of;
 use core::ptr;
 
 use moa_uapi::{ErrorCode, FpContextOp, UserFpContext};
@@ -18,6 +19,9 @@ pub(crate) struct FpContext {
 }
 
 impl FpContext {
+    pub(crate) const FPSR: usize = offset_of!(Self, user.fpsr);
+    pub(crate) const FPCR: usize = offset_of!(Self, user.fpcr);
+
     /// # Safety
     /// 本核独占两个存活对象，任一方销毁前须解除绑定。
     pub(crate) unsafe fn bind(context: *mut Self, thread: *mut Tcb) -> Result<(), InvocationError> {
@@ -34,9 +38,8 @@ impl FpContext {
 }
 
 const _: () = {
-    use core::mem::offset_of;
-
     assert!(offset_of!(FpContext, user) == 0);
+    assert!(FpContext::FPCR == FpContext::FPSR + size_of::<u32>());
     assert!(offset_of!(FpContext, bound) == 528);
     assert!(size_of::<FpContext>() == 544);
 };

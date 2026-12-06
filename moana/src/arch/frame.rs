@@ -16,7 +16,11 @@ pub(crate) struct TrapFrame {
 impl TrapFrame {
     pub(crate) const EMPTY: Self = Self { user: UserContext::ZERO };
 
+    /// 用户链接寄存器 x30 在现场中的字节偏移。
+    pub(super) const LR: usize = mem::offset_of!(Self, user.x) + 30 * size_of::<u64>();
+    pub(super) const PC: usize = mem::offset_of!(Self, user.pc);
     pub(crate) const FAULT_IP: usize = mem::offset_of!(Self, user) + UserContext::RESERVED_OFFSET;
+    pub(super) const TPIDR_EL0: usize = mem::offset_of!(Self, user.tpidr_el0);
 
     /// 异常入口保存的故障指令地址。
     #[inline(always)]
@@ -76,11 +80,12 @@ impl TrapFrame {
 
 const _: () = {
     assert!(mem::offset_of!(TrapFrame, user.x) == 0);
+    assert!(TrapFrame::LR == 240);
     assert!(mem::offset_of!(TrapFrame, user.sp) == 248);
-    assert!(mem::offset_of!(TrapFrame, user.pc) == 256);
+    assert!(TrapFrame::PC == 256);
     assert!(mem::offset_of!(TrapFrame, user.spsr) == 264);
     assert!(TrapFrame::FAULT_IP == 272);
-    assert!(mem::offset_of!(TrapFrame, user.tpidr_el0) == 280);
+    assert!(TrapFrame::TPIDR_EL0 == 280);
     assert!(mem::offset_of!(TrapFrame, user.tpidrro_el0) == 288);
     assert!(size_of::<TrapFrame>() == 304);
 };

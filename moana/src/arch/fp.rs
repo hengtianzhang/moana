@@ -133,8 +133,6 @@ unsafe fn write_access(access: u64) {
 unsafe fn load(context: *mut FpContext) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use core::mem::offset_of;
-
             // SAFETY: 调用者已保存旧所有者，目标上下文在恢复期间可读。
             unsafe {
                 core::arch::asm!(
@@ -160,8 +158,8 @@ unsafe fn load(context: *mut FpContext) {
                     "ldr {scratch:w}, [{base}, #{fpcr}]",
                     "msr fpcr, {scratch}",
                     base = in(reg) context, scratch = out(reg) _,
-                    fpsr = const offset_of!(FpContext, user.fpsr),
-                    fpcr = const offset_of!(FpContext, user.fpcr),
+                    fpsr = const FpContext::FPSR,
+                    fpcr = const FpContext::FPCR,
                     options(nostack),
                 );
             }
@@ -174,8 +172,6 @@ unsafe fn load(context: *mut FpContext) {
 unsafe fn save(context: *mut FpContext) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use core::mem::offset_of;
-
             // SAFETY: 调用者保活当前硬件所有者的上下文并保证独占写入。
             unsafe {
                 core::arch::asm!(
@@ -201,8 +197,8 @@ unsafe fn save(context: *mut FpContext) {
                     "mrs {scratch}, fpcr",
                     "str {scratch:w}, [{base}, #{fpcr}]",
                     base = in(reg) context, scratch = out(reg) _,
-                    fpsr = const offset_of!(FpContext, user.fpsr),
-                    fpcr = const offset_of!(FpContext, user.fpcr),
+                    fpsr = const FpContext::FPSR,
+                    fpcr = const FpContext::FPCR,
                     options(nostack),
                 );
             }
