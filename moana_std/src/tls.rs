@@ -1,14 +1,13 @@
 //! 静态 TLS 模板布局、原地初始化及只读线程寄存器访问。
 
-use core::{error, fmt, ptr, result, slice};
-
-use moa_sizes::Sizes;
+use core::{ptr, slice};
 
 use crate::section;
 
 unsafe extern "C" {
-    // 绝对符号的地址数值表示 TLS 对齐要求。
+    // 绝对符号的地址数值分别表示 TLS 对齐和数据区大小。
     static __tls_align: u8;
+    static __tls_mem_size: u8;
 }
 
 /// 读取当前线程的只读自定义值，对应 `UserContext.tpidrro_el0`。
@@ -31,21 +30,6 @@ pub fn thread_rodata() -> u64 {
     }
 }
 
-/// 无效的 TLS 模板布局。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TlsError;
-
-impl fmt::Display for TlsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("invalid TLS image layout")
-    }
-}
-
-impl error::Error for TlsError {}
-
-/// TLS 布局操作的结果。
-pub type Result<T> = result::Result<T, TlsError>;
-
 /// TLS 区域的有效对齐与总大小。
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TlsLayout {
@@ -54,30 +38,16 @@ pub(crate) struct TlsLayout {
 }
 
 impl TlsLayout {
-    const fn new(memory_size: usize, align: usize) -> Result<Self> {
-        if !align.is_power_of_two() {
-            return Err(TlsError);
-        }
-        // Variant I 在 TP 后预留 16 字节 ABI 头部，再按 TLS 要求对齐。
-        let align = if align < usize::SZ_16 { usize::SZ_16 } else { align };
-        match align.checked_add(memory_size) {
-            Some(size) if size <= isize::MAX as usize => Ok(Self { align, size }),
-            _ => Err(TlsError),
-        }
+    const fn new(memory_size: usize, align: usize) -> Self {
+        // 链接器提供的对齐至少为 16，等于 ABI 头部对齐后的占用大小。
+        Self { align, size: align + memory_size }
     }
 
-    /// 从当前镜像的 TLS 起始地址及其余链接符号计算区域布局。
-    pub(crate) fn current(start: usize) -> Result<Self> {
-        let memory_size = section::tbss_end().checked_sub(start).ok_or(TlsError)?;
+    /// 从当前镜像的 TLS 大小和对齐计算区域布局。
+    pub(crate) fn current() -> Self {
+        let memory_size = &raw const __tls_mem_size as usize;
         let align = &raw const __tls_align as usize;
         Self::new(memory_size, align)
-    }
-
-    const fn template_len(&self, start: usize, end: usize) -> Result<usize> {
-        match end.checked_sub(start) {
-            Some(len) if len <= self.size - self.align => Ok(len),
-            _ => Err(TlsError),
-        }
     }
 
     /// area 须满足该布局的容量和对齐要求，且独占可写，与模板分离。
@@ -131,36 +101,28 @@ impl TlsImage {
     /// 目标线程停止访问 TLS 前，该区域须保持有效，不能借用创建者随后会退出的栈帧。
     /// 初始化写入须在目标线程开始使用 TLS 前对其可见。
     pub const unsafe fn init(&self, area: *mut u8) -> *mut u8 {
-        // SAFETY: 调用者保证区域有效且与模板分离，构造时已验证模板长度。
+        // SAFETY: 调用者保证区域有效且与模板分离，链接器保证模板长度。
         unsafe { self.layout.init(self.data, area) }
     }
 
     /// 查询当前镜像的 TLS 区域大小，含 ABI 头部，不构造模板切片。
     /// 与 [`current`](Self::current) 返回布局的 [`size`](Self::size) 相同。
     /// 此接口用于由 `moalinker_std` 链接的 `AArch64` 裸机用户镜像。
-    ///
-    /// # Errors
-    ///
-    /// TLS 数据区边界无效、对齐无效或区域大小超限时返回错误。
-    pub fn current_size() -> Result<usize> {
-        Ok(TlsLayout::current(section::tdata_start())?.size)
+    pub fn current_size() -> usize {
+        TlsLayout::current().size
     }
 
     /// 从当前镜像的链接边界取得 TLS 模板布局，不初始化线程存储。
     /// 可在首线程安装 TP 前调用，也可供创建者准备同镜像的新线程。
     /// 模板位于 `moalinker_std` 提供的静态只读映射中，不依赖当前线程的 TP。
     /// 此接口用于 `AArch64` 裸机用户镜像。
-    ///
-    /// # Errors
-    ///
-    /// 模板边界无效，或 TLS 区域不满足 [`current_size`](Self::current_size) 的要求时返回错误。
-    pub fn current() -> Result<Self> {
+    pub fn current() -> Self {
+        let layout = TlsLayout::current();
         let start = section::tdata_start();
-        let layout = TlsLayout::current(start)?;
-        let data_len = layout.template_len(start, section::tdata_end())?;
-        // SAFETY: moalinker_std 把 TLS 模板放入已映射的只读段，链接符号给出其边界。
+        let data_len = section::tdata_end() - start;
+        // SAFETY: 两个链接符号给出已映射的只读模板范围，且模板完全位于 TLS 数据区内。
         let data = unsafe { slice::from_raw_parts(start as *const u8, data_len) };
-        Ok(Self { data, layout })
+        Self { data, layout }
     }
 }
 
@@ -175,7 +137,7 @@ mod tests {
 
     #[test]
     fn aligned_tls_copies_template_and_zeroes_only_its_region() {
-        let layout = TlsLayout::new(50, usize::SZ_64).unwrap();
+        let layout = TlsLayout::new(50, usize::SZ_64);
         assert_eq!(layout.align, usize::SZ_64);
         assert_eq!(layout.size, 114);
 
@@ -201,33 +163,8 @@ mod tests {
 
     #[test]
     fn empty_tls_keeps_the_aarch64_abi_header() {
-        let layout = TlsLayout::new(0, 1).unwrap();
+        let layout = TlsLayout::new(0, usize::SZ_16);
         assert_eq!(layout.align, usize::SZ_16);
         assert_eq!(layout.size, usize::SZ_16);
-    }
-
-    #[test]
-    fn tls_layout_accepts_the_largest_valid_region() {
-        let max_size = isize::MAX as usize;
-        let layout = TlsLayout::new(max_size - usize::SZ_64, usize::SZ_64).unwrap();
-        assert_eq!(layout.align, usize::SZ_64);
-        assert_eq!(layout.size, max_size);
-    }
-
-    #[test]
-    fn malformed_tls_layouts_are_rejected_before_writing() {
-        assert!(TlsLayout::new(0, 0).is_err());
-        assert!(TlsLayout::new(0, 3).is_err());
-        assert!(TlsLayout::new(usize::MAX, usize::SZ_16).is_err());
-        assert!(TlsLayout::new(isize::MAX as usize, usize::SZ_16).is_err());
-        assert!(TlsLayout::new(0, 1 << (usize::BITS - 1)).is_err());
-    }
-
-    #[test]
-    fn template_bounds_must_fit_in_tls_data() {
-        let layout = TlsLayout::new(1, usize::SZ_16).unwrap();
-        assert_eq!(layout.template_len(100, 101), Ok(1));
-        assert!(layout.template_len(100, 102).is_err());
-        assert!(layout.template_len(100, 99).is_err());
     }
 }

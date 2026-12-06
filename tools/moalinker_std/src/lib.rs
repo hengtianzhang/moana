@@ -292,6 +292,7 @@ mod tests {
         let start = find(symbols, "__tdata_start");
         let data_end = find(symbols, "__tdata_end");
         let end = find(symbols, "__tbss_end");
+        assert_eq!(find(symbols, "__tls_mem_size"), end - start);
         if layout.tdata.is_none() && layout.tbss.is_none() {
             assert!(tls.is_none_or(|header| header.filesz() == 0 && header.memsz() == 0));
             assert_eq!(start, data_end);

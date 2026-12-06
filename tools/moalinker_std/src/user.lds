@@ -55,6 +55,7 @@ SECTIONS
         __tbss_end = .;
     } :tls
     __tls_align = MAX(16, MAX(ALIGNOF(.tdata), ALIGNOF(.tbss)));
+    __tls_mem_size = ABSOLUTE(__tbss_end - __tdata_start);
 
     . = ALIGN(@PAGE_SIZE@);
     .data : {

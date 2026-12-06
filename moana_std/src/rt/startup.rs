@@ -1,7 +1,6 @@
 //! 初始化 TLS，依次执行构造、用户入口、析构和退出处理。
 
 use super::termination::ExitCode;
-use crate::section;
 use crate::tls::{TlsImage, TlsLayout};
 
 unsafe extern "Rust" {
@@ -15,7 +14,7 @@ unsafe extern "Rust" {
 #[doc(hidden)]
 #[inline(always)]
 pub extern "C" fn __tls_base(sp: usize) -> usize {
-    let layout = TlsLayout::current(section::tdata_start()).expect("invalid TLS image layout");
+    let layout = TlsLayout::current();
     moa_align::align_down(sp - layout.size, layout.align)
 }
 
@@ -30,7 +29,7 @@ pub extern "C" fn __tls_base(sp: usize) -> usize {
 #[doc(hidden)]
 #[inline(always)]
 pub unsafe extern "C" fn __prepare_tls(area: usize) -> *mut u8 {
-    let image = TlsImage::current().expect("invalid TLS image layout");
+    let image = TlsImage::current();
     // SAFETY: 调用者保证入口汇编预留了完整区域，且与执行栈、模板不重叠。
     unsafe { image.init(area as *mut u8) }
 }
