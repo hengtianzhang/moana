@@ -8,7 +8,7 @@ use moa_uapi::{FaultLabel, MessageInfo};
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use super::gic::Gic;
 use super::timer::{disable_timer, program_timer};
-use super::{TrapFrame, regs, trap, ttbr0_value};
+use super::{TrapFrame, mmu, regs, trap};
 use crate::config::{IrqchipConfig, KernelConfig};
 use crate::kernel::{KERNEL, KernelState};
 use crate::mmap::RAM_VIRT_BASE;
@@ -142,7 +142,7 @@ unsafe fn dispatch<C: KernelConfig>(kernel: &mut KernelState, mut next: *mut Tcb
             next = interrupt::<C>(kernel, ptr::null_mut());
         }
         let ttbr = selected_ttbr(kernel, next);
-        let install = if kernel.context.active_ttbr0 == ttbr { trap::KEEP_TTBR0 } else { ttbr };
+        let install = if kernel.context.active_ttbr0 == ttbr { mmu::KEEP_VSPACE } else { ttbr };
         kernel.context.active_ttbr0 = ttbr;
         if Tcb::current() != next {
             Tcb::set_current(next);
@@ -163,8 +163,8 @@ pub(super) unsafe fn handoff(
     // SAFETY: 快速 IPC 已完成所有权交接，目标不同于发起调用的线程且其 ASID 有效。
     unsafe {
         let cap = (*next).cap(TcbSlot::VSpace);
-        let ttbr = ttbr0_value(cap.address(), cap.mapping().asid());
-        let install = if kernel.context.active_ttbr0 == ttbr { trap::KEEP_TTBR0 } else { ttbr };
+        let ttbr = mmu::ttbr0_value(cap.address(), cap.mapping().asid());
+        let install = if kernel.context.active_ttbr0 == ttbr { mmu::KEEP_VSPACE } else { ttbr };
         kernel.context.active_ttbr0 = ttbr;
         Tcb::set_current(next);
         trap::return_to_ipc(badge, info, install, registers)
@@ -175,7 +175,7 @@ unsafe fn selected_ttbr(kernel: &KernelState, thread: *mut Tcb) -> u64 {
     // SAFETY: 被选中线程在本核存活，页表须仍与其 ASID 关联。
     let cap = unsafe { (*thread).cap(TcbSlot::VSpace) };
     if kernel.valid_vspace(cap) {
-        ttbr0_value(cap.address(), cap.mapping().asid())
+        mmu::ttbr0_value(cap.address(), cap.mapping().asid())
     } else {
         kernel.vm.empty_root
     }

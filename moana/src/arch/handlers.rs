@@ -3,7 +3,7 @@
 
 use moa_uapi::{AnyObject, Cap, FaultLabel, MessageInfo, Reply, Syscall, Waitable};
 
-use super::{TrapFrame, debug, dispatch, fp, regs, trap};
+use super::{TrapFrame, debug, dispatch, fp, mmu, regs, trap};
 use crate::config::KernelConfig;
 use crate::halt;
 use crate::kernel::{KERNEL, KernelState, Tcb};
@@ -130,7 +130,7 @@ fn handle_non_vm_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
             },
             _ => dispatch::fault::<C>(FaultLabel::UserException, &[esr, 0, 0]),
         }
-        trap::return_to_user(trap::KEEP_TTBR0)
+        trap::return_to_user(mmu::KEEP_VSPACE)
     }
 }
 
@@ -139,5 +139,5 @@ pub(super) extern "C" fn handle_user_serror() -> ! {
         halt::halt();
     }
     // SAFETY: EL0 异常入口已屏蔽异常并保存当前线程的现场。
-    unsafe { trap::return_to_user(trap::KEEP_TTBR0) }
+    unsafe { trap::return_to_user(mmu::KEEP_VSPACE) }
 }

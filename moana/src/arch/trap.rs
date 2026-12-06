@@ -16,7 +16,7 @@ cfg_select! {
         use moa_uapi::Syscall;
 
         use super::frame::TrapFrame;
-        use super::regs;
+        use super::{mmu, regs};
         use crate::halt;
 
         macro_rules! kernel_stack {
@@ -266,7 +266,7 @@ cfg_select! {
             restore_x6_to_x29!(),
             r#"
             // 最后一对消息字通过 TTBR1 读取。ERET 同步新 ASID。
-            tbnz x3, #0, 2f
+            tbnz x3, #{KEEP_VSPACE_BIT}, 2f
             msr ttbr0_el1, x3
         2:
             ldp x2, x3, [x2, #16 * 1]
@@ -280,6 +280,7 @@ cfg_select! {
             LR = const offset_of!(TrapFrame, user.x) + 30 * size_of::<u64>(),
             ELR_EL1 = const offset_of!(TrapFrame, user.pc),
             TPIDR_EL0 = const offset_of!(TrapFrame, user.tpidr_el0),
+            KEEP_VSPACE_BIT = const mmu::KEEP_VSPACE.trailing_zeros(),
         );
     }
     _ => {
@@ -299,9 +300,6 @@ cfg_select! {
     }
 }
 
-// 本核 TTBR0 的 CnP 位始终为零，以最低位表示返回时沿用原地址空间。
-pub(super) const KEEP_TTBR0: u64 = 1;
-
 #[inline(always)]
 unsafe fn prepare_fp_and_debug() {
     // SAFETY: 被选中线程独占寄存器现场，返回前恢复本核扩展状态。
@@ -312,7 +310,7 @@ unsafe fn prepare_fp_and_debug() {
 }
 
 /// 从 `TPIDR_EL1` 所指线程的完整现场返回 EL0。
-/// 传入目标 TTBR0 值，或用 [`KEEP_TTBR0`] 沿用已安装的地址空间。
+/// 传入目标 TTBR0 值，或用 [`super::mmu::KEEP_VSPACE`] 沿用当前地址空间。
 #[moa_sec_macros::trap]
 pub(super) unsafe fn return_to_user(ttbr: u64) -> ! {
     // SAFETY: 调用者已选中线程，本核屏蔽异常直至 ERET。

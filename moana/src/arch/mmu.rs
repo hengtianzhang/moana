@@ -8,6 +8,9 @@ use moa_uapi::PhysAddr;
 
 use crate::config::KernelConfig;
 
+/// 返回用户态时沿用当前地址空间。实际 `TTBR0` 值的 `CnP` 位为零，最低位可用作标记。
+pub(super) const KEEP_VSPACE: u64 = 1;
+
 /// 组合根表物理地址与本核的地址空间标识。
 pub(crate) const fn ttbr0_value(pgd: u64, asid: u16) -> u64 {
     pgd | ((asid as u64) << 48)
