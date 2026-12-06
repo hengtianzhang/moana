@@ -47,6 +47,7 @@ mod sys;
 
 pub mod boot;
 pub mod cap;
+pub mod fault;
 pub mod ipc;
 pub mod moa;
 pub mod sched;
