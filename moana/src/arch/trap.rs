@@ -309,7 +309,7 @@ unsafe fn prepare_fp_and_debug() {
 
 /// 从 `TPIDR_EL1` 所指线程的完整现场返回 EL0。
 /// 传入目标 TTBR0 值，或用 [`super::mmu::KEEP_VSPACE`] 沿用当前地址空间。
-#[moa_sec_macros::trap]
+#[inline(always)]
 pub(super) unsafe fn return_to_user(ttbr: u64) -> ! {
     // SAFETY: 调用者已选中线程，本核屏蔽异常直至 ERET。
     unsafe { prepare_fp_and_debug() };
