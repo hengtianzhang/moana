@@ -7,7 +7,7 @@ pub use moa_uapi::PageTable;
 use moa_uapi::{Cap, IpcBuffer, MessageInfo, PageTableOp, VSpace, VmAttributes};
 
 use super::error::{Result, decode_status};
-use crate::ipc::{call0_0, call2_4, ipc_buffer};
+use crate::ipc::{self, call0_0, call2_4};
 
 /// 把页表挂到指定虚拟地址路径上的首个缺失层级，见 [`PageTableOp::Map`]。
 ///
@@ -29,9 +29,8 @@ pub unsafe fn page_table_map(
     vaddr: u64,
     attr: VmAttributes,
 ) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe { IpcBuffer::from_ptr(ptr) }.set_cap(0, vspace);
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, vspace) };
     let info = MessageInfo::with_caps(PageTableOp::Map.value(), 1, 2);
     // SAFETY: 调用者保证页表操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(pt.erase(), info, vaddr, attr.value()) };

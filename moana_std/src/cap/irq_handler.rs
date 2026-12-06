@@ -4,7 +4,7 @@ pub use moa_uapi::IrqHandler;
 use moa_uapi::{Cap, IpcBuffer, IrqHandlerOp, MessageInfo, Notification};
 
 use super::error::{Result, decode_status};
-use crate::ipc::{call0_0, call0_1, ipc_buffer};
+use crate::ipc::{self, call0_0, call0_1};
 
 /// 设置中断到达时发送信号的 Notification。
 ///
@@ -26,12 +26,8 @@ pub unsafe fn irq_handler_set_notification(
     handler: Cap<IrqHandler>,
     ntfn: Cap<Notification>,
 ) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, ntfn);
-    }
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, ntfn) };
     let info = MessageInfo::with_caps(IrqHandlerOp::SetNotification.value(), 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call0_1(handler.erase(), info) };

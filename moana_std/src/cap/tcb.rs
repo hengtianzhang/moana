@@ -88,12 +88,8 @@ pub unsafe fn tcb_configure(tcb: Cap<Tcb>, config: &TcbConfig) -> Result<()> {
 /// 配置不得破坏存活的 Rust 内存、引用和线程上下文；返回后上述缓冲区仍须有效。
 #[inline]
 pub unsafe fn tcb_set_cnode(tcb: Cap<Tcb>, cnode: Cap<CNode>, cnode_data: CapData) -> Result<()> {
-    let ptr = ipc::ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, cnode);
-    }
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, cnode) };
     let info = MessageInfo::with_caps(TcbOp::SetCNode.value(), 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call1_1(tcb.erase(), info, cnode_data.value()) };
@@ -137,12 +133,8 @@ pub unsafe fn tcb_set_ipc_buffer(
     ipc_buffer: u64,
     buffer_frame: Cap<Frame>,
 ) -> Result<()> {
-    let ptr = ipc::ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, buffer_frame);
-    }
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, buffer_frame) };
     let info = MessageInfo::with_caps(TcbOp::SetIpcBuffer.value(), 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call1_1(tcb.erase(), info, ipc_buffer) };
@@ -162,12 +154,8 @@ pub unsafe fn tcb_set_ipc_buffer(
 /// 同 [`tcb_set_cnode`] 的目标能力和缓冲区要求。
 #[inline]
 pub unsafe fn tcb_set_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>, prio: Priority) -> Result<()> {
-    let ptr = ipc::ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, authority);
-    }
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, authority) };
     let info = MessageInfo::with_caps(TcbOp::SetPriority.value(), 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1) = unsafe { call1_2(tcb.erase(), info, prio.value()) };
@@ -187,12 +175,8 @@ pub unsafe fn tcb_set_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>, prio: Priorit
 /// 同 [`tcb_set_cnode`] 的目标能力和缓冲区要求。
 #[inline]
 pub unsafe fn tcb_set_mc_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>, mcp: Priority) -> Result<()> {
-    let ptr = ipc::ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, authority);
-    }
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, authority) };
     let info = MessageInfo::with_caps(TcbOp::SetMcPriority.value(), 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1) = unsafe { call1_2(tcb.erase(), info, mcp.value()) };
@@ -250,12 +234,8 @@ pub unsafe fn tcb_set_debug_endpoint(tcb: Cap<Tcb>, debug_ep: Cap<Endpoint>) -> 
 
 #[inline]
 unsafe fn set_tcb_cap<T>(tcb: Cap<Tcb>, cap: Cap<T>, op: TcbOp) -> Result<()> {
-    let ptr = ipc::ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, cap);
-    }
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, cap) };
     let info = MessageInfo::with_caps(op.value(), 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call0_1(tcb.erase(), info) };
@@ -353,12 +333,8 @@ pub unsafe fn tcb_copy_registers(
     start: u64,
     count: u64,
 ) -> Result<()> {
-    let ptr = ipc::ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, source);
-    }
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, source) };
     let info = MessageInfo::with_caps(TcbOp::CopyRegisters.value(), 1, 3);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call3_1(tcb.erase(), info, flags.value(), start, count) };
@@ -416,12 +392,8 @@ pub unsafe fn tcb_resume(tcb: Cap<Tcb>) -> Result<()> {
 /// 同 [`tcb_set_cnode`] 的目标能力和缓冲区要求。
 #[inline]
 pub unsafe fn tcb_bind_notification(tcb: Cap<Tcb>, ntfn: Cap<Notification>) -> Result<()> {
-    let ptr = ipc::ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, ntfn);
-    }
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, ntfn) };
     let info = MessageInfo::with_caps(TcbOp::BindNotification.value(), 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call0_1(tcb.erase(), info) };

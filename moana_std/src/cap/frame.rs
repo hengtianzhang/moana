@@ -9,7 +9,7 @@ use moa_uapi::{Cap, CapRights, FrameOp, IpcBuffer, MessageInfo, VSpace};
 pub use moa_uapi::{Frame, PhysAddr, VmAttributes};
 
 use super::error::{Result, decode_status};
-use crate::ipc::{call0_0, call0_1, call2_4, call3_4, ipc_buffer};
+use crate::ipc::{self, call0_0, call0_1, call2_4, call3_4};
 
 /// 建立或更新一个物理页映射，见 [`FrameOp::Map`]。
 ///
@@ -32,9 +32,8 @@ pub unsafe fn page_map(
     rights: CapRights,
     attr: VmAttributes,
 ) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe { IpcBuffer::from_ptr(ptr) }.set_cap(0, vspace);
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, vspace) };
     let info = MessageInfo::with_caps(FrameOp::Map.value(), 1, 3);
     // SAFETY: 调用者保证映射操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =

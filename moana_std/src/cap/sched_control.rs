@@ -6,7 +6,7 @@ use moa_uapi::{Badge, Cap, IpcBuffer, MessageInfo, SchedContext, SchedControlOp}
 pub use moa_uapi::{SchedContextFlags, SchedControl};
 
 use super::error::{Result, decode_status};
-use crate::ipc::{call4_2, ipc_buffer};
+use crate::ipc::{self, call4_2};
 
 /// 调度上下文的预算配置，所有时间均以纳秒表示。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,10 +43,9 @@ pub unsafe fn sched_control_configure(
     sc: Cap<SchedContext>,
     params: &SchedParams,
 ) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
+        let buffer = IpcBuffer::from_ptr(ipc::ipc_buffer());
         buffer.set_mr(4, params.flags.value());
         buffer.set_cap(0, sc);
     }

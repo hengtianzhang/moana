@@ -4,7 +4,7 @@ pub use moa_uapi::AsidPool;
 use moa_uapi::{AsidPoolOp, Cap, IpcBuffer, MessageInfo, VSpace};
 
 use super::error::{Result, decode_status};
-use crate::ipc::{call0_4, ipc_buffer};
+use crate::ipc::{self, call0_4};
 
 /// 给尚未登记的 `VSpace` 分配一个非零 ASID。
 ///
@@ -21,12 +21,8 @@ use crate::ipc::{call0_4, ipc_buffer};
 /// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
 #[inline]
 pub unsafe fn asid_pool_assign(pool: Cap<AsidPool>, vspace: Cap<VSpace>) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, vspace);
-    }
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, vspace) };
     let info = MessageInfo::with_caps(AsidPoolOp::Assign.value(), 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(pool.erase(), info) };

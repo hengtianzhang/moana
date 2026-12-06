@@ -5,7 +5,7 @@ pub use moa_uapi::{ObjectType, Untyped};
 
 use super::cnode::CapPath;
 use super::error::{Error, Result, decode_status};
-use crate::ipc::{call4_4, ipc_buffer};
+use crate::ipc::{self, call4_4};
 
 /// 从 `Untyped` 创建对象，并把新能力放入目标 `CNode` 的连续空槽。
 ///
@@ -34,10 +34,9 @@ pub unsafe fn untyped_retype(
     count: u64,
     alignment: u64,
 ) -> Result<u64> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
+        let buffer = IpcBuffer::from_ptr(ipc::ipc_buffer());
         buffer.set_mr(4, offset);
         buffer.set_mr(5, count);
         buffer.set_mr(6, alignment);

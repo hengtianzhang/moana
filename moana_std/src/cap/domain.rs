@@ -6,7 +6,7 @@ pub use moa_uapi::DomainControl;
 use moa_uapi::{Cap, DomainControlOp, IpcBuffer, MessageInfo, Tcb};
 
 use super::error::{Result, decode_status};
-use crate::ipc::{call1_1, call1_2, call3_2, ipc_buffer};
+use crate::ipc::{self, call1_1, call1_2, call3_2};
 
 /// 将线程移入指定调度域。
 ///
@@ -24,12 +24,8 @@ use crate::ipc::{call1_1, call1_2, call3_2, ipc_buffer};
 /// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
 #[inline]
 pub unsafe fn domain_set(ctl: Cap<DomainControl>, tcb: Cap<Tcb>, domain: u64) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, tcb);
-    }
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, tcb) };
     let info = MessageInfo::with_caps(DomainControlOp::Set.value(), 1, 1);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call1_1(ctl.erase(), info, domain) };

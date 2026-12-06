@@ -6,7 +6,7 @@ use moa_uapi::{Cap, IpcBuffer, MessageInfo, SchedContextOp};
 pub use moa_uapi::{SchedBindable, SchedContext};
 
 use super::error::{Result, decode_status};
-use crate::ipc::{call0_0, call0_1, ipc_buffer};
+use crate::ipc::{self, call0_0, call0_1};
 
 /// 绑定到线程或通知对象。
 ///
@@ -24,12 +24,8 @@ use crate::ipc::{call0_0, call0_1, ipc_buffer};
 /// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
 #[inline]
 pub unsafe fn sched_context_bind(sc: Cap<SchedContext>, obj: Cap<SchedBindable>) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, obj);
-    }
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, obj) };
     let info = MessageInfo::with_caps(SchedContextOp::Bind.value(), 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call0_1(sc.erase(), info) };
@@ -72,12 +68,8 @@ pub unsafe fn sched_context_unbind_object(
     sc: Cap<SchedContext>,
     obj: Cap<SchedBindable>,
 ) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
-        buffer.set_cap(0, obj);
-    }
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, obj) };
     let info = MessageInfo::with_caps(SchedContextOp::UnbindObject.value(), 1, 0);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0) = unsafe { call0_1(sc.erase(), info) };

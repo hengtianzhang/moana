@@ -7,7 +7,7 @@ pub use moa_uapi::{CNode, CapData, CapRights};
 use moa_uapi::{CNodeOp, Cap, IpcBuffer, MessageInfo};
 
 use super::error::{Result, decode_status};
-use crate::ipc::{call2_4, call4_4, ipc_buffer};
+use crate::ipc::{self, call2_4, call4_4};
 
 /// 相对一个 `CNode` 根能力寻址的槽或子节点。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,10 +33,9 @@ pub struct CapPath {
 /// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
 #[inline]
 pub unsafe fn cnode_copy(dest: &CapPath, src: &CapPath, rights: CapRights) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
+        let buffer = IpcBuffer::from_ptr(ipc::ipc_buffer());
         buffer.set_mr(4, rights.value());
         buffer.set_cap(0, src.root);
     }
@@ -64,10 +63,9 @@ pub unsafe fn cnode_mint(
     rights: CapRights,
     data: CapData,
 ) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
+        let buffer = IpcBuffer::from_ptr(ipc::ipc_buffer());
         buffer.set_mr(4, rights.value());
         buffer.set_mr(5, data.value());
         buffer.set_cap(0, src.root);
@@ -91,9 +89,8 @@ pub unsafe fn cnode_mint(
 /// 同 [`cnode_copy`]。
 #[inline]
 pub unsafe fn cnode_move(dest: &CapPath, src: &CapPath) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
-    unsafe { IpcBuffer::from_ptr(ptr) }.set_cap(0, src.root);
+    unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, src.root) };
     let info = MessageInfo::with_caps(CNodeOp::Move.value(), 1, 4);
     // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
     let (_, info, mr0, mr1, mr2, mr3) =
@@ -113,10 +110,9 @@ pub unsafe fn cnode_move(dest: &CapPath, src: &CapPath) -> Result<()> {
 /// 同 [`cnode_copy`]。
 #[inline]
 pub unsafe fn cnode_mutate(dest: &CapPath, src: &CapPath, data: CapData) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
+        let buffer = IpcBuffer::from_ptr(ipc::ipc_buffer());
         buffer.set_mr(4, data.value());
         buffer.set_cap(0, src.root);
     }
@@ -145,10 +141,9 @@ pub unsafe fn cnode_rotate(
     src: &CapPath,
     src_data: CapData,
 ) -> Result<()> {
-    let ptr = ipc_buffer();
     // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
     unsafe {
-        let buffer = IpcBuffer::from_ptr(ptr);
+        let buffer = IpcBuffer::from_ptr(ipc::ipc_buffer());
         buffer.set_mr(4, pivot.depth);
         buffer.set_mr(5, src_data.value());
         buffer.set_mr(6, src.index);
