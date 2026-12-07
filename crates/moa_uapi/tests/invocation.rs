@@ -7,7 +7,7 @@ use moa_uapi::{ErrorCode, ObjectType, UntypedOp};
 const _: () = {
     assert!(UntypedOp::Retype.value() == 1);
     assert!(matches!(UntypedOp::try_from(1), Some(UntypedOp::Retype)));
-    assert!(ObjectType::Page4K.value() == 9);
+    assert!(ObjectType::Page4K.value() == 14);
     assert!(matches!(ErrorCode::from(0), ErrorCode::NoError));
 };
 
@@ -15,29 +15,29 @@ const _: () = {
 fn creatable_object_numbers_match_the_moana_abi() {
     let expected = [
         (ObjectType::Untyped, 0),
-        (ObjectType::Tcb, 1),
-        (ObjectType::Endpoint, 2),
-        (ObjectType::Notification, 3),
-        (ObjectType::CNode, 4),
-        (ObjectType::SchedContext, 5),
-        (ObjectType::Reply, 6),
-        (ObjectType::VSpace, 7),
-        (ObjectType::PageTable, 8),
-        (ObjectType::Page4K, 9),
-        (ObjectType::Page2M, 10),
-        (ObjectType::Page1G, 11),
-        (ObjectType::DebugContext, 12),
-        (ObjectType::FpContext, 13),
-        (ObjectType::IrqHandler, 14),
-        (ObjectType::IpiSignal, 15),
-        (ObjectType::AsidPool, 16),
+        (ObjectType::CNode, 1),
+        (ObjectType::Tcb, 2),
+        (ObjectType::DebugContext, 3),
+        (ObjectType::FpContext, 4),
+        (ObjectType::Endpoint, 5),
+        (ObjectType::Notification, 6),
+        (ObjectType::Reply, 7),
+        (ObjectType::SchedContext, 8),
+        (ObjectType::IrqHandler, 9),
+        (ObjectType::IpiSignal, 10),
+        (ObjectType::AsidPool, 11),
+        (ObjectType::VSpace, 12),
+        (ObjectType::PageTable, 13),
+        (ObjectType::Page4K, 14),
+        (ObjectType::Page2M, 15),
+        (ObjectType::Page1G, 16),
     ];
     assert_eq!(ObjectType::ALL.len(), expected.len());
     for (object, value) in expected {
         assert_eq!(object.value(), value);
         assert_eq!(ObjectType::try_from(value), Some(object));
     }
-    for value in [17, 255, 1 << 32, (1 << 32) | 9, u64::MAX] {
+    for value in [17, 255, 1 << 32, (1 << 32) | ObjectType::Page4K.value(), u64::MAX] {
         assert_eq!(ObjectType::try_from(value), None);
     }
 }

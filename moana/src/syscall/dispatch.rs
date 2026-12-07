@@ -203,8 +203,8 @@ impl KernelState {
                             | CapabilityKind::DebugContext
                             | CapabilityKind::CNode
                             | CapabilityKind::DomainControl
-                            | CapabilityKind::SchedulingControl
-                            | CapabilityKind::SchedulingContext,
+                            | CapabilityKind::SchedControl
+                            | CapabilityKind::SchedContext,
                     )
                 )
             {
@@ -235,8 +235,8 @@ impl KernelState {
                 Some(CapabilityKind::CNode) => self.invoke_cnode::<C, RAM_BASE>(&invocation),
                 Some(CapabilityKind::Tcb) => self.invoke_tcb::<C, RAM_BASE>(&invocation, call),
                 Some(
-                    CapabilityKind::SchedulingContext
-                    | CapabilityKind::SchedulingControl
+                    CapabilityKind::SchedContext
+                    | CapabilityKind::SchedControl
                     | CapabilityKind::DomainControl,
                 ) => self.invoke_sched::<C>(&invocation),
                 Some(CapabilityKind::Frame) => self.invoke_frame::<C, RAM_BASE>(&invocation),

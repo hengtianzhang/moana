@@ -31,8 +31,8 @@ impl KernelState {
         // SAFETY: 分发已解析并保活目标能力和附带槽，参数按方法逐项检查。
         unsafe {
             match (*request.slot).cap.kind() {
-                Some(CapabilityKind::SchedulingControl) => self.configure_sc::<C>(request),
-                Some(CapabilityKind::SchedulingContext) => self.invoke_sc::<C>(request),
+                Some(CapabilityKind::SchedControl) => self.configure_sc::<C>(request),
+                Some(CapabilityKind::SchedContext) => self.invoke_sc::<C>(request),
                 Some(CapabilityKind::DomainControl) => self.invoke_domain_control::<C>(request),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             }
@@ -50,7 +50,7 @@ impl KernelState {
         // SAFETY: 消息长度和附带能力数已检查。
         unsafe {
             let cap = request.cap(0);
-            if !cap.is_kind(CapabilityKind::SchedulingContext) {
+            if !cap.is_kind(CapabilityKind::SchedContext) {
                 return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
             }
             let budget_ns = TimeNs::from(request.word(0));

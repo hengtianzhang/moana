@@ -10,53 +10,20 @@ use moa_uapi::CapRights;
 
 use crate::arch;
 
-repr_enum! {
-    /// 内核能力种类，不作为用户 ABI 编号。
-    pub(crate) enum CapabilityKind: u64, start = 1, step = 1 {
-        /// 未重类型化内存。
-        Untyped,
-        /// 能力槽表。
-        CNode,
-        /// 线程。
-        Tcb,
-        /// 消息端点。
-        Endpoint,
-        /// 通知。
-        Notification,
-        /// 回复。
-        Reply,
-        /// 调度上下文，数据字记录创建时分配的补充记录总数。
-        SchedulingContext,
-        /// 本核调度控制。
-        SchedulingControl,
-        /// 域控制。
-        DomainControl,
-        /// IRQ 控制。
-        IrqControl,
-        /// IRQ 处理。
-        IrqHandler,
-        /// SGI 发送。
-        IpiSignal,
-        /// ASID 控制。
-        AsidControl,
-        /// ASID 池。
-        AsidPool,
-        /// 根页表。
-        VSpace,
-        /// 页表。
-        PageTable,
-        /// 物理页。
-        Frame,
-        /// 本核和整机电源管理。
-        PowerControl,
-        /// 线程的硬件调试上下文。
-        DebugContext,
-        /// 可绑定线程的浮点和 SIMD 寄存器现场。
-        FpContext,
-        /// 等待渐进清理的内部对象。
-        Zombie,
-    }
+macro_rules! kernel_cap_kinds {
+    ($($(#[$doc:meta])* $name:ident,)+) => {
+        repr_enum! {
+            /// 内核能力种类，不作为用户 ABI 编号。
+            pub(crate) enum CapabilityKind: u64, start = 1, step = 1 {
+                $($name,)+
+                /// 等待渐进清理的内部对象。
+                Zombie,
+            }
+        }
+    };
 }
+
+moa_uapi::object_capabilities!(kernel_cap_kinds);
 
 /// 内核能力，固定为两个机器字。
 ///
@@ -331,6 +298,7 @@ where
 }
 
 const _: () = {
+    assert!(CapabilityKind::Zombie.value() <= RawCap::KIND_MASK >> RawCap::KIND_SHIFT);
     assert!(size_of::<RawCap>() == usize::SZ_16);
     assert!(size_of::<Cap<{ CapabilityKind::Frame.value() }>>() == usize::SZ_16);
 };

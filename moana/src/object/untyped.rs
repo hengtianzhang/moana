@@ -414,7 +414,7 @@ impl KernelState {
                         SchedulingContext::new(refills, capacity),
                     );
                     return RawCap::new(
-                        CapabilityKind::SchedulingContext,
+                        CapabilityKind::SchedContext,
                         address,
                         capacity as u64,
                         CapRights::ALL,

@@ -219,7 +219,7 @@ impl KernelState {
             Some(CapabilityKind::Frame | CapabilityKind::IrqHandler) => Some(cap.address()),
             None
             | Some(
-                CapabilityKind::SchedulingControl
+                CapabilityKind::SchedControl
                 | CapabilityKind::DomainControl
                 | CapabilityKind::IrqControl
                 | CapabilityKind::AsidControl
@@ -454,7 +454,7 @@ impl KernelState {
                 Some(CapabilityKind::Reply) if final_cap => {
                     self.cancel_reply(cap.pointer::<Reply>(), true);
                 },
-                Some(CapabilityKind::SchedulingContext) if final_cap => {
+                Some(CapabilityKind::SchedContext) if final_cap => {
                     self.forget_sc::<C>(cap.pointer::<SchedulingContext>());
                 },
                 Some(CapabilityKind::FpContext) if final_cap => {
