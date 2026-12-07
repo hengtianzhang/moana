@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 交付设备中断并处理线程调度。
 
-use super::{CapAddress, CapabilityKind, KernelState};
+use super::{CapabilityKind, KernelState};
 use crate::config::KernelConfig;
 use crate::object::{Notification, Tcb};
 
@@ -29,7 +29,7 @@ impl KernelState {
                     (*state).enabled_by_ack = false;
                     let notification = &(*state).notification.cap;
                     if notification.is_kind(CapabilityKind::Notification) {
-                        let target = CapAddress::pointer::<Notification>(notification);
+                        let target = notification.pointer::<Notification>();
                         let badge = notification.data();
                         self.send_signal(target, badge);
                     }

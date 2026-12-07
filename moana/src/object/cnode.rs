@@ -12,14 +12,11 @@ use super::{
 };
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{
-    CapAddress, CapabilityKind, CapabilitySlot, KernelState, RawCap, WaitQueue, lookup_slot,
-};
+use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap, WaitQueue, lookup_slot};
 use crate::syscall::{Invocation, InvocationError};
 
 impl RawCap {
-    const CNODE_RADIX_SHIFT: u32 = 48;
-    const CNODE_RADIX_MASK: u64 = 0x3f;
+    const CNODE_RADIX_MASK: u8 = 0x3f;
 
     /// # Safety
     /// 地址须指向存活的槽表，radix 须与表大小一致，guard 与 radix 的位数之和至多为 64。
@@ -29,16 +26,22 @@ impl RawCap {
         rights: CapRights,
         radix: u8,
     ) -> Self {
-        let payload = CapAddress::phys_to_payload(physical)
-            | ((radix as u64 & Self::CNODE_RADIX_MASK) << Self::CNODE_RADIX_SHIFT);
         // SAFETY: 调用方保证槽表、位数及 guard 与权限有效。
-        unsafe { Self::new(CapabilityKind::CNode, rights, payload, guard) }
+        unsafe {
+            Self::new(
+                CapabilityKind::CNode,
+                rights,
+                radix & Self::CNODE_RADIX_MASK,
+                physical,
+                guard,
+            )
+        }
     }
 
     /// 读取 `CNode` 槽数的以 2 为底的对数。
     #[inline(always)]
     pub(crate) const fn cnode_radix(&self) -> u64 {
-        (self.meta_payload() >> Self::CNODE_RADIX_SHIFT) & Self::CNODE_RADIX_MASK
+        (self.meta_private() & Self::CNODE_RADIX_MASK) as u64
     }
 }
 
@@ -109,7 +112,7 @@ impl KernelState {
                 ) && old.data() != cap.data());
             let exhaust = untyped
                 && cap.is_kind(CapabilityKind::Untyped)
-                && CapAddress::value(old) == CapAddress::value(&cap)
+                && old.physical_address().value() == cap.physical_address().value()
                 && old.untyped_bounds().1 == cap.untyped_bounds().1;
             if exhaust {
                 (*source).cap = old.with_untyped_cursor(old.untyped_bounds().1);
@@ -198,7 +201,7 @@ impl KernelState {
                 return Self::object_physical_address(b)
                     .is_some_and(|address| address >= start && address - start < bytes);
             }
-            if !a.same_kind(b) || CapAddress::value(a) != CapAddress::value(b) {
+            if !a.same_kind(b) || a.physical_address().value() != b.physical_address().value() {
                 return false;
             }
             match a.kind() {
@@ -217,7 +220,7 @@ impl KernelState {
             for neighbour in [(*slot).previous, (*slot).next()] {
                 if !neighbour.is_null()
                     && (*neighbour).cap.same_kind(cap)
-                    && CapAddress::value(&(*neighbour).cap) == CapAddress::value(cap)
+                    && (*neighbour).cap.physical_address().value() == cap.physical_address().value()
                 {
                     return false;
                 }
@@ -253,7 +256,7 @@ impl KernelState {
                 | CapabilityKind::AsidControl
                 | CapabilityKind::PowerControl,
             ) => None,
-            Some(_) => Some(CapAddress::value(cap)),
+            Some(_) => Some(cap.physical_address().value()),
         }
     }
 }
@@ -328,7 +331,7 @@ impl KernelState {
                     if !cap.is_kind(CapabilityKind::Endpoint) || cap.rights() != CapRights::ALL {
                         return Err(InvocationError::new(ErrorCode::IllegalOperation));
                     }
-                    let endpoint = CapAddress::pointer::<Endpoint>(cap);
+                    let endpoint = cap.pointer::<Endpoint>();
                     return self.cancel_badged_sends::<C>(invocation.thread, endpoint, cap.data());
                 },
                 CNodeOp::Rotate => return Self::rotate_invocation(invocation, dest),
@@ -430,7 +433,7 @@ impl KernelState {
                 }
                 // 递归删除可能改写同一槽，返回后须与旧能力比较。
                 let zombie = (*slot).cap;
-                let base = CapAddress::pointer::<CapabilitySlot>(&zombie);
+                let base = zombie.pointer::<CapabilitySlot>();
                 let count = zombie.data();
                 if count == 0 || (count == 1 && base == slot) {
                     Self::empty_slot(slot);
@@ -468,10 +471,10 @@ impl KernelState {
         unsafe {
             match cap.kind() {
                 Some(CapabilityKind::Endpoint) if final_cap => {
-                    self.cancel_waiters(Endpoint::wait_queue(CapAddress::pointer(cap)));
+                    self.cancel_waiters(Endpoint::wait_queue(cap.pointer()));
                 },
                 Some(CapabilityKind::Notification) if final_cap => {
-                    let notification = CapAddress::pointer::<Notification>(cap);
+                    let notification = cap.pointer::<Notification>();
                     self.cancel_waiters(&raw mut (*notification).waiters);
                     if !(*notification).bound.is_null() {
                         (*(*notification).bound).notification = ptr::null_mut();
@@ -483,19 +486,19 @@ impl KernelState {
                     }
                 },
                 Some(CapabilityKind::Reply) if final_cap => {
-                    self.cancel_reply(CapAddress::pointer::<Reply>(cap), true);
+                    self.cancel_reply(cap.pointer::<Reply>(), true);
                 },
                 Some(CapabilityKind::SchedContext) if final_cap => {
-                    self.forget_sc::<C>(CapAddress::pointer::<SchedulingContext>(cap));
+                    self.forget_sc::<C>(cap.pointer::<SchedulingContext>());
                 },
                 Some(CapabilityKind::FpContext) if final_cap => {
-                    self.detach_fp_context(current, CapAddress::pointer(cap));
+                    self.detach_fp_context(current, cap.pointer());
                 },
                 Some(CapabilityKind::DebugContext) if final_cap => {
-                    self.detach_debug(current, CapAddress::pointer(cap));
+                    self.detach_debug(current, cap.pointer());
                 },
                 Some(CapabilityKind::Tcb) if final_cap => {
-                    let thread = CapAddress::pointer::<Tcb>(cap);
+                    let thread = cap.pointer::<Tcb>();
                     if !(*thread).fp.is_null() {
                         self.detach_fp_context(current, (*thread).fp);
                     }
@@ -511,11 +514,12 @@ impl KernelState {
                         (*(*thread).notification).bound = ptr::null_mut();
                         (*thread).notification = ptr::null_mut();
                     }
-                    let slots = CapAddress::value(cap) + offset_of!(Tcb, slots) as u64;
+                    let slots = cap.physical_address().value() + offset_of!(Tcb, slots) as u64;
                     return Ok(RawCap::new(
                         CapabilityKind::Zombie,
                         CapRights::NONE,
-                        slots,
+                        0,
+                        PhysAddr::from(slots),
                         TcbSlot::ALL.len() as u64,
                     ));
                 },
@@ -523,7 +527,8 @@ impl KernelState {
                     return Ok(RawCap::new(
                         CapabilityKind::Zombie,
                         CapRights::NONE,
-                        CapAddress::value(cap),
+                        0,
+                        cap.physical_address(),
                         1 << cap.cnode_radix(),
                     ));
                 },
@@ -586,7 +591,7 @@ mod tests {
     use moa_uapi::{CNodeOp, CapData, CapRights, ErrorCode, PhysAddr};
 
     use super::{CapabilityKind, CapabilitySlot, Endpoint, RawCap, mask_rights, update_data};
-    use crate::kernel::{CapAddress, KernelState};
+    use crate::kernel::KernelState;
     use crate::object::{Tcb, TcbSlot};
     use crate::syscall::Invocation;
 
@@ -611,7 +616,7 @@ mod tests {
         let mut slots: [CapabilitySlot; 4] = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
         // SAFETY: 独占对象和四个槽地址固定，派生过程维护 MDB。
         unsafe {
-            let cap = CapAddress::new_cap_from_phys(
+            let cap = RawCap::new_cap_from_phys(
                 CapabilityKind::Endpoint,
                 CapRights::ALL,
                 PhysAddr::from(ptr::from_mut(&mut endpoint) as u64),
@@ -645,7 +650,7 @@ mod tests {
         // SAFETY: 端点、槽表和调用线程在测试期间均有效且独占。
         unsafe {
             let base = slots.as_mut_ptr();
-            let cap = CapAddress::new_cap_from_phys(
+            let cap = RawCap::new_cap_from_phys(
                 CapabilityKind::Endpoint,
                 CapRights::ALL,
                 PhysAddr::from(&raw mut endpoint as u64),
@@ -694,14 +699,14 @@ mod tests {
         let mut thread = Tcb::STOPPED;
         // SAFETY: 线程和端点在整个删除过程中地址稳定，外部槽保活端点。
         unsafe {
-            let endpoint_cap = CapAddress::new_cap_from_phys(
+            let endpoint_cap = RawCap::new_cap_from_phys(
                 CapabilityKind::Endpoint,
                 CapRights::ALL,
                 PhysAddr::from(&raw mut endpoint as u64),
                 0,
             );
             let mut source = CapabilitySlot::new(endpoint_cap);
-            let mut tcb = CapabilitySlot::new(CapAddress::new_cap_from_phys(
+            let mut tcb = CapabilitySlot::new(RawCap::new_cap_from_phys(
                 CapabilityKind::Tcb,
                 CapRights::ALL,
                 PhysAddr::from(&raw mut thread as u64),
@@ -753,7 +758,7 @@ mod tests {
         // SAFETY: 独占端点及槽表，删除期间两者地址保持有效。
         unsafe {
             let base = slots.as_mut_ptr();
-            let cap = CapAddress::new_cap_from_phys(
+            let cap = RawCap::new_cap_from_phys(
                 CapabilityKind::Endpoint,
                 CapRights::ALL,
                 PhysAddr::from(&raw mut endpoint as u64),

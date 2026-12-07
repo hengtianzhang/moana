@@ -33,7 +33,7 @@ pub use halt::__halt;
 pub(crate) use handler::{begin, preemption_pending};
 pub(crate) use layout::{
     DEVICE_VIRT_BASE, RAM_VIRT_BASE, device_to_phys, kernel_to_phys, phys_to_device,
-    phys_to_kernel, phys_to_ptr, phys_to_virt, virt_to_phys,
+    phys_to_kernel, phys_to_virt, phys_to_virt_ptr, virt_to_phys,
 };
 pub(crate) use mmu::{clear_page, install_root_ttbr0, install_ttbr1, ttbr0_value};
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]

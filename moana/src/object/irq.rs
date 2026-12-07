@@ -8,9 +8,7 @@ use moa_uapi::{CapRights, ErrorCode, IpiNumber, IrqControlOp, IrqHandlerOp};
 use super::Tcb;
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{
-    Cap, CapAddress, CapConfiguration, CapabilityKind, CapabilitySlot, KernelState,
-};
+use crate::kernel::{Cap, CapConfiguration, CapabilityKind, CapabilitySlot, KernelState};
 use crate::syscall::{Invocation, InvocationError};
 
 #[derive(Debug)]
@@ -23,12 +21,12 @@ pub(crate) struct IrqState {
 pub(crate) type IrqHandlerCap = Cap<{ CapabilityKind::IrqHandler.value() }>;
 
 impl CapConfiguration for IrqHandlerCap {
-    const CONFIGURED_BIT: u64 = 1 << 48;
+    const CONFIGURED_BIT: u8 = 1 << 6;
 }
 
 impl IrqHandlerCap {
     const fn state(&self) -> *mut IrqState {
-        CapAddress::pointer(self.as_raw())
+        self.as_raw().pointer()
     }
 
     const fn intid(&self) -> u32 {
@@ -40,7 +38,7 @@ impl IrqHandlerCap {
 pub(crate) type IpiSignalCap = Cap<{ CapabilityKind::IpiSignal.value() }>;
 
 impl CapConfiguration for IpiSignalCap {
-    const CONFIGURED_BIT: u64 = 1 << 48;
+    const CONFIGURED_BIT: u8 = 1 << 6;
 }
 
 impl IpiSignalCap {
@@ -49,7 +47,7 @@ impl IpiSignalCap {
     }
 
     pub(crate) const fn target_mask(&self) -> *const u64 {
-        CapAddress::pointer::<u64>(self.as_raw()).cast_const()
+        self.as_raw().pointer::<u64>().cast_const()
     }
 }
 
@@ -130,9 +128,9 @@ impl KernelState {
             }
             self.irq.lines[index] = handler.state();
             (*request.extra[0]).cap = IrqHandlerCap::encode_configured(
-                number,
-                CapAddress::value(handler.as_raw()),
                 CapRights::ALL,
+                handler.as_raw().physical_address(),
+                number,
             )
             .into_raw();
         }
@@ -170,9 +168,9 @@ impl KernelState {
             }
             dest.add(words - 1).write(last);
             (*request.extra[0]).cap = IpiSignalCap::encode_configured(
-                number.value(),
-                CapAddress::value(signal.as_raw()),
                 CapRights::WRITE,
+                signal.as_raw().physical_address(),
+                number.value(),
             )
             .into_raw();
         }

@@ -7,7 +7,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use moa_uapi::{CapRights, ErrorCode, IpcBuffer, MessageInfo};
 
 use super::queue::WaitQueue;
-use super::{CapAddress, KernelState, RawCap};
+use super::{KernelState, RawCap};
 use crate::arch;
 use crate::object::{
     Endpoint, FrameCap, Notification, Reply, SchedulingContext, Tcb, TcbSlot, ThreadState,
@@ -146,7 +146,7 @@ impl KernelState {
     ) {
         // SAFETY: 调用方已验证 Endpoint 能力及写权限，队列和线程由本核独占。
         unsafe {
-            let endpoint = CapAddress::pointer::<Endpoint>(&cap);
+            let endpoint = cap.pointer::<Endpoint>();
             if !(*endpoint).sending && !(*endpoint).waiters.head.is_null() {
                 let receiver = (*endpoint).waiters.head;
                 let reply = (*receiver).reply;

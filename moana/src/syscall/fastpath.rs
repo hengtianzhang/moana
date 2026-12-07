@@ -6,9 +6,7 @@ use core::ptr;
 use moa_uapi::{CapRights, FrameOp, MessageInfo, Syscall};
 
 use crate::config::KernelConfig;
-use crate::kernel::{
-    CapAddress, CapabilityKind, CapabilitySlot, KernelState, lookup_ipc_pair, slot_lookup,
-};
+use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, lookup_ipc_pair, slot_lookup};
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use crate::object::IrqHandlerCap;
 use crate::object::{
@@ -57,7 +55,7 @@ impl KernelState {
             {
                 return IpcPath::Invoke(slot);
             }
-            let notification = &mut *CapAddress::pointer::<Notification>(cap);
+            let notification = &mut *cap.pointer::<Notification>();
             if !notification.waiters.head.is_null()
                 || (!notification.bound.is_null()
                     && (*notification.bound).state == ThreadState::Receiving)
@@ -81,7 +79,7 @@ impl KernelState {
             if !cap.is_kind(CapabilityKind::Endpoint) || !cap.rights().contains(CapRights::WRITE) {
                 return false;
             }
-            let endpoint = CapAddress::pointer::<Endpoint>(cap);
+            let endpoint = cap.pointer::<Endpoint>();
             (*endpoint).waiters.head.is_null() || (*endpoint).sending
         }
     }
@@ -106,7 +104,7 @@ impl KernelState {
             let poll = matches!(syscall, Syscall::TryRecv | Syscall::TryRecvCall);
             let notification = match cap.kind() {
                 Some(CapabilityKind::Notification) => {
-                    let n = CapAddress::pointer::<Notification>(cap);
+                    let n = cap.pointer::<Notification>();
                     if !(*n).bound.is_null() && (*n).bound != thread {
                         return false;
                     }
@@ -119,15 +117,13 @@ impl KernelState {
                         };
                         let reply = &slot.cap;
                         if !reply.is_kind(CapabilityKind::Reply)
-                            || !(*CapAddress::pointer::<Reply>(reply)).thread.is_null()
+                            || !(*reply.pointer::<Reply>()).thread.is_null()
                         {
                             return false;
                         }
                     }
                     let n = (*thread).notification;
-                    if (n.is_null() || !(*n).pending)
-                        && (*CapAddress::pointer::<Endpoint>(cap)).sending
-                    {
+                    if (n.is_null() || !(*n).pending) && (*cap.pointer::<Endpoint>()).sending {
                         return false;
                     }
                     n
@@ -202,7 +198,7 @@ impl KernelState {
                 return IpcPath::Invoke(slot);
             }
             let badge = target.data();
-            let endpoint = CapAddress::pointer::<Endpoint>(target);
+            let endpoint = target.pointer::<Endpoint>();
             let receiver = (*endpoint).waiters.head;
             if (*endpoint).sending || receiver.is_null() {
                 return IpcPath::Invoke(slot);
@@ -271,14 +267,14 @@ impl KernelState {
                 lookup_ipc_pair((*server).cap(TcbSlot::CSpace), cap, reply_cap)?;
             if !endpoint_cap.permits(CapabilityKind::Endpoint, CapRights::READ)
                 || !reply_cap.is_kind(CapabilityKind::Reply)
-                || CapAddress::pointer::<Reply>(reply_cap) != reply
+                || reply_cap.pointer::<Reply>() != reply
             {
                 return None;
             }
             if !(*server).notification.is_null() && (*(*server).notification).pending {
                 return None;
             }
-            let endpoint = CapAddress::pointer::<Endpoint>(endpoint_cap);
+            let endpoint = endpoint_cap.pointer::<Endpoint>();
             if (*endpoint).sending && !(*endpoint).waiters.head.is_null() {
                 return None;
             }
@@ -359,7 +355,7 @@ mod tests {
 
     use config::TestBoard;
 
-    use crate::kernel::{CapAddress, CapabilitySlot, KernelState, RawCap};
+    use crate::kernel::{CapabilitySlot, KernelState, RawCap};
     extern crate std;
 
     use core::{array, ptr};
@@ -397,13 +393,13 @@ mod tests {
             let mut slots = Box::new(array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY)));
             // SAFETY: 每个能力都指向 fixture 保持存活、地址稳定且类型匹配的对象。
             unsafe {
-                slots[1] = CapabilitySlot::new(CapAddress::new_cap_from_phys(
+                slots[1] = CapabilitySlot::new(RawCap::new_cap_from_phys(
                     CapabilityKind::Endpoint,
                     CapRights::ALL,
                     PhysAddr::from(ptr::from_mut(&mut *endpoint) as u64),
                     42,
                 ));
-                slots[2] = CapabilitySlot::new(CapAddress::new_cap_from_phys(
+                slots[2] = CapabilitySlot::new(RawCap::new_cap_from_phys(
                     CapabilityKind::Reply,
                     CapRights::GRANT,
                     PhysAddr::from(ptr::from_mut(&mut *reply) as u64),
@@ -415,7 +411,7 @@ mod tests {
                     CapRights::NONE,
                     4,
                 );
-                let vspace = CapAddress::new_cap_from_phys(
+                let vspace = RawCap::new_cap_from_phys(
                     CapabilityKind::VSpace,
                     CapRights::NONE,
                     PhysAddr::from(root.as_ptr() as u64),
@@ -576,7 +572,7 @@ mod tests {
             );
             saved.user.x[0] = 0;
             saved.user.x[1] = MessageInfo::new(0, 1).value();
-            saved.user.x[2] = CapAddress::value(&cap);
+            saved.user.x[2] = cap.physical_address().value();
         }
         assert_eq!(f.client.frame, saved);
     }
@@ -593,7 +589,7 @@ mod tests {
             if condition == 1 {
                 // SAFETY: 保留有效对象地址，只移除 Endpoint 的 Write 权限。
                 f.slots[1].cap = unsafe {
-                    CapAddress::new_cap_from_phys(
+                    RawCap::new_cap_from_phys(
                         CapabilityKind::Endpoint,
                         CapRights::READ,
                         PhysAddr::from(ptr::from_mut(&mut *f.endpoint) as u64),

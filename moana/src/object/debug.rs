@@ -7,7 +7,7 @@ use moa_boot::USER_STACK_TOP;
 use moa_uapi::{BreakpointAccess, BreakpointType, DebugContextOp, ErrorCode};
 
 use super::Tcb;
-use crate::kernel::{CapAddress, CapabilityKind, KernelState};
+use crate::kernel::{CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError};
 
 const STEP_SLOT: usize = 32;
@@ -195,7 +195,7 @@ impl KernelState {
         let breaks = usize::from(self.context.debug.slot_counts.breakpoint_count);
         // SAFETY: 分发器和能力派生链保活调试对象，绑定期间目标线程由本核独占。
         unsafe {
-            let context = CapAddress::pointer::<DebugContext>(&(*request.slot).cap);
+            let context = (*request.slot).cap.pointer::<DebugContext>();
             let state = &mut *context;
             match op {
                 DebugContextOp::Bind => {
@@ -204,7 +204,7 @@ impl KernelState {
                     if !cap.is_kind(CapabilityKind::Tcb) {
                         return Err(InvocationError::argument(ErrorCode::InvalidCapability, 1));
                     }
-                    let thread = CapAddress::pointer::<Tcb>(cap);
+                    let thread = cap.pointer::<Tcb>();
                     if !state.bound.is_null() || !(*thread).debug.is_null() {
                         return Err(illegal);
                     }

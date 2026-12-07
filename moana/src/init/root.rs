@@ -16,7 +16,7 @@ use crate::arch::{self, TrapFrame};
 use crate::config;
 use crate::config::KernelConfig;
 use crate::init::Memblock;
-use crate::kernel::{CapAddress, CapabilityKind, CapabilitySlot, KERNEL, KernelState, RawCap};
+use crate::kernel::{CapabilityKind, CapabilitySlot, KERNEL, KernelState, RawCap};
 use crate::object::{
     AsidPool, AsidPoolCap, AsidPoolEntry, FpContext, FrameCap, IrqState, Mapping, Refill,
     SchedulingContext, Tcb, TcbCap, TcbSlot, ThreadState, UntypedRegion,
@@ -99,7 +99,7 @@ impl MappingSlots {
             pages.visit_mappings(|physical, address, table| {
                 let mapping = Mapping::new(ROOT_ASID, address);
                 let (slot, cap) = if table {
-                    let cap = CapAddress::new_cap_from_virt(
+                    let cap = RawCap::new_cap_from_virt(
                         CapabilityKind::PageTable,
                         CapRights::ALL,
                         arch::phys_to_virt(physical),
@@ -199,7 +199,7 @@ unsafe fn root_cnode(
             ),
         ] {
             cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(
-                CapAddress::new_cap_from_virt(kind, CapRights::ALL, address, data),
+                RawCap::new_cap_from_virt(kind, CapRights::ALL, address, data),
             ));
         }
         for (slot, kind) in [

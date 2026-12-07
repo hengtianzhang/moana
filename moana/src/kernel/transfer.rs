@@ -5,7 +5,7 @@ use core::ptr;
 
 use moa_uapi::{CapRights, IpcBuffer, MessageInfo};
 
-use super::{CapAddress, CapabilityKind, KernelState, ipc, lookup_slot};
+use super::{CapabilityKind, KernelState, ipc, lookup_slot};
 use crate::arch;
 use crate::object::{Endpoint, Tcb, TcbSlot};
 
@@ -106,7 +106,7 @@ impl KernelState {
                     let cap = &(*slot).cap;
                     if !endpoint.is_null()
                         && cap.is_kind(CapabilityKind::Endpoint)
-                        && CapAddress::pointer::<Endpoint>(cap) == endpoint
+                        && cap.pointer::<Endpoint>() == endpoint
                     {
                         ipc::store_word(&raw mut (*target).caps_or_badges[index], cap.data());
                         unwrapped |= 1 << index;

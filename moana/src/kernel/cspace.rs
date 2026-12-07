@@ -7,7 +7,7 @@ use core::ptr::{self, NonNull};
 use moa_sizes::Sizes;
 use moa_uapi::{CapData, LookupError};
 
-use super::{CapAddress, CapabilityKind, RawCap};
+use super::{CapabilityKind, RawCap};
 use crate::arch;
 use crate::syscall::InvocationError;
 
@@ -39,7 +39,7 @@ pub(crate) unsafe fn root_lookup(
     let data = CapData::from(root.data());
     let full = root.is_kind(CapabilityKind::CNode) && radix + data.guard_size() == 64;
     let guard = data.guard();
-    let base = CapAddress::pointer::<CapabilitySlot>(root);
+    let base = root.pointer::<CapabilitySlot>();
     move |address| {
         if !full || address >> radix != guard {
             return None;
@@ -184,7 +184,7 @@ unsafe fn walk_cspace(
         remaining -= guard_bits + radix;
         let index = arch::word_to_usize((address >> remaining) & mask(radix));
         // SAFETY: radix 限制槽下标，CNode 存储的有效性由调用方保证。
-        let slot = unsafe { CapAddress::pointer::<CapabilitySlot>(root).add(index) };
+        let slot = unsafe { root.pointer::<CapabilitySlot>().add(index) };
         if remaining == 0 {
             return Ok(slot);
         }
@@ -215,7 +215,6 @@ mod tests {
     use moa_uapi::{CapData, CapRights, PhysAddr};
 
     use super::{CapabilityKind, CapabilitySlot, RawCap, lookup_ipc_pair};
-    use crate::kernel::CapAddress;
     use crate::object::{Endpoint, Reply};
 
     #[test]
@@ -226,13 +225,13 @@ mod tests {
         let mut roots: [_; 2] = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
         // SAFETY: 所有能力引用的对象及槽表均在测试期间存活。
         unsafe {
-            let ep = CapAddress::new_cap_from_phys(
+            let ep = RawCap::new_cap_from_phys(
                 CapabilityKind::Endpoint,
                 CapRights::WRITE,
                 PhysAddr::from((&raw mut endpoint) as u64),
                 0,
             );
-            let rp = CapAddress::new_cap_from_phys(
+            let rp = RawCap::new_cap_from_phys(
                 CapabilityKind::Reply,
                 CapRights::NONE,
                 PhysAddr::from((&raw mut reply) as u64),

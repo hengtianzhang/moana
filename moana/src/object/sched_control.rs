@@ -11,7 +11,7 @@ use moa_uapi::{
 use super::{Notification, SchedulingContext, Tcb, ThreadState};
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{CapAddress, CapabilityKind, DomainEntry, KernelState};
+use crate::kernel::{CapabilityKind, DomainEntry, KernelState};
 use crate::syscall::{Invocation, InvocationError};
 
 impl KernelState {
@@ -76,7 +76,7 @@ impl KernelState {
             if extra > max_extra {
                 return Err(InvocationError::range(0, max_extra));
             }
-            let sc = CapAddress::pointer::<SchedulingContext>(cap);
+            let sc = cap.pointer::<SchedulingContext>();
             let preserve = (*sc).length != 0
                 && (!(*sc).owner.is_null()
                     || !(*sc).notification.is_null()
@@ -105,19 +105,19 @@ impl KernelState {
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 目标种类由外层分发保证，附带能力在使用前检查。
         unsafe {
-            let sc = CapAddress::pointer::<SchedulingContext>(&(*request.slot).cap);
+            let sc = (*request.slot).cap.pointer::<SchedulingContext>();
             match operation {
                 SchedContextOp::Bind => {
                     request.require(0, 1)?;
                     let cap = request.cap(0);
                     match cap.kind() {
                         Some(CapabilityKind::Tcb) => {
-                            let thread = CapAddress::pointer::<Tcb>(cap);
+                            let thread = cap.pointer::<Tcb>();
                             self.check_sc_bind(sc, thread)?;
                             self.bind_sc(request.thread, sc, thread);
                         },
                         Some(CapabilityKind::Notification) => {
-                            let notification = CapAddress::pointer::<Notification>(cap);
+                            let notification = cap.pointer::<Notification>();
                             if !(*sc).notification.is_null() || !(*notification).sc.is_null() {
                                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
                             }
@@ -148,14 +148,14 @@ impl KernelState {
                     let cap = request.cap(0);
                     match cap.kind() {
                         Some(CapabilityKind::Tcb) => {
-                            let thread = CapAddress::pointer::<Tcb>(cap);
+                            let thread = cap.pointer::<Tcb>();
                             if (*sc).owner != thread || thread == request.thread {
                                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
                             }
                             self.unbind_sc_thread(sc);
                         },
                         Some(CapabilityKind::Notification) => {
-                            let notification = CapAddress::pointer::<Notification>(cap);
+                            let notification = cap.pointer::<Notification>();
                             if (*sc).notification != notification {
                                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
                             }
@@ -280,7 +280,7 @@ impl KernelState {
                     if domain >= domain_count || !cap.is_kind(CapabilityKind::Tcb) {
                         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
                     }
-                    let thread = CapAddress::pointer::<Tcb>(cap);
+                    let thread = cap.pointer::<Tcb>();
                     let pending = (*thread).release_at > self.sched.released_through;
                     self.remove_release(thread);
                     self.dequeue_ready(thread);
@@ -345,7 +345,7 @@ mod tests {
     use moa_uapi::{CapRights, DomainControlOp, ErrorCode, PhysAddr, Syscall};
 
     use super::{Invocation, InvocationError, SchedulingContext, Tcb, ThreadState};
-    use crate::kernel::{CapAddress, CapabilityKind, CapabilitySlot, KernelState};
+    use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap};
     use crate::object::Refill;
 
     #[test]
@@ -356,7 +356,7 @@ mod tests {
         let mut target = Tcb::STOPPED;
         // SAFETY: 能力槽与两个 TCB 在各次调用期间均存活，且由本测试独占。
         unsafe {
-            let mut slot = CapabilitySlot::new(CapAddress::new_cap_from_phys(
+            let mut slot = CapabilitySlot::new(RawCap::new_cap_from_phys(
                 CapabilityKind::Tcb,
                 CapRights::ALL,
                 PhysAddr::from(ptr::from_mut(&mut target) as u64),

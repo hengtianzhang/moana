@@ -294,7 +294,7 @@ mod tests {
     use moa_uapi::{CapRights, FaultLabel, PhysAddr};
 
     use super::{DomainEntry, SchedulingContext, Tcb, ThreadState};
-    use crate::kernel::{CapAddress, CapabilityKind, CapabilitySlot, KernelState};
+    use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap};
     use crate::object::{Endpoint, Notification, Refill, Reply, TcbSlot};
 
     #[test]
@@ -431,7 +431,7 @@ mod tests {
                 sc.badge = 27;
                 kernel.bind_sc(ptr::null_mut(), &raw mut sc, &raw mut thread);
                 thread.slots[TcbSlot::TimeoutEndpoint.value()] =
-                    CapabilitySlot::new(CapAddress::new_cap_from_phys(
+                    CapabilitySlot::new(RawCap::new_cap_from_phys(
                         CapabilityKind::Endpoint,
                         CapRights::ALL,
                         PhysAddr::from((&raw mut endpoint) as u64),

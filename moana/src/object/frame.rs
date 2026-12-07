@@ -4,15 +4,14 @@
 use moa_uapi::{CapRights, PhysAddr};
 
 use super::Mapping;
-use crate::kernel::{Cap, CapAddress, CapabilityKind, RawCap};
+use crate::kernel::{Cap, CapabilityKind, RawCap};
 
 /// 指向一个物理页或块的能力。
 pub(crate) type FrameCap = Cap<{ CapabilityKind::Frame.value() }>;
 
 impl FrameCap {
-    const SIZE_SHIFT: u32 = 48;
-    const SIZE_MASK: u64 = 0x3f << Self::SIZE_SHIFT;
-    const DEVICE_BIT: u64 = 1 << 54;
+    const SIZE_MASK: u8 = 0x3f;
+    const DEVICE_BIT: u8 = 1 << 6;
 
     /// 创建物理页能力。
     ///
@@ -25,23 +24,21 @@ impl FrameCap {
         size_bits: u8,
         device: bool,
     ) -> Self {
-        let payload = CapAddress::phys_to_payload(physical)
-            | ((size_bits as u64) << Self::SIZE_SHIFT & Self::SIZE_MASK)
-            | if device { Self::DEVICE_BIT } else { 0 };
+        let private = (size_bits & Self::SIZE_MASK) | if device { Self::DEVICE_BIT } else { 0 };
         // SAFETY: 调用者保证物理页和映射有效，构造器统一写入类型和权限。
-        unsafe { Self::encode(mapping.value(), payload, rights) }
+        unsafe { Self::encode(rights, physical, private, mapping.value()) }
     }
 
     pub(crate) const fn physical(&self) -> u64 {
-        CapAddress::value(self.as_raw())
+        self.as_raw().physical_address().value()
     }
 
     pub(super) const fn size_bits(&self) -> u64 {
-        (self.meta_payload() & Self::SIZE_MASK) >> Self::SIZE_SHIFT
+        (self.meta_private() & Self::SIZE_MASK) as u64
     }
 
     pub(crate) const fn is_device(&self) -> bool {
-        self.meta_payload() & Self::DEVICE_BIT != 0
+        self.meta_private() & Self::DEVICE_BIT != 0
     }
 
     pub(super) const fn mapping(&self) -> Mapping {
