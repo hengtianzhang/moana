@@ -18,12 +18,12 @@ mod tcb;
 mod untyped;
 mod vm;
 
-pub(crate) use asid_pool::{AsidPool, AsidPoolEntry};
+pub(crate) use asid_pool::{AsidPool, AsidPoolCap, AsidPoolEntry};
 pub(crate) use debug::DebugContext;
 pub(crate) use endpoint::Endpoint;
 pub(crate) use fp_context::FpContext;
 pub(crate) use frame::FrameCap;
-pub(crate) use irq::{IpiSignalCap, IrqState};
+pub(crate) use irq::{IpiSignalCap, IrqHandlerCap, IrqState};
 pub(crate) use notification::Notification;
 pub(crate) use reply::Reply;
 pub(crate) use sched_context::{Refill, SchedulingContext};

@@ -8,7 +8,7 @@ use moa_uapi::{CapRights, ErrorCode, IpiNumber, IrqControlOp, IrqHandlerOp};
 use super::Tcb;
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap};
+use crate::kernel::{Cap, CapConfiguration, CapabilityKind, CapabilitySlot, KernelState};
 use crate::syscall::{Invocation, InvocationError};
 
 #[derive(Debug)]
@@ -18,8 +18,28 @@ pub(crate) struct IrqState {
     pub(crate) notification: CapabilitySlot,
 }
 
+pub(crate) type IrqHandlerCap = Cap<{ CapabilityKind::IrqHandler.value() }>;
+
+impl CapConfiguration for IrqHandlerCap {
+    const CONFIGURED_BIT: u64 = 1 << 57;
+}
+
+impl IrqHandlerCap {
+    const fn state(&self) -> *mut IrqState {
+        self.as_raw().pointer()
+    }
+
+    const fn intid(&self) -> u32 {
+        self.as_raw().data().truncate()
+    }
+}
+
 /// 向已校验的 CPU 集合发送指定 SGI 的能力。
 pub(crate) type IpiSignalCap = Cap<{ CapabilityKind::IpiSignal.value() }>;
+
+impl CapConfiguration for IpiSignalCap {
+    const CONFIGURED_BIT: u64 = 1 << 57;
+}
 
 impl IpiSignalCap {
     const fn sgi_number(&self) -> u8 {
@@ -39,19 +59,18 @@ impl KernelState {
         // SAFETY: dispatch 保证目标槽有效，后续操作分别验证消息与能力。
         unsafe {
             let cap = &(*request.slot).cap;
-            match cap.kind() {
-                Some(CapabilityKind::IrqControl) => match IrqControlOp::try_from(request.label) {
+            if cap.is_kind(CapabilityKind::IrqControl) {
+                return match IrqControlOp::try_from(request.label) {
                     Some(IrqControlOp::ConfigureHandler) => {
                         self.configure_irq_handler::<C>(request)
                     },
                     Some(IrqControlOp::ConfigureIpiSignal) => self.configure_ipi_signal(request),
                     None => Err(InvocationError::new(ErrorCode::IllegalOperation)),
-                },
-                Some(CapabilityKind::IrqHandler) => {
-                    self.invoke_irq_handler::<C, RAM_BASE>(request, cap)
-                },
-                _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
+                };
             }
+            let handler = IrqHandlerCap::try_from_configured(cap)
+                .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
+            self.invoke_irq_handler::<C, RAM_BASE>(request, handler)
         }
     }
 
@@ -95,10 +114,7 @@ impl KernelState {
         request.require(1, 1)?;
         // SAFETY: 发布 IRQ 状态前验证硬件范围、归属和后备对象。
         unsafe {
-            let handler = request.unconfigured_cap(
-                CapabilityKind::UnconfiguredIrqHandler,
-                CapabilityKind::IrqHandler,
-            )?;
+            let handler: &IrqHandlerCap = request.unconfigured_cap()?;
             let number = request.word(0);
             if number >= u64::from(C::IRQCHIP.irq_count()) {
                 return Err(InvocationError::range(0, u64::from(C::IRQCHIP.irq_count()) - 1));
@@ -110,17 +126,13 @@ impl KernelState {
             {
                 return Err(InvocationError::new(ErrorCode::RevokeFirst));
             }
-            let state = handler.pointer::<IrqState>();
-            let cap = RawCap::new(
-                CapabilityKind::IrqHandler,
-                handler.address(),
+            self.irq.lines[index] = handler.state();
+            (*request.extra[0]).cap = IrqHandlerCap::encode_configured(
                 number,
+                handler.as_raw().address(),
                 CapRights::ALL,
-                0,
-                false,
-            );
-            self.irq.lines[index] = state;
-            (*request.extra[0]).cap = cap;
+            )
+            .into_raw();
         }
         Ok(())
     }
@@ -134,10 +146,7 @@ impl KernelState {
         }
         // SAFETY: Retype 已按启动核数分配掩码存储，未配置时该能力没有副本。
         unsafe {
-            let signal = request.unconfigured_cap(
-                CapabilityKind::UnconfiguredIpiSignal,
-                CapabilityKind::IpiSignal,
-            )?;
+            let signal: &IpiSignalCap = request.unconfigured_cap()?;
             let Some(number) = IpiNumber::try_from(request.word(0)) else {
                 return Err(InvocationError::range(0, 15));
             };
@@ -147,7 +156,7 @@ impl KernelState {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
             }
             // 校验过的尾字只读取一次。此存储独占且尚未发布，空掩码不会创建能力。
-            let dest = signal.pointer::<u64>();
+            let dest = signal.target_mask().cast_mut();
             let mut any = last != 0;
             for index in 0..words - 1 {
                 let word = request.word(1 + index);
@@ -158,8 +167,12 @@ impl KernelState {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
             }
             dest.add(words - 1).write(last);
-            (*request.extra[0]).cap =
-                IpiSignalCap::encode(number.value(), signal.address(), CapRights::WRITE).into_raw();
+            (*request.extra[0]).cap = IpiSignalCap::encode_configured(
+                number.value(),
+                signal.as_raw().address(),
+                CapRights::WRITE,
+            )
+            .into_raw();
         }
         Ok(())
     }
@@ -167,13 +180,13 @@ impl KernelState {
     unsafe fn invoke_irq_handler<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         request: &Invocation,
-        handler: &RawCap,
+        handler: &IrqHandlerCap,
     ) -> Result<(), InvocationError> {
         let operation = IrqHandlerOp::try_from(request.label)
             .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 能力保活后备对象，内部通知槽在对象存续期间地址稳定。
         unsafe {
-            let state = handler.pointer::<IrqState>();
+            let state = handler.state();
             let destination = &raw mut (*state).notification;
             match operation {
                 IrqHandlerOp::SetNotification => {
@@ -213,12 +226,12 @@ impl KernelState {
     }
 
     #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-    pub(crate) unsafe fn ack_irq<C: KernelConfig>(&mut self, handler: &RawCap) {
+    pub(crate) unsafe fn ack_irq<C: KernelConfig>(&mut self, handler: &IrqHandlerCap) {
         // SAFETY: 当前核独占由 handler 保活的 IRQ 状态和对应的 GIC 路由。
         unsafe {
-            let state = handler.pointer::<IrqState>();
+            let state = handler.state();
             if !(*state).enabled_by_ack {
-                self.irq.gic.mask_irq::<C>(handler.data().truncate(), false);
+                self.irq.gic.mask_irq::<C>(handler.intid(), false);
                 (*state).enabled_by_ack = true;
             }
         }
@@ -227,16 +240,16 @@ impl KernelState {
     pub(crate) unsafe fn finalise_irq<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         current: *mut Tcb,
-        handler: &RawCap,
+        handler: &IrqHandlerCap,
     ) -> Result<(), InvocationError> {
-        let irq = handler.data().truncate::<u32>();
+        let irq = handler.intid();
         // SAFETY: 最后一份 handler 删除时，本核独占归属表和对应的通知槽。
         unsafe {
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             {
                 self.irq.gic.mask_irq::<C>(irq, true);
             }
-            let state = handler.pointer::<IrqState>();
+            let state = handler.state();
             self.delete_slot::<C, RAM_BASE>(current, &raw mut (*state).notification)?;
             self.irq.lines[irq as usize] = ptr::null_mut();
         }

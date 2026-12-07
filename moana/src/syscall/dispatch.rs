@@ -8,7 +8,7 @@ use moa_uapi::{CapRights, ErrorCode, FaultLabel, LookupError, MessageInfo, Sysca
 use super::{Invocation, InvocationError};
 use crate::config::KernelConfig;
 use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, lookup_address, lookup_slot};
-use crate::object::{Notification, Reply, Tcb, TcbSlot, ThreadState};
+use crate::object::{IpiSignalCap, Notification, Reply, Tcb, TcbSlot, ThreadState};
 use crate::{arch, kernel};
 
 impl KernelState {
@@ -183,9 +183,16 @@ impl KernelState {
                 return;
             }
             if kind == Some(CapabilityKind::IpiSignal) {
-                #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-                self.signal_ipi::<C>(crate::object::IpiSignalCap::from_raw_unchecked(cap));
-                return;
+                let signal = IpiSignalCap::from_raw_unchecked(cap);
+                if signal.is_configured() {
+                    #[cfg(all(
+                        target_arch = "aarch64",
+                        target_os = "none",
+                        target_abi = "softfloat"
+                    ))]
+                    self.signal_ipi::<C>(signal);
+                    return;
+                }
             }
             if combined
                 && matches!(

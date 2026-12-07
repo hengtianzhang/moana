@@ -10,7 +10,7 @@ use moa_uapi::{
     VmAttributes,
 };
 
-use super::{AsidPool, AsidPoolEntry, FrameCap};
+use super::{AsidPoolCap, AsidPoolEntry, FrameCap};
 use crate::arch;
 use crate::arch::Descriptor;
 use crate::config::KernelConfig;
@@ -135,8 +135,11 @@ impl KernelState {
                 Some(CapabilityKind::PageTable) => self.invoke_page_table::<RAM_BASE>(request),
                 Some(CapabilityKind::VSpace) => self.invoke_vspace::<C, RAM_BASE>(request, cap),
                 Some(CapabilityKind::AsidControl) => self.configure_asid_pool::<C>(request),
-                Some(CapabilityKind::AsidPool) => self.assign_asid::<C>(request, cap),
-                _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
+                _ => {
+                    let pool = AsidPoolCap::try_from_configured(cap)
+                        .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
+                    self.assign_asid::<C>(request, pool)
+                },
             }
         }
     }
@@ -519,18 +522,15 @@ impl KernelState {
         request.require(0, 1)?;
         // SAFETY: Retype 已分配对齐的池。未配置时能力没有副本，可原地启用。
         unsafe {
-            let cap = request
-                .unconfigured_cap(CapabilityKind::UnconfiguredAsidPool, CapabilityKind::AsidPool)?;
+            let cap: &AsidPoolCap = request.unconfigured_cap()?;
             let pool_index = self.vm.asid_pools[..(1usize << C::ASID_BITS).div_ceil(512)]
                 .iter()
                 .position(|entry| entry.pool.is_null())
                 .ok_or(InvocationError::new(ErrorCode::DeleteFirst))?;
-            let pool = cap.pointer::<AsidPool>();
+            let pool = cap.pool();
             let base = (pool_index * 512) as u64;
-            let cap =
-                RawCap::new(CapabilityKind::AsidPool, pool as u64, base, CapRights::ALL, 12, false);
-            (*request.extra[0]).cap = cap;
             self.vm.asid_pools[pool_index] = AsidPoolEntry { pool, initialized: 1 };
+            (*request.extra[0]).cap = AsidPoolCap::new_pool(pool, base).into_raw();
             Ok(())
         }
     }
@@ -538,7 +538,7 @@ impl KernelState {
     unsafe fn assign_asid<C: KernelConfig>(
         &mut self,
         request: &Invocation,
-        cap: &RawCap,
+        cap: &AsidPoolCap,
     ) -> Result<(), InvocationError> {
         if AsidPoolOp::try_from(request.label) != Some(AsidPoolOp::Assign) {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
@@ -550,7 +550,7 @@ impl KernelState {
             if !vspace.is_kind(CapabilityKind::VSpace) || vspace.mapping().asid() != 0 {
                 return Err(invalid_cap(1));
             }
-            let base = arch::word_to_usize(cap.data());
+            let base = arch::word_to_usize(cap.base());
             if base >= 1usize << C::ASID_BITS || !base.is_multiple_of(512) {
                 return Err(invalid_cap(0));
             }
@@ -558,7 +558,7 @@ impl KernelState {
             if entry.pool.is_null() {
                 return Err(failed_lookup(0));
             }
-            if entry.pool != cap.pointer::<AsidPool>() {
+            if entry.pool != cap.pool() {
                 return Err(invalid_cap(0));
             }
             let first = usize::from(base == 0);
@@ -598,9 +598,6 @@ impl KernelState {
         unsafe {
             // 内部 VSpace 槽可随撤销而清空，删除 ASID 池也会使根表登记失效。
             // 返回用户态前须按仍有效的能力重新选择 TTBR0。
-            if matches!(cap.kind(), Some(CapabilityKind::VSpace | CapabilityKind::AsidPool)) {
-                self.syscall.restore_registers = true;
-            }
             match cap.kind() {
                 Some(CapabilityKind::Frame) => {
                     self.unmap_frame::<RAM_BASE>(FrameCap::from_raw_unchecked(cap));
@@ -608,15 +605,23 @@ impl KernelState {
                 Some(CapabilityKind::PageTable) if final_cap => {
                     self.unmap_page_table::<RAM_BASE>(cap);
                 },
-                Some(CapabilityKind::VSpace) if final_cap => {
-                    self.delete_asid(cap.mapping().asid(), cap.pointer::<u64>());
+                Some(CapabilityKind::VSpace) => {
+                    self.syscall.restore_registers = true;
+                    if final_cap {
+                        self.delete_asid(cap.mapping().asid(), cap.pointer::<u64>());
+                    }
                 },
-                Some(CapabilityKind::AsidPool) if final_cap => {
-                    let base = arch::word_to_usize(cap.data());
+                Some(CapabilityKind::AsidPool) => {
+                    let Some(cap) = AsidPoolCap::try_from_configured(cap) else { return Ok(()) };
+                    self.syscall.restore_registers = true;
+                    if !final_cap {
+                        return Ok(());
+                    }
+                    let base = arch::word_to_usize(cap.base());
                     if base >= 1usize << C::ASID_BITS || !base.is_multiple_of(512) {
                         return Err(invalid_cap(0));
                     }
-                    let pool = cap.pointer::<AsidPool>();
+                    let pool = cap.pool();
                     let pool_index = base / 512;
                     let entry = &self.vm.asid_pools[pool_index];
                     if entry.pool == pool {
@@ -650,11 +655,11 @@ mod tests {
     use moa_uapi::{CapRights, ErrorCode, FrameOp, PageTableOp, VmAttributes};
 
     use super::{
-        AsidPool, AsidPoolEntry, CapabilityKind, CapabilitySlot, Descriptor, FrameCap, Invocation,
-        Mapping, RawCap, user_range, walk,
+        AsidPoolCap, AsidPoolEntry, CapabilityKind, CapabilitySlot, Descriptor, FrameCap,
+        Invocation, Mapping, RawCap, user_range, walk,
     };
     use crate::kernel::KernelState;
-    use crate::object::Tcb;
+    use crate::object::{AsidPool, Tcb};
 
     #[repr(C, align(4096))]
     struct Table([u64; 512]);
@@ -843,14 +848,8 @@ mod tests {
         let mut thread = Tcb::STOPPED;
         // SAFETY: 两张根表和池均对齐并存活到测试结束，所有能力由本测试独占。
         unsafe {
-            let mut pool_slot = CapabilitySlot::new(RawCap::new(
-                CapabilityKind::AsidPool,
-                ptr::from_mut(&mut pool) as u64,
-                0,
-                CapRights::ALL,
-                12,
-                false,
-            ));
+            let mut pool_slot =
+                CapabilitySlot::new(AsidPoolCap::new_pool(ptr::from_mut(&mut pool), 0).into_raw());
             let mut first_slot = CapabilitySlot::new(RawCap::new(
                 CapabilityKind::VSpace,
                 first.pointer() as u64,

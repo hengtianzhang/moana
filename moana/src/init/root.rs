@@ -18,8 +18,8 @@ use crate::config::KernelConfig;
 use crate::init::Memblock;
 use crate::kernel::{CapabilityKind, CapabilitySlot, KERNEL, KernelState, RawCap};
 use crate::object::{
-    AsidPool, AsidPoolEntry, FpContext, FrameCap, IrqState, Mapping, Refill, SchedulingContext,
-    Tcb, TcbCap, TcbSlot, ThreadState, UntypedRegion,
+    AsidPool, AsidPoolCap, AsidPoolEntry, FpContext, FrameCap, IrqState, Mapping, Refill,
+    SchedulingContext, Tcb, TcbCap, TcbSlot, ThreadState, UntypedRegion,
 };
 
 #[moa_sec_macros::init]
@@ -170,6 +170,7 @@ unsafe fn root_cnode(
             .write(CapabilitySlot::new(root_cap));
         for (slot, cap) in [
             (InitialCap::RootTcb, TcbCap::new_tcb(tcb).into_raw()),
+            (InitialCap::AsidPool, AsidPoolCap::new_pool(pool, 0).into_raw()),
             (
                 InitialCap::IpcBufferFrame,
                 FrameCap::new_frame(
@@ -203,7 +204,6 @@ unsafe fn root_cnode(
             (InitialCap::SchedControl, CapabilityKind::SchedulingControl, 0, 0, 0),
             (InitialCap::IrqControl, CapabilityKind::IrqControl, 0, 0, 0),
             (InitialCap::AsidControl, CapabilityKind::AsidControl, 0, 0, 0),
-            (InitialCap::AsidPool, CapabilityKind::AsidPool, pool as u64, 0, 12),
             (InitialCap::DomainControl, CapabilityKind::DomainControl, 0, 0, 0),
             (InitialCap::PowerControl, CapabilityKind::PowerControl, 0, 0, 0),
         ] {

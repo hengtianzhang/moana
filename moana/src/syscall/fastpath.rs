@@ -7,6 +7,8 @@ use moa_uapi::{CapRights, FrameOp, MessageInfo, Syscall};
 
 use crate::config::KernelConfig;
 use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, lookup_ipc_pair, slot_lookup};
+#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+use crate::object::IrqHandlerCap;
 use crate::object::{
     Endpoint, FrameCap, IpiSignalCap, Notification, Reply, SchedulingContext, Tcb, TcbSlot,
     ThreadState,
@@ -39,6 +41,9 @@ impl KernelState {
             let kind = cap.kind_bits();
             if kind == CapabilityKind::IpiSignal.value() && self.topology.cpus.len() <= 64 {
                 let signal = IpiSignalCap::from_raw_unchecked(cap);
+                if !signal.is_configured() {
+                    return IpcPath::Invoke(slot);
+                }
                 let mask = signal.target_mask().read();
                 if mask.is_power_of_two() {
                     self.send_ipi_to::<C>(signal, mask.trailing_zeros() as usize);
@@ -169,10 +174,10 @@ impl KernelState {
             }
             if !target.can_call_endpoint() {
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-                if target.is_kind(CapabilityKind::IrqHandler)
+                if let Some(handler) = IrqHandlerCap::try_from_configured(target)
                     && MessageInfo::from(info).label() == moa_uapi::IrqHandlerOp::Ack.value()
                 {
-                    self.ack_irq::<C>(target);
+                    self.ack_irq::<C>(handler);
                     (*sender).frame.user.x[0] = 0;
                     (*sender).frame.user.x[1] = 0;
                     return IpcPath::Resume;

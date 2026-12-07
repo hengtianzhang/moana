@@ -4,11 +4,39 @@
 use core::{ptr, slice};
 
 use moa_sizes::Sizes;
+use moa_uapi::CapRights;
+
+use crate::kernel::{Cap, CapConfiguration, CapabilityKind, RawCap};
 
 #[derive(Debug)]
 #[repr(C, align(4096))]
 pub(crate) struct AsidPool {
     pub(crate) roots: [*mut u64; 512],
+}
+
+pub(crate) type AsidPoolCap = Cap<{ CapabilityKind::AsidPool.value() }>;
+
+impl CapConfiguration for AsidPoolCap {
+    const CONFIGURED_BIT: u64 = 1 << 57;
+}
+
+impl AsidPoolCap {
+    /// # Safety
+    /// pool 须已登记在本核，base 须与登记的 ASID 范围一致。
+    pub(crate) unsafe fn new_pool(pool: *mut AsidPool, base: u64) -> Self {
+        // SAFETY: 调用方保证池地址和 ASID 范围已经登记。
+        unsafe {
+            Self::encode_configured(base, RawCap::address_payload(pool as u64), CapRights::ALL)
+        }
+    }
+
+    pub(super) const fn pool(&self) -> *mut AsidPool {
+        self.as_raw().pointer()
+    }
+
+    pub(super) const fn base(&self) -> u64 {
+        self.as_raw().data()
+    }
 }
 
 /// 已登记的 ASID 池。只有前 initialized 个根槽可以读取。

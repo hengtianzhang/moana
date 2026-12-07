@@ -55,19 +55,13 @@ repr_enum! {
         FpContext,
         /// 等待渐进清理的内部对象。
         Zombie,
-        /// 尚未领取 INTID 的 IRQ 处理对象。
-        UnconfiguredIrqHandler,
-        /// 尚未设定编号和掩码的 SGI 发送对象。
-        UnconfiguredIpiSignal,
-        /// 尚未登记 ASID 范围的池。
-        UnconfiguredAsidPool,
     }
 }
 
 /// 内核能力，固定为两个机器字。
 ///
 /// 第一个字保存按类型定义的数据。第二个字的公共字段是 5 位类型和 4 位权限，
-/// 其余位保存对象地址，以及各类型使用的大小参数或设备标志。
+/// 其余位保存对象地址和各类型的私有字段。
 /// 内核对象在目标侧通过高地址直映解引用。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,6 +224,11 @@ impl RawCap {
     }
 }
 
+/// 由具体能力指定配置位，位于 `meta` 的类型私有字段中。
+pub(crate) trait CapConfiguration {
+    const CONFIGURED_BIT: u64;
+}
+
 /// 由编译期种类限定的内核能力，与槽中的原始值使用相同布局。
 #[repr(transparent)]
 #[derive(Debug)]
@@ -289,6 +288,48 @@ impl<const KIND: u64> Cap<KIND> {
     }
 }
 
+impl<const KIND: u64> Cap<KIND>
+where
+    Self: CapConfiguration,
+{
+    /// 从 Retype 分配的后备对象构造未配置能力。
+    ///
+    /// # Safety
+    /// 地址须指向对应种类的独占后备对象，该类型须允许初始数据为零且权限为 `ALL`。
+    pub(crate) const unsafe fn new_unconfigured(address: u64) -> Self {
+        // SAFETY: 调用方保证初始状态和独占后备对象有效。
+        unsafe { Self::encode(0, RawCap::address_payload(address), CapRights::ALL) }
+    }
+
+    /// # Safety
+    /// 地址、数据和权限须满足能力的不变量，发布前须完成配置和所需登记。
+    pub(crate) const unsafe fn encode_configured(
+        data: u64,
+        payload: u64,
+        rights: CapRights,
+    ) -> Self {
+        // SAFETY: 调用方保证已配置的字段有效，此处设置该类型的配置位。
+        unsafe { Self::encode(data, payload | Self::CONFIGURED_BIT, rights) }
+    }
+
+    pub(crate) const fn is_configured(&self) -> bool {
+        self.0.meta & Self::CONFIGURED_BIT != 0
+    }
+
+    /// 同时检查类型和私有配置位，供调用和快速路径借用。
+    #[inline(always)]
+    pub(crate) const fn try_from_configured(raw: &RawCap) -> Option<&Self> {
+        let mask = RawCap::KIND_MASK | Self::CONFIGURED_BIT;
+        let expected = (Self::VERIFIED_KIND.value() << RawCap::KIND_SHIFT) | Self::CONFIGURED_BIT;
+        if raw.meta & mask == expected {
+            // SAFETY: 位比较已确认类型和配置状态，借用沿用原始能力的生命周期。
+            Some(unsafe { Self::from_raw_unchecked(raw) })
+        } else {
+            None
+        }
+    }
+}
+
 const _: () = {
     assert!(size_of::<RawCap>() == usize::SZ_16);
     assert!(size_of::<Cap<{ CapabilityKind::Frame.value() }>>() == usize::SZ_16);
@@ -304,20 +345,42 @@ pub(crate) const fn can_reply(rights: CapRights) -> bool {
 mod tests {
     use core::ptr;
 
+    use moa_sizes::Sizes;
     use moa_uapi::CapRights;
 
     use super::{Cap, CapabilityKind, RawCap};
+    use crate::object::{IpiSignalCap, IrqHandlerCap};
 
     #[test]
     fn capability_tags_start_at_one_and_empty_has_no_kind() {
         assert_eq!(CapabilityKind::Untyped.value(), 1);
         assert_eq!(CapabilityKind::Tcb.value(), 3);
-        assert_eq!(CapabilityKind::UnconfiguredAsidPool.value(), 24);
+        assert_eq!(CapabilityKind::Zombie.value(), 21);
         assert_eq!(RawCap::NULL.kind(), None);
         assert!(RawCap::NULL.is_empty());
         let reserved = RawCap { data: 0, meta: RawCap::KIND_MASK };
         assert_eq!(reserved.kind(), None);
         assert!(!reserved.is_empty());
+    }
+
+    #[test]
+    fn configuration_preserves_kind_address_data_and_rights() {
+        let address = u64::SZ_4K;
+        // SAFETY: 本测试只检查位编码，不发布能力或解引用模拟地址。
+        let (unconfigured, configured) = unsafe {
+            (
+                IpiSignalCap::new_unconfigured(address),
+                IpiSignalCap::encode_configured(0, address, CapRights::WRITE),
+            )
+        };
+        assert!(configured.as_raw().same_kind(unconfigured.as_raw()));
+        assert!(IpiSignalCap::try_from_configured(unconfigured.as_raw()).is_none());
+        assert!(IrqHandlerCap::try_from_configured(configured.as_raw()).is_none());
+        assert_eq!(configured.as_raw().address(), address);
+        assert_eq!(configured.as_raw().data(), 0);
+        assert_eq!(configured.rights(), CapRights::WRITE);
+        let restricted = configured.as_raw().with_rights_mask(CapRights::NONE);
+        assert!(IpiSignalCap::try_from_configured(&restricted).is_some());
     }
 
     #[test]

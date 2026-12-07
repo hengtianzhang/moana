@@ -10,8 +10,8 @@ use moa_uapi::{
 };
 
 use super::{
-    AsidPool, DebugContext, Endpoint, FpContext, FrameCap, IrqState, Mapping, Notification, Refill,
-    Reply, SchedulingContext, Tcb, TcbCap,
+    AsidPool, AsidPoolCap, DebugContext, Endpoint, FpContext, FrameCap, IpiSignalCap,
+    IrqHandlerCap, IrqState, Mapping, Notification, Refill, Reply, SchedulingContext, Tcb, TcbCap,
 };
 use crate::arch;
 use crate::config::KernelConfig;
@@ -431,10 +431,11 @@ impl KernelState {
                 },
                 // 私有 Untyped 已清零，初始寄存器为零且没有绑定线程。
                 ObjectType::FpContext => CapabilityKind::FpContext,
-                // 清零已初始化空通知槽，其他对外关联在配置时建立。
-                ObjectType::IrqHandler => CapabilityKind::UnconfiguredIrqHandler,
-                ObjectType::IpiSignal => CapabilityKind::UnconfiguredIpiSignal,
-                ObjectType::AsidPool => CapabilityKind::UnconfiguredAsidPool,
+                ObjectType::IrqHandler => {
+                    return IrqHandlerCap::new_unconfigured(address).into_raw();
+                },
+                ObjectType::IpiSignal => return IpiSignalCap::new_unconfigured(address).into_raw(),
+                ObjectType::AsidPool => return AsidPoolCap::new_unconfigured(address).into_raw(),
                 ObjectType::CNode => CapabilityKind::CNode,
                 ObjectType::VSpace => CapabilityKind::VSpace,
                 ObjectType::PageTable => CapabilityKind::PageTable,

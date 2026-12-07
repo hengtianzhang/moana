@@ -6,7 +6,8 @@ use core::ptr;
 use moa_uapi::{CNodeOp, CapData, CapRights, ErrorCode, LookupError};
 
 use super::{
-    Endpoint, FrameCap, Mapping, Notification, Reply, SchedulingContext, Tcb, TcbSlot, ThreadState,
+    AsidPoolCap, Endpoint, FrameCap, IpiSignalCap, IrqHandlerCap, Mapping, Notification, Reply,
+    SchedulingContext, Tcb, TcbSlot, ThreadState,
 };
 use crate::arch;
 use crate::config::KernelConfig;
@@ -30,22 +31,31 @@ impl KernelState {
     ) -> Result<RawCap, InvocationError> {
         // SAFETY: slot 及其 MDB 链接由本核维护，cap 是 slot 的能力或其减权结果。
         unsafe {
+            let illegal = InvocationError::new(ErrorCode::IllegalOperation);
             match cap.kind() {
-                None
-                | Some(
-                    CapabilityKind::IrqControl
-                    | CapabilityKind::Zombie
-                    | CapabilityKind::UnconfiguredIrqHandler
-                    | CapabilityKind::UnconfiguredIpiSignal
-                    | CapabilityKind::UnconfiguredAsidPool,
-                ) => Err(InvocationError::new(ErrorCode::IllegalOperation)),
+                None | Some(CapabilityKind::IrqControl | CapabilityKind::Zombie) => Err(illegal),
+                Some(CapabilityKind::IrqHandler)
+                    if IrqHandlerCap::try_from_configured(cap).is_none() =>
+                {
+                    Err(illegal)
+                },
+                Some(CapabilityKind::IpiSignal)
+                    if IpiSignalCap::try_from_configured(cap).is_none() =>
+                {
+                    Err(illegal)
+                },
+                Some(CapabilityKind::AsidPool)
+                    if AsidPoolCap::try_from_configured(cap).is_none() =>
+                {
+                    Err(illegal)
+                },
                 Some(CapabilityKind::Untyped) if Self::has_children::<RAM_BASE>(slot) => {
                     Err(InvocationError::new(ErrorCode::RevokeFirst))
                 },
                 Some(CapabilityKind::PageTable | CapabilityKind::VSpace)
                     if cap.mapping().asid() == 0 =>
                 {
-                    Err(InvocationError::new(ErrorCode::IllegalOperation))
+                    Err(illegal)
                 },
                 Some(CapabilityKind::Frame) => {
                     Ok(FrameCap::from_raw_unchecked(cap).with_mapping(Mapping::NONE))
@@ -498,7 +508,9 @@ impl KernelState {
                     self.finalise_vm::<C, RAM_BASE>(slot, cap, final_cap)?;
                 },
                 Some(CapabilityKind::IrqHandler) if final_cap => {
-                    self.finalise_irq::<C, RAM_BASE>(current, cap)?;
+                    if let Some(handler) = IrqHandlerCap::try_from_configured(cap) {
+                        self.finalise_irq::<C, RAM_BASE>(current, handler)?;
+                    }
                 },
                 _ => {},
             }

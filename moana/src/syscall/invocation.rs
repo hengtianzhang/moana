@@ -6,7 +6,7 @@ use core::ptr;
 use moa_uapi::{ErrorCode, LookupError, MessageInfo};
 
 use super::InvocationError;
-use crate::kernel::{CapabilityKind, CapabilitySlot, RawCap, lookup_address, root_lookup};
+use crate::kernel::{Cap, CapConfiguration, CapabilitySlot, RawCap, lookup_address, root_lookup};
 use crate::object::{Tcb, TcbSlot};
 use crate::{arch, kernel};
 
@@ -79,19 +79,19 @@ impl Invocation {
     }
 
     /// 首个附带能力须为对应的未配置对象。
-    pub(crate) unsafe fn unconfigured_cap(
+    pub(crate) unsafe fn unconfigured_cap<const KIND: u64>(
         &self,
-        unconfigured: CapabilityKind,
-        configured: CapabilityKind,
-    ) -> Result<&RawCap, InvocationError> {
+    ) -> Result<&Cap<KIND>, InvocationError>
+    where
+        Cap<KIND>: CapConfiguration,
+    {
         // SAFETY: 调用者已经验证请求至少携带一个能力。
         let cap = unsafe { self.cap(0) };
-        if cap.is_kind(unconfigured) {
-            Ok(cap)
-        } else if cap.is_kind(configured) {
-            Err(InvocationError::new(ErrorCode::IllegalOperation))
-        } else {
-            Err(InvocationError::argument(ErrorCode::InvalidCapability, 0))
+        let cap = Cap::try_from_raw(cap)
+            .ok_or_else(|| InvocationError::argument(ErrorCode::InvalidCapability, 0))?;
+        if cap.is_configured() {
+            return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
+        Ok(cap)
     }
 }
