@@ -12,7 +12,7 @@ use super::{TrapFrame, debug, fp, mmu, regs, timer, trap};
 use crate::arch;
 use crate::arch::RAM_VIRT_BASE;
 use crate::config::{IrqchipConfig, KernelConfig};
-use crate::kernel::{KERNEL, KernelState};
+use crate::kernel::{CapAddress, KERNEL, KernelState};
 use crate::object::{Tcb, TcbSlot, ThreadState};
 use crate::syscall::IpcPath;
 
@@ -292,7 +292,7 @@ unsafe fn handoff(
     // SAFETY: 快速 IPC 已完成所有权交接，目标不同于发起调用的线程且其 ASID 有效。
     unsafe {
         let cap = (*next).cap(TcbSlot::VSpace);
-        let ttbr = mmu::ttbr0_value(cap.address(), cap.mapping().asid());
+        let ttbr = mmu::ttbr0_value(CapAddress::value(cap), cap.mapping().asid());
         let install = if kernel.context.active_ttbr0 == ttbr { mmu::KEEP_VSPACE } else { ttbr };
         kernel.context.active_ttbr0 = ttbr;
         Tcb::set_current(next);
@@ -304,7 +304,7 @@ unsafe fn selected_ttbr(kernel: &KernelState, thread: *mut Tcb) -> u64 {
     // SAFETY: 被选中线程在本核存活，页表须仍与其 ASID 关联。
     let cap = unsafe { (*thread).cap(TcbSlot::VSpace) };
     if kernel.valid_vspace(cap) {
-        mmu::ttbr0_value(cap.address(), cap.mapping().asid())
+        mmu::ttbr0_value(CapAddress::value(cap), cap.mapping().asid())
     } else {
         kernel.vm.empty_root
     }

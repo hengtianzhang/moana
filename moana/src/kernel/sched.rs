@@ -299,10 +299,10 @@ mod tests {
 
     use config::TestBoard;
     use moa_time::{Tick, TimeNs};
-    use moa_uapi::{CapRights, FaultLabel};
+    use moa_uapi::{CapRights, FaultLabel, PhysAddr};
 
     use super::{DomainEntry, SchedulingContext, Tcb, ThreadState};
-    use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap};
+    use crate::kernel::{CapAddress, CapabilityKind, CapabilitySlot, KernelState};
     use crate::object::{Endpoint, Notification, Refill, Reply, TcbSlot};
 
     #[test]
@@ -438,14 +438,13 @@ mod tests {
                 sc.configure_refills(0, 10, 100, 2, false);
                 sc.badge = 27;
                 kernel.bind_sc(ptr::null_mut(), &raw mut sc, &raw mut thread);
-                thread.slots[TcbSlot::TimeoutEndpoint.value()] = CapabilitySlot::new(RawCap::new(
-                    CapabilityKind::Endpoint,
-                    (&raw mut endpoint) as u64,
-                    0,
-                    CapRights::ALL,
-                    6,
-                    false,
-                ));
+                thread.slots[TcbSlot::TimeoutEndpoint.value()] =
+                    CapabilitySlot::new(CapAddress::new_cap_from_phys(
+                        CapabilityKind::Endpoint,
+                        PhysAddr::from((&raw mut endpoint) as u64),
+                        0,
+                        CapRights::ALL,
+                    ));
                 thread.state = ThreadState::Runnable;
                 sc.consumed = prior;
                 assert!(kernel.tick::<TestBoard, 0>(&raw mut thread, 10).is_null());

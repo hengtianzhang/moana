@@ -14,7 +14,7 @@ mod sched;
 mod scheduler;
 mod transfer;
 
-pub(crate) use capability::{Cap, CapConfiguration, CapabilityKind, RawCap, can_reply};
+pub(crate) use capability::{Cap, CapAddress, CapConfiguration, CapabilityKind, RawCap};
 pub(crate) use cspace::{
     CapabilitySlot, lookup_address, lookup_ipc_pair, lookup_slot, root_lookup, slot_lookup,
 };

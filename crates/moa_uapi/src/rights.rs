@@ -31,3 +31,15 @@ bitflags! {
             | Self::GRANT_REPLY.value();
     }
 }
+
+impl CapRights {
+    /// 检查 Endpoint 权限是否允许建立 Reply 调用链。
+    ///
+    /// `GRANT` 和 `GRANT_REPLY` 任一置位即可。发起调用仍要求 `WRITE`，
+    /// 建立调用链还需要接收方提供 Reply。
+    #[inline(always)]
+    #[must_use]
+    pub const fn allows_reply_chain(self) -> bool {
+        self.intersects(Self::GRANT.union(Self::GRANT_REPLY))
+    }
+}

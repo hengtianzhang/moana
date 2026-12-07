@@ -6,7 +6,9 @@ use core::ptr;
 use moa_uapi::{CapRights, FrameOp, MessageInfo, Syscall};
 
 use crate::config::KernelConfig;
-use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, lookup_ipc_pair, slot_lookup};
+use crate::kernel::{
+    CapAddress, CapabilityKind, CapabilitySlot, KernelState, lookup_ipc_pair, slot_lookup,
+};
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use crate::object::IrqHandlerCap;
 use crate::object::{
@@ -55,7 +57,7 @@ impl KernelState {
             {
                 return IpcPath::Invoke(slot);
             }
-            let notification = &mut *cap.pointer::<Notification>();
+            let notification = &mut *CapAddress::pointer::<Notification>(cap);
             if !notification.waiters.head.is_null()
                 || (!notification.bound.is_null()
                     && (*notification.bound).state == ThreadState::Receiving)
@@ -79,7 +81,7 @@ impl KernelState {
             if !cap.is_kind(CapabilityKind::Endpoint) || !cap.rights().contains(CapRights::WRITE) {
                 return false;
             }
-            let endpoint = cap.pointer::<Endpoint>();
+            let endpoint = CapAddress::pointer::<Endpoint>(cap);
             (*endpoint).waiters.head.is_null() || (*endpoint).sending
         }
     }
@@ -104,7 +106,7 @@ impl KernelState {
             let poll = matches!(syscall, Syscall::TryRecv | Syscall::TryRecvCall);
             let notification = match cap.kind() {
                 Some(CapabilityKind::Notification) => {
-                    let n = cap.pointer::<Notification>();
+                    let n = CapAddress::pointer::<Notification>(cap);
                     if !(*n).bound.is_null() && (*n).bound != thread {
                         return false;
                     }
@@ -117,13 +119,15 @@ impl KernelState {
                         };
                         let reply = &slot.cap;
                         if !reply.is_kind(CapabilityKind::Reply)
-                            || !(*reply.pointer::<Reply>()).thread.is_null()
+                            || !(*CapAddress::pointer::<Reply>(reply)).thread.is_null()
                         {
                             return false;
                         }
                     }
                     let n = (*thread).notification;
-                    if (n.is_null() || !(*n).pending) && (*cap.pointer::<Endpoint>()).sending {
+                    if (n.is_null() || !(*n).pending)
+                        && (*CapAddress::pointer::<Endpoint>(cap)).sending
+                    {
                         return false;
                     }
                     n
@@ -203,7 +207,7 @@ impl KernelState {
                 return IpcPath::Invoke(slot);
             }
             let badge = target.data();
-            let endpoint = target.pointer::<Endpoint>();
+            let endpoint = CapAddress::pointer::<Endpoint>(target);
             let receiver = (*endpoint).waiters.head;
             if (*endpoint).sending || receiver.is_null() {
                 return IpcPath::Invoke(slot);
@@ -272,14 +276,14 @@ impl KernelState {
                 lookup_ipc_pair((*server).cap(TcbSlot::CSpace), cap, reply_cap)?;
             if !endpoint_cap.permits(CapabilityKind::Endpoint, CapRights::READ)
                 || !reply_cap.is_kind(CapabilityKind::Reply)
-                || reply_cap.pointer::<Reply>() != reply
+                || CapAddress::pointer::<Reply>(reply_cap) != reply
             {
                 return None;
             }
             if !(*server).notification.is_null() && (*(*server).notification).pending {
                 return None;
             }
-            let endpoint = endpoint_cap.pointer::<Endpoint>();
+            let endpoint = CapAddress::pointer::<Endpoint>(endpoint_cap);
             if (*endpoint).sending && !(*endpoint).waiters.head.is_null() {
                 return None;
             }
@@ -360,16 +364,18 @@ mod tests {
 
     use config::TestBoard;
 
-    use crate::kernel::{CapabilitySlot, KernelState, RawCap};
+    use crate::kernel::{CapAddress, CapabilitySlot, KernelState, RawCap};
     extern crate std;
 
     use core::{array, ptr};
     use std::boxed::Box;
 
-    use moa_uapi::{CapData, CapRights, FrameOp, MessageInfo};
+    use moa_uapi::{CapData, CapRights, FrameOp, MessageInfo, PhysAddr};
 
     use super::{CapabilityKind, Endpoint, IpcPath, Reply, Tcb, ThreadState};
-    use crate::object::{AsidPool, AsidPoolEntry, Mapping, Refill, SchedulingContext, TcbSlot};
+    use crate::object::{
+        AsidPool, AsidPoolEntry, FrameCap, Mapping, Refill, SchedulingContext, TcbSlot,
+    };
 
     struct Fixture {
         client: Box<Tcb>,
@@ -393,40 +399,32 @@ mod tests {
             let mut endpoint = Box::new(Endpoint::new());
             let mut reply = Box::new(Reply::new());
             let root = Box::new([0; 512]);
-            let mut slots = Box::new(array::from_fn(|_| CapabilitySlot::new(RawCap::NULL)));
+            let mut slots = Box::new(array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY)));
             // SAFETY: 每个能力都指向 fixture 保持存活、地址稳定且类型匹配的对象。
             unsafe {
-                slots[1] = CapabilitySlot::new(RawCap::new(
+                slots[1] = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                     CapabilityKind::Endpoint,
-                    ptr::from_mut(&mut *endpoint) as u64,
+                    PhysAddr::from(ptr::from_mut(&mut *endpoint) as u64),
                     42,
                     CapRights::ALL,
-                    0,
-                    false,
                 ));
-                slots[2] = CapabilitySlot::new(RawCap::new(
+                slots[2] = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                     CapabilityKind::Reply,
-                    ptr::from_mut(&mut *reply) as u64,
+                    PhysAddr::from(ptr::from_mut(&mut *reply) as u64),
                     0,
                     CapRights::GRANT,
-                    0,
-                    false,
                 ));
-                let cspace = RawCap::new(
-                    CapabilityKind::CNode,
-                    slots.as_mut_ptr() as u64,
+                let cspace = RawCap::new_cnode(
+                    PhysAddr::from(slots.as_mut_ptr() as u64),
                     CapData::cnode(0, 60).value(),
                     CapRights::NONE,
                     4,
-                    false,
                 );
-                let vspace = RawCap::new(
+                let vspace = CapAddress::new_cap_from_phys(
                     CapabilityKind::VSpace,
-                    root.as_ptr() as u64,
+                    PhysAddr::from(root.as_ptr() as u64),
                     Mapping::new(1, 0).value(),
                     CapRights::NONE,
-                    12,
-                    false,
                 );
                 client.slots[TcbSlot::CSpace.value()].cap = cspace;
                 server.slots[TcbSlot::CSpace.value()].cap = cspace;
@@ -554,14 +552,14 @@ mod tests {
         let mut saved = f.client.frame;
         // SAFETY: 能力引用仍存活的对齐页，线程在测试中独占其寄存器现场。
         unsafe {
-            let cap = RawCap::new(
-                CapabilityKind::Frame,
-                ptr::from_ref(&page) as u64,
-                0,
+            let cap = FrameCap::new_frame(
+                PhysAddr::from(ptr::from_ref(&page) as u64),
+                Mapping::from(0),
                 CapRights::NONE,
                 12,
                 false,
-            );
+            )
+            .into_raw();
             f.slots[1].cap = cap;
             let query = FrameOp::GetAddress.value();
             assert_eq!(
@@ -583,7 +581,7 @@ mod tests {
             );
             saved.user.x[0] = 0;
             saved.user.x[1] = MessageInfo::new(0, 1).value();
-            saved.user.x[2] = cap.address();
+            saved.user.x[2] = CapAddress::value(&cap);
         }
         assert_eq!(f.client.frame, saved);
     }
@@ -600,13 +598,11 @@ mod tests {
             if condition == 1 {
                 // SAFETY: 保留有效对象地址，只移除 Endpoint 的 Write 权限。
                 f.slots[1].cap = unsafe {
-                    RawCap::new(
+                    CapAddress::new_cap_from_phys(
                         CapabilityKind::Endpoint,
-                        ptr::from_mut(&mut *f.endpoint) as u64,
+                        PhysAddr::from(ptr::from_mut(&mut *f.endpoint) as u64),
                         42,
                         CapRights::READ,
-                        0,
-                        false,
                     )
                 };
             }

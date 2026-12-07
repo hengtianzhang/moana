@@ -1,31 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 物理页能力及其私有字段的编码。
 
-use moa_uapi::CapRights;
+use moa_uapi::{CapRights, PhysAddr};
 
 use super::Mapping;
-use crate::kernel::{Cap, CapabilityKind, RawCap};
+use crate::kernel::{Cap, CapAddress, CapabilityKind, RawCap};
 
 /// 指向一个物理页或块的能力。
 pub(crate) type FrameCap = Cap<{ CapabilityKind::Frame.value() }>;
 
 impl FrameCap {
-    const SIZE_SHIFT: u32 = 57;
+    const SIZE_SHIFT: u32 = 48;
     const SIZE_MASK: u64 = 0x3f << Self::SIZE_SHIFT;
-    const DEVICE_BIT: u64 = 1 << 63;
+    const DEVICE_BIT: u64 = 1 << 54;
 
     /// 创建物理页能力。
     ///
     /// # Safety
     /// 页范围、大小、设备标志和已有映射须由启动或 `Retype` 校验。
     pub(crate) const unsafe fn new_frame(
-        physical: u64,
+        physical: PhysAddr,
         mapping: Mapping,
         rights: CapRights,
         size_bits: u8,
         device: bool,
     ) -> Self {
-        let payload = RawCap::address_payload(physical)
+        let payload = CapAddress::phys_to_payload(physical)
             | ((size_bits as u64) << Self::SIZE_SHIFT & Self::SIZE_MASK)
             | if device { Self::DEVICE_BIT } else { 0 };
         // SAFETY: 调用者保证物理页和映射有效，构造器统一写入类型和权限。
@@ -33,7 +33,7 @@ impl FrameCap {
     }
 
     pub(crate) const fn physical(&self) -> u64 {
-        self.as_raw().address()
+        CapAddress::value(self.as_raw())
     }
 
     pub(super) const fn size_bits(&self) -> u64 {

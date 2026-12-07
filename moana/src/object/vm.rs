@@ -6,15 +6,15 @@ use core::ptr;
 use moa_boot::USER_STACK_TOP as USER_TOP;
 use moa_types::newtype;
 use moa_uapi::{
-    AsidControlOp, AsidPoolOp, CapRights, ErrorCode, FrameOp, LookupError, PageTableOp, VSpaceOp,
-    VmAttributes,
+    AsidControlOp, AsidPoolOp, CapRights, ErrorCode, FrameOp, LookupError, PageTableOp, PhysAddr,
+    VSpaceOp, VmAttributes,
 };
 
 use super::{AsidPoolCap, AsidPoolEntry, FrameCap};
 use crate::arch;
 use crate::arch::Descriptor;
 use crate::config::KernelConfig;
-use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap};
+use crate::kernel::{CapAddress, CapabilityKind, CapabilitySlot, KernelState, RawCap};
 use crate::syscall::{Invocation, InvocationError};
 
 newtype! {
@@ -210,7 +210,7 @@ impl KernelState {
         let mapping = cap.mapping();
         mapping.vaddr() == 0
             && mapping.asid() != 0
-            && self.asid_root(mapping.asid()) == cap.pointer::<u64>()
+            && self.asid_root(mapping.asid()) == CapAddress::pointer::<u64>(cap)
     }
 
     #[inline]
@@ -236,7 +236,7 @@ impl KernelState {
             return Err(invalid_cap(index));
         }
         let root = self.root_for_asid(cap.mapping().asid())?;
-        if root != cap.pointer::<u64>() {
+        if root != CapAddress::pointer::<u64>(cap) {
             return Err(invalid_cap(index));
         }
         Ok(root)
@@ -390,7 +390,7 @@ impl KernelState {
             if found.bits == 12 || found.entry.valid() {
                 return Err(InvocationError::new(ErrorCode::DeleteFirst));
             }
-            let physical = cap.pointer::<u64>() as u64 - RAM_BASE;
+            let physical = CapAddress::pointer::<u64>(cap) as u64 - RAM_BASE;
             install_entry(found.slot, Descriptor::table(physical));
             let base = moa_align::align_down(address, 1u64 << found.bits);
             (*request.slot).cap = cap.with_mapping(Mapping::new(vspace.mapping().asid(), base));
@@ -403,7 +403,7 @@ impl KernelState {
         unsafe {
             if let Ok(root) = self.root_for_asid(cap.mapping().asid()) {
                 let address = cap.mapping().vaddr();
-                let physical = cap.pointer::<u64>() as u64 - RAM_BASE;
+                let physical = CapAddress::pointer::<u64>(cap) as u64 - RAM_BASE;
                 for stop in [39, 30, 21] {
                     let found = walk(root, address, RAM_BASE, stop);
                     if found.bits == stop
@@ -415,7 +415,7 @@ impl KernelState {
                     }
                 }
             }
-            arch::clear_page(cap.pointer());
+            arch::clear_page(CapAddress::pointer(cap));
         }
     }
 
@@ -528,9 +528,10 @@ impl KernelState {
                 .position(|entry| entry.pool.is_null())
                 .ok_or(InvocationError::new(ErrorCode::DeleteFirst))?;
             let pool = cap.pool();
+            let physical = PhysAddr::from(CapAddress::value(cap.as_raw()));
             let base = (pool_index * 512) as u64;
             self.vm.asid_pools[pool_index] = AsidPoolEntry { pool, initialized: 1 };
-            (*request.extra[0]).cap = AsidPoolCap::new_pool(pool, base).into_raw();
+            (*request.extra[0]).cap = AsidPoolCap::new_pool(physical, base).into_raw();
             Ok(())
         }
     }
@@ -564,7 +565,7 @@ impl KernelState {
             let first = usize::from(base == 0);
             let end = ((1usize << C::ASID_BITS) - base).min(512);
             let available = entry
-                .assign(first, end, vspace.pointer())
+                .assign(first, end, CapAddress::pointer(vspace))
                 .ok_or(InvocationError::new(ErrorCode::DeleteFirst))?;
             let number = (base + available).truncate();
             (*request.extra[0]).cap = vspace.with_mapping(Mapping::new(number, 0));
@@ -608,7 +609,7 @@ impl KernelState {
                 Some(CapabilityKind::VSpace) => {
                     self.syscall.restore_registers = true;
                     if final_cap {
-                        self.delete_asid(cap.mapping().asid(), cap.pointer::<u64>());
+                        self.delete_asid(cap.mapping().asid(), CapAddress::pointer::<u64>(cap));
                     }
                 },
                 Some(CapabilityKind::AsidPool) => {
@@ -652,13 +653,13 @@ mod tests {
 
     use config::TestBoard;
     use moa_sizes::Sizes;
-    use moa_uapi::{CapRights, ErrorCode, FrameOp, PageTableOp, VmAttributes};
+    use moa_uapi::{CapRights, ErrorCode, FrameOp, PageTableOp, PhysAddr, VmAttributes};
 
     use super::{
         AsidPoolCap, AsidPoolEntry, CapabilityKind, CapabilitySlot, Descriptor, FrameCap,
-        Invocation, Mapping, RawCap, user_range, walk,
+        Invocation, Mapping, user_range, walk,
     };
-    use crate::kernel::KernelState;
+    use crate::kernel::{CapAddress, KernelState};
     use crate::object::{AsidPool, Tcb};
 
     #[repr(C, align(4096))]
@@ -752,17 +753,27 @@ mod tests {
         thread.frame.user.x[3] = CapRights::ALL.value();
         // SAFETY: VSpace 和能力槽的地址稳定，物理地址只用于描述符，不在宿主解引用。
         unsafe {
-            let space = RawCap::new(
+            let space = CapAddress::new_cap_from_phys(
                 CapabilityKind::VSpace,
-                root.pointer() as u64,
+                PhysAddr::from(root.pointer() as u64),
                 Mapping::new(1, 0).value(),
+                CapRights::ALL,
+            );
+            let mut vspace = CapabilitySlot::new(space);
+            let old = FrameCap::new_frame(
+                PhysAddr::from(0x60000000),
+                Mapping::NONE,
                 CapRights::ALL,
                 12,
                 false,
             );
-            let mut vspace = CapabilitySlot::new(space);
-            let old = FrameCap::new_frame(0x60000000, Mapping::NONE, CapRights::ALL, 12, false);
-            let new = FrameCap::new_frame(0x60001000, Mapping::NONE, CapRights::ALL, 12, false);
+            let new = FrameCap::new_frame(
+                PhysAddr::from(0x60001000),
+                Mapping::NONE,
+                CapRights::ALL,
+                12,
+                false,
+            );
             let new_address = new.physical();
             let mut old_slot = CapabilitySlot::new(old.into_raw());
             let mut new_slot = CapabilitySlot::new(new.into_raw());
@@ -805,21 +816,17 @@ mod tests {
         let mut thread = Tcb::STOPPED;
         // SAFETY: 表、能力槽和线程在整个调用期间稳定且独占。
         unsafe {
-            let mut vspace = CapabilitySlot::new(RawCap::new(
+            let mut vspace = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                 CapabilityKind::VSpace,
-                root.pointer() as u64,
+                PhysAddr::from(root.pointer() as u64),
                 Mapping::new(1, 0).value(),
                 CapRights::ALL,
-                12,
-                false,
             ));
-            let mut slot = CapabilitySlot::new(RawCap::new(
+            let mut slot = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                 CapabilityKind::PageTable,
-                table.pointer() as u64,
+                PhysAddr::from(table.pointer() as u64),
                 0,
                 CapRights::ALL,
-                12,
-                false,
             ));
             let mut invocation = request(&mut thread, &mut slot, PageTableOp::Map.value());
             invocation.extra[0] = ptr::from_mut(&mut vspace);
@@ -848,23 +855,21 @@ mod tests {
         let mut thread = Tcb::STOPPED;
         // SAFETY: 两张根表和池均对齐并存活到测试结束，所有能力由本测试独占。
         unsafe {
-            let mut pool_slot =
-                CapabilitySlot::new(AsidPoolCap::new_pool(ptr::from_mut(&mut pool), 0).into_raw());
-            let mut first_slot = CapabilitySlot::new(RawCap::new(
+            let mut pool_slot = CapabilitySlot::new(
+                AsidPoolCap::new_pool(PhysAddr::from(ptr::from_mut(&mut pool) as u64), 0)
+                    .into_raw(),
+            );
+            let mut first_slot = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                 CapabilityKind::VSpace,
-                first.pointer() as u64,
+                PhysAddr::from(first.pointer() as u64),
                 0,
                 CapRights::ALL,
-                12,
-                false,
             ));
-            let mut second_slot = CapabilitySlot::new(RawCap::new(
+            let mut second_slot = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                 CapabilityKind::VSpace,
-                second.pointer() as u64,
+                PhysAddr::from(second.pointer() as u64),
                 0,
                 CapRights::ALL,
-                12,
-                false,
             ));
             let mut invocation = request(&mut thread, &mut pool_slot, 1);
             invocation.extra_count = 1;

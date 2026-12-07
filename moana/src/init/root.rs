@@ -16,7 +16,7 @@ use crate::arch::{self, RAM_VIRT_BASE, TrapFrame};
 use crate::config;
 use crate::config::KernelConfig;
 use crate::init::Memblock;
-use crate::kernel::{CapabilityKind, CapabilitySlot, KERNEL, KernelState, RawCap};
+use crate::kernel::{CapAddress, CapabilityKind, CapabilitySlot, KERNEL, KernelState, RawCap};
 use crate::object::{
     AsidPool, AsidPoolCap, AsidPoolEntry, FpContext, FrameCap, IrqState, Mapping, Refill,
     SchedulingContext, Tcb, TcbCap, TcbSlot, ThreadState, UntypedRegion,
@@ -99,13 +99,11 @@ impl MappingSlots {
             pages.visit_mappings(|physical, address, table| {
                 let mapping = Mapping::new(ROOT_ASID, address);
                 let (slot, cap) = if table {
-                    let cap = RawCap::new(
+                    let cap = CapAddress::new_cap_from_virt(
                         CapabilityKind::PageTable,
                         arch::phys_to_virt(physical),
                         mapping.value(),
                         CapRights::ALL,
-                        12,
-                        false,
                     );
                     (&mut tables, cap)
                 } else if address == pages.ipc_address {
@@ -113,8 +111,7 @@ impl MappingSlots {
                     return;
                 } else {
                     let slot = if address >= stack_base { &mut stack } else { &mut image };
-                    let cap =
-                        FrameCap::new_frame(physical.value(), mapping, CapRights::ALL, 12, false);
+                    let cap = FrameCap::new_frame(physical, mapping, CapRights::ALL, 12, false);
                     (slot, cap.into_raw())
                 };
                 cnode.add(arch::word_to_usize(*slot)).write(CapabilitySlot::new(cap));
@@ -157,24 +154,25 @@ unsafe fn root_cnode(
         let bytes = (slots * size_of::<CapabilitySlot>()) as u64;
         let cnode = allocate::<CapabilitySlot>(memblock, bytes, bytes);
         let radix = moa_align::floor_log2(slots).truncate();
-        let root_cap = RawCap::new(
-            CapabilityKind::CNode,
-            cnode as u64,
+        let root_cap = RawCap::new_cnode(
+            arch::virt_to_phys(cnode as u64),
             CapData::cnode(0, 64 - u64::from(radix)).value(),
             CapRights::ALL,
             radix,
-            false,
         );
         cnode
             .add(arch::word_to_usize(InitialCap::RootCNode.value()))
             .write(CapabilitySlot::new(root_cap));
         for (slot, cap) in [
-            (InitialCap::RootTcb, TcbCap::new_tcb(tcb).into_raw()),
-            (InitialCap::AsidPool, AsidPoolCap::new_pool(pool, 0).into_raw()),
+            (InitialCap::RootTcb, TcbCap::new_tcb(arch::virt_to_phys(tcb as u64)).into_raw()),
+            (
+                InitialCap::AsidPool,
+                AsidPoolCap::new_pool(arch::virt_to_phys(pool as u64), 0).into_raw(),
+            ),
             (
                 InitialCap::IpcBufferFrame,
                 FrameCap::new_frame(
-                    pages.ipc_page.value(),
+                    pages.ipc_page,
                     Mapping::new(ROOT_ASID, pages.ipc_address),
                     CapRights::ALL,
                     12,
@@ -185,36 +183,34 @@ unsafe fn root_cnode(
         ] {
             cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(cap));
         }
-        for (slot, kind, address, data, bits) in [
-            (InitialCap::RootFpContext, CapabilityKind::FpContext, (*tcb).fp as u64, 0, 0),
+        for (slot, kind, address, data) in [
+            (InitialCap::RootFpContext, CapabilityKind::FpContext, (*tcb).fp as u64, 0),
             (
                 InitialCap::RootVSpace,
                 CapabilityKind::VSpace,
                 arch::phys_to_virt(pages.pgd),
                 Mapping::new(ROOT_ASID, 0).value(),
-                12,
             ),
             (
                 InitialCap::RootSchedContext,
                 CapabilityKind::SchedContext,
                 sc as u64,
                 ROOT_SC_CAPACITY,
-                0,
             ),
-            (InitialCap::SchedControl, CapabilityKind::SchedControl, 0, 0, 0),
-            (InitialCap::IrqControl, CapabilityKind::IrqControl, 0, 0, 0),
-            (InitialCap::AsidControl, CapabilityKind::AsidControl, 0, 0, 0),
-            (InitialCap::DomainControl, CapabilityKind::DomainControl, 0, 0, 0),
-            (InitialCap::PowerControl, CapabilityKind::PowerControl, 0, 0, 0),
         ] {
-            cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(RawCap::new(
-                kind,
-                address,
-                data,
-                CapRights::ALL,
-                bits,
-                false,
-            )));
+            cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(
+                CapAddress::new_cap_from_virt(kind, address, data, CapRights::ALL),
+            ));
+        }
+        for (slot, kind) in [
+            (InitialCap::SchedControl, CapabilityKind::SchedControl),
+            (InitialCap::IrqControl, CapabilityKind::IrqControl),
+            (InitialCap::AsidControl, CapabilityKind::AsidControl),
+            (InitialCap::DomainControl, CapabilityKind::DomainControl),
+            (InitialCap::PowerControl, CapabilityKind::PowerControl),
+        ] {
+            let cap = RawCap::new_with_rights(kind, CapRights::ALL);
+            cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(cap));
         }
         for (slot, dest) in [
             (InitialCap::RootCNode, &raw mut (*tcb).slots[TcbSlot::CSpace.value()]),
@@ -271,9 +267,9 @@ unsafe fn publish_regions<C: KernelConfig>(
             descriptor.write(UntypedRegion::new(*range));
             records.add(index).write(BootMemory { range: *range, slot: next, kind });
             assert!(next < 1 << radix);
-            cnode
-                .add(arch::word_to_usize(next))
-                .write(CapabilitySlot::new(RawCap::initial_untyped(descriptor, kind)));
+            cnode.add(arch::word_to_usize(next)).write(CapabilitySlot::new(
+                RawCap::initial_untyped(arch::virt_to_phys(descriptor as u64), kind),
+            ));
             next += 1;
         });
         let spi = records.add(regions).cast::<u16>();

@@ -11,6 +11,7 @@ const _: () = {
     assert!(matches!(CNodeOp::try_from(8), Some(CNodeOp::CancelBadgedSends)));
     assert!(READ_WRITE.value() == 3);
     assert!(READ_WRITE.intersection(CapRights::READ).value() == 2);
+    assert!(CapRights::GRANT_REPLY.allows_reply_chain());
     assert!(CapData::cnode(0x12345, 42).value() == 0x48d16a);
     assert!(CapData::cnode(u64::MAX, u64::MAX).value() == u64::MAX);
     assert!(CapData::badge(Badge::from(u64::MAX)).value() == u64::MAX);
@@ -55,6 +56,7 @@ fn rights_match_sel4_bit_positions() {
         assert_eq!(rights.contains(CapRights::READ), value & 2 != 0);
         assert_eq!(rights.contains(CapRights::GRANT), value & 4 != 0);
         assert_eq!(rights.contains(CapRights::GRANT_REPLY), value & 8 != 0);
+        assert_eq!(rights.allows_reply_chain(), value & 0xc != 0);
     }
 }
 
@@ -81,6 +83,7 @@ fn reserved_rights_bits_are_preserved_but_not_read_as_permissions() {
     assert!(!reserved.contains(CapRights::READ));
     assert!(!reserved.contains(CapRights::GRANT));
     assert!(!reserved.contains(CapRights::GRANT_REPLY));
+    assert!(!reserved.allows_reply_chain());
     assert_eq!((reserved | CapRights::READ).value(), !0xd);
     assert_eq!(reserved & CapRights::ALL, CapRights::NONE);
     assert_eq!(CapRights::from(u64::MAX).value(), u64::MAX);

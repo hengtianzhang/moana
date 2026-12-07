@@ -6,8 +6,8 @@ use core::ptr;
 
 use moa_types::repr_enum;
 use moa_uapi::{
-    CapRights, CopyRegistersFlags, ErrorCode, IpcBuffer, LookupError, ReadRegistersFlags, TcbOp,
-    UserContext, WriteRegistersFlags,
+    CapRights, CopyRegistersFlags, ErrorCode, IpcBuffer, LookupError, PhysAddr, ReadRegistersFlags,
+    TcbOp, UserContext, WriteRegistersFlags,
 };
 
 use super::{DebugContext, FpContext, FrameCap, Notification, Reply, SchedulingContext, cnode};
@@ -15,7 +15,7 @@ use crate::arch::TrapFrame;
 use crate::config::KernelConfig;
 use crate::kernel;
 use crate::kernel::{
-    Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap, ThreadLinks, WaitQueue,
+    Cap, CapAddress, CapabilityKind, CapabilitySlot, KernelState, RawCap, ThreadLinks, WaitQueue,
 };
 use crate::syscall::{Invocation, InvocationError};
 
@@ -115,7 +115,7 @@ impl Tcb {
         fault: 0,
         fp: ptr::null_mut(),
         fp_used: false,
-        slots: [const { CapabilitySlot::new(RawCap::NULL) }; TcbSlot::ALL.len()],
+        slots: [const { CapabilitySlot::new(RawCap::EMPTY) }; TcbSlot::ALL.len()],
         buffer_ptr: ptr::null_mut(),
         ready_links: ThreadLinks::EMPTY,
         queued: false,
@@ -210,14 +210,14 @@ impl TcbCap {
     ///
     /// # Safety
     /// `thread` 须指向已初始化且由本核保活的线程控制块。
-    pub(crate) unsafe fn new_tcb(thread: *mut Tcb) -> Self {
+    pub(crate) unsafe fn new_tcb(physical: PhysAddr) -> Self {
         // SAFETY: 调用者保证线程控制块已经初始化并由本核持有。
-        unsafe { Self::encode(0, RawCap::address_payload(thread as u64), CapRights::ALL) }
+        unsafe { Self::encode(0, CapAddress::phys_to_payload(physical), CapRights::ALL) }
     }
 
     #[inline(always)]
     const fn thread(&self) -> *mut Tcb {
-        self.as_raw().pointer()
+        CapAddress::pointer(self.as_raw())
     }
 }
 
@@ -289,7 +289,7 @@ impl KernelState {
                     {
                         return Err(InvocationError::new(ErrorCode::IllegalOperation));
                     }
-                    let notification = cap.pointer::<Notification>();
+                    let notification = CapAddress::pointer::<Notification>(cap);
                     if !(*notification).bound.is_null() || !(*notification).waiters.head.is_null() {
                         return Err(InvocationError::new(ErrorCode::IllegalOperation));
                     }
@@ -459,7 +459,7 @@ impl KernelState {
         address: u64,
     ) -> Result<RawCap, InvocationError> {
         if address == 0 {
-            return Ok(RawCap::NULL);
+            return Ok(RawCap::EMPTY);
         }
         if !moa_align::is_aligned(address, IpcBuffer::ALIGN as u64) {
             return Err(InvocationError::new(ErrorCode::AlignmentError));
@@ -484,7 +484,7 @@ impl KernelState {
         unsafe {
             let cap = &(*source).cap;
             if cap.is_empty() {
-                return Ok(RawCap::NULL);
+                return Ok(RawCap::EMPTY);
             }
             if !cap.can_call_endpoint() {
                 return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
@@ -504,7 +504,9 @@ impl KernelState {
         unsafe {
             self.delete_slot::<C, RAM_BASE>(current, destination)?;
             if !cap.is_empty() {
-                if !(*source).cap.same_kind(cap) || (*source).cap.address() != cap.address() {
+                if !(*source).cap.same_kind(cap)
+                    || CapAddress::value(&(*source).cap) != CapAddress::value(cap)
+                {
                     return Err(InvocationError::new(ErrorCode::IllegalOperation));
                 }
                 Self::insert_cap(source, destination, *cap);
@@ -518,7 +520,7 @@ impl KernelState {
             return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
         }
         // SAFETY: 类型已验证，TCB 能力保活目标对象。
-        let maximum = unsafe { (*authority.pointer::<Tcb>()).mcp };
+        let maximum = unsafe { (*CapAddress::pointer::<Tcb>(authority)).mcp };
         if value > u64::from(maximum) {
             return Err(InvocationError::range(0, u64::from(maximum)));
         }
@@ -633,7 +635,7 @@ impl KernelState {
             if !cap.is_kind(CapabilityKind::Tcb) {
                 return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
             }
-            let source = cap.pointer::<Tcb>();
+            let source = CapAddress::pointer::<Tcb>(cap);
             let flags = CopyRegistersFlags::from(request.word(0));
             if flags.contains(CopyRegistersFlags::SUSPEND_SOURCE) {
                 self.suspend_thread(source);

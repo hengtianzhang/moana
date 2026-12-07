@@ -4,9 +4,9 @@
 use core::{ptr, slice};
 
 use moa_sizes::Sizes;
-use moa_uapi::CapRights;
+use moa_uapi::{CapRights, PhysAddr};
 
-use crate::kernel::{Cap, CapConfiguration, CapabilityKind, RawCap};
+use crate::kernel::{Cap, CapAddress, CapConfiguration, CapabilityKind};
 
 #[derive(Debug)]
 #[repr(C, align(4096))]
@@ -17,21 +17,21 @@ pub(crate) struct AsidPool {
 pub(crate) type AsidPoolCap = Cap<{ CapabilityKind::AsidPool.value() }>;
 
 impl CapConfiguration for AsidPoolCap {
-    const CONFIGURED_BIT: u64 = 1 << 57;
+    const CONFIGURED_BIT: u64 = 1 << 48;
 }
 
 impl AsidPoolCap {
     /// # Safety
-    /// pool 须已登记在本核，base 须与登记的 ASID 范围一致。
-    pub(crate) unsafe fn new_pool(pool: *mut AsidPool, base: u64) -> Self {
+    /// 物理地址须指向本核已登记的池，base 须与登记的 ASID 范围一致。
+    pub(crate) unsafe fn new_pool(physical: PhysAddr, base: u64) -> Self {
         // SAFETY: 调用方保证池地址和 ASID 范围已经登记。
         unsafe {
-            Self::encode_configured(base, RawCap::address_payload(pool as u64), CapRights::ALL)
+            Self::encode_configured(base, CapAddress::phys_to_payload(physical), CapRights::ALL)
         }
     }
 
     pub(super) const fn pool(&self) -> *mut AsidPool {
-        self.as_raw().pointer()
+        CapAddress::pointer(self.as_raw())
     }
 
     pub(super) const fn base(&self) -> u64 {

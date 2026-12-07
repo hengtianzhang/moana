@@ -7,7 +7,9 @@ use moa_uapi::{CapRights, ErrorCode, FaultLabel, LookupError, MessageInfo, Sysca
 
 use super::{Invocation, InvocationError};
 use crate::config::KernelConfig;
-use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, lookup_address, lookup_slot};
+use crate::kernel::{
+    CapAddress, CapabilityKind, CapabilitySlot, KernelState, lookup_address, lookup_slot,
+};
 use crate::object::{IpiSignalCap, Notification, Reply, Tcb, TcbSlot, ThreadState};
 use crate::{arch, kernel};
 
@@ -46,7 +48,7 @@ impl KernelState {
                         && (*slot).cap.is_kind(CapabilityKind::Reply)
                     {
                         let cap = &(*slot).cap;
-                        self.send_reply::<RAM_BASE>(thread, cap.pointer(), cap.rights());
+                        self.send_reply::<RAM_BASE>(thread, CapAddress::pointer(cap), cap.rights());
                     }
                     self.invoke_receive::<RAM_BASE>(thread, source, true, true);
                 },
@@ -179,7 +181,7 @@ impl KernelState {
             let kind = cap.kind();
             if kind == Some(CapabilityKind::Notification) && cap.rights().contains(CapRights::WRITE)
             {
-                self.send_signal(cap.pointer::<Notification>(), cap.data());
+                self.send_signal(CapAddress::pointer::<Notification>(cap), cap.data());
                 return;
             }
             if kind == Some(CapabilityKind::IpiSignal) {
@@ -204,7 +206,7 @@ impl KernelState {
                             | CapabilityKind::CNode
                             | CapabilityKind::DomainControl
                             | CapabilityKind::SchedControl
-                            | CapabilityKind::SchedContext,
+                            | CapabilityKind::SchedContext
                     )
                 )
             {
@@ -226,7 +228,7 @@ impl KernelState {
                     return;
                 },
                 Some(CapabilityKind::Reply) => {
-                    self.send_reply::<RAM_BASE>(thread, cap.pointer(), cap.rights());
+                    self.send_reply::<RAM_BASE>(thread, CapAddress::pointer(cap), cap.rights());
                     return;
                 },
                 Some(CapabilityKind::Untyped) => self.invoke_untyped::<C, RAM_BASE>(&invocation),
@@ -362,14 +364,14 @@ impl KernelState {
                             self.receive_invalid::<RAM_BASE>(thread, address);
                             return;
                         }
-                        (*slot).cap.pointer::<Reply>()
+                        CapAddress::pointer::<Reply>(&(*slot).cap)
                     } else {
                         ptr::null_mut()
                     };
-                    self.receive_ipc::<RAM_BASE>(thread, cap.pointer(), blocking, reply);
+                    self.receive_ipc::<RAM_BASE>(thread, CapAddress::pointer(cap), blocking, reply);
                 },
                 Some(CapabilityKind::Notification) => {
-                    let notification = cap.pointer::<Notification>();
+                    let notification = CapAddress::pointer::<Notification>(cap);
                     if !(*notification).bound.is_null() && (*notification).bound != thread {
                         self.receive_invalid::<RAM_BASE>(thread, address);
                         return;
@@ -463,8 +465,8 @@ mod tests {
 
     use super::{CapabilityKind, CapabilitySlot, Notification, Tcb, ThreadState};
     use crate::arch::TrapFrame;
-    use crate::kernel::{KernelState, RawCap};
-    use crate::object::{Refill, SchedulingContext, TcbSlot};
+    use crate::kernel::{CapAddress, KernelState, RawCap};
+    use crate::object::{FrameCap, Mapping, Refill, SchedulingContext, TcbSlot};
 
     #[test]
     fn resolved_send_waits_for_budget_before_signalling() {
@@ -483,13 +485,11 @@ mod tests {
                 .cast::<u64>()
                 .write(0x1000);
             thread.frame.user.pc = 0x1004;
-            let mut slot = CapabilitySlot::new(RawCap::new(
+            let mut slot = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                 CapabilityKind::Notification,
-                (&raw mut notification) as u64,
+                PhysAddr::from((&raw mut notification) as u64),
                 8,
                 CapRights::ALL,
-                6,
-                false,
             ));
             kernel.handle_invocation::<TestBoard, 0>(
                 &raw mut thread,
@@ -524,13 +524,9 @@ mod tests {
         let saved = thread.frame;
         // SAFETY: 电源能力没有后备对象，能力槽和线程在分发期间由本测试独占。
         unsafe {
-            let mut slot = CapabilitySlot::new(RawCap::new(
+            let mut slot = CapabilitySlot::new(RawCap::new_with_rights(
                 CapabilityKind::PowerControl,
-                0,
-                0,
                 CapRights::READ,
-                0,
-                false,
             ));
             for syscall in
                 [Syscall::Send, Syscall::TrySend, Syscall::TrySendRecv, Syscall::TrySendRecvCall]
@@ -557,13 +553,11 @@ mod tests {
             let buffer = storage.as_mut_ptr();
             IpcBuffer::init(buffer).msg.fill(99);
             caller.buffer_ptr = buffer;
-            let mut slot = CapabilitySlot::new(RawCap::new(
+            let mut slot = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                 CapabilityKind::Tcb,
-                (&raw mut target) as u64,
+                PhysAddr::from((&raw mut target) as u64),
                 0,
                 CapRights::ALL,
-                0,
-                false,
             ));
             let request = |caller: &mut Tcb, op: TcbOp, flags: u64| {
                 caller.frame.user.x[1..6].copy_from_slice(&[
@@ -582,14 +576,16 @@ mod tests {
             );
             assert_eq!(target.frame.user.x[..7], [0; 7]);
 
-            let frame = CapabilitySlot::new(RawCap::new(
-                CapabilityKind::Frame,
-                caller.buffer_ptr as u64,
-                0,
-                CapRights::READ,
-                12,
-                false,
-            ));
+            let frame = CapabilitySlot::new(
+                FrameCap::new_frame(
+                    PhysAddr::from(caller.buffer_ptr as u64),
+                    Mapping::from(0),
+                    CapRights::READ,
+                    12,
+                    false,
+                )
+                .into_raw(),
+            );
             caller.slots[TcbSlot::IpcBuffer.value()] = frame;
             (&mut (*buffer).msg)[2..6].copy_from_slice(&[12, 13, 14, 15]);
             request(&mut caller, TcbOp::WriteRegisters, 0);
@@ -605,14 +601,16 @@ mod tests {
             );
             assert_eq!(target.state, ThreadState::Runnable);
 
-            caller.slots[TcbSlot::IpcBuffer.value()] = CapabilitySlot::new(RawCap::new(
-                CapabilityKind::Frame,
-                caller.buffer_ptr as u64,
-                0,
-                CapRights::ALL,
-                12,
-                false,
-            ));
+            caller.slots[TcbSlot::IpcBuffer.value()] = CapabilitySlot::new(
+                FrameCap::new_frame(
+                    PhysAddr::from(caller.buffer_ptr as u64),
+                    Mapping::from(0),
+                    CapRights::ALL,
+                    12,
+                    false,
+                )
+                .into_raw(),
+            );
             (&mut (*buffer).msg)[2..6].fill(99);
             request(&mut caller, TcbOp::ReadRegisters, 0);
             kernel.invoke_slot::<TestBoard, 0>(&raw mut caller, &raw mut slot, Syscall::Send);
@@ -627,25 +625,21 @@ mod tests {
     fn signal_and_poll_only_modify_the_declared_result_register() {
         let mut notification = Notification::new();
         let mut thread = Tcb::STOPPED;
-        let mut slots: [CapabilitySlot; 2] = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
+        let mut slots: [CapabilitySlot; 2] = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
         let mut kernel = KernelState::test_storage();
         // SAFETY: CSpace、通知和线程在调用期间独占且地址稳定。
         unsafe {
-            slots[1] = CapabilitySlot::new(RawCap::new(
+            slots[1] = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                 CapabilityKind::Notification,
-                ptr::from_mut(&mut notification) as u64,
+                PhysAddr::from(ptr::from_mut(&mut notification) as u64),
                 0x90,
                 CapRights::ALL,
-                6,
-                false,
             ));
-            thread.slots[TcbSlot::CSpace.value()] = CapabilitySlot::new(RawCap::new(
-                CapabilityKind::CNode,
-                slots.as_mut_ptr() as u64,
+            thread.slots[TcbSlot::CSpace.value()] = CapabilitySlot::new(RawCap::new_cnode(
+                PhysAddr::from(slots.as_mut_ptr() as u64),
                 CapData::cnode(0, 63).value(),
                 CapRights::NONE,
                 1,
-                false,
             ));
             thread.state = ThreadState::Runnable;
             thread.frame.user.x[0] = 1;

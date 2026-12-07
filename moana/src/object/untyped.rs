@@ -6,7 +6,7 @@ use core::ptr;
 
 use moa_sizes::Sizes;
 use moa_uapi::{
-    BootMemoryKind, CapRights, ErrorCode, LookupError, ObjectType, PhysRange, UntypedOp,
+    BootMemoryKind, CapRights, ErrorCode, LookupError, ObjectType, PhysAddr, PhysRange, UntypedOp,
 };
 
 use super::{
@@ -15,7 +15,7 @@ use super::{
 };
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap, lookup_slot};
+use crate::kernel::{CapAddress, CapabilityKind, CapabilitySlot, KernelState, RawCap, lookup_slot};
 use crate::syscall::{Invocation, InvocationError};
 
 /// 初始 Untyped 的常驻描述符，同一区间的能力副本共用首次清零进度。
@@ -32,6 +32,10 @@ impl UntypedRegion {
 }
 
 impl RawCap {
+    const UNTYPED_SIZE_SHIFT: u32 = 48;
+    const UNTYPED_SIZE_MASK: u64 = 0x3f;
+    const UNTYPED_DEVICE_BIT: u64 = 1 << 54;
+
     const EXACT_UNTYPED: u8 = 1;
     // Untyped 的大小编码只使用 0、1 和 35–47，保留其中的第 4 位给共享属性。
     const SHARED_UNTYPED_BIT: u8 = 1 << 4;
@@ -40,37 +44,44 @@ impl RawCap {
     ///
     /// # Safety
     /// region 须指向本核持有的常驻描述符，内存类型须与该区间一致。
-    pub(crate) unsafe fn initial_untyped(
-        region: *mut UntypedRegion,
-        memory: BootMemoryKind,
-    ) -> Self {
+    pub(crate) unsafe fn initial_untyped(region: PhysAddr, memory: BootMemoryKind) -> Self {
         let shared = if memory == BootMemoryKind::Shared { Self::SHARED_UNTYPED_BIT } else { 0 };
+        let address_payload = CapAddress::phys_to_payload(region);
         // SAFETY: 描述符在能力存续期间有效，大小编码零表示描述符。
-        unsafe {
-            Self::new(
-                CapabilityKind::Untyped,
-                region as u64,
-                0,
-                CapRights::ALL,
-                shared,
-                memory == BootMemoryKind::Device,
-            )
-        }
+        unsafe { Self::new_untyped(address_payload, 0, shared, memory == BootMemoryKind::Device) }
+    }
+
+    /// # Safety
+    /// 地址字段须已按来源转换，数据、大小和设备属性须符合 Untyped 的不变量。
+    const unsafe fn new_untyped(address_payload: u64, data: u64, bits: u8, device: bool) -> Self {
+        let payload = address_payload
+            | ((bits as u64 & Self::UNTYPED_SIZE_MASK) << Self::UNTYPED_SIZE_SHIFT)
+            | if device { Self::UNTYPED_DEVICE_BIT } else { 0 };
+        // SAFETY: 调用方保证 Untyped 私有编码与后备区间一致。
+        unsafe { Self::new(CapabilityKind::Untyped, CapRights::ALL, payload, data) }
+    }
+
+    const fn untyped_encoded_size(&self) -> u64 {
+        (self.meta_payload() >> Self::UNTYPED_SIZE_SHIFT) & Self::UNTYPED_SIZE_MASK
     }
 
     const fn untyped_size_bits(&self) -> u64 {
-        self.size_bits() & !(Self::SHARED_UNTYPED_BIT as u64)
+        self.untyped_encoded_size() & !(Self::SHARED_UNTYPED_BIT as u64)
     }
 
     const fn untyped_shared_bit(&self) -> u8 {
-        self.size_bits().truncate::<u8>() & Self::SHARED_UNTYPED_BIT
+        self.untyped_encoded_size().truncate::<u8>() & Self::SHARED_UNTYPED_BIT
+    }
+
+    const fn untyped_is_device(&self) -> bool {
+        self.meta_payload() & Self::UNTYPED_DEVICE_BIT != 0
     }
 
     /// 创建子 Untyped。能装入 32 位的长度和游标均按 8 字节计，放在同一个数据字内。
     ///
     /// # Safety
     /// 父能力须为 Untyped，物理范围须由 Retype 验证。超过精确编码上限的大小必须为 2 的幂。
-    unsafe fn child_untyped(&self, physical: u64, size: u64) -> Self {
+    unsafe fn child_untyped(&self, physical: PhysAddr, size: u64) -> Self {
         let (bits, data) = if size <= UntypedOp::MAX_EXACT_SIZE {
             (Self::EXACT_UNTYPED, (size / u64::SZ_8) << u32::BITS)
         } else {
@@ -78,13 +89,11 @@ impl RawCap {
         };
         // SAFETY: 范围已由 Retype 验证，内存类型沿用父能力。
         unsafe {
-            Self::new(
-                CapabilityKind::Untyped,
-                physical,
+            Self::new_untyped(
+                CapAddress::phys_to_payload(physical),
                 data,
-                CapRights::ALL,
                 bits | self.untyped_shared_bit(),
-                self.device(),
+                self.untyped_is_device(),
             )
         }
     }
@@ -94,13 +103,13 @@ impl RawCap {
         match self.untyped_size_bits() {
             0 => {
                 // SAFETY: 初始能力的区间边界在启动时写定，描述符由本核保活。
-                let range = unsafe { &(*self.pointer::<UntypedRegion>()).range };
+                let range = unsafe { &(*CapAddress::pointer::<UntypedRegion>(self)).range };
                 (range.start.value(), range.end.value() - range.start.value())
             },
             bits if bits == u64::from(Self::EXACT_UNTYPED) => {
-                (self.address(), (self.data() >> u32::BITS) * u64::SZ_8)
+                (CapAddress::value(self), (self.data() >> u32::BITS) * u64::SZ_8)
             },
-            bits => (self.address(), 1 << bits),
+            bits => (CapAddress::value(self), 1 << bits),
         }
     }
 
@@ -249,7 +258,7 @@ impl KernelState {
             }
             // 清零和派生均可推进源槽游标，整批对象使用进入调用时的父能力。
             let cap = (*invocation.slot).cap;
-            let private = !cap.device() && cap.untyped_shared_bit() == 0;
+            let private = !cap.untyped_is_device() && cap.untyped_shared_bit() == 0;
             if !private
                 && !matches!(
                     ty,
@@ -278,7 +287,7 @@ impl KernelState {
             }
             let offset = invocation.word(4);
             let count = invocation.word(5);
-            let slots = 1u64 << root.size_bits();
+            let slots = 1u64 << root.cnode_radix();
             if offset >= slots {
                 return Err(InvocationError::range(0, slots - 1));
             }
@@ -289,7 +298,8 @@ impl KernelState {
                 return Err(InvocationError::range(1, slots - offset));
             }
             for index in offset..offset + count {
-                let slot = root.pointer::<CapabilitySlot>().add(arch::word_to_usize(index));
+                let slot =
+                    CapAddress::pointer::<CapabilitySlot>(root).add(arch::word_to_usize(index));
                 if !(*slot).cap.is_empty() {
                     return Err(InvocationError::new(ErrorCode::DeleteFirst));
                 }
@@ -318,8 +328,8 @@ impl KernelState {
             for index in 0..count {
                 let physical = base + start + index * stride;
                 let created = Self::create_object::<RAM_BASE>(ty, physical, &layout, &cap);
-                let dest =
-                    root.pointer::<CapabilitySlot>().add(arch::word_to_usize(offset + index));
+                let dest = CapAddress::pointer::<CapabilitySlot>(root)
+                    .add(arch::word_to_usize(offset + index));
                 Self::insert_cap(invocation.slot, dest, created);
             }
             (*invocation.slot).cap = cap.with_untyped_cursor(next);
@@ -342,7 +352,8 @@ impl KernelState {
         // SAFETY: 只有私有 Untyped 进入此处，重置前已确认没有子对象。
         // 每次抢占前保存清零进度，返回后由系统调用重新校验能力与目标槽。
         unsafe {
-            let region = (cap.size_bits() == 0).then(|| &mut *cap.pointer::<UntypedRegion>());
+            let region = (cap.untyped_encoded_size() == 0)
+                .then(|| &mut *CapAddress::pointer::<UntypedRegion>(cap));
             if reset {
                 let cursor = cap.untyped_cursor();
                 let mut remaining = region.as_ref().map_or(cursor, |r| r.initialized.min(cursor));
@@ -383,14 +394,15 @@ impl KernelState {
         // SAFETY: 范围已对齐并通过内存类型检查，需要清零的私有范围已清零。
         unsafe {
             let address = physical.wrapping_add(RAM_BASE);
-            let device = parent.device();
+            let physical = PhysAddr::from(physical);
+            let device = parent.untyped_is_device();
             let kind = match ty {
                 ObjectType::Untyped => {
                     return parent.child_untyped(physical, layout.size);
                 },
                 ObjectType::Tcb => {
                     ptr::write(address as *mut Tcb, Tcb::STOPPED);
-                    return TcbCap::new_tcb(address as *mut Tcb).into_raw();
+                    return TcbCap::new_tcb(physical).into_raw();
                 },
                 ObjectType::Endpoint => {
                     ptr::write(address as *mut Endpoint, Endpoint::new());
@@ -413,13 +425,11 @@ impl KernelState {
                         address as *mut SchedulingContext,
                         SchedulingContext::new(refills, capacity),
                     );
-                    return RawCap::new(
+                    return CapAddress::new_cap_from_phys(
                         CapabilityKind::SchedContext,
-                        address,
+                        physical,
                         capacity as u64,
                         CapRights::ALL,
-                        0,
-                        device,
                     );
                 },
                 ObjectType::DebugContext => {
@@ -432,11 +442,20 @@ impl KernelState {
                 // 私有 Untyped 已清零，初始寄存器为零且没有绑定线程。
                 ObjectType::FpContext => CapabilityKind::FpContext,
                 ObjectType::IrqHandler => {
-                    return IrqHandlerCap::new_unconfigured(address).into_raw();
+                    return IrqHandlerCap::new_unconfigured(CapAddress::phys_to_payload(physical))
+                        .into_raw();
                 },
-                ObjectType::IpiSignal => return IpiSignalCap::new_unconfigured(address).into_raw(),
-                ObjectType::AsidPool => return AsidPoolCap::new_unconfigured(address).into_raw(),
-                ObjectType::CNode => CapabilityKind::CNode,
+                ObjectType::IpiSignal => {
+                    return IpiSignalCap::new_unconfigured(CapAddress::phys_to_payload(physical))
+                        .into_raw();
+                },
+                ObjectType::AsidPool => {
+                    return AsidPoolCap::new_unconfigured(CapAddress::phys_to_payload(physical))
+                        .into_raw();
+                },
+                ObjectType::CNode => {
+                    return RawCap::new_cnode(physical, 0, CapRights::ALL, layout.cap_bits);
+                },
                 ObjectType::VSpace => CapabilityKind::VSpace,
                 ObjectType::PageTable => CapabilityKind::PageTable,
                 ObjectType::Page4K | ObjectType::Page2M | ObjectType::Page1G => {
@@ -450,7 +469,7 @@ impl KernelState {
                     .into_raw();
                 },
             };
-            RawCap::new(kind, address, 0, CapRights::ALL, layout.cap_bits, device)
+            CapAddress::new_cap_from_phys(kind, physical, 0, CapRights::ALL)
         }
     }
 }
@@ -466,15 +485,15 @@ mod tests {
     use config::TestBoard;
     use moa_sizes::Sizes;
     use moa_uapi::{
-        BootMemoryKind, CapRights, ErrorCode, IpcBuffer, ObjectType, PhysRange, UntypedOp,
+        BootMemoryKind, CapRights, ErrorCode, IpcBuffer, ObjectType, PhysAddr, PhysRange, UntypedOp,
     };
 
     use super::{
         CapabilityKind, CapabilitySlot, Invocation, InvocationError, ObjectLayout, RawCap, Refill,
         SchedulingContext, Tcb, UntypedRegion,
     };
-    use crate::kernel::KernelState;
-    use crate::object::TcbSlot;
+    use crate::kernel::{CapAddress, KernelState};
+    use crate::object::{FrameCap, Mapping, TcbSlot};
 
     #[repr(C, align(4096))]
     struct Page([u8; usize::SZ_4K]);
@@ -486,22 +505,23 @@ mod tests {
             let mut region = UntypedRegion::new(PhysRange::new(u64::SZ_8, u64::SZ_8 + max));
             // SAFETY: 描述符在能力使用期间存活，测试仅解码模拟物理范围。
             unsafe {
-                let parent = RawCap::initial_untyped(&raw mut region, memory);
+                let parent =
+                    RawCap::initial_untyped(PhysAddr::from(&raw mut region as u64), memory);
                 assert_eq!(parent.kind(), Some(CapabilityKind::Untyped));
                 assert_eq!(parent.untyped_bounds(), (u64::SZ_8, max));
                 assert_eq!(parent.untyped_shared_bit() != 0, memory == BootMemoryKind::Shared);
-                assert_eq!(parent.device(), memory == BootMemoryKind::Device);
+                assert_eq!(parent.untyped_is_device(), memory == BootMemoryKind::Device);
                 for size in
                     [UntypedOp::MAX_EXACT_SIZE, UntypedOp::MAX_EXACT_SIZE.next_power_of_two(), max]
                 {
-                    let cap = parent.child_untyped(u64::SZ_8, size);
+                    let cap = parent.child_untyped(PhysAddr::from(u64::SZ_8), size);
                     let consumed = cap.with_untyped_cursor(size);
                     assert_eq!(consumed.kind(), Some(CapabilityKind::Untyped));
                     assert_eq!(consumed.untyped_bounds(), (u64::SZ_8, size));
                     assert_eq!(consumed.untyped_cursor(), size);
                     assert_eq!(consumed.with_untyped_cursor(0), cap);
                     assert_eq!(consumed.untyped_shared_bit(), parent.untyped_shared_bit());
-                    assert_eq!(consumed.device(), parent.device());
+                    assert_eq!(consumed.untyped_is_device(), parent.untyped_is_device());
                 }
             }
         }
@@ -546,24 +566,20 @@ mod tests {
         let mut thread = Tcb::STOPPED;
         // SAFETY: 根节点、调用线程和 IPC 页在此次调用期间有效，目标槽在整个测试中保活。
         unsafe {
-            let root = RawCap::new(
-                CapabilityKind::CNode,
-                slots.as_mut_ptr() as u64,
-                0,
-                CapRights::ALL,
-                3,
-                false,
-            );
+            let root =
+                RawCap::new_cnode(PhysAddr::from(slots.as_mut_ptr() as u64), 0, CapRights::ALL, 3);
             let mut root_slot = CapabilitySlot::new(root);
             let ipc = ptr::from_mut(&mut buffer).cast::<IpcBuffer>();
-            thread.slots[TcbSlot::IpcBuffer.value()] = CapabilitySlot::new(RawCap::new(
-                CapabilityKind::Frame,
-                ipc as u64,
-                0,
-                CapRights::ALL,
-                12,
-                false,
-            ));
+            thread.slots[TcbSlot::IpcBuffer.value()] = CapabilitySlot::new(
+                FrameCap::new_frame(
+                    PhysAddr::from(ipc as u64),
+                    Mapping::NONE,
+                    CapRights::ALL,
+                    12,
+                    false,
+                )
+                .into_raw(),
+            );
             thread.buffer_ptr = ipc;
             let (ty, object_arg, align) = object;
             (*ipc).msg[4] = offset;
@@ -590,13 +606,13 @@ mod tests {
         let mut memory = Page([0xa5; usize::SZ_4K]);
         let base = memory.0.as_mut_ptr() as u64;
         let mut region = UntypedRegion::new(PhysRange::new(base, base + u64::SZ_4K));
-        let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
-        let mut children = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
+        let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
+        let mut children = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
         let mut kernel = KernelState::test_storage();
         // SAFETY: 本测试独占后备页、区间描述符和两个存活的槽表。
         unsafe {
             let mut root = CapabilitySlot::new(RawCap::initial_untyped(
-                &raw mut region,
+                PhysAddr::from(&raw mut region as u64),
                 BootMemoryKind::Private,
             ));
             let child = |size, align| (ObjectType::Untyped, size, align);
@@ -644,20 +660,13 @@ mod tests {
     #[test]
     fn interrupted_reset_records_progress_before_installing_any_capability() {
         let mut memory = Page([0xa5; usize::SZ_4K]);
-        let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
+        let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
         let mut kernel = KernelState::test_storage();
         kernel.sched.reschedule = true;
         // SAFETY: 本测试独占对齐的页、源能力和目标槽。
         unsafe {
             let physical = memory.0.as_mut_ptr() as u64;
-            let cap = RawCap::new(
-                CapabilityKind::Untyped,
-                physical,
-                u64::SZ_4K,
-                CapRights::ALL,
-                12,
-                false,
-            );
+            let cap = RawCap::new_untyped(physical, u64::SZ_4K, 12, false);
             let mut untyped = CapabilitySlot::new(cap);
             kernel.syscall.operation_steps = 99;
             assert!(
@@ -666,14 +675,14 @@ mod tests {
             );
             assert!(kernel.syscall.preempted);
             assert_eq!(untyped.cap.data(), 0);
-            assert_eq!(slots[0].cap, RawCap::NULL);
+            assert_eq!(slots[0].cap, RawCap::EMPTY);
             assert!(memory.0.iter().all(|byte| *byte == 0));
             kernel.syscall.preempted = false;
             assert_eq!(
                 retype(&mut kernel, &raw mut untyped, &mut slots, (ObjectType::Page4K, 0, 0), 0, 1),
                 Ok(u64::SZ_4K)
             );
-            assert_eq!(slots[0].cap.address(), physical);
+            assert_eq!(CapAddress::value(&slots[0].cap), physical);
         }
     }
 
@@ -681,13 +690,16 @@ mod tests {
     fn private_region_reports_padding_and_restarts_after_children_are_deleted() {
         let mut kernel = KernelState::test_storage();
         let mut pages: [Page; 3] = array::from_fn(|_| Page([0xa5; usize::SZ_4K]));
-        let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
+        let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
         let base = pages.as_mut_ptr() as u64;
         let mut region = UntypedRegion::new(PhysRange::new(base, base + 3 * u64::SZ_4K));
         let size = size_of::<Tcb>() as u64;
         // SAFETY: 连续三页属于同一区间，常驻描述符、源槽和目标槽均保活至测试结束。
         unsafe {
-            let cap = RawCap::initial_untyped(&raw mut region, BootMemoryKind::Private);
+            let cap = RawCap::initial_untyped(
+                PhysAddr::from(&raw mut region as u64),
+                BootMemoryKind::Private,
+            );
             let mut source = CapabilitySlot::new(cap);
             let src = &raw mut source;
             kernel.sched.reschedule = true;
@@ -696,13 +708,13 @@ mod tests {
             assert!(kernel.syscall.preempted);
             assert_eq!(region.initialized, 2 * size);
             assert_eq!(source.cap.data(), 0);
-            assert_eq!(slots[0].cap, RawCap::NULL);
+            assert_eq!(slots[0].cap, RawCap::EMPTY);
             kernel.syscall.preempted = false;
             assert_eq!(
                 retype(&mut kernel, src, &mut slots, (ObjectType::Tcb, 0, 0), 0, 2),
                 Ok(2 * size)
             );
-            assert_eq!(slots[1].cap.address(), base + size);
+            assert_eq!(CapAddress::value(&slots[1].cap), base + size);
             assert_eq!(pages[0].0[2 * size_of::<Tcb>()], 0xa5);
             let before = source.cap;
             let failure = retype(&mut kernel, src, &mut slots, (ObjectType::Page4K, 0, 0), 2, 3);
@@ -714,17 +726,17 @@ mod tests {
                 ))
             );
             assert_eq!(source.cap, before);
-            assert_eq!(slots[2].cap, RawCap::NULL);
+            assert_eq!(slots[2].cap, RawCap::EMPTY);
             assert_eq!(
                 retype(&mut kernel, src, &mut slots, (ObjectType::Page4K, 0, 0), 2, 2),
                 Ok(3 * u64::SZ_4K)
             );
-            assert_eq!(slots[2].cap.address(), base + u64::SZ_4K);
+            assert_eq!(CapAddress::value(&slots[2].cap), base + u64::SZ_4K);
             assert!(pages[2].0.iter().all(|&byte| byte == 0));
             for slot in &mut slots[..4] {
                 kernel.delete_slot::<TestBoard, 0>(ptr::null_mut(), slot).unwrap();
             }
-            let mut copy = CapabilitySlot::new(RawCap::NULL);
+            let mut copy = CapabilitySlot::new(RawCap::EMPTY);
             let derived = KernelState::derive_cap::<0>(src, &source.cap).unwrap();
             KernelState::insert_cap(src, &raw mut copy, derived);
             assert!(KernelState::has_children::<0>(src));
@@ -748,16 +760,19 @@ mod tests {
         for (size, ty) in [(u64::SZ_2M, ObjectType::Page2M), (u64::SZ_1G, ObjectType::Page1G)] {
             let mut kernel = KernelState::test_storage();
             let mut region = UntypedRegion::new(PhysRange::new(size - u64::SZ_4K, 2 * size));
-            let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
+            let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
             // SAFETY: 设备页只发布物理地址；描述符和能力槽由测试独占。
             unsafe {
-                let cap = RawCap::initial_untyped(&raw mut region, BootMemoryKind::Device);
+                let cap = RawCap::initial_untyped(
+                    PhysAddr::from(&raw mut region as u64),
+                    BootMemoryKind::Device,
+                );
                 let mut source = CapabilitySlot::new(cap);
                 assert_eq!(
                     retype(&mut kernel, &raw mut source, &mut slots, (ty, 0, 0), 0, 1),
                     Ok(size + u64::SZ_4K)
                 );
-                assert_eq!(slots[0].cap.address(), size);
+                assert_eq!(CapAddress::value(&slots[0].cap), size);
                 assert_eq!(region.initialized, 0);
             }
         }

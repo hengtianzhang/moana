@@ -8,7 +8,9 @@ use moa_uapi::{CapRights, ErrorCode, IpiNumber, IrqControlOp, IrqHandlerOp};
 use super::Tcb;
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{Cap, CapConfiguration, CapabilityKind, CapabilitySlot, KernelState};
+use crate::kernel::{
+    Cap, CapAddress, CapConfiguration, CapabilityKind, CapabilitySlot, KernelState,
+};
 use crate::syscall::{Invocation, InvocationError};
 
 #[derive(Debug)]
@@ -21,12 +23,12 @@ pub(crate) struct IrqState {
 pub(crate) type IrqHandlerCap = Cap<{ CapabilityKind::IrqHandler.value() }>;
 
 impl CapConfiguration for IrqHandlerCap {
-    const CONFIGURED_BIT: u64 = 1 << 57;
+    const CONFIGURED_BIT: u64 = 1 << 48;
 }
 
 impl IrqHandlerCap {
     const fn state(&self) -> *mut IrqState {
-        self.as_raw().pointer()
+        CapAddress::pointer(self.as_raw())
     }
 
     const fn intid(&self) -> u32 {
@@ -38,7 +40,7 @@ impl IrqHandlerCap {
 pub(crate) type IpiSignalCap = Cap<{ CapabilityKind::IpiSignal.value() }>;
 
 impl CapConfiguration for IpiSignalCap {
-    const CONFIGURED_BIT: u64 = 1 << 57;
+    const CONFIGURED_BIT: u64 = 1 << 48;
 }
 
 impl IpiSignalCap {
@@ -47,7 +49,7 @@ impl IpiSignalCap {
     }
 
     pub(crate) const fn target_mask(&self) -> *const u64 {
-        self.as_raw().pointer::<u64>().cast_const()
+        CapAddress::pointer::<u64>(self.as_raw()).cast_const()
     }
 }
 
@@ -129,7 +131,7 @@ impl KernelState {
             self.irq.lines[index] = handler.state();
             (*request.extra[0]).cap = IrqHandlerCap::encode_configured(
                 number,
-                handler.as_raw().address(),
+                CapAddress::value(handler.as_raw()),
                 CapRights::ALL,
             )
             .into_raw();
@@ -169,7 +171,7 @@ impl KernelState {
             dest.add(words - 1).write(last);
             (*request.extra[0]).cap = IpiSignalCap::encode_configured(
                 number.value(),
-                signal.as_raw().address(),
+                CapAddress::value(signal.as_raw()),
                 CapRights::WRITE,
             )
             .into_raw();

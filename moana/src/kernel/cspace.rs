@@ -7,13 +7,14 @@ use core::ptr::{self, NonNull};
 use moa_sizes::Sizes;
 use moa_uapi::{CapData, LookupError};
 
-use super::{CapabilityKind, RawCap};
+use super::{CapAddress, CapabilityKind, RawCap};
 use crate::arch;
 use crate::syscall::InvocationError;
 
 /// 能力槽，能力与派生关系各占两个机器字。
 ///
 /// 槽地址在移动能力时保持不变。槽内存由所属内核对象持有。
+/// 空槽仅以能力头部为零来表示，此时能力数据和派生链接均无效。
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct CapabilitySlot {
@@ -34,11 +35,11 @@ impl CapabilitySlot {
 pub(crate) unsafe fn root_lookup(
     root: &RawCap,
 ) -> impl Fn(u64) -> Option<NonNull<CapabilitySlot>> + use<> {
-    let radix = root.size_bits();
+    let radix = root.cnode_radix();
     let data = CapData::from(root.data());
     let full = root.is_kind(CapabilityKind::CNode) && radix + data.guard_size() == 64;
     let guard = data.guard();
-    let base = root.pointer::<CapabilitySlot>();
+    let base = CapAddress::pointer::<CapabilitySlot>(root);
     move |address| {
         if !full || address >> radix != guard {
             return None;
@@ -111,7 +112,7 @@ unsafe fn lookup_nested(root: &RawCap, address: u64) -> *mut CapabilitySlot {
 ///
 /// # Safety
 ///
-/// root 及其可达 `CNode` 必须满足 `RawCap::new` 的对象有效性要求。
+/// root 及其可达 `CNode` 必须满足 [`RawCap::new_cnode`] 的槽表有效性要求。
 #[inline(always)]
 pub(crate) unsafe fn lookup_slot(
     root: &RawCap,
@@ -163,7 +164,7 @@ unsafe fn walk_cspace(
     loop {
         let data = CapData::from(root.data());
         let guard_bits = data.guard_size();
-        let radix = root.size_bits();
+        let radix = root.cnode_radix();
         if guard_bits > remaining
             || (guard_bits != 0
                 && (address >> (remaining - guard_bits)) & mask(guard_bits) != data.guard())
@@ -183,7 +184,7 @@ unsafe fn walk_cspace(
         remaining -= guard_bits + radix;
         let index = arch::word_to_usize((address >> remaining) & mask(radix));
         // SAFETY: radix 限制槽下标，CNode 存储的有效性由调用方保证。
-        let slot = unsafe { root.pointer::<CapabilitySlot>().add(index) };
+        let slot = unsafe { CapAddress::pointer::<CapabilitySlot>(root).add(index) };
         if remaining == 0 {
             return Ok(slot);
         }
@@ -211,45 +212,40 @@ const _: () = assert!(size_of::<CapabilitySlot>() == usize::SZ_32);
 mod tests {
     use core::array;
 
-    use moa_uapi::{CapData, CapRights};
+    use moa_uapi::{CapData, CapRights, PhysAddr};
 
     use super::{CapabilityKind, CapabilitySlot, RawCap, lookup_ipc_pair};
+    use crate::kernel::CapAddress;
     use crate::object::{Endpoint, Reply};
 
     #[test]
     fn ipc_pair_checks_both_guards_and_walks_nested_cnodes() {
         let mut endpoint = Endpoint::new();
         let mut reply = Reply::new();
-        let mut slots: [_; 4] = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
-        let mut roots: [_; 2] = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
+        let mut slots: [_; 4] = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
+        let mut roots: [_; 2] = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
         // SAFETY: 所有能力引用的对象及槽表均在测试期间存活。
         unsafe {
-            let ep = RawCap::new(
+            let ep = CapAddress::new_cap_from_phys(
                 CapabilityKind::Endpoint,
-                (&raw mut endpoint) as u64,
+                PhysAddr::from((&raw mut endpoint) as u64),
                 0,
                 CapRights::WRITE,
-                0,
-                false,
             );
-            let rp = RawCap::new(
+            let rp = CapAddress::new_cap_from_phys(
                 CapabilityKind::Reply,
-                (&raw mut reply) as u64,
+                PhysAddr::from((&raw mut reply) as u64),
                 0,
                 CapRights::NONE,
-                0,
-                false,
             );
             slots[1].cap = ep;
             slots[2].cap = rp;
             let cnode = |slots: *mut CapabilitySlot, radix, guard, bits| {
-                RawCap::new(
-                    CapabilityKind::CNode,
-                    slots as u64,
+                RawCap::new_cnode(
+                    PhysAddr::from(slots as u64),
                     CapData::cnode(guard, bits).value(),
                     CapRights::NONE,
                     radix,
-                    false,
                 )
             };
             let flat = cnode(slots.as_mut_ptr(), 2, 9, 62);
