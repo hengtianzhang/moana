@@ -6,8 +6,9 @@ use core::ptr;
 use moa_uapi::{ErrorCode, LookupError, MessageInfo};
 
 use super::InvocationError;
-use crate::object::{Capability, CapabilityKind, CapabilitySlot, Tcb, TcbSlot};
-use crate::{arch, kernel, object};
+use crate::kernel::{CapabilityKind, CapabilitySlot, RawCap, lookup_address, root_lookup};
+use crate::object::{Tcb, TcbSlot};
+use crate::{arch, kernel};
 
 #[derive(Debug)]
 pub(crate) struct Invocation {
@@ -43,12 +44,12 @@ impl Invocation {
                 if !buffer.is_null() {
                     request.length = requested.min(arch::word_to_usize(MessageInfo::MAX_MRS));
                     let root = (*thread).cap(TcbSlot::CSpace);
-                    let lookup = object::root_lookup(root);
+                    let lookup = root_lookup(root);
                     for (index, dest) in request.extra[..count].iter_mut().enumerate() {
                         let address = kernel::load_word(&raw mut (*buffer).caps_or_badges[index]);
                         *dest = match lookup(address) {
                             Some(slot) => slot.as_ptr(),
-                            None => object::lookup_address(root, address, false)
+                            None => lookup_address(root, address, false)
                                 .map_err(|error| (address, error))?,
                         };
                     }
@@ -72,7 +73,7 @@ impl Invocation {
         unsafe { (*self.thread).message_word(index) }
     }
 
-    pub(crate) unsafe fn cap(&self, index: usize) -> &Capability {
+    pub(crate) unsafe fn cap(&self, index: usize) -> &RawCap {
         // SAFETY: 调用方先用 require 验证能力数量，附带槽已完成 CSpace 查找。
         unsafe { &(*self.extra[index]).cap }
     }
@@ -82,7 +83,7 @@ impl Invocation {
         &self,
         unconfigured: CapabilityKind,
         configured: CapabilityKind,
-    ) -> Result<&Capability, InvocationError> {
+    ) -> Result<&RawCap, InvocationError> {
         // SAFETY: 调用者已经验证请求至少携带一个能力。
         let cap = unsafe { self.cap(0) };
         let kind = cap.kind();

@@ -8,10 +8,10 @@ use moa_uapi::{
     DomainControlOp, ErrorCode, SchedContextFlags, SchedContextOp, SchedControlOp, Syscall,
 };
 
-use super::{CapabilityKind, Notification, SchedulingContext, Tcb, ThreadState};
+use super::{Notification, SchedulingContext, Tcb, ThreadState};
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{DomainEntry, KernelState};
+use crate::kernel::{CapabilityKind, DomainEntry, KernelState};
 use crate::syscall::{Invocation, InvocationError};
 
 impl KernelState {
@@ -345,8 +345,8 @@ mod tests {
     use moa_uapi::{CapRights, DomainControlOp, ErrorCode, Syscall};
 
     use super::{Invocation, InvocationError, SchedulingContext, Tcb, ThreadState};
-    use crate::kernel::KernelState;
-    use crate::object::{Capability, CapabilityKind, CapabilitySlot, Refill};
+    use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap};
+    use crate::object::Refill;
 
     #[test]
     fn domain_requests_respect_the_local_limit() {
@@ -356,7 +356,7 @@ mod tests {
         let mut target = Tcb::STOPPED;
         // SAFETY: 能力槽与两个 TCB 在各次调用期间均存活，且由本测试独占。
         unsafe {
-            let mut slot = CapabilitySlot::new(Capability::new(
+            let mut slot = CapabilitySlot::new(RawCap::new(
                 CapabilityKind::Tcb,
                 ptr::from_mut(&mut target) as u64,
                 0,

@@ -6,12 +6,11 @@ use core::ptr;
 use moa_uapi::{CNodeOp, CapData, CapRights, ErrorCode, LookupError};
 
 use super::{
-    Capability, CapabilityKind, CapabilitySlot, Endpoint, Mapping, Notification, Reply,
-    SchedulingContext, Tcb, TcbSlot, ThreadState, capability,
+    Endpoint, FrameCap, Mapping, Notification, Reply, SchedulingContext, Tcb, TcbSlot, ThreadState,
 };
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{KernelState, WaitQueue};
+use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap, WaitQueue, lookup_slot};
 use crate::syscall::{Invocation, InvocationError};
 
 impl CapabilitySlot {
@@ -27,8 +26,8 @@ impl CapabilitySlot {
 impl KernelState {
     pub(crate) unsafe fn derive_cap<const RAM_BASE: u64>(
         slot: *mut CapabilitySlot,
-        cap: &Capability,
-    ) -> Result<Capability, InvocationError> {
+        cap: &RawCap,
+    ) -> Result<RawCap, InvocationError> {
         // SAFETY: slot 及其 MDB 链接由本核维护，cap 是 slot 的能力或其减权结果。
         unsafe {
             match cap.kind() {
@@ -48,7 +47,9 @@ impl KernelState {
                 CapabilityKind::PageTable | CapabilityKind::VSpace if cap.mapping().asid() == 0 => {
                     Err(InvocationError::new(ErrorCode::IllegalOperation))
                 },
-                CapabilityKind::Frame => Ok(cap.with_mapping(Mapping::NONE)),
+                CapabilityKind::Frame => {
+                    Ok(FrameCap::from_raw_unchecked(cap).with_mapping(Mapping::NONE))
+                },
                 _ => Ok(*cap),
             }
         }
@@ -57,7 +58,7 @@ impl KernelState {
     pub(crate) unsafe fn insert_cap(
         source: *mut CapabilitySlot,
         dest: *mut CapabilitySlot,
-        cap: Capability,
+        cap: RawCap,
     ) {
         // SAFETY: dest 是有效空槽且不同于 source，MDB 链由本核独占。
         unsafe {
@@ -88,7 +89,7 @@ impl KernelState {
     pub(crate) unsafe fn move_cap(
         source: *mut CapabilitySlot,
         dest: *mut CapabilitySlot,
-        cap: Capability,
+        cap: RawCap,
     ) {
         // SAFETY: 两个槽有效且不同，dest 为空，所有 MDB 链接有效。
         unsafe {
@@ -101,7 +102,7 @@ impl KernelState {
             if !(*dest).next().is_null() {
                 (*(*dest).next()).previous = dest;
             }
-            ptr::write(source, CapabilitySlot::new(Capability::NULL));
+            ptr::write(source, CapabilitySlot::new(RawCap::NULL));
         }
     }
 
@@ -200,11 +201,11 @@ impl KernelState {
                 (*next).previous = previous;
                 (*next).next_flags |= (*slot).next_flags & 1;
             }
-            ptr::write(slot, CapabilitySlot::new(Capability::NULL));
+            ptr::write(slot, CapabilitySlot::new(RawCap::NULL));
         }
     }
 
-    fn object_physical_address<const RAM_BASE: u64>(cap: &Capability) -> Option<u64> {
+    fn object_physical_address<const RAM_BASE: u64>(cap: &RawCap) -> Option<u64> {
         match cap.kind() {
             CapabilityKind::Untyped | CapabilityKind::SharedUntyped => Some(cap.untyped_bounds().0),
             CapabilityKind::Frame | CapabilityKind::DebugPatch | CapabilityKind::IrqHandler => {
@@ -222,10 +223,10 @@ impl KernelState {
 }
 
 pub(crate) const fn update_data(
-    cap: &Capability,
+    cap: &RawCap,
     data: u64,
     preserve: bool,
-) -> Result<Capability, InvocationError> {
+) -> Result<RawCap, InvocationError> {
     let value = match cap.kind() {
         CapabilityKind::Endpoint | CapabilityKind::Notification => {
             if preserve || cap.data() != 0 {
@@ -248,25 +249,14 @@ pub(crate) const fn update_data(
     Ok(unsafe { cap.with_data(value) })
 }
 
-pub(crate) fn mask_rights(cap: &Capability, rights: CapRights) -> Capability {
+pub(crate) fn mask_rights(cap: &RawCap, rights: CapRights) -> RawCap {
     let mask = match cap.kind() {
         CapabilityKind::Endpoint | CapabilityKind::PowerControl => CapRights::ALL,
         CapabilityKind::Notification | CapabilityKind::Frame => CapRights::READ | CapRights::WRITE,
         CapabilityKind::Reply => CapRights::GRANT,
         _ => return *cap,
     };
-    let reduced = CapRights::from(cap.rights().value() & (rights.value() | !mask.value()));
-    // SAFETY: 只减少该能力类型支持的权限，地址、大小和类型专用数据均不改变。
-    unsafe {
-        Capability::new(
-            cap.kind(),
-            cap.address(),
-            cap.data(),
-            reduced,
-            cap.size_bits().truncate(),
-            cap.device(),
-        )
-    }
+    cap.with_rights_mask(CapRights::from(rights.value() | !mask.value()))
 }
 
 impl KernelState {
@@ -279,7 +269,7 @@ impl KernelState {
             let op = CNodeOp::try_from(invocation.label)
                 .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
             invocation.require(2, 0)?;
-            let dest = capability::lookup_slot(
+            let dest = lookup_slot(
                 &(*invocation.slot).cap,
                 invocation.word(0),
                 invocation.word(1),
@@ -315,13 +305,8 @@ impl KernelState {
             if (*dest).cap.kind() != CapabilityKind::Null {
                 return Err(InvocationError::new(ErrorCode::DeleteFirst));
             }
-            let source = capability::lookup_slot(
-                invocation.cap(0),
-                invocation.word(2),
-                invocation.word(3),
-                true,
-                true,
-            )?;
+            let source =
+                lookup_slot(invocation.cap(0), invocation.word(2), invocation.word(3), true, true)?;
             require_source(source)?;
             let mut cap = (*source).cap;
             if matches!(op, CNodeOp::Copy | CNodeOp::Mint) {
@@ -348,20 +333,10 @@ impl KernelState {
         // SAFETY: dest 已验证，另外两个槽在更新数据和 MDB 之前完成查找及别名检查。
         unsafe {
             invocation.require(8, 2)?;
-            let pivot = capability::lookup_slot(
-                invocation.cap(0),
-                invocation.word(3),
-                invocation.word(4),
-                true,
-                true,
-            )?;
-            let source = capability::lookup_slot(
-                invocation.cap(1),
-                invocation.word(6),
-                invocation.word(7),
-                true,
-                true,
-            )?;
+            let pivot =
+                lookup_slot(invocation.cap(0), invocation.word(3), invocation.word(4), true, true)?;
+            let source =
+                lookup_slot(invocation.cap(1), invocation.word(6), invocation.word(7), true, true)?;
             require_source(pivot)?;
             require_source(source)?;
             if pivot == source || pivot == dest {
@@ -445,9 +420,9 @@ impl KernelState {
         &mut self,
         current: *mut Tcb,
         slot: *mut CapabilitySlot,
-        cap: &Capability,
+        cap: &RawCap,
         final_cap: bool,
-    ) -> Result<Capability, InvocationError> {
+    ) -> Result<RawCap, InvocationError> {
         // SAFETY: slot 的能力有效，仅最后一份能力销毁对象和它持有的链接。
         unsafe {
             match cap.kind() {
@@ -496,7 +471,7 @@ impl KernelState {
                         (*(*thread).notification).bound = ptr::null_mut();
                         (*thread).notification = ptr::null_mut();
                     }
-                    return Ok(Capability::new(
+                    return Ok(RawCap::new(
                         CapabilityKind::Zombie,
                         (&raw mut (*thread).slots).cast::<CapabilitySlot>() as u64,
                         TcbSlot::ALL.len() as u64,
@@ -506,7 +481,7 @@ impl KernelState {
                     ));
                 },
                 CapabilityKind::CNode if final_cap => {
-                    return Ok(Capability::new(
+                    return Ok(RawCap::new(
                         CapabilityKind::Zombie,
                         cap.address(),
                         1 << cap.size_bits(),
@@ -526,7 +501,7 @@ impl KernelState {
                 },
                 _ => {},
             }
-            Ok(Capability::NULL)
+            Ok(RawCap::NULL)
         }
     }
 
@@ -569,16 +544,15 @@ mod tests {
     use config::TestBoard;
     use moa_uapi::{CapRights, ErrorCode};
 
-    use super::{Capability, CapabilityKind, CapabilitySlot, Endpoint, mask_rights, update_data};
+    use super::{CapabilityKind, CapabilitySlot, Endpoint, RawCap, mask_rights, update_data};
     use crate::kernel::KernelState;
     use crate::object::{Tcb, TcbSlot};
 
     #[test]
     fn power_derivations_intersect_rights_and_ignore_cap_data() {
         // SAFETY: 电源能力没有后备对象，构造参数与根任务的初始能力一致。
-        let root = unsafe {
-            Capability::new(CapabilityKind::PowerControl, 0, 0, CapRights::ALL, 0, false)
-        };
+        let root =
+            unsafe { RawCap::new(CapabilityKind::PowerControl, 0, 0, CapRights::ALL, 0, false) };
         for source in 0..=CapRights::ALL.value() {
             let cap = mask_rights(&root, CapRights::from(source));
             for request in 0..=CapRights::ALL.value() {
@@ -593,11 +567,10 @@ mod tests {
     fn revoke_badged_parent_removes_copies_but_preserves_sibling_badge() {
         let mut kernel = KernelState::test_storage();
         let mut endpoint = Endpoint::new();
-        let mut slots: [CapabilitySlot; 4] =
-            array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
+        let mut slots: [CapabilitySlot; 4] = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
         // SAFETY: 独占对象和四个槽地址固定，派生过程维护 MDB。
         unsafe {
-            let cap = Capability::new(
+            let cap = RawCap::new(
                 CapabilityKind::Endpoint,
                 ptr::from_mut(&mut endpoint) as u64,
                 0,
@@ -618,7 +591,7 @@ mod tests {
             assert_eq!((*base.add(3)).cap.data(), 22);
             assert_eq!(KernelState::derive_cap::<0>(base, &cap).unwrap(), cap);
             assert_eq!(
-                KernelState::derive_cap::<0>(base, &Capability::NULL).unwrap_err().code(),
+                KernelState::derive_cap::<0>(base, &RawCap::NULL).unwrap_err().code(),
                 ErrorCode::IllegalOperation
             );
         }
@@ -631,7 +604,7 @@ mod tests {
         let mut thread = Tcb::STOPPED;
         // SAFETY: 线程和端点在整个删除过程中地址稳定，外部槽保活端点。
         unsafe {
-            let endpoint_cap = Capability::new(
+            let endpoint_cap = RawCap::new(
                 CapabilityKind::Endpoint,
                 &raw mut endpoint as u64,
                 0,
@@ -640,7 +613,7 @@ mod tests {
                 false,
             );
             let mut source = CapabilitySlot::new(endpoint_cap);
-            let mut tcb = CapabilitySlot::new(Capability::new(
+            let mut tcb = CapabilitySlot::new(RawCap::new(
                 CapabilityKind::Tcb,
                 &raw mut thread as u64,
                 0,
@@ -657,8 +630,8 @@ mod tests {
                 );
             }
             kernel.delete_slot::<TestBoard, 0>(ptr::null_mut(), &raw mut tcb).unwrap();
-            assert!(thread.slots.iter().all(|slot| slot.cap == Capability::NULL));
-            assert_eq!(tcb.cap, Capability::NULL);
+            assert!(thread.slots.iter().all(|slot| slot.cap == RawCap::NULL));
+            assert_eq!(tcb.cap, RawCap::NULL);
             assert_eq!(source.cap, endpoint_cap);
             assert!(source.next().is_null());
         }
@@ -667,11 +640,10 @@ mod tests {
     #[test]
     fn deleting_last_cnode_handles_a_self_referential_slot() {
         let mut kernel = KernelState::test_storage();
-        let mut slots: [CapabilitySlot; 2] =
-            array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
+        let mut slots: [CapabilitySlot; 2] = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
         // SAFETY: CNode 存储是两个有效槽，测试结束前全部对象保持稳定。
         unsafe {
-            let cap = Capability::new(
+            let cap = RawCap::new(
                 CapabilityKind::CNode,
                 slots.as_mut_ptr() as u64,
                 0,
@@ -682,9 +654,9 @@ mod tests {
             let mut external = CapabilitySlot::new(cap);
             KernelState::move_cap(ptr::from_mut(&mut external), slots.as_mut_ptr(), cap);
             kernel.delete_slot::<TestBoard, 0>(ptr::null_mut(), slots.as_mut_ptr()).unwrap();
-            assert_eq!(slots[0].cap, Capability::NULL);
-            assert_eq!(slots[1].cap, Capability::NULL);
-            assert_eq!(external.cap, Capability::NULL);
+            assert_eq!(slots[0].cap, RawCap::NULL);
+            assert_eq!(slots[1].cap, RawCap::NULL);
+            assert_eq!(external.cap, RawCap::NULL);
         }
     }
 }

@@ -10,14 +10,13 @@ use moa_uapi::{
     UserContext, WriteRegistersFlags,
 };
 
-use super::{
-    Capability, CapabilityKind, CapabilitySlot, DebugContext, FpContext, Notification, Reply,
-    SchedulingContext, cnode,
-};
+use super::{DebugContext, FpContext, FrameCap, Notification, Reply, SchedulingContext, cnode};
 use crate::arch::TrapFrame;
 use crate::config::KernelConfig;
 use crate::kernel;
-use crate::kernel::{KernelState, ThreadLinks, WaitQueue};
+use crate::kernel::{
+    Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap, ThreadLinks, WaitQueue,
+};
 use crate::syscall::{Invocation, InvocationError};
 
 repr_enum! {
@@ -116,7 +115,7 @@ impl Tcb {
         fault: 0,
         fp: ptr::null_mut(),
         fp_used: false,
-        slots: [const { CapabilitySlot::new(Capability::NULL) }; TcbSlot::ALL.len()],
+        slots: [const { CapabilitySlot::new(RawCap::NULL) }; TcbSlot::ALL.len()],
         buffer_ptr: ptr::null_mut(),
         ready_links: ThreadLinks::EMPTY,
         queued: false,
@@ -140,7 +139,7 @@ impl Tcb {
     };
 
     #[inline(always)]
-    pub(crate) const fn cap(&self, slot: TcbSlot) -> &Capability {
+    pub(crate) const fn cap(&self, slot: TcbSlot) -> &RawCap {
         &self.slots[slot.value()].cap
     }
 
@@ -193,13 +192,32 @@ impl Tcb {
 impl Tcb {
     /// 安装或清空内部 Frame 槽后，记录 IPC buffer 在内核线性映射中的位置。
     pub(crate) const fn set_buffer_address(&mut self, user_address: u64, direct_map_offset: u64) {
-        self.buffer_ptr = if user_address == 0 {
-            ptr::null_mut()
-        } else {
-            let cap = self.cap(TcbSlot::IpcBuffer);
+        self.buffer_ptr = ptr::null_mut();
+        if user_address != 0
+            && let Some(cap) = FrameCap::try_from_raw(self.cap(TcbSlot::IpcBuffer))
+        {
             let offset = user_address & ((1 << cap.size_bits()) - 1);
-            (cap.address() + direct_map_offset + offset) as *mut IpcBuffer
-        };
+            self.buffer_ptr = (cap.physical() + direct_map_offset + offset) as *mut IpcBuffer;
+        }
+    }
+}
+
+/// 指向一个已初始化线程控制块的能力。
+pub(crate) type TcbCap = Cap<{ CapabilityKind::Tcb.value() }>;
+
+impl TcbCap {
+    /// 创建控制指定线程的能力。
+    ///
+    /// # Safety
+    /// `thread` 须指向已初始化且由本核保活的线程控制块。
+    pub(crate) unsafe fn new_tcb(thread: *mut Tcb) -> Self {
+        // SAFETY: 调用者保证线程控制块已经初始化并由本核持有。
+        unsafe { Self::encode(0, RawCap::address_payload(thread as u64), CapRights::ALL) }
+    }
+
+    #[inline(always)]
+    const fn thread(&self) -> *mut Tcb {
+        self.as_raw().pointer()
     }
 }
 
@@ -213,7 +231,7 @@ impl KernelState {
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 分发保证目标为存活 TCB，方法在写入前验证输入。
         unsafe {
-            let thread = (*request.slot).cap.pointer::<Tcb>();
+            let thread = TcbCap::from_raw_unchecked(&(*request.slot).cap).thread();
             self.syscall.restore_registers |=
                 needs_context_restore(operation, thread == request.thread);
             match operation {
@@ -357,7 +375,7 @@ impl KernelState {
     unsafe fn cnode_cap<const RAM_BASE: u64>(
         source: *mut CapabilitySlot,
         cnode_data: u64,
-    ) -> Result<Capability, InvocationError> {
+    ) -> Result<RawCap, InvocationError> {
         // SAFETY: 源槽已经过调用者的 CSpace 查找。
         unsafe {
             let cap = &(*source).cap;
@@ -386,7 +404,7 @@ impl KernelState {
 
     unsafe fn vspace_cap<const RAM_BASE: u64>(
         source: *mut CapabilitySlot,
-    ) -> Result<Capability, InvocationError> {
+    ) -> Result<RawCap, InvocationError> {
         // SAFETY: 源槽已经过调用者的 CSpace 查找。
         unsafe {
             let cap = &(*source).cap;
@@ -402,7 +420,7 @@ impl KernelState {
         current: *mut Tcb,
         thread: *mut Tcb,
         source: *mut CapabilitySlot,
-        cap: &Capability,
+        cap: &RawCap,
     ) -> Result<(), InvocationError> {
         // SAFETY: 目标 TCB 有效，源槽和派生能力已经校验。
         unsafe {
@@ -427,7 +445,7 @@ impl KernelState {
         current: *mut Tcb,
         thread: *mut Tcb,
         source: *mut CapabilitySlot,
-        cap: &Capability,
+        cap: &RawCap,
         address: u64,
     ) -> Result<(), InvocationError> {
         // SAFETY: 目标 TCB 有效，源槽、派生能力和地址已经校验。
@@ -446,9 +464,9 @@ impl KernelState {
     unsafe fn buffer_cap<const RAM_BASE: u64>(
         source: *mut CapabilitySlot,
         address: u64,
-    ) -> Result<Capability, InvocationError> {
+    ) -> Result<RawCap, InvocationError> {
         if address == 0 {
-            return Ok(Capability::NULL);
+            return Ok(RawCap::NULL);
         }
         if !moa_align::is_aligned(address, IpcBuffer::ALIGN as u64) {
             return Err(InvocationError::new(ErrorCode::AlignmentError));
@@ -456,7 +474,10 @@ impl KernelState {
         // SAFETY: source 已由分发解析，即便停用缓冲区也要求该附带槽存在。
         unsafe {
             let cap = &(*source).cap;
-            if cap.kind() != CapabilityKind::Frame || cap.device() {
+            let Some(frame) = FrameCap::try_from_raw(cap) else {
+                return Err(InvocationError::new(ErrorCode::IllegalOperation));
+            };
+            if frame.is_device() {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             Self::derive_cap::<RAM_BASE>(source, cap)
@@ -465,12 +486,12 @@ impl KernelState {
 
     unsafe fn fault_endpoint_cap<const RAM_BASE: u64>(
         source: *mut CapabilitySlot,
-    ) -> Result<Capability, InvocationError> {
+    ) -> Result<RawCap, InvocationError> {
         // SAFETY: 验证能力类型、权限并派生后才允许进入线程内部槽。
         unsafe {
             let cap = &(*source).cap;
             if cap.kind() == CapabilityKind::Null {
-                return Ok(Capability::NULL);
+                return Ok(RawCap::NULL);
             }
             if !cap.can_call_endpoint() {
                 return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
@@ -484,7 +505,7 @@ impl KernelState {
         current: *mut Tcb,
         destination: *mut CapabilitySlot,
         source: *mut CapabilitySlot,
-        cap: &Capability,
+        cap: &RawCap,
     ) -> Result<(), InvocationError> {
         // SAFETY: 目标为内部槽；删除旧引用后重新核对源，避免级联删除造成悬空能力。
         unsafe {
@@ -499,10 +520,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn authorized_priority(
-        authority: &Capability,
-        value: u64,
-    ) -> Result<u8, InvocationError> {
+    unsafe fn authorized_priority(authority: &RawCap, value: u64) -> Result<u8, InvocationError> {
         if authority.kind() != CapabilityKind::Tcb {
             return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
         }

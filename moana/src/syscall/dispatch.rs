@@ -7,11 +7,9 @@ use moa_uapi::{CapRights, ErrorCode, FaultLabel, LookupError, MessageInfo, Sysca
 
 use super::{Invocation, InvocationError};
 use crate::config::KernelConfig;
-use crate::kernel::KernelState;
-use crate::object::{
-    CapabilityKind, CapabilitySlot, Notification, Reply, Tcb, TcbSlot, ThreadState,
-};
-use crate::{arch, kernel, object};
+use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, lookup_address, lookup_slot};
+use crate::object::{Notification, Reply, Tcb, TcbSlot, ThreadState};
+use crate::{arch, kernel};
 
 impl KernelState {
     /// 处理已经保存现场的系统调用，调度出口由目标入口用最新时间完成。
@@ -43,13 +41,9 @@ impl KernelState {
                 },
                 Syscall::ReplyRecvCall => {
                     let reply_address = (*thread).frame.user.x[6];
-                    if let Ok(slot) = object::lookup_slot(
-                        (*thread).cap(TcbSlot::CSpace),
-                        reply_address,
-                        64,
-                        false,
-                        true,
-                    ) && (*slot).cap.kind() == CapabilityKind::Reply
+                    if let Ok(slot) =
+                        lookup_slot((*thread).cap(TcbSlot::CSpace), reply_address, 64, false, true)
+                        && (*slot).cap.kind() == CapabilityKind::Reply
                     {
                         let cap = &(*slot).cap;
                         self.send_reply::<RAM_BASE>(thread, cap.pointer(), cap.rights());
@@ -156,8 +150,7 @@ impl KernelState {
     ) {
         // SAFETY: thread 为入口当前线程，CSpace 和消息缓冲区由已安装能力保活。
         unsafe {
-            let slot = match object::lookup_address((*thread).cap(TcbSlot::CSpace), address, false)
-            {
+            let slot = match lookup_address((*thread).cap(TcbSlot::CSpace), address, false) {
                 Ok(slot) => slot,
                 Err(error) => {
                     if matches!(syscall, Syscall::Send | Syscall::Call) {
@@ -190,7 +183,7 @@ impl KernelState {
             }
             if kind == CapabilityKind::IpiSignal {
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-                self.signal_ipi::<C>(cap);
+                self.signal_ipi::<C>(crate::object::IpiSignalCap::from_raw_unchecked(cap));
                 return;
             }
             if combined
@@ -383,7 +376,7 @@ impl KernelState {
     ) -> Option<*mut CapabilitySlot> {
         // SAFETY: thread 持有有效 CSpace，失败通过自身故障能力处理。
         unsafe {
-            match object::lookup_address((*thread).cap(TcbSlot::CSpace), address, false) {
+            match lookup_address((*thread).cap(TcbSlot::CSpace), address, false) {
                 Ok(slot) => Some(slot),
                 Err(error) => {
                     self.capability_fault::<RAM_BASE>(thread, address, true, error);
@@ -458,8 +451,8 @@ mod tests {
 
     use super::{CapabilityKind, CapabilitySlot, Notification, Tcb, ThreadState};
     use crate::arch::TrapFrame;
-    use crate::kernel::KernelState;
-    use crate::object::{Capability, Refill, SchedulingContext, TcbSlot};
+    use crate::kernel::{KernelState, RawCap};
+    use crate::object::{Refill, SchedulingContext, TcbSlot};
 
     #[test]
     fn resolved_send_waits_for_budget_before_signalling() {
@@ -478,7 +471,7 @@ mod tests {
                 .cast::<u64>()
                 .write(0x1000);
             thread.frame.user.pc = 0x1004;
-            let mut slot = CapabilitySlot::new(Capability::new(
+            let mut slot = CapabilitySlot::new(RawCap::new(
                 CapabilityKind::Notification,
                 (&raw mut notification) as u64,
                 8,
@@ -519,7 +512,7 @@ mod tests {
         let saved = thread.frame;
         // SAFETY: 电源能力没有后备对象，能力槽和线程在分发期间由本测试独占。
         unsafe {
-            let mut slot = CapabilitySlot::new(Capability::new(
+            let mut slot = CapabilitySlot::new(RawCap::new(
                 CapabilityKind::PowerControl,
                 0,
                 0,
@@ -552,7 +545,7 @@ mod tests {
             let buffer = storage.as_mut_ptr();
             IpcBuffer::init(buffer).msg.fill(99);
             caller.buffer_ptr = buffer;
-            let mut slot = CapabilitySlot::new(Capability::new(
+            let mut slot = CapabilitySlot::new(RawCap::new(
                 CapabilityKind::Tcb,
                 (&raw mut target) as u64,
                 0,
@@ -577,7 +570,7 @@ mod tests {
             );
             assert_eq!(target.frame.user.x[..7], [0; 7]);
 
-            let frame = CapabilitySlot::new(Capability::new(
+            let frame = CapabilitySlot::new(RawCap::new(
                 CapabilityKind::Frame,
                 caller.buffer_ptr as u64,
                 0,
@@ -600,7 +593,7 @@ mod tests {
             );
             assert_eq!(target.state, ThreadState::Runnable);
 
-            caller.slots[TcbSlot::IpcBuffer.value()] = CapabilitySlot::new(Capability::new(
+            caller.slots[TcbSlot::IpcBuffer.value()] = CapabilitySlot::new(RawCap::new(
                 CapabilityKind::Frame,
                 caller.buffer_ptr as u64,
                 0,
@@ -622,12 +615,11 @@ mod tests {
     fn signal_and_poll_only_modify_the_declared_result_register() {
         let mut notification = Notification::new();
         let mut thread = Tcb::STOPPED;
-        let mut slots: [CapabilitySlot; 2] =
-            array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
+        let mut slots: [CapabilitySlot; 2] = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
         let mut kernel = KernelState::test_storage();
         // SAFETY: CSpace、通知和线程在调用期间独占且地址稳定。
         unsafe {
-            slots[1] = CapabilitySlot::new(Capability::new(
+            slots[1] = CapabilitySlot::new(RawCap::new(
                 CapabilityKind::Notification,
                 ptr::from_mut(&mut notification) as u64,
                 0x90,
@@ -635,7 +627,7 @@ mod tests {
                 6,
                 false,
             ));
-            thread.slots[TcbSlot::CSpace.value()] = CapabilitySlot::new(Capability::new(
+            thread.slots[TcbSlot::CSpace.value()] = CapabilitySlot::new(RawCap::new(
                 CapabilityKind::CNode,
                 slots.as_mut_ptr() as u64,
                 CapData::cnode(0, 63).value(),

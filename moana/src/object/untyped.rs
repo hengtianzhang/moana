@@ -5,16 +5,89 @@ use core::mem::size_of;
 use core::ptr;
 
 use moa_sizes::Sizes;
-use moa_uapi::{CapRights, ErrorCode, LookupError, ObjectType, UntypedOp};
+use moa_uapi::{CapRights, ErrorCode, LookupError, ObjectType, PhysRange, UntypedOp};
 
 use super::{
-    AsidPool, Capability, CapabilityKind, CapabilitySlot, DebugContext, Endpoint, FpContext,
-    IrqState, Notification, Refill, Reply, SchedulingContext, Tcb, UntypedRegion, capability,
+    AsidPool, DebugContext, Endpoint, FpContext, FrameCap, IrqState, Mapping, Notification, Refill,
+    Reply, SchedulingContext, Tcb, TcbCap,
 };
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::KernelState;
+use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap, lookup_slot};
 use crate::syscall::{Invocation, InvocationError};
+
+/// 初始 Untyped 的常驻描述符，同一区间的能力副本共用首次清零进度。
+pub(crate) struct UntypedRegion {
+    range: PhysRange,
+    /// 私有 RAM 从起点到此偏移已完成首次清零，已分配的前缀在重用时另行重置。
+    initialized: u64,
+}
+
+impl UntypedRegion {
+    pub(crate) const fn new(range: PhysRange) -> Self {
+        Self { range, initialized: 0 }
+    }
+}
+
+impl RawCap {
+    const EXACT_UNTYPED: u8 = 1;
+
+    pub(super) const fn is_untyped(&self) -> bool {
+        matches!(self.kind(), CapabilityKind::Untyped | CapabilityKind::SharedUntyped)
+    }
+
+    /// 创建子 Untyped。能装入 32 位的长度和游标均按 8 字节计，放在同一个数据字内。
+    ///
+    /// # Safety
+    /// 物理范围已验证为独占。超过精确编码上限的大小必须为 2 的幂。
+    unsafe fn child_untyped(parent: &Self, physical: u64, size: u64) -> Self {
+        let (bits, data) = if size <= UntypedOp::MAX_EXACT_SIZE {
+            (Self::EXACT_UNTYPED, (size / u64::SZ_8) << u32::BITS)
+        } else {
+            (size.trailing_zeros().truncate(), 0)
+        };
+        // SAFETY: 范围已由 Retype 验证，内存类型和设备属性沿用父能力。
+        unsafe { Self::new(parent.kind(), physical, data, CapRights::ALL, bits, parent.device()) }
+    }
+
+    /// Untyped 的物理起点和字节数。大小位为零表示初始区间描述符。
+    pub(super) fn untyped_bounds(&self) -> (u64, u64) {
+        match self.size_bits() {
+            0 => {
+                // SAFETY: 初始能力的区间边界在启动时写定，描述符由本核保活。
+                let range = unsafe { &(*self.pointer::<UntypedRegion>()).range };
+                (range.start.value(), range.end.value() - range.start.value())
+            },
+            bits if bits == u64::from(Self::EXACT_UNTYPED) => {
+                (self.address(), (self.data() >> u32::BITS) * u64::SZ_8)
+            },
+            bits => (self.address(), 1 << bits),
+        }
+    }
+
+    fn untyped_cursor(&self) -> u64 {
+        if self.size_bits() == u64::from(Self::EXACT_UNTYPED) {
+            (self.data() & u64::from(u32::MAX)) * u64::SZ_8
+        } else {
+            self.data()
+        }
+    }
+
+    /// 更新字节游标。
+    ///
+    /// # Safety
+    /// 能力须为 Untyped，游标按 8 字节对齐且不超过其长度。
+    #[must_use]
+    pub(super) unsafe fn with_untyped_cursor(&self, cursor: u64) -> Self {
+        let data = if self.size_bits() == u64::from(Self::EXACT_UNTYPED) {
+            (self.data() & !u64::from(u32::MAX)) | (cursor / u64::SZ_8)
+        } else {
+            cursor
+        };
+        // SAFETY: 保留能力的长度编码，游标由调用方校验。
+        unsafe { self.with_data(data) }
+    }
+}
 
 struct ObjectLayout {
     size: u64,
@@ -146,7 +219,7 @@ impl KernelState {
             let mut root = invocation.cap(0);
             if depth != 0 {
                 let index = invocation.word(2);
-                root = &(*capability::lookup_slot(root, index, depth, true, false)?).cap;
+                root = &(*lookup_slot(root, index, depth, true, false)?).cap;
             }
             if root.kind() != CapabilityKind::CNode {
                 return Err(InvocationError::Lookup {
@@ -212,7 +285,7 @@ impl KernelState {
         &mut self,
         current: *mut Tcb,
         slot: *mut CapabilitySlot,
-        cap: &Capability,
+        cap: &RawCap,
         base: u64,
         reset: bool,
         next: u64,
@@ -257,18 +330,18 @@ impl KernelState {
         ty: ObjectType,
         physical: u64,
         layout: &ObjectLayout,
-        parent: &Capability,
-    ) -> Capability {
+        parent: &RawCap,
+    ) -> RawCap {
         // SAFETY: 物理范围已经对齐、清零并检查为独占，尚无能力指向此新对象。
         unsafe {
             let address = physical.wrapping_add(RAM_BASE);
             let kind = match ty {
                 ObjectType::Untyped => {
-                    return Capability::child_untyped(parent, physical, layout.size);
+                    return RawCap::child_untyped(parent, physical, layout.size);
                 },
                 ObjectType::Tcb => {
                     ptr::write(address as *mut Tcb, Tcb::STOPPED);
-                    CapabilityKind::Tcb
+                    return TcbCap::new_tcb(address as *mut Tcb).into_raw();
                 },
                 ObjectType::Endpoint => {
                     ptr::write(address as *mut Endpoint, Endpoint::new());
@@ -291,7 +364,7 @@ impl KernelState {
                         address as *mut SchedulingContext,
                         SchedulingContext::new(refills, capacity),
                     );
-                    return Capability::new(
+                    return RawCap::new(
                         CapabilityKind::SchedulingContext,
                         address,
                         capacity as u64,
@@ -317,11 +390,17 @@ impl KernelState {
                 ObjectType::VSpace => CapabilityKind::VSpace,
                 ObjectType::PageTable => CapabilityKind::PageTable,
                 ObjectType::Page4K | ObjectType::Page2M | ObjectType::Page1G => {
-                    CapabilityKind::Frame
+                    return FrameCap::new_frame(
+                        physical,
+                        Mapping::NONE,
+                        CapRights::ALL,
+                        layout.cap_bits,
+                        parent.device(),
+                    )
+                    .into_raw();
                 },
             };
-            let address = if kind == CapabilityKind::Frame { physical } else { address };
-            Capability::new(kind, address, 0, CapRights::ALL, layout.cap_bits, parent.device())
+            RawCap::new(kind, address, 0, CapRights::ALL, layout.cap_bits, parent.device())
         }
     }
 }
@@ -339,14 +418,39 @@ mod tests {
     use moa_uapi::{CapRights, ErrorCode, IpcBuffer, ObjectType, PhysRange, UntypedOp};
 
     use super::{
-        Capability, CapabilityKind, CapabilitySlot, Invocation, InvocationError, ObjectLayout,
-        Refill, SchedulingContext, Tcb, UntypedRegion,
+        CapabilityKind, CapabilitySlot, Invocation, InvocationError, ObjectLayout, RawCap, Refill,
+        SchedulingContext, Tcb, UntypedRegion,
     };
     use crate::kernel::KernelState;
     use crate::object::TcbSlot;
 
     #[repr(C, align(4096))]
     struct Page([u8; usize::SZ_4K]);
+
+    #[test]
+    fn untyped_bounds_survive_cursor_updates_at_both_encoding_limits() {
+        let max = 1 << ObjectType::MAX_SIZE_BITS;
+        let mut region = UntypedRegion::new(PhysRange::new(u64::SZ_8, u64::SZ_8 + max));
+        // SAFETY: 测试只检查能力编码，模拟区间不会被解引用。
+        unsafe {
+            let parent = RawCap::new(
+                CapabilityKind::Untyped,
+                &raw mut region as u64,
+                0,
+                CapRights::ALL,
+                0,
+                true,
+            );
+            for size in [UntypedOp::MAX_EXACT_SIZE, max] {
+                let cap = RawCap::child_untyped(&parent, u64::SZ_8, size);
+                let consumed = cap.with_untyped_cursor(size);
+                assert_eq!(consumed.untyped_bounds(), (u64::SZ_8, size));
+                assert_eq!(consumed.untyped_cursor(), size);
+                assert_eq!(consumed.with_untyped_cursor(0), cap);
+                assert!(consumed.device());
+            }
+        }
+    }
 
     #[test]
     fn ipi_signal_layout_uses_exact_mask_bytes_with_a_16_byte_minimum() {
@@ -387,7 +491,7 @@ mod tests {
         let mut thread = Tcb::STOPPED;
         // SAFETY: 根节点、调用线程和 IPC 页在此次调用期间有效，目标槽在整个测试中保活。
         unsafe {
-            let root = Capability::new(
+            let root = RawCap::new(
                 CapabilityKind::CNode,
                 slots.as_mut_ptr() as u64,
                 0,
@@ -397,7 +501,7 @@ mod tests {
             );
             let mut root_slot = CapabilitySlot::new(root);
             let ipc = ptr::from_mut(&mut buffer).cast::<IpcBuffer>();
-            thread.slots[TcbSlot::IpcBuffer.value()] = CapabilitySlot::new(Capability::new(
+            thread.slots[TcbSlot::IpcBuffer.value()] = CapabilitySlot::new(RawCap::new(
                 CapabilityKind::Frame,
                 ipc as u64,
                 0,
@@ -431,12 +535,12 @@ mod tests {
         let mut memory = Page([0xa5; usize::SZ_4K]);
         let base = memory.0.as_mut_ptr() as u64;
         let mut region = UntypedRegion::new(PhysRange::new(base, base + u64::SZ_4K));
-        let mut slots = array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
-        let mut children = array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
+        let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
+        let mut children = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
         let mut kernel = KernelState::test_storage();
         // SAFETY: 本测试独占后备页、区间描述符和两个存活的槽表。
         unsafe {
-            let mut root = CapabilitySlot::new(Capability::new(
+            let mut root = CapabilitySlot::new(RawCap::new(
                 CapabilityKind::Untyped,
                 &raw mut region as u64,
                 0,
@@ -489,13 +593,13 @@ mod tests {
     #[test]
     fn interrupted_reset_records_progress_before_installing_any_capability() {
         let mut memory = Page([0xa5; usize::SZ_4K]);
-        let mut slots = array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
+        let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
         let mut kernel = KernelState::test_storage();
         kernel.sched.reschedule = true;
         // SAFETY: 本测试独占对齐的页、源能力和目标槽。
         unsafe {
             let physical = memory.0.as_mut_ptr() as u64;
-            let cap = Capability::new(
+            let cap = RawCap::new(
                 CapabilityKind::Untyped,
                 physical,
                 u64::SZ_4K,
@@ -511,7 +615,7 @@ mod tests {
             );
             assert!(kernel.syscall.preempted);
             assert_eq!(untyped.cap.data(), 0);
-            assert_eq!(slots[0].cap, Capability::NULL);
+            assert_eq!(slots[0].cap, RawCap::NULL);
             assert!(memory.0.iter().all(|byte| *byte == 0));
             kernel.syscall.preempted = false;
             assert_eq!(
@@ -526,13 +630,13 @@ mod tests {
     fn private_region_reports_padding_and_restarts_after_children_are_deleted() {
         let mut kernel = KernelState::test_storage();
         let mut pages: [Page; 3] = array::from_fn(|_| Page([0xa5; usize::SZ_4K]));
-        let mut slots = array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
+        let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
         let base = pages.as_mut_ptr() as u64;
         let mut region = UntypedRegion::new(PhysRange::new(base, base + 3 * u64::SZ_4K));
         let size = size_of::<Tcb>() as u64;
         // SAFETY: 连续三页属于同一区间，常驻描述符、源槽和目标槽均保活至测试结束。
         unsafe {
-            let cap = Capability::new(
+            let cap = RawCap::new(
                 CapabilityKind::Untyped,
                 &raw mut region as u64,
                 0,
@@ -548,7 +652,7 @@ mod tests {
             assert!(kernel.syscall.preempted);
             assert_eq!(region.initialized, 2 * size);
             assert_eq!(source.cap.data(), 0);
-            assert_eq!(slots[0].cap, Capability::NULL);
+            assert_eq!(slots[0].cap, RawCap::NULL);
             kernel.syscall.preempted = false;
             assert_eq!(
                 retype(&mut kernel, src, &mut slots, (ObjectType::Tcb, 0, 0), 0, 2),
@@ -566,7 +670,7 @@ mod tests {
                 ))
             );
             assert_eq!(source.cap, before);
-            assert_eq!(slots[2].cap, Capability::NULL);
+            assert_eq!(slots[2].cap, RawCap::NULL);
             assert_eq!(
                 retype(&mut kernel, src, &mut slots, (ObjectType::Page4K, 0, 0), 2, 2),
                 Ok(3 * u64::SZ_4K)
@@ -576,7 +680,7 @@ mod tests {
             for slot in &mut slots[..4] {
                 kernel.delete_slot::<TestBoard, 0>(ptr::null_mut(), slot).unwrap();
             }
-            let mut copy = CapabilitySlot::new(Capability::NULL);
+            let mut copy = CapabilitySlot::new(RawCap::NULL);
             let derived = KernelState::derive_cap::<0>(src, &source.cap).unwrap();
             KernelState::insert_cap(src, &raw mut copy, derived);
             assert!(KernelState::has_children::<0>(src));
@@ -600,10 +704,10 @@ mod tests {
         for (size, ty) in [(u64::SZ_2M, ObjectType::Page2M), (u64::SZ_1G, ObjectType::Page1G)] {
             let mut kernel = KernelState::test_storage();
             let mut region = UntypedRegion::new(PhysRange::new(size - u64::SZ_4K, 2 * size));
-            let mut slots = array::from_fn(|_| CapabilitySlot::new(Capability::NULL));
+            let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
             // SAFETY: 设备页只发布物理地址；描述符和能力槽由测试独占。
             unsafe {
-                let cap = Capability::new(
+                let cap = RawCap::new(
                     CapabilityKind::Untyped,
                     &raw mut region as u64,
                     0,

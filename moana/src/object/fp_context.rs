@@ -6,8 +6,8 @@ use core::ptr;
 
 use moa_uapi::{ErrorCode, FpContextOp, UserFpContext};
 
-use super::{CapabilityKind, Tcb};
-use crate::kernel::KernelState;
+use super::Tcb;
+use crate::kernel::{CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError};
 use crate::{arch, kernel};
 

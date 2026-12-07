@@ -16,10 +16,10 @@ use crate::arch::{self, RAM_VIRT_BASE, TrapFrame};
 use crate::config;
 use crate::config::KernelConfig;
 use crate::init::Memblock;
-use crate::kernel::{KERNEL, KernelState};
+use crate::kernel::{CapabilityKind, CapabilitySlot, KERNEL, KernelState, RawCap};
 use crate::object::{
-    AsidPool, AsidPoolEntry, Capability, CapabilityKind, CapabilitySlot, FpContext, IrqState,
-    Mapping, Refill, SchedulingContext, Tcb, TcbSlot, ThreadState, UntypedRegion,
+    AsidPool, AsidPoolEntry, FpContext, FrameCap, IrqState, Mapping, Refill, SchedulingContext,
+    Tcb, TcbCap, TcbSlot, ThreadState, UntypedRegion,
 };
 
 #[moa_sec_macros::init]
@@ -97,18 +97,26 @@ impl MappingSlots {
         // SAFETY: 根任务页表未改变，各目标槽均由同一次遍历计数预留。
         unsafe {
             pages.visit_mappings(|physical, address, table| {
-                let (slot, kind, object) = if table {
-                    (&mut tables, CapabilityKind::PageTable, arch::phys_to_virt(physical))
+                let mapping = Mapping::new(ROOT_ASID, address);
+                let (slot, cap) = if table {
+                    let cap = RawCap::new(
+                        CapabilityKind::PageTable,
+                        arch::phys_to_virt(physical),
+                        mapping.value(),
+                        CapRights::ALL,
+                        12,
+                        false,
+                    );
+                    (&mut tables, cap)
                 } else if address == pages.ipc_address {
                     // IPC buffer 页已经占用固定能力槽。
                     return;
-                } else if address >= stack_base {
-                    (&mut stack, CapabilityKind::Frame, physical.value())
                 } else {
-                    (&mut image, CapabilityKind::Frame, physical.value())
+                    let slot = if address >= stack_base { &mut stack } else { &mut image };
+                    let cap =
+                        FrameCap::new_frame(physical.value(), mapping, CapRights::ALL, 12, false);
+                    (slot, cap.into_raw())
                 };
-                let mapping = Mapping::new(ROOT_ASID, address);
-                let cap = Capability::new(kind, object, mapping.value(), CapRights::ALL, 12, false);
                 cnode.add(arch::word_to_usize(*slot)).write(CapabilitySlot::new(cap));
                 *slot += 1;
             });
@@ -149,7 +157,7 @@ unsafe fn root_cnode(
         let bytes = (slots * size_of::<CapabilitySlot>()) as u64;
         let cnode = allocate::<CapabilitySlot>(memblock, bytes, bytes);
         let radix = moa_align::floor_log2(slots).truncate();
-        let root_cap = Capability::new(
+        let root_cap = RawCap::new(
             CapabilityKind::CNode,
             cnode as u64,
             CapData::cnode(0, 64 - u64::from(radix)).value(),
@@ -160,9 +168,24 @@ unsafe fn root_cnode(
         cnode
             .add(arch::word_to_usize(InitialCap::RootCNode.value()))
             .write(CapabilitySlot::new(root_cap));
+        for (slot, cap) in [
+            (InitialCap::RootTcb, TcbCap::new_tcb(tcb).into_raw()),
+            (
+                InitialCap::IpcBufferFrame,
+                FrameCap::new_frame(
+                    pages.ipc_page.value(),
+                    Mapping::new(ROOT_ASID, pages.ipc_address),
+                    CapRights::ALL,
+                    12,
+                    false,
+                )
+                .into_raw(),
+            ),
+        ] {
+            cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(cap));
+        }
         for (slot, kind, address, data, bits) in [
             (InitialCap::RootFpContext, CapabilityKind::FpContext, (*tcb).fp as u64, 0, 0),
-            (InitialCap::RootTcb, CapabilityKind::Tcb, tcb as u64, 0, 0),
             (
                 InitialCap::RootVSpace,
                 CapabilityKind::VSpace,
@@ -183,17 +206,15 @@ unsafe fn root_cnode(
             (InitialCap::AsidPool, CapabilityKind::AsidPool, pool as u64, 0, 12),
             (InitialCap::DomainControl, CapabilityKind::DomainControl, 0, 0, 0),
             (InitialCap::PowerControl, CapabilityKind::PowerControl, 0, 0, 0),
-            (
-                InitialCap::IpcBufferFrame,
-                CapabilityKind::Frame,
-                pages.ipc_page.value(),
-                Mapping::new(ROOT_ASID, pages.ipc_address).value(),
-                12,
-            ),
         ] {
-            cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(
-                Capability::new(kind, address, data, CapRights::ALL, bits, false),
-            ));
+            cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(RawCap::new(
+                kind,
+                address,
+                data,
+                CapRights::ALL,
+                bits,
+                false,
+            )));
         }
         for (slot, dest) in [
             (InitialCap::RootCNode, &raw mut (*tcb).slots[TcbSlot::CSpace.value()]),
@@ -255,7 +276,7 @@ unsafe fn publish_regions<C: KernelConfig>(
                 CapabilityKind::Untyped
             };
             assert!(next < 1 << radix);
-            cnode.add(arch::word_to_usize(next)).write(CapabilitySlot::new(Capability::new(
+            cnode.add(arch::word_to_usize(next)).write(CapabilitySlot::new(RawCap::new(
                 capability_kind,
                 descriptor as u64,
                 0,

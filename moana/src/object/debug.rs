@@ -6,10 +6,10 @@ use core::{ptr, slice};
 use moa_boot::USER_STACK_TOP;
 use moa_uapi::{BreakpointAccess, BreakpointType, CapRights, DebugContextOp, ErrorCode};
 
-use super::{Capability, CapabilityKind, CapabilitySlot, Tcb, TcbSlot};
+use super::{Tcb, TcbSlot};
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::KernelState;
+use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap};
 use crate::syscall::{Invocation, InvocationError};
 
 const STEP_SLOT: usize = 32;
@@ -42,7 +42,7 @@ pub(crate) struct SoftwareBreakpoint {
 
 impl SoftwareBreakpoint {
     pub(crate) const EMPTY: Self = Self {
-        pin: CapabilitySlot::new(Capability::NULL),
+        pin: CapabilitySlot::new(RawCap::NULL),
         owner: ptr::null_mut(),
         instruction: ptr::null_mut(),
         address: 0,
@@ -290,7 +290,7 @@ impl KernelState {
             patch.id = id;
             patch.original = original;
             // 先保活 Frame，再提交代码改动。撤销派生引用时会先恢复原指令。
-            let pin = Capability::new(
+            let pin = RawCap::new(
                 CapabilityKind::DebugPatch,
                 frame.address(),
                 0,

@@ -6,10 +6,9 @@ use core::ptr;
 use moa_uapi::{CapRights, FrameOp, MessageInfo, Syscall};
 
 use crate::config::KernelConfig;
-use crate::kernel::KernelState;
-use crate::object;
+use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, lookup_ipc_pair, slot_lookup};
 use crate::object::{
-    CapabilityKind, CapabilitySlot, Endpoint, Notification, Reply, SchedulingContext, Tcb, TcbSlot,
+    Endpoint, FrameCap, IpiSignalCap, Notification, Reply, SchedulingContext, Tcb, TcbSlot,
     ThreadState,
 };
 
@@ -31,16 +30,17 @@ impl KernelState {
     ) -> IpcPath {
         // SAFETY: 异常入口独占本核，当前线程的 CSpace 保活通知及其绑定。
         unsafe {
-            let lookup = object::slot_lookup((*current).cap(TcbSlot::CSpace));
+            let lookup = slot_lookup((*current).cap(TcbSlot::CSpace));
             let slot = lookup(address);
             if slot.is_null() {
                 return IpcPath::Slow;
             }
             let cap = &(*slot).cap;
             if cap.kind() == CapabilityKind::IpiSignal && self.topology.cpus.len() <= 64 {
-                let mask = cap.pointer::<u64>().read();
+                let signal = IpiSignalCap::from_raw_unchecked(cap);
+                let mask = signal.target_mask().read();
                 if mask.is_power_of_two() {
-                    self.send_ipi_to::<C>(cap, mask.trailing_zeros() as usize);
+                    self.send_ipi_to::<C>(signal, mask.trailing_zeros() as usize);
                     return IpcPath::Resume;
                 }
             }
@@ -67,7 +67,7 @@ impl KernelState {
     pub(crate) unsafe fn fast_try_send(current: *mut Tcb, address: u64) -> bool {
         // SAFETY: 本核独占已验证的端点，无接收者时没有消息传递或队列更新。
         unsafe {
-            let lookup = object::slot_lookup((*current).cap(TcbSlot::CSpace));
+            let lookup = slot_lookup((*current).cap(TcbSlot::CSpace));
             let Some(slot) = lookup(address).as_ref() else { return false };
             let cap = &slot.cap;
             if cap.kind() != CapabilityKind::Endpoint || !cap.rights().contains(CapRights::WRITE) {
@@ -89,7 +89,7 @@ impl KernelState {
     ) -> bool {
         // SAFETY: 当前运行线程独占寄存器现场。修改前核对能力与等待对象状态。
         unsafe {
-            let lookup = object::slot_lookup((*thread).cap(TcbSlot::CSpace));
+            let lookup = slot_lookup((*thread).cap(TcbSlot::CSpace));
             let Some(slot) = lookup(address).as_ref() else { return false };
             let cap = &slot.cap;
             if !cap.rights().contains(CapRights::READ) {
@@ -157,7 +157,7 @@ impl KernelState {
             if (*sender).fault != 0 {
                 return IpcPath::Slow;
             }
-            let lookup = object::slot_lookup((*sender).cap(TcbSlot::CSpace));
+            let lookup = slot_lookup((*sender).cap(TcbSlot::CSpace));
             let slot = lookup(cap);
             if slot.is_null() {
                 return IpcPath::Slow;
@@ -176,18 +176,19 @@ impl KernelState {
                     (*sender).frame.user.x[1] = 0;
                     return IpcPath::Resume;
                 }
-                if target.kind() == CapabilityKind::Frame
+                if let Some(frame) = FrameCap::try_from_raw(target)
                     && MessageInfo::from(info).label() == FrameOp::GetAddress.value()
                 {
                     (*sender).frame.user.x[0] = 0;
                     (*sender).frame.user.x[1] = MessageInfo::new(0, 1).value();
-                    (*sender).frame.user.x[2] = target.address();
+                    (*sender).frame.user.x[2] = frame.physical();
                     return IpcPath::Resume;
                 }
                 if self.fast_cache_line::<C, RAM_BASE>(
                     sender,
                     slot,
                     target,
+                    target.kind(),
                     MessageInfo::from(info),
                 ) {
                     (*sender).frame.user.x[0] = 0;
@@ -263,7 +264,7 @@ impl KernelState {
                 return None;
             }
             let (endpoint_cap, reply_cap) =
-                object::lookup_ipc_pair((*server).cap(TcbSlot::CSpace), cap, reply_cap)?;
+                lookup_ipc_pair((*server).cap(TcbSlot::CSpace), cap, reply_cap)?;
             if !endpoint_cap.permits(CapabilityKind::Endpoint, CapRights::READ)
                 || reply_cap.kind() != CapabilityKind::Reply
                 || reply_cap.pointer::<Reply>() != reply
@@ -354,7 +355,7 @@ mod tests {
 
     use config::TestBoard;
 
-    use crate::kernel::KernelState;
+    use crate::kernel::{CapabilitySlot, KernelState, RawCap};
     extern crate std;
 
     use core::{array, ptr};
@@ -363,10 +364,7 @@ mod tests {
     use moa_uapi::{CapData, CapRights, FrameOp, MessageInfo};
 
     use super::{CapabilityKind, Endpoint, IpcPath, Reply, Tcb, ThreadState};
-    use crate::object::{
-        AsidPool, AsidPoolEntry, Capability, CapabilitySlot, Mapping, Refill, SchedulingContext,
-        TcbSlot,
-    };
+    use crate::object::{AsidPool, AsidPoolEntry, Mapping, Refill, SchedulingContext, TcbSlot};
 
     struct Fixture {
         client: Box<Tcb>,
@@ -390,10 +388,10 @@ mod tests {
             let mut endpoint = Box::new(Endpoint::new());
             let mut reply = Box::new(Reply::new());
             let root = Box::new([0; 512]);
-            let mut slots = Box::new(array::from_fn(|_| CapabilitySlot::new(Capability::NULL)));
+            let mut slots = Box::new(array::from_fn(|_| CapabilitySlot::new(RawCap::NULL)));
             // SAFETY: 每个能力都指向 fixture 保持存活、地址稳定且类型匹配的对象。
             unsafe {
-                slots[1] = CapabilitySlot::new(Capability::new(
+                slots[1] = CapabilitySlot::new(RawCap::new(
                     CapabilityKind::Endpoint,
                     ptr::from_mut(&mut *endpoint) as u64,
                     42,
@@ -401,7 +399,7 @@ mod tests {
                     0,
                     false,
                 ));
-                slots[2] = CapabilitySlot::new(Capability::new(
+                slots[2] = CapabilitySlot::new(RawCap::new(
                     CapabilityKind::Reply,
                     ptr::from_mut(&mut *reply) as u64,
                     0,
@@ -409,7 +407,7 @@ mod tests {
                     0,
                     false,
                 ));
-                let cspace = Capability::new(
+                let cspace = RawCap::new(
                     CapabilityKind::CNode,
                     slots.as_mut_ptr() as u64,
                     CapData::cnode(0, 60).value(),
@@ -417,7 +415,7 @@ mod tests {
                     4,
                     false,
                 );
-                let vspace = Capability::new(
+                let vspace = RawCap::new(
                     CapabilityKind::VSpace,
                     root.as_ptr() as u64,
                     Mapping::new(1, 0).value(),
@@ -551,7 +549,7 @@ mod tests {
         let mut saved = f.client.frame;
         // SAFETY: 能力引用仍存活的对齐页，线程在测试中独占其寄存器现场。
         unsafe {
-            let cap = Capability::new(
+            let cap = RawCap::new(
                 CapabilityKind::Frame,
                 ptr::from_ref(&page) as u64,
                 0,
@@ -597,7 +595,7 @@ mod tests {
             if condition == 1 {
                 // SAFETY: 保留有效对象地址，只移除 Endpoint 的 Write 权限。
                 f.slots[1].cap = unsafe {
-                    Capability::new(
+                    RawCap::new(
                         CapabilityKind::Endpoint,
                         ptr::from_mut(&mut *f.endpoint) as u64,
                         42,

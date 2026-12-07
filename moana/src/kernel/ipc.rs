@@ -6,14 +6,13 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use moa_uapi::{CapRights, ErrorCode, IpcBuffer, MessageInfo};
 
-use super::KernelState;
 use super::queue::WaitQueue;
+use super::{KernelState, RawCap, can_reply};
+use crate::arch;
 use crate::object::{
-    Capability, CapabilityKind, Endpoint, Notification, Reply, SchedulingContext, Tcb, TcbSlot,
-    ThreadState,
+    Endpoint, FrameCap, Notification, Reply, SchedulingContext, Tcb, TcbSlot, ThreadState,
 };
 use crate::syscall::InvocationError;
-use crate::{arch, object};
 
 /// 通过接收者或发送者的 Frame 能力访问单个对齐字。共享页可同时被其他核访问。
 #[inline(always)]
@@ -95,10 +94,11 @@ impl Tcb {
     }
 
     pub(crate) const fn ipc_buffer(&self, write: bool) -> *mut IpcBuffer {
-        let cap = self.cap(TcbSlot::IpcBuffer);
+        let Some(cap) = FrameCap::try_from_raw(self.cap(TcbSlot::IpcBuffer)) else {
+            return ptr::null_mut();
+        };
         let rights = cap.rights();
-        if !matches!(cap.kind(), CapabilityKind::Frame)
-            || cap.device()
+        if cap.is_device()
             || !rights.contains(CapRights::READ)
             || (write && !rights.contains(CapRights::WRITE))
         {
@@ -139,7 +139,7 @@ impl KernelState {
     pub(crate) unsafe fn send_ipc<const RAM_BASE: u64>(
         &mut self,
         sender: *mut Tcb,
-        cap: Capability,
+        cap: RawCap,
         blocking: bool,
         call: bool,
         donate: bool,
@@ -230,7 +230,7 @@ impl KernelState {
                 (*receiver).reply = ptr::null_mut();
             }
             if call || (*sender).fault != 0 {
-                if reply.is_null() || !object::can_reply(rights) {
+                if reply.is_null() || !can_reply(rights) {
                     (*sender).state = ThreadState::Inactive;
                     return;
                 }

@@ -302,10 +302,8 @@ mod tests {
     use moa_uapi::{CapRights, FaultLabel};
 
     use super::{DomainEntry, SchedulingContext, Tcb, ThreadState};
-    use crate::kernel::KernelState;
-    use crate::object::{
-        Capability, CapabilityKind, CapabilitySlot, Endpoint, Notification, Refill, Reply, TcbSlot,
-    };
+    use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap};
+    use crate::object::{Endpoint, Notification, Refill, Reply, TcbSlot};
 
     #[test]
     fn consumed_time_preserves_ticks_beyond_one_reply() {
@@ -440,15 +438,14 @@ mod tests {
                 sc.configure_refills(0, 10, 100, 2, false);
                 sc.badge = 27;
                 kernel.bind_sc(ptr::null_mut(), &raw mut sc, &raw mut thread);
-                thread.slots[TcbSlot::TimeoutEndpoint.value()] =
-                    CapabilitySlot::new(Capability::new(
-                        CapabilityKind::Endpoint,
-                        (&raw mut endpoint) as u64,
-                        0,
-                        CapRights::ALL,
-                        6,
-                        false,
-                    ));
+                thread.slots[TcbSlot::TimeoutEndpoint.value()] = CapabilitySlot::new(RawCap::new(
+                    CapabilityKind::Endpoint,
+                    (&raw mut endpoint) as u64,
+                    0,
+                    CapRights::ALL,
+                    6,
+                    false,
+                ));
                 thread.state = ThreadState::Runnable;
                 sc.consumed = prior;
                 assert!(kernel.tick::<TestBoard, 0>(&raw mut thread, 10).is_null());

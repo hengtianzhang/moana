@@ -3,12 +3,12 @@
 
 use core::ptr;
 
-use moa_uapi::{CapRights, ErrorCode, IrqControlOp, IrqHandlerOp};
+use moa_uapi::{CapRights, ErrorCode, IpiNumber, IrqControlOp, IrqHandlerOp};
 
-use super::{Capability, CapabilityKind, CapabilitySlot, Tcb};
+use super::Tcb;
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::KernelState;
+use crate::kernel::{Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap};
 use crate::syscall::{Invocation, InvocationError};
 
 #[derive(Debug)]
@@ -16,6 +16,19 @@ pub(crate) struct IrqState {
     /// 自上次交付以来，handler 已经请求 GIC 使能此中断。
     pub(crate) enabled_by_ack: bool,
     pub(crate) notification: CapabilitySlot,
+}
+
+/// 向已校验的 CPU 集合发送指定 SGI 的能力。
+pub(crate) type IpiSignalCap = Cap<{ CapabilityKind::IpiSignal.value() }>;
+
+impl IpiSignalCap {
+    const fn sgi_number(&self) -> u8 {
+        self.as_raw().data().truncate()
+    }
+
+    pub(crate) const fn target_mask(&self) -> *const u64 {
+        self.as_raw().pointer::<u64>().cast_const()
+    }
 }
 
 impl KernelState {
@@ -41,11 +54,11 @@ impl KernelState {
     }
 
     #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-    pub(crate) unsafe fn signal_ipi<C: KernelConfig>(&self, cap: &Capability) {
+    pub(crate) unsafe fn signal_ipi<C: KernelConfig>(&self, cap: &IpiSignalCap) {
         // SAFETY: 能力持有发放时验证的非空掩码，尾字的有效位均对应已配置的核。
         unsafe {
             for word in 0..self.topology.cpus.len().div_ceil(64) {
-                let mut mask = cap.pointer::<u64>().add(word).read();
+                let mut mask = cap.target_mask().add(word).read();
                 while mask != 0 {
                     let bit = mask.trailing_zeros() as usize;
                     mask &= mask - 1;
@@ -55,20 +68,21 @@ impl KernelState {
         }
     }
 
-    pub(crate) unsafe fn send_ipi_to<C: KernelConfig>(&self, cap: &Capability, cpu: usize) {
+    pub(crate) unsafe fn send_ipi_to<C: KernelConfig>(&self, cap: &IpiSignalCap, cpu: usize) {
+        let number = cap.sgi_number();
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 // SAFETY: 调用方从能力的已验证掩码取得目标核编号。
                 unsafe {
                     self.irq.gic.send_ipi::<C>(
-                        cap.data().truncate(),
+                        number,
                         self.topology.cpus,
                         cpu,
                         cpu == self.topology.cpuid,
                     );
                 }
             }
-            _ => { let _ = (self, cap, cpu, &C::IRQCHIP); unreachable!() }
+            _ => { let _ = (self, number, cpu, &C::IRQCHIP); unreachable!() }
         }
     }
 
@@ -95,7 +109,7 @@ impl KernelState {
                 return Err(InvocationError::new(ErrorCode::RevokeFirst));
             }
             let state = handler.pointer::<IrqState>();
-            let cap = Capability::new(
+            let cap = RawCap::new(
                 CapabilityKind::IrqHandler,
                 handler.address(),
                 number,
@@ -122,10 +136,9 @@ impl KernelState {
                 CapabilityKind::UnconfiguredIpiSignal,
                 CapabilityKind::IpiSignal,
             )?;
-            let number = request.word(0);
-            if number > 15 {
+            let Some(number) = IpiNumber::try_from(request.word(0)) else {
                 return Err(InvocationError::range(0, 15));
-            }
+            };
             let last = request.word(length - 1);
             let tail = self.topology.cpus.len() % 64;
             if tail != 0 && last >> tail != 0 {
@@ -143,14 +156,8 @@ impl KernelState {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
             }
             dest.add(words - 1).write(last);
-            (*request.extra[0]).cap = Capability::new(
-                CapabilityKind::IpiSignal,
-                signal.address(),
-                number,
-                CapRights::WRITE,
-                0,
-                false,
-            );
+            (*request.extra[0]).cap =
+                IpiSignalCap::encode(number.value(), signal.address(), CapRights::WRITE).into_raw();
         }
         Ok(())
     }
@@ -158,7 +165,7 @@ impl KernelState {
     unsafe fn invoke_irq_handler<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         request: &Invocation,
-        handler: &Capability,
+        handler: &RawCap,
     ) -> Result<(), InvocationError> {
         let operation = IrqHandlerOp::try_from(request.label)
             .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
@@ -204,7 +211,7 @@ impl KernelState {
     }
 
     #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-    pub(crate) unsafe fn ack_irq<C: KernelConfig>(&mut self, handler: &Capability) {
+    pub(crate) unsafe fn ack_irq<C: KernelConfig>(&mut self, handler: &RawCap) {
         // SAFETY: 当前核独占由 handler 保活的 IRQ 状态和对应的 GIC 路由。
         unsafe {
             let state = handler.pointer::<IrqState>();
@@ -218,7 +225,7 @@ impl KernelState {
     pub(crate) unsafe fn finalise_irq<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         current: *mut Tcb,
-        handler: &Capability,
+        handler: &RawCap,
     ) -> Result<(), InvocationError> {
         let irq = handler.data().truncate::<u32>();
         // SAFETY: 最后一份 handler 删除时，本核独占归属表和对应的通知槽。

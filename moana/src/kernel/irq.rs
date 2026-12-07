@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 交付设备中断并处理线程调度。
 
-use super::KernelState;
+use super::{CapabilityKind, KernelState};
 use crate::config::KernelConfig;
-use crate::object::{CapabilityKind, Notification, Tcb};
+use crate::object::{Notification, Tcb};
 
 impl KernelState {
     /// 屏蔽已交付中断并发送通知，然后执行 MCS 调度出口。
