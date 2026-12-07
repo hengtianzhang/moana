@@ -5,21 +5,12 @@ use core::ops::Deref;
 
 use moa_sync::FakeLock;
 
-use super::cpu::CpuTopology;
+use super::cpu::{CpuContext, CpuTopology};
 use super::irq::Interrupts;
 use super::scheduler::Scheduler;
-use crate::arch::{DebugRegisterState, FpRegisterState, PowerState};
+use crate::arch::PowerState;
 use crate::object::VmState;
 use crate::syscall::SyscallState;
-
-/// 切换用户线程时要核对的硬件状态。
-#[derive(Debug)]
-#[repr(C)]
-pub(crate) struct CpuContext {
-    pub(crate) active_mmu: u64,
-    pub(crate) fp: FpRegisterState,
-    pub(crate) debug: DebugRegisterState,
-}
 
 /// 一个处理器核心的内核状态。对象链接只能在本实例独占访问期间修改。
 #[derive(Debug)]
@@ -39,11 +30,7 @@ pub(crate) struct KernelState {
 impl KernelState {
     const fn new() -> Self {
         Self {
-            context: CpuContext {
-                active_mmu: 0,
-                fp: FpRegisterState::new(),
-                debug: DebugRegisterState::new(),
-            },
+            context: CpuContext::new(),
             sched: Scheduler::new(),
             syscall: SyscallState::new(),
             vm: VmState::new(),
