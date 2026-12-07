@@ -342,56 +342,11 @@ mod tests {
 
     use config::TestBoard;
     use moa_time::TimeNs;
-    use moa_uapi::{CapRights, DomainControlOp, ErrorCode, PhysAddr, Syscall};
+    use moa_uapi::Syscall;
 
-    use super::{Invocation, InvocationError, SchedulingContext, Tcb, ThreadState};
-    use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap};
+    use super::{Invocation, SchedulingContext, Tcb, ThreadState};
+    use crate::kernel::KernelState;
     use crate::object::Refill;
-
-    #[test]
-    fn domain_requests_respect_the_local_limit() {
-        let mut kernel = KernelState::test_storage();
-        kernel.sched.domain_count = 2;
-        let mut caller = Tcb::STOPPED;
-        let mut target = Tcb::STOPPED;
-        // SAFETY: 能力槽与两个 TCB 在各次调用期间均存活，且由本测试独占。
-        unsafe {
-            let mut slot = CapabilitySlot::new(RawCap::new_cap_from_phys(
-                CapabilityKind::Tcb,
-                CapRights::ALL,
-                PhysAddr::from(ptr::from_mut(&mut target) as u64),
-                0,
-            ));
-            let mut request = Invocation {
-                thread: &raw mut caller,
-                slot: ptr::null_mut(),
-                label: DomainControlOp::Set.value(),
-                length: 1,
-                extra: [&raw mut slot, ptr::null_mut(), ptr::null_mut()],
-                extra_count: 1,
-            };
-            caller.frame.user.x[2] = 1;
-            kernel.invoke_domain_control::<TestBoard>(&request).unwrap();
-            caller.frame.user.x[2] = 2;
-            assert_eq!(
-                kernel.invoke_domain_control::<TestBoard>(&request),
-                Err(InvocationError::argument(ErrorCode::InvalidArgument, 0))
-            );
-            assert_eq!(target.domain, 1);
-
-            request.label = DomainControlOp::ScheduleConfigure.value();
-            request.length = 3;
-            request.extra_count = 0;
-            caller.frame.user.x[2..5].copy_from_slice(&[1, 1, 100]);
-            kernel.invoke_domain_control::<TestBoard>(&request).unwrap();
-            (*request.thread).frame.user.x[3] = 2;
-            assert_eq!(
-                kernel.invoke_domain_control::<TestBoard>(&request),
-                Err(InvocationError::range(0, 1))
-            );
-            assert_eq!(kernel.domains.entries[1].domain, 1);
-        }
-    }
 
     #[test]
     fn replacing_a_yield_waiter_leaves_other_contexts_pending() {

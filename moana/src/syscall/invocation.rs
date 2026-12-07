@@ -6,7 +6,7 @@ use core::ptr;
 use moa_uapi::{ErrorCode, LookupError, MessageInfo};
 
 use super::InvocationError;
-use crate::kernel::{Cap, CapConfiguration, CapabilitySlot, RawCap, lookup_address, root_lookup};
+use crate::kernel::{Cap, CapabilityKind, CapabilitySlot, RawCap, lookup_address, root_lookup};
 use crate::object::{Tcb, TcbSlot};
 use crate::{arch, kernel};
 
@@ -78,20 +78,14 @@ impl Invocation {
         unsafe { &(*self.extra[index]).cap }
     }
 
-    /// 首个附带能力须为对应的未配置对象。
-    pub(crate) unsafe fn unconfigured_cap<const KIND: u64>(
+    /// 按指定类型借用附带能力。
+    pub(crate) unsafe fn typed_cap<const KIND: CapabilityKind>(
         &self,
-    ) -> Result<&Cap<KIND>, InvocationError>
-    where
-        Cap<KIND>: CapConfiguration,
-    {
-        // SAFETY: 调用者已经验证请求至少携带一个能力。
-        let cap = unsafe { self.cap(0) };
-        let cap = Cap::try_from_raw(cap)
-            .ok_or_else(|| InvocationError::argument(ErrorCode::InvalidCapability, 0))?;
-        if cap.is_configured() {
-            return Err(InvocationError::new(ErrorCode::IllegalOperation));
-        }
-        Ok(cap)
+        index: usize,
+    ) -> Result<&Cap<KIND>, InvocationError> {
+        // SAFETY: 调用方已验证附带能力数量。
+        let cap = unsafe { self.cap(index) };
+        Cap::checked_from(cap)
+            .ok_or_else(|| InvocationError::argument(ErrorCode::InvalidCapability, index as u64))
     }
 }

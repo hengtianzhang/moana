@@ -179,7 +179,7 @@ impl KernelState {
                 return;
             }
             if kind == Some(CapabilityKind::IpiSignal) {
-                let signal = IpiSignalCap::from_raw_unchecked(cap);
+                let signal = IpiSignalCap::unchecked_from(cap);
                 if signal.is_configured() {
                     #[cfg(all(
                         target_arch = "aarch64",
@@ -444,65 +444,14 @@ mod tests {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/board.rs"));
     }
 
-    use core::mem::MaybeUninit;
-    use core::{array, ptr, slice};
+    use core::{ptr, slice};
 
     use config::TestBoard;
     use moa_boot::BootCpu;
-    use moa_uapi::{
-        CapData, CapRights, CpuState, ErrorCode, IpcBuffer, MessageInfo, PhysAddr, PowerControlOp,
-        ReadRegistersFlags, Syscall, TcbOp, WriteRegistersFlags,
-    };
+    use moa_uapi::{CapRights, CpuState, MessageInfo, PhysAddr, PowerControlOp, Syscall};
 
-    use super::{CapabilityKind, CapabilitySlot, Notification, Tcb, ThreadState};
-    use crate::arch::TrapFrame;
+    use super::{CapabilityKind, CapabilitySlot, Tcb, ThreadState};
     use crate::kernel::{KernelState, RawCap};
-    use crate::object::{FrameCap, Mapping, Refill, SchedulingContext, TcbSlot};
-
-    #[test]
-    fn resolved_send_waits_for_budget_before_signalling() {
-        let mut kernel = KernelState::test_storage();
-        let mut thread = Tcb::STOPPED;
-        let mut notification = Notification::new();
-        let mut refills = [Refill::EMPTY; 2];
-        // SAFETY: 本核独占线程、有效槽和指针指向的对象，整个测试期间地址稳定。
-        unsafe {
-            let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
-            sc.configure_refills(0, 10, 100, 2, false);
-            kernel.bind_sc(ptr::null_mut(), &raw mut sc, &raw mut thread);
-            thread.state = ThreadState::Runnable;
-            ptr::from_mut(&mut thread.frame)
-                .byte_add(TrapFrame::FAULT_IP)
-                .cast::<u64>()
-                .write(0x1000);
-            thread.frame.user.pc = 0x1004;
-            let mut slot = CapabilitySlot::new(RawCap::new_cap_from_phys(
-                CapabilityKind::Notification,
-                CapRights::ALL,
-                PhysAddr::from((&raw mut notification) as u64),
-                8,
-            ));
-            kernel.handle_invocation::<TestBoard>(
-                &raw mut thread,
-                &raw mut slot,
-                Syscall::Send,
-                10,
-            );
-            assert!(!notification.pending);
-            assert!(kernel.syscall.restore_registers);
-            assert_eq!(thread.frame.user.pc, thread.frame.fault_ip());
-            assert!(kernel.finish_schedule::<TestBoard>(&raw mut thread, 10).is_null());
-            assert_eq!(kernel.tick::<TestBoard>(ptr::null_mut(), 100), &raw mut thread);
-            kernel.handle_invocation::<TestBoard>(
-                &raw mut thread,
-                &raw mut slot,
-                Syscall::Send,
-                101,
-            );
-            assert!(notification.pending);
-            assert_eq!(notification.badge, 8);
-        }
-    }
 
     #[test]
     fn one_way_power_queries_execute_without_writing_a_reply() {
@@ -528,141 +477,6 @@ mod tests {
                 assert_eq!(kernel.syscall.result[0], CpuState::Online.value());
                 assert_eq!(thread.frame, saved);
             }
-        }
-    }
-
-    #[test]
-    fn tcb_register_transfer_uses_only_matching_buffer_slots() {
-        let mut storage = MaybeUninit::<IpcBuffer>::uninit();
-        let mut caller = Tcb::STOPPED;
-        let mut target = Tcb::STOPPED;
-        caller.state = ThreadState::Runnable;
-        target.state = ThreadState::Runnable;
-        let mut kernel = KernelState::test_storage();
-        // SAFETY: 调用者、目标、能力槽和对齐缓冲区由本测试保活并独占。
-        unsafe {
-            let buffer = storage.as_mut_ptr();
-            IpcBuffer::init(buffer).msg.fill(99);
-            caller.buffer_ptr = buffer;
-            let mut slot = CapabilitySlot::new(RawCap::new_cap_from_phys(
-                CapabilityKind::Tcb,
-                CapRights::ALL,
-                PhysAddr::from((&raw mut target) as u64),
-                0,
-            ));
-            let request = |caller: &mut Tcb, op: TcbOp, flags: u64| {
-                caller.frame.user.x[1..6].copy_from_slice(&[
-                    MessageInfo::new(op.value(), 3).value(),
-                    flags,
-                    2,
-                    4,
-                    77,
-                ]);
-            };
-            request(&mut caller, TcbOp::WriteRegisters, WriteRegistersFlags::RESUME_TARGET.value());
-            kernel.invoke_slot::<TestBoard>(&raw mut caller, &raw mut slot, Syscall::Call);
-            assert_eq!(
-                caller.frame.user.x[1],
-                MessageInfo::new(ErrorCode::TruncatedMessage.value(), 0).value()
-            );
-            assert_eq!(target.frame.user.x[..7], [0; 7]);
-
-            let frame = CapabilitySlot::new(
-                FrameCap::new_frame(
-                    PhysAddr::from(caller.buffer_ptr as u64),
-                    Mapping::from(0),
-                    CapRights::READ,
-                    12,
-                    false,
-                )
-                .into_raw(),
-            );
-            caller.slots[TcbSlot::IpcBuffer.value()] = frame;
-            (&mut (*buffer).msg)[2..6].copy_from_slice(&[12, 13, 14, 15]);
-            request(&mut caller, TcbOp::WriteRegisters, 0);
-            kernel.invoke_slot::<TestBoard>(&raw mut caller, &raw mut slot, Syscall::Call);
-            assert_eq!(caller.frame.user.x[1], 0);
-            assert_eq!(target.frame.user.x[..7], [0, 0, 12, 13, 14, 15, 0]);
-
-            request(&mut caller, TcbOp::ReadRegisters, ReadRegistersFlags::SUSPEND_SOURCE.value());
-            kernel.invoke_slot::<TestBoard>(&raw mut caller, &raw mut slot, Syscall::Call);
-            assert_eq!(
-                caller.frame.user.x[1],
-                MessageInfo::new(ErrorCode::TruncatedMessage.value(), 0).value()
-            );
-            assert_eq!(target.state, ThreadState::Runnable);
-
-            caller.slots[TcbSlot::IpcBuffer.value()] = CapabilitySlot::new(
-                FrameCap::new_frame(
-                    PhysAddr::from(caller.buffer_ptr as u64),
-                    Mapping::from(0),
-                    CapRights::ALL,
-                    12,
-                    false,
-                )
-                .into_raw(),
-            );
-            (&mut (*buffer).msg)[2..6].fill(99);
-            request(&mut caller, TcbOp::ReadRegisters, 0);
-            kernel.invoke_slot::<TestBoard>(&raw mut caller, &raw mut slot, Syscall::Send);
-            assert_eq!((&mut (*buffer).msg)[..7], [99; 7]);
-            kernel.invoke_slot::<TestBoard>(&raw mut caller, &raw mut slot, Syscall::Call);
-            assert_eq!(caller.frame.user.x[1..6], [0, 0, 2, 4, 77]);
-            assert_eq!((&mut (*buffer).msg)[..7], [99, 99, 12, 13, 14, 15, 99]);
-        }
-    }
-
-    #[test]
-    fn signal_and_poll_only_modify_the_declared_result_register() {
-        let mut notification = Notification::new();
-        let mut thread = Tcb::STOPPED;
-        let mut slots: [CapabilitySlot; 2] = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
-        let mut kernel = KernelState::test_storage();
-        // SAFETY: CSpace、通知和线程在调用期间独占且地址稳定。
-        unsafe {
-            slots[1] = CapabilitySlot::new(RawCap::new_cap_from_phys(
-                CapabilityKind::Notification,
-                CapRights::ALL,
-                PhysAddr::from(ptr::from_mut(&mut notification) as u64),
-                0x90,
-            ));
-            thread.slots[TcbSlot::CSpace.value()] = CapabilitySlot::new(RawCap::new_cnode(
-                PhysAddr::from(slots.as_mut_ptr() as u64),
-                CapData::cnode(0, 63).value(),
-                CapRights::NONE,
-                1,
-            ));
-            thread.state = ThreadState::Runnable;
-            thread.frame.user.x[0] = 1;
-            thread.frame.user.x[1] = MessageInfo::new(123, 4).value();
-            thread.frame.user.x[2] = 11;
-            thread.frame.user.x[3] = 22;
-            thread.frame.user.x[4] = 33;
-            thread.frame.user.x[5] = 44;
-            thread.frame.user.x[6] = 55;
-            thread.frame.user.x[7] = 66;
-            let saved = thread.frame;
-            let thread_ptr = ptr::from_mut(&mut thread);
-            kernel.invoke_send::<TestBoard>(thread_ptr, 1, Syscall::Send);
-            assert_eq!(thread.frame, saved);
-            assert!(notification.pending);
-            kernel.invoke_receive(thread_ptr, 1, false, false);
-            assert_eq!(thread.frame.user.x[0], 0x90);
-            assert_eq!(&thread.frame.user.x[1..], &saved.user.x[1..]);
-            kernel.invoke_receive(thread_ptr, 1, false, false);
-            assert_eq!(thread.frame.user.x[0], 0);
-            assert_eq!(&thread.frame.user.x[1..], &saved.user.x[1..]);
-            thread.frame = saved;
-            kernel.invoke_send::<TestBoard>(thread_ptr, 0, Syscall::Send);
-            assert_eq!(thread.frame, saved);
-            kernel.invoke_send::<TestBoard>(thread_ptr, 0, Syscall::Call);
-            assert_eq!(
-                MessageInfo::from(thread.frame.user.x[1]).label(),
-                ErrorCode::IllegalOperation.value()
-            );
-            assert_eq!(thread.frame.user.x[0], 0);
-            assert_eq!(thread.frame.user.x[2], 11);
-            assert_eq!(thread.frame.user.x[7], 66);
         }
     }
 

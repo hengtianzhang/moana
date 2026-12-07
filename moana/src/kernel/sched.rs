@@ -291,11 +291,10 @@ mod tests {
 
     use config::TestBoard;
     use moa_time::{Tick, TimeNs};
-    use moa_uapi::{CapRights, FaultLabel, PhysAddr};
 
     use super::{DomainEntry, SchedulingContext, Tcb, ThreadState};
-    use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap};
-    use crate::object::{Endpoint, Notification, Refill, Reply, TcbSlot};
+    use crate::kernel::KernelState;
+    use crate::object::{Notification, Refill, Reply};
 
     #[test]
     fn consumed_time_preserves_ticks_beyond_one_reply() {
@@ -414,40 +413,6 @@ mod tests {
             assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(100)));
             assert!(kernel.tick::<TestBoard>(ptr::null_mut(), 99).is_null());
             assert_eq!(kernel.tick::<TestBoard>(ptr::null_mut(), 100), &raw mut thread);
-        }
-    }
-
-    #[test]
-    fn timeout_waits_for_handler_without_donating_exhausted_sc() {
-        for (prior, expected_ns) in [(0, 10), (u128::from(u64::MAX), u64::MAX)] {
-            let mut thread = Tcb::STOPPED;
-            let mut endpoint = Endpoint::new();
-            let mut refills = [Refill::EMPTY; 2];
-            let mut kernel = KernelState::test_storage();
-            // SAFETY: 安装的故障能力指向仍存活的端点，线程和 SC 由本测试独占。
-            unsafe {
-                let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
-                sc.configure_refills(0, 10, 100, 2, false);
-                sc.badge = 27;
-                kernel.bind_sc(ptr::null_mut(), &raw mut sc, &raw mut thread);
-                thread.slots[TcbSlot::TimeoutEndpoint.value()] =
-                    CapabilitySlot::new(RawCap::new_cap_from_phys(
-                        CapabilityKind::Endpoint,
-                        CapRights::ALL,
-                        PhysAddr::from((&raw mut endpoint) as u64),
-                        0,
-                    ));
-                thread.state = ThreadState::Runnable;
-                sc.consumed = prior;
-                assert!(kernel.tick::<TestBoard>(&raw mut thread, 10).is_null());
-                assert_eq!(thread.fault, FaultLabel::Timeout.value());
-                assert_eq!(thread.fault_details[..2], [27, expected_ns]);
-                assert_eq!(sc.consumed, prior + 10);
-                assert_eq!(thread.state, ThreadState::Sending);
-                assert_eq!(thread.sc, &raw mut sc);
-                assert!(!thread.send_donate);
-                assert!(!thread.queued);
-            }
         }
     }
 

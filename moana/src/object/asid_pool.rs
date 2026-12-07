@@ -6,7 +6,7 @@ use core::{ptr, slice};
 use moa_sizes::Sizes;
 use moa_uapi::{CapRights, PhysAddr};
 
-use crate::kernel::{Cap, CapConfiguration, CapabilityKind};
+use crate::kernel::{Cap, CapabilityKind, RawCap};
 
 #[derive(Debug)]
 #[repr(C, align(4096))]
@@ -14,18 +14,36 @@ pub(crate) struct AsidPool {
     pub(crate) roots: [*mut u64; 512],
 }
 
-pub(crate) type AsidPoolCap = Cap<{ CapabilityKind::AsidPool.value() }>;
-
-impl CapConfiguration for AsidPoolCap {
-    const CONFIGURED_BIT: u8 = 1 << 6;
-}
+pub(crate) type AsidPoolCap = Cap<{ CapabilityKind::AsidPool }>;
 
 impl AsidPoolCap {
+    const CONFIGURED_BIT: u8 = 1 << 6;
+
+    /// # Safety
+    /// 物理地址须指向独占且对齐的 ASID 池。
+    pub(crate) const unsafe fn new_unconfigured(physical: PhysAddr) -> Self {
+        // SAFETY: 调用方保证后备对象有效，ASID 池尚未登记。
+        unsafe { Self::new_with_rights_phys(CapRights::ALL, physical) }
+    }
+
     /// # Safety
     /// 物理地址须指向本核已登记的池，base 须与登记的 ASID 范围一致。
     pub(crate) const unsafe fn new_pool(physical: PhysAddr, base: u64) -> Self {
         // SAFETY: 调用方保证池地址和 ASID 范围已经登记。
-        unsafe { Self::encode_configured(CapRights::ALL, physical, base) }
+        unsafe { Self::new(CapRights::ALL, Self::CONFIGURED_BIT, physical, base) }
+    }
+
+    #[inline(always)]
+    pub(super) const fn is_configured(&self) -> bool {
+        self.meta_private() & Self::CONFIGURED_BIT != 0
+    }
+
+    #[inline(always)]
+    pub(super) const fn try_from_configured(raw: &RawCap) -> Option<&Self> {
+        match Self::checked_from(raw) {
+            Some(cap) if cap.is_configured() => Some(cap),
+            _ => None,
+        }
     }
 
     pub(super) const fn pool(&self) -> *mut AsidPool {

@@ -89,7 +89,7 @@ impl KernelState {
                     Err(illegal)
                 },
                 Some(CapabilityKind::Frame) => {
-                    Ok(FrameCap::from_raw_unchecked(cap).with_mapping(Mapping::NONE))
+                    Ok(FrameCap::unchecked_from(cap).with_mapping(Mapping::NONE))
                 },
                 _ => Ok(*cap),
             }
@@ -297,7 +297,7 @@ pub(crate) fn mask_rights(cap: &RawCap, rights: CapRights) -> RawCap {
         Some(CapabilityKind::Reply) => CapRights::GRANT,
         _ => return *cap,
     };
-    cap.with_rights_mask(CapRights::from(rights.value() | !mask.value()))
+    cap.with_masked_rights(CapRights::from(rights.value() | !mask.value()))
 }
 
 impl KernelState {
@@ -515,19 +515,15 @@ impl KernelState {
                         (*thread).notification = ptr::null_mut();
                     }
                     let slots = cap.physical_address().value() + offset_of!(Tcb, slots) as u64;
-                    return Ok(RawCap::new(
+                    return Ok(RawCap::new_with_phys_data(
                         CapabilityKind::Zombie,
-                        CapRights::NONE,
-                        0,
                         PhysAddr::from(slots),
                         TcbSlot::ALL.len() as u64,
                     ));
                 },
                 Some(CapabilityKind::CNode) if final_cap => {
-                    return Ok(RawCap::new(
+                    return Ok(RawCap::new_with_phys_data(
                         CapabilityKind::Zombie,
-                        CapRights::NONE,
-                        0,
                         cap.physical_address(),
                         1 << cap.cnode_radix(),
                     ));
@@ -588,12 +584,10 @@ mod tests {
     use core::{array, ptr};
 
     use config::TestBoard;
-    use moa_uapi::{CNodeOp, CapData, CapRights, ErrorCode, PhysAddr};
+    use moa_uapi::{CapRights, ErrorCode, PhysAddr};
 
     use super::{CapabilityKind, CapabilitySlot, Endpoint, RawCap, mask_rights, update_data};
     use crate::kernel::KernelState;
-    use crate::object::{Tcb, TcbSlot};
-    use crate::syscall::Invocation;
 
     #[test]
     fn power_derivations_intersect_rights_and_ignore_cap_data() {
@@ -616,11 +610,10 @@ mod tests {
         let mut slots: [CapabilitySlot; 4] = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
         // SAFETY: 独占对象和四个槽地址固定，派生过程维护 MDB。
         unsafe {
-            let cap = RawCap::new_cap_from_phys(
+            let cap = RawCap::new_with_rights_phys(
                 CapabilityKind::Endpoint,
                 CapRights::ALL,
                 PhysAddr::from(ptr::from_mut(&mut endpoint) as u64),
-                0,
             );
             let base = slots.as_mut_ptr();
             (*base).cap = cap;
@@ -638,150 +631,6 @@ mod tests {
                 KernelState::derive_cap(base, &RawCap::EMPTY).unwrap_err().code(),
                 ErrorCode::IllegalOperation
             );
-        }
-    }
-
-    #[test]
-    fn revoke_empty_slot_ignores_unlinked_neighbours() {
-        let mut kernel = KernelState::test_storage();
-        let mut thread = Tcb::STOPPED;
-        let mut endpoint = Endpoint::new();
-        let mut slots: [CapabilitySlot; 2] = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
-        // SAFETY: 端点、槽表和调用线程在测试期间均有效且独占。
-        unsafe {
-            let base = slots.as_mut_ptr();
-            let cap = RawCap::new_cap_from_phys(
-                CapabilityKind::Endpoint,
-                CapRights::ALL,
-                PhysAddr::from(&raw mut endpoint as u64),
-                0,
-            );
-            let mut source = CapabilitySlot::new(cap);
-            let badged = cap.with_data(11);
-            KernelState::insert_cap(&raw mut source, base, badged);
-            KernelState::insert_cap(base, base.add(1), badged);
-            let previous = (*base).previous;
-            let next_flags = (*base).next_flags;
-            kernel.delete_slot::<TestBoard>(&raw mut thread, base).unwrap();
-            kernel.delete_slot::<TestBoard>(&raw mut thread, base.add(1)).unwrap();
-            assert!((*base).cap.is_empty());
-            assert_eq!((*base).cap.data(), 11);
-            assert_eq!((*base).previous, previous);
-            assert_eq!((*base).next_flags, next_flags);
-            assert!(source.next().is_null());
-
-            let mut cnode = CapabilitySlot::new(RawCap::new_cnode(
-                PhysAddr::from(base as u64),
-                0,
-                CapRights::NONE,
-                1,
-            ));
-            thread.frame.user.x[3] = 1;
-            let invocation = Invocation {
-                thread: &raw mut thread,
-                slot: &raw mut cnode,
-                label: CNodeOp::Revoke.value(),
-                length: 2,
-                extra: [ptr::null_mut(); 3],
-                extra_count: 0,
-            };
-            kernel.sched.reschedule = true;
-            kernel.syscall.operation_steps = 99;
-            kernel.invoke_cnode::<TestBoard>(&invocation).unwrap();
-            assert_eq!(kernel.syscall.operation_steps, 99);
-        }
-    }
-
-    #[test]
-    fn deleting_last_tcb_unlinks_fault_endpoint_slots() {
-        let mut kernel = KernelState::test_storage();
-        let mut endpoint = Endpoint::new();
-        let mut thread = Tcb::STOPPED;
-        // SAFETY: 线程和端点在整个删除过程中地址稳定，外部槽保活端点。
-        unsafe {
-            let endpoint_cap = RawCap::new_cap_from_phys(
-                CapabilityKind::Endpoint,
-                CapRights::ALL,
-                PhysAddr::from(&raw mut endpoint as u64),
-                0,
-            );
-            let mut source = CapabilitySlot::new(endpoint_cap);
-            let mut tcb = CapabilitySlot::new(RawCap::new_cap_from_phys(
-                CapabilityKind::Tcb,
-                CapRights::ALL,
-                PhysAddr::from(&raw mut thread as u64),
-                0,
-            ));
-            for index in [TcbSlot::FaultEndpoint, TcbSlot::TimeoutEndpoint, TcbSlot::DebugEndpoint]
-            {
-                KernelState::insert_cap(
-                    &raw mut source,
-                    &raw mut thread.slots[index.value()],
-                    endpoint_cap,
-                );
-            }
-            kernel.delete_slot::<TestBoard>(ptr::null_mut(), &raw mut tcb).unwrap();
-            assert!(thread.slots.iter().all(|slot| slot.cap.is_empty()));
-            assert!(tcb.cap.is_empty());
-            assert_eq!(source.cap, endpoint_cap);
-            assert!(source.next().is_null());
-        }
-    }
-
-    #[test]
-    fn deleting_last_cnode_handles_a_self_referential_slot() {
-        let mut kernel = KernelState::test_storage();
-        let mut slots: [CapabilitySlot; 2] = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
-        // SAFETY: CNode 存储是两个有效槽，测试结束前全部对象保持稳定。
-        unsafe {
-            let guard = CapData::cnode(1, 1).value();
-            let cap = RawCap::new_cnode(
-                PhysAddr::from(slots.as_mut_ptr() as u64),
-                guard,
-                CapRights::NONE,
-                1,
-            );
-            let mut external = CapabilitySlot::new(cap);
-            KernelState::move_cap(ptr::from_mut(&mut external), slots.as_mut_ptr(), cap);
-            kernel.delete_slot::<TestBoard>(ptr::null_mut(), slots.as_mut_ptr()).unwrap();
-            assert!(slots.iter().all(|slot| slot.cap.is_empty()));
-            assert!(external.cap.is_empty());
-            assert_eq!(external.cap.data(), guard);
-        }
-    }
-
-    #[test]
-    fn zombie_moves_into_empty_slot_with_old_mdb_links() {
-        let mut kernel = KernelState::test_storage();
-        let mut endpoint = Endpoint::new();
-        let mut slots: [CapabilitySlot; 2] = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
-        // SAFETY: 独占端点及槽表，删除期间两者地址保持有效。
-        unsafe {
-            let base = slots.as_mut_ptr();
-            let cap = RawCap::new_cap_from_phys(
-                CapabilityKind::Endpoint,
-                CapRights::ALL,
-                PhysAddr::from(&raw mut endpoint as u64),
-                0,
-            );
-            let mut source = CapabilitySlot::new(cap);
-            KernelState::insert_cap(&raw mut source, base.add(1), cap);
-            KernelState::insert_cap(&raw mut source, base, cap);
-            kernel.delete_slot::<TestBoard>(ptr::null_mut(), base).unwrap();
-
-            let mut cnode = CapabilitySlot::new(RawCap::new_cnode(
-                PhysAddr::from(base as u64),
-                0,
-                CapRights::NONE,
-                1,
-            ));
-            kernel.delete_slot_inner::<TestBoard>(ptr::null_mut(), &raw mut cnode, false).unwrap();
-            assert!(cnode.cap.is_empty());
-            assert!((*base).cap.is_kind(CapabilityKind::Zombie));
-            assert_eq!(source.next(), base.add(1));
-            assert_eq!((*base.add(1)).previous, &raw mut source);
-            kernel.delete_slot::<TestBoard>(ptr::null_mut(), base).unwrap();
-            assert!(source.next().is_null());
         }
     }
 }

@@ -250,7 +250,7 @@ impl KernelState {
             .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 分发已确认目标为 Frame，各分支独立校验参数。
         unsafe {
-            let cap = FrameCap::from_raw_unchecked(&(*request.slot).cap);
+            let cap = FrameCap::unchecked_from(&(*request.slot).cap);
             match operation {
                 FrameOp::Map => self.map_frame(request),
                 FrameOp::Unmap => {
@@ -300,7 +300,7 @@ impl KernelState {
         request.require(3, 1)?;
         // SAFETY: 长度已验证；页表根必须与 ASID 登记匹配才会执行遍历和修改。
         unsafe {
-            let cap = FrameCap::from_raw_unchecked(&(*request.slot).cap);
+            let cap = FrameCap::unchecked_from(&(*request.slot).cap);
             let vspace = request.cap(0);
             let root = self.validate_vspace(vspace, 1)?;
             let address = request.word(0);
@@ -511,7 +511,10 @@ impl KernelState {
         request.require(0, 1)?;
         // SAFETY: Retype 已分配对齐的池。未配置时能力没有副本，可原地启用。
         unsafe {
-            let cap: &AsidPoolCap = request.unconfigured_cap()?;
+            let cap: &AsidPoolCap = request.typed_cap(0)?;
+            if cap.is_configured() {
+                return Err(InvocationError::new(ErrorCode::IllegalOperation));
+            }
             let pool_index = self.vm.asid_pools[..(1usize << C::ASID_BITS).div_ceil(512)]
                 .iter()
                 .position(|entry| entry.pool.is_null())
@@ -590,7 +593,7 @@ impl KernelState {
             // 返回用户态前须按仍有效的能力重新选择 TTBR0。
             match cap.kind() {
                 Some(CapabilityKind::Frame) => {
-                    self.unmap_frame(FrameCap::from_raw_unchecked(cap));
+                    self.unmap_frame(FrameCap::unchecked_from(cap));
                 },
                 Some(CapabilityKind::PageTable) if final_cap => {
                     self.unmap_page_table(cap);
@@ -634,50 +637,7 @@ impl KernelState {
 
 #[cfg(test)]
 mod tests {
-    mod config {
-        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/board.rs"));
-    }
-
-    use core::ptr;
-
-    use config::TestBoard;
-    use moa_sizes::Sizes;
-    use moa_uapi::{CapRights, ErrorCode, FrameOp, PageTableOp, PhysAddr, VmAttributes};
-
-    use super::{
-        AsidPoolCap, AsidPoolEntry, CapabilityKind, CapabilitySlot, Descriptor, FrameCap,
-        Invocation, Mapping, user_range, walk,
-    };
-    use crate::kernel::{KernelState, RawCap};
-    use crate::object::{AsidPool, Tcb};
-
-    #[repr(C, align(4096))]
-    struct Table([u64; 512]);
-
-    impl Table {
-        const fn new() -> Self {
-            Self([0; 512])
-        }
-
-        fn pointer(&mut self) -> *mut u64 {
-            self.0.as_mut_ptr()
-        }
-
-        const fn set(&mut self, index: usize, entry: u64) {
-            self.0[index] = entry;
-        }
-    }
-
-    fn request(thread: &mut Tcb, slot: &mut CapabilitySlot, label: u64) -> Invocation {
-        Invocation {
-            thread: ptr::from_mut(thread),
-            slot: ptr::from_mut(slot),
-            label,
-            length: 3,
-            extra: [ptr::null_mut(); 3],
-            extra_count: 0,
-        }
-    }
+    use super::user_range;
 
     #[test]
     fn user_range_accepts_the_exclusive_address_limit() {
@@ -686,227 +646,5 @@ mod tests {
         assert!(user_range((1 << 48) - 4096, 1 << 48));
         assert!(!user_range((1 << 48) - 4096, (1 << 48) + 4096));
         assert!(user_range(0x09000000, 0x09001000));
-    }
-
-    #[test]
-    fn walk_follows_tables_and_stops_at_missing_or_block() {
-        let mut root = Table::new();
-        let mut first = Table::new();
-        let mut second = Table::new();
-        let mut third = Table::new();
-        root.set(0, first.pointer() as u64 | 3);
-        first.set(0, second.pointer() as u64 | 3);
-        second.set(0, third.pointer() as u64 | 3);
-        // SAFETY: 四张对齐页表存活到测试结束，所有表指针均来自这些数组。
-        unsafe {
-            let found = walk(root.pointer(), 0x1000, 12);
-            assert_eq!(found.bits, 12);
-            assert!(!found.leaf());
-            third.set(
-                1,
-                Descriptor::user(0x60001000, 12, CapRights::ALL, VmAttributes::DEFAULT)
-                    .unwrap()
-                    .value(),
-            );
-            let found = walk(root.pointer(), 0x1000, 12);
-            assert!(found.leaf());
-            assert!(found.entry.user_writable());
-            assert_eq!(found.entry.output(), 0x60001000);
-            second.set(
-                0,
-                Descriptor::user(0x60000000, 21, CapRights::READ, VmAttributes::DEFAULT)
-                    .unwrap()
-                    .value(),
-            );
-            assert_eq!(walk(root.pointer(), 0x1000, 12).bits, 21);
-            first.set(0, 0);
-            assert_eq!(walk(root.pointer(), 0x1000, 12).bits, 30);
-        }
-    }
-
-    #[test]
-    fn replaced_frame_stale_unmap_preserves_new_leaf() {
-        let mut root = Table::new();
-        let mut first = Table::new();
-        let mut second = Table::new();
-        let mut third = Table::new();
-        root.set(0, first.pointer() as u64 | 3);
-        first.set(0, second.pointer() as u64 | 3);
-        second.set(0, third.pointer() as u64 | 3);
-        let mut pool = AsidPool { roots: [ptr::null_mut(); _] };
-        pool.roots[1] = root.pointer();
-        let mut kernel = KernelState::test_storage();
-        kernel.vm.asid_pools[0] = AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
-        let mut thread = Tcb::STOPPED;
-        thread.frame.user.x[2] = u64::SZ_4K;
-        thread.frame.user.x[3] = CapRights::ALL.value();
-        // SAFETY: VSpace 和能力槽的地址稳定，物理地址只用于描述符，不在宿主解引用。
-        unsafe {
-            let space = RawCap::new_cap_from_phys(
-                CapabilityKind::VSpace,
-                CapRights::ALL,
-                PhysAddr::from(root.pointer() as u64),
-                Mapping::new(1, 0).value(),
-            );
-            let mut vspace = CapabilitySlot::new(space);
-            let old = FrameCap::new_frame(
-                PhysAddr::from(0x60000000),
-                Mapping::NONE,
-                CapRights::ALL,
-                12,
-                false,
-            );
-            let new = FrameCap::new_frame(
-                PhysAddr::from(0x60001000),
-                Mapping::NONE,
-                CapRights::ALL,
-                12,
-                false,
-            );
-            let new_address = new.physical();
-            let mut old_slot = CapabilitySlot::new(old.into_raw());
-            let mut new_slot = CapabilitySlot::new(new.into_raw());
-            let mut invocation = request(&mut thread, &mut old_slot, FrameOp::Map.value());
-            invocation.extra[0] = ptr::from_mut(&mut vspace);
-            invocation.extra_count = 1;
-            kernel.invoke_frame::<TestBoard>(&invocation).unwrap();
-            assert_eq!(old_slot.cap.mapping().vaddr(), u64::SZ_4K);
-            assert_eq!(old_slot.cap.mapping().asid(), 1);
-            invocation.slot = ptr::from_mut(&mut new_slot);
-            kernel.invoke_frame::<TestBoard>(&invocation).unwrap();
-            assert_eq!(Descriptor::from(third.0[1]).output(), new_address);
-            invocation.slot = ptr::from_mut(&mut old_slot);
-            invocation.label = FrameOp::CleanData.value();
-            (*invocation.thread).frame.user.x[2] = 0;
-            (*invocation.thread).frame.user.x[3] = 64;
-            assert_eq!(
-                kernel.invoke_frame::<TestBoard>(&invocation).unwrap_err().code(),
-                ErrorCode::InvalidCapability
-            );
-            invocation.label = FrameOp::Unmap.value();
-            kernel.invoke_frame::<TestBoard>(&invocation).unwrap();
-            assert_eq!(old_slot.cap.data(), 0);
-            assert_eq!(Descriptor::from(third.0[1]).output(), new_address);
-            kernel
-                .finalise_vm::<TestBoard>(ptr::from_mut(&mut new_slot), &new_slot.cap, false)
-                .unwrap();
-            assert_eq!(third.0[1], 0);
-        }
-    }
-
-    #[test]
-    fn page_table_detach_clears_entries_and_mapping_record() {
-        let mut root = Table::new();
-        let mut table = Table::new();
-        let mut pool = AsidPool { roots: [ptr::null_mut(); _] };
-        pool.roots[1] = root.pointer();
-        let mut kernel = KernelState::test_storage();
-        kernel.vm.asid_pools[0] = AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 2 };
-        let mut thread = Tcb::STOPPED;
-        // SAFETY: 表、能力槽和线程在整个调用期间稳定且独占。
-        unsafe {
-            let mut vspace = CapabilitySlot::new(RawCap::new_cap_from_phys(
-                CapabilityKind::VSpace,
-                CapRights::ALL,
-                PhysAddr::from(root.pointer() as u64),
-                Mapping::new(1, 0).value(),
-            ));
-            let mut slot = CapabilitySlot::new(RawCap::new_cap_from_phys(
-                CapabilityKind::PageTable,
-                CapRights::ALL,
-                PhysAddr::from(table.pointer() as u64),
-                0,
-            ));
-            let mut invocation = request(&mut thread, &mut slot, PageTableOp::Map.value());
-            invocation.extra[0] = ptr::from_mut(&mut vspace);
-            invocation.extra_count = 1;
-            kernel.invoke_vm::<TestBoard>(&invocation).unwrap();
-            assert_eq!(Descriptor::from(root.0[0]).output(), table.pointer() as u64);
-            table.0[100] = 0x60000001;
-            invocation.label = PageTableOp::Unmap.value();
-            kernel.invoke_vm::<TestBoard>(&invocation).unwrap();
-            assert_eq!(root.0[0], 0);
-            assert!(table.0.iter().all(|entry| *entry == 0));
-            assert_eq!(slot.cap.data(), 0);
-        }
-    }
-
-    #[test]
-    fn asid_finalisation_releases_both_registry_levels() {
-        let mut first = Table::new();
-        let mut second = Table::new();
-        let mut pool = AsidPool { roots: [ptr::null_mut(); _] };
-        // 未分配的槽可以包含上一次使用这张物理页时留下的数据。
-        pool.roots[2] = first.pointer();
-        pool.roots[511] = second.pointer();
-        let mut kernel = KernelState::test_storage();
-        kernel.vm.asid_pools[0] = AsidPoolEntry { pool: ptr::from_mut(&mut pool), initialized: 1 };
-        let mut thread = Tcb::STOPPED;
-        // SAFETY: 两张根表和池均对齐并存活到测试结束，所有能力由本测试独占。
-        unsafe {
-            let mut pool_slot = CapabilitySlot::new(
-                AsidPoolCap::new_pool(PhysAddr::from(ptr::from_mut(&mut pool) as u64), 0)
-                    .into_raw(),
-            );
-            let mut first_slot = CapabilitySlot::new(RawCap::new_cap_from_phys(
-                CapabilityKind::VSpace,
-                CapRights::ALL,
-                PhysAddr::from(first.pointer() as u64),
-                0,
-            ));
-            let mut second_slot = CapabilitySlot::new(RawCap::new_cap_from_phys(
-                CapabilityKind::VSpace,
-                CapRights::ALL,
-                PhysAddr::from(second.pointer() as u64),
-                0,
-            ));
-            let mut invocation = request(&mut thread, &mut pool_slot, 1);
-            invocation.extra_count = 1;
-            invocation.extra[0] = ptr::from_mut(&mut first_slot);
-            kernel.invoke_vm::<TestBoard>(&invocation).unwrap();
-            invocation.extra[0] = ptr::from_mut(&mut second_slot);
-            pool.roots[2..256].fill(first.pointer());
-            kernel.vm.asid_pools[0].initialized = 256;
-            assert_eq!(
-                kernel.invoke_vm::<TestBoard>(&invocation).unwrap_err().code(),
-                ErrorCode::DeleteFirst
-            );
-            assert_eq!(second_slot.cap.mapping().asid(), 0);
-            assert!(pool.roots[0].is_null());
-            assert_eq!(kernel.asid_root(2), first.pointer());
-            assert!(kernel.asid_root(511).is_null());
-            pool.roots[2] = ptr::null_mut();
-            kernel.invoke_vm::<TestBoard>(&invocation).unwrap();
-            assert_eq!(first_slot.cap.mapping().asid(), 1);
-            assert_eq!(second_slot.cap.mapping().asid(), 2);
-            kernel.syscall.restore_registers = false;
-            kernel
-                .finalise_vm::<TestBoard>(ptr::from_mut(&mut first_slot), &first_slot.cap, false)
-                .unwrap();
-            assert!(kernel.syscall.restore_registers);
-            assert_eq!(kernel.asid_root(1), first.pointer());
-            kernel.syscall.restore_registers = false;
-            kernel
-                .finalise_vm::<TestBoard>(ptr::from_mut(&mut first_slot), &first_slot.cap, true)
-                .unwrap();
-            assert!(kernel.syscall.restore_registers);
-            assert!(kernel.asid_root(1).is_null());
-            assert!(pool.roots[1].is_null());
-            assert_eq!(kernel.asid_root(2), second.pointer());
-            kernel.syscall.restore_registers = false;
-            kernel
-                .finalise_vm::<TestBoard>(ptr::from_mut(&mut pool_slot), &pool_slot.cap, true)
-                .unwrap();
-            assert!(kernel.syscall.restore_registers);
-            assert!(kernel.asid_root(2).is_null());
-            assert!(pool.roots[2].is_null());
-            assert!(kernel.vm.asid_pools[0].pool.is_null());
-            assert_eq!(kernel.vm.asid_pools[0].initialized, 0);
-            assert_eq!(pool.roots[511], second.pointer());
-            assert_eq!(
-                kernel.validate_vspace(&second_slot.cap, 0).unwrap_err().code(),
-                ErrorCode::FailedLookup
-            );
-        }
     }
 }

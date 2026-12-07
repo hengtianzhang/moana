@@ -194,7 +194,7 @@ impl Tcb {
     pub(crate) const fn set_buffer_address(&mut self, user_address: u64) {
         self.buffer_ptr = ptr::null_mut();
         if user_address != 0
-            && let Some(cap) = FrameCap::try_from_raw(self.cap(TcbSlot::IpcBuffer))
+            && let Some(cap) = FrameCap::checked_from(self.cap(TcbSlot::IpcBuffer))
         {
             let offset = user_address & ((1 << cap.size_bits()) - 1);
             self.buffer_ptr = arch::phys_to_virt_ptr(PhysAddr::from(cap.physical() + offset));
@@ -203,7 +203,7 @@ impl Tcb {
 }
 
 /// 指向一个已初始化线程控制块的能力。
-pub(crate) type TcbCap = Cap<{ CapabilityKind::Tcb.value() }>;
+pub(crate) type TcbCap = Cap<{ CapabilityKind::Tcb }>;
 
 impl TcbCap {
     /// 创建控制指定线程的能力。
@@ -212,7 +212,7 @@ impl TcbCap {
     /// 物理地址须指向已初始化且由本核保活的线程控制块。
     pub(crate) const unsafe fn new_tcb(physical: PhysAddr) -> Self {
         // SAFETY: 调用者保证线程控制块已经初始化并由本核持有。
-        unsafe { Self::encode(CapRights::ALL, physical, 0, 0) }
+        unsafe { Self::new_with_rights_phys(CapRights::ALL, physical) }
     }
 
     #[inline(always)]
@@ -231,7 +231,7 @@ impl KernelState {
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 分发保证目标为存活 TCB，方法在写入前验证输入。
         unsafe {
-            let thread = TcbCap::from_raw_unchecked(&(*request.slot).cap).thread();
+            let thread = TcbCap::unchecked_from(&(*request.slot).cap).thread();
             self.syscall.restore_registers |=
                 needs_context_restore(operation, thread == request.thread);
             match operation {
@@ -465,7 +465,7 @@ impl KernelState {
         // SAFETY: source 已由分发解析，即便停用缓冲区也要求该附带槽存在。
         unsafe {
             let cap = &(*source).cap;
-            let Some(frame) = FrameCap::try_from_raw(cap) else {
+            let Some(frame) = FrameCap::checked_from(cap) else {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             };
             if frame.is_device() {

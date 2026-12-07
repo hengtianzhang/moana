@@ -94,7 +94,7 @@ impl Tcb {
     }
 
     pub(crate) const fn ipc_buffer(&self, write: bool) -> *mut IpcBuffer {
-        let Some(cap) = FrameCap::try_from_raw(self.cap(TcbSlot::IpcBuffer)) else {
+        let Some(cap) = FrameCap::checked_from(self.cap(TcbSlot::IpcBuffer)) else {
             return ptr::null_mut();
         };
         let rights = cap.rights();

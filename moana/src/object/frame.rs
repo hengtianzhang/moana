@@ -7,7 +7,7 @@ use super::Mapping;
 use crate::kernel::{Cap, CapabilityKind, RawCap};
 
 /// 指向一个物理页或块的能力。
-pub(crate) type FrameCap = Cap<{ CapabilityKind::Frame.value() }>;
+pub(crate) type FrameCap = Cap<{ CapabilityKind::Frame }>;
 
 impl FrameCap {
     const SIZE_MASK: u8 = 0x3f;
@@ -26,7 +26,7 @@ impl FrameCap {
     ) -> Self {
         let private = (size_bits & Self::SIZE_MASK) | if device { Self::DEVICE_BIT } else { 0 };
         // SAFETY: 调用者保证物理页和映射有效，构造器统一写入类型和权限。
-        unsafe { Self::encode(rights, physical, private, mapping.value()) }
+        unsafe { Self::new(rights, private, physical, mapping.value()) }
     }
 
     pub(crate) const fn physical(&self) -> u64 {

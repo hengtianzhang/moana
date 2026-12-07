@@ -5,6 +5,7 @@
 //! 当前处于骨架搭建阶段。
 
 #![no_std]
+#![feature(adt_const_params)]
 #![feature(integer_widen_truncate)]
 #![feature(const_trait_impl)]
 

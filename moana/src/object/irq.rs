@@ -3,12 +3,12 @@
 
 use core::ptr;
 
-use moa_uapi::{CapRights, ErrorCode, IpiNumber, IrqControlOp, IrqHandlerOp};
+use moa_uapi::{CapRights, ErrorCode, IpiNumber, IrqControlOp, IrqHandlerOp, PhysAddr};
 
 use super::Tcb;
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{Cap, CapConfiguration, CapabilityKind, CapabilitySlot, KernelState};
+use crate::kernel::{Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap};
 use crate::syscall::{Invocation, InvocationError};
 
 #[derive(Debug)]
@@ -18,13 +18,38 @@ pub(crate) struct IrqState {
     pub(crate) notification: CapabilitySlot,
 }
 
-pub(crate) type IrqHandlerCap = Cap<{ CapabilityKind::IrqHandler.value() }>;
-
-impl CapConfiguration for IrqHandlerCap {
-    const CONFIGURED_BIT: u8 = 1 << 6;
-}
+pub(crate) type IrqHandlerCap = Cap<{ CapabilityKind::IrqHandler }>;
 
 impl IrqHandlerCap {
+    const CONFIGURED_BIT: u8 = 1 << 6;
+
+    /// # Safety
+    /// 物理地址须指向独占的 IRQ 状态对象。
+    pub(crate) const unsafe fn new_unconfigured(physical: PhysAddr) -> Self {
+        // SAFETY: 调用方保证后备对象有效，IRQ 尚未登记。
+        unsafe { Self::new_with_rights_phys(CapRights::ALL, physical) }
+    }
+
+    /// # Safety
+    /// 必须先将 IRQ 状态对象登记到指定 INTID。
+    const unsafe fn new_configured(physical: PhysAddr, intid: u64) -> Self {
+        // SAFETY: 调用方保证地址和 INTID 对应已登记的 IRQ 状态。
+        unsafe { Self::new(CapRights::ALL, Self::CONFIGURED_BIT, physical, intid) }
+    }
+
+    #[inline(always)]
+    const fn is_configured(&self) -> bool {
+        self.meta_private() & Self::CONFIGURED_BIT != 0
+    }
+
+    #[inline(always)]
+    pub(crate) const fn try_from_configured(raw: &RawCap) -> Option<&Self> {
+        match Self::checked_from(raw) {
+            Some(cap) if cap.is_configured() => Some(cap),
+            _ => None,
+        }
+    }
+
     const fn state(&self) -> *mut IrqState {
         self.as_raw().pointer()
     }
@@ -35,13 +60,38 @@ impl IrqHandlerCap {
 }
 
 /// 向已校验的 CPU 集合发送指定 SGI 的能力。
-pub(crate) type IpiSignalCap = Cap<{ CapabilityKind::IpiSignal.value() }>;
-
-impl CapConfiguration for IpiSignalCap {
-    const CONFIGURED_BIT: u8 = 1 << 6;
-}
+pub(crate) type IpiSignalCap = Cap<{ CapabilityKind::IpiSignal }>;
 
 impl IpiSignalCap {
+    const CONFIGURED_BIT: u8 = 1 << 6;
+
+    /// # Safety
+    /// 物理地址须指向为本能力分配的独占目标掩码存储。
+    pub(crate) const unsafe fn new_unconfigured(physical: PhysAddr) -> Self {
+        // SAFETY: 调用方保证独占存储有效，目标掩码尚未发布。
+        unsafe { Self::new_with_rights_phys(CapRights::ALL, physical) }
+    }
+
+    /// # Safety
+    /// 物理地址须指向已填写并校验的目标掩码。
+    pub(crate) const unsafe fn new_configured(physical: PhysAddr, number: IpiNumber) -> Self {
+        // SAFETY: 调用方保证目标掩码有效，IpiNumber 已限制 SGI 编号范围。
+        unsafe { Self::new(CapRights::WRITE, Self::CONFIGURED_BIT, physical, number.value()) }
+    }
+
+    #[inline(always)]
+    pub(crate) const fn is_configured(&self) -> bool {
+        self.meta_private() & Self::CONFIGURED_BIT != 0
+    }
+
+    #[inline(always)]
+    pub(crate) const fn try_from_configured(raw: &RawCap) -> Option<&Self> {
+        match Self::checked_from(raw) {
+            Some(cap) if cap.is_configured() => Some(cap),
+            _ => None,
+        }
+    }
+
     const fn sgi_number(&self) -> u8 {
         self.as_raw().data().truncate()
     }
@@ -114,7 +164,10 @@ impl KernelState {
         request.require(1, 1)?;
         // SAFETY: 发布 IRQ 状态前验证硬件范围、归属和后备对象。
         unsafe {
-            let handler: &IrqHandlerCap = request.unconfigured_cap()?;
+            let handler: &IrqHandlerCap = request.typed_cap(0)?;
+            if handler.is_configured() {
+                return Err(InvocationError::new(ErrorCode::IllegalOperation));
+            }
             let number = request.word(0);
             if number >= u64::from(C::IRQCHIP.irq_count()) {
                 return Err(InvocationError::range(0, u64::from(C::IRQCHIP.irq_count()) - 1));
@@ -127,12 +180,9 @@ impl KernelState {
                 return Err(InvocationError::new(ErrorCode::RevokeFirst));
             }
             self.irq.lines[index] = handler.state();
-            (*request.extra[0]).cap = IrqHandlerCap::encode_configured(
-                CapRights::ALL,
-                handler.as_raw().physical_address(),
-                number,
-            )
-            .into_raw();
+            (*request.extra[0]).cap =
+                IrqHandlerCap::new_configured(handler.as_raw().physical_address(), number)
+                    .into_raw();
         }
         Ok(())
     }
@@ -146,7 +196,10 @@ impl KernelState {
         }
         // SAFETY: Retype 已按启动核数分配掩码存储，未配置时该能力没有副本。
         unsafe {
-            let signal: &IpiSignalCap = request.unconfigured_cap()?;
+            let signal: &IpiSignalCap = request.typed_cap(0)?;
+            if signal.is_configured() {
+                return Err(InvocationError::new(ErrorCode::IllegalOperation));
+            }
             let Some(number) = IpiNumber::try_from(request.word(0)) else {
                 return Err(InvocationError::range(0, 15));
             };
@@ -167,12 +220,8 @@ impl KernelState {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
             }
             dest.add(words - 1).write(last);
-            (*request.extra[0]).cap = IpiSignalCap::encode_configured(
-                CapRights::WRITE,
-                signal.as_raw().physical_address(),
-                number.value(),
-            )
-            .into_raw();
+            (*request.extra[0]).cap =
+                IpiSignalCap::new_configured(signal.as_raw().physical_address(), number).into_raw();
         }
         Ok(())
     }

@@ -14,6 +14,7 @@ macro_rules! kernel_cap_kinds {
     ($($(#[$doc:meta])* $name:ident,)+) => {
         repr_enum! {
             /// 内核能力种类，不作为用户 ABI 编号。
+            #[derive(core::marker::ConstParamTy)]
             pub(crate) enum CapabilityKind: u64, start = 1, step = 1 {
                 $($name,)+
                 /// 等待渐进清理的内部对象。
@@ -93,7 +94,7 @@ impl RawCap {
         }
     }
 
-    /// 只编码类型，权限和私有字段均为零。
+    /// 只编码类型，其余字段填零。
     ///
     /// # Safety
     /// kind 须允许私有字段为零。发布能力前须满足对应类型的授权约束。
@@ -102,7 +103,7 @@ impl RawCap {
         Self { meta: Self::encode_kind(kind), data: 0 }
     }
 
-    /// 编码类型和权限，地址和私有字段均为零。
+    /// 编码类型和权限，其余字段填零。
     ///
     /// # Safety
     /// kind 须允许私有字段为零，rights 须符合对应类型的授权约束。
@@ -114,25 +115,41 @@ impl RawCap {
         cap
     }
 
+    /// 编码类型、权限和物理地址，私有字段和 `data` 填零。
+    ///
     /// # Safety
-    /// kind 须允许 7 位私有字段为零，数据和权限须符合类型不变量。
-    /// 地址须指向 RAM 直映区内的存活对象。
+    /// 地址和权限须符合该类型的不变量，且该类型须允许省略私有字段和 `data`。
     #[inline(always)]
-    pub(crate) const unsafe fn new_cap_from_virt(
+    pub(crate) const unsafe fn new_with_rights_phys(
         kind: CapabilityKind,
         rights: CapRights,
-        address: u64,
-        data: u64,
+        physical: PhysAddr,
     ) -> Self {
-        // SAFETY: 调用方保证类型私有字段和对象生命周期有效。
-        unsafe { Self::new_cap_from_phys(kind, rights, arch::virt_to_phys(address), data) }
+        // SAFETY: 调用方保证地址、权限和两个零字段均有效。
+        unsafe { Self::new_with_rights_phys_data(kind, rights, physical, 0) }
     }
 
+    /// 编码类型、物理地址和 `data`，权限和私有字段填零。
+    ///
+    /// # Safety
+    /// 地址和数据须符合该类型的不变量，且该类型须允许省略权限和私有字段。
+    #[inline(always)]
+    pub(crate) const unsafe fn new_with_phys_data(
+        kind: CapabilityKind,
+        physical: PhysAddr,
+        data: u64,
+    ) -> Self {
+        // SAFETY: 调用方保证地址、数据和两个零字段均有效。
+        unsafe { Self::new_with_rights_phys_data(kind, CapRights::NONE, physical, data) }
+    }
+
+    /// 编码类型、权限、物理地址和 `data`，私有字段填零。
+    ///
     /// # Safety
     /// kind 须允许 7 位私有字段为零。物理地址须在 48 位以内，
     /// 后备对象、数据和权限须符合该类型的不变量。
     #[inline(always)]
-    pub(crate) const unsafe fn new_cap_from_phys(
+    pub(crate) const unsafe fn new_with_rights_phys_data(
         kind: CapabilityKind,
         rights: CapRights,
         physical: PhysAddr,
@@ -140,6 +157,24 @@ impl RawCap {
     ) -> Self {
         // SAFETY: 调用方保证类型私有字段和对象生命周期有效。
         unsafe { Self::new(kind, rights, 0, physical, data) }
+    }
+
+    /// 转换 RAM 直映虚拟地址，再编码类型、权限、物理地址和 `data`，私有字段填零。
+    ///
+    /// # Safety
+    /// kind 须允许 7 位私有字段为零，数据和权限须符合类型不变量。
+    /// 虚拟地址须指向 RAM 直映区内的存活对象。
+    #[inline(always)]
+    pub(crate) const unsafe fn new_with_rights_virt_data(
+        kind: CapabilityKind,
+        rights: CapRights,
+        virtual_address: u64,
+        data: u64,
+    ) -> Self {
+        // SAFETY: 调用方保证类型私有字段和对象生命周期有效。
+        unsafe {
+            Self::new_with_rights_phys_data(kind, rights, arch::virt_to_phys(virtual_address), data)
+        }
     }
 
     /// 更新类型专用的 `data` 字。
@@ -153,12 +188,10 @@ impl RawCap {
         Self { meta: self.meta, data }
     }
 
+    /// 将原权限与掩码取交集。
     #[inline(always)]
-    pub(crate) const fn with_rights_mask(&self, rights: CapRights) -> Self {
-        Self {
-            meta: self.meta & (!Self::RIGHTS_MASK | Self::encode_rights(rights)),
-            data: self.data,
-        }
+    pub(crate) const fn with_masked_rights(&self, mask: CapRights) -> Self {
+        Self { meta: self.meta & (!Self::RIGHTS_MASK | Self::encode_rights(mask)), data: self.data }
     }
 
     /// 读取类型位的编码，供快速路径匹配固定编号。
@@ -241,41 +274,43 @@ impl RawCap {
     }
 }
 
-/// 由具体能力指定配置位，位于 `meta` 的类型私有字段中。
-pub(crate) trait CapConfiguration {
-    const CONFIGURED_BIT: u8;
-}
-
 /// 由编译期种类限定的内核能力，与槽中的原始值使用相同布局。
 #[repr(transparent)]
 #[derive(Debug)]
-pub(crate) struct Cap<const KIND: u64>(RawCap);
+pub(crate) struct Cap<const KIND: CapabilityKind>(RawCap);
 
-impl<const KIND: u64> Cap<KIND> {
-    const VERIFIED_KIND: CapabilityKind = match CapabilityKind::try_from(KIND) {
-        Some(kind) => kind,
-        None => panic!("invalid capability kind"),
-    };
-
+impl<const KIND: CapabilityKind> Cap<KIND> {
     /// 编码已按该类型校验的私有字段和公共权限。
     ///
     /// # Safety
     /// 地址须能用 48 位表示，私有字段、数据和权限须符合该类型的不变量。
-    pub(crate) const unsafe fn encode(
+    #[inline(always)]
+    pub(crate) const unsafe fn new(
         rights: CapRights,
-        physical: PhysAddr,
         private: u8,
+        physical: PhysAddr,
         data: u64,
     ) -> Self {
         // SAFETY: 调用方保证这些字段满足具体能力种类的约束。
-        Self(unsafe { RawCap::new(Self::VERIFIED_KIND, rights, private, physical, data) })
+        Self(unsafe { RawCap::new(KIND, rights, private, physical, data) })
     }
 
+    /// 编码权限和物理地址，私有字段和 `data` 填零。
+    ///
+    /// # Safety
+    /// 地址和权限须符合该类型的不变量，且该类型须允许省略私有字段和 `data`。
     #[inline(always)]
-    pub(crate) const fn try_from_raw(raw: &RawCap) -> Option<&Self> {
-        if raw.is_kind(Self::VERIFIED_KIND) {
+    pub(crate) const unsafe fn new_with_rights_phys(rights: CapRights, physical: PhysAddr) -> Self {
+        // SAFETY: 调用方保证地址、权限和两个零字段均有效。
+        Self(unsafe { RawCap::new_with_rights_phys(KIND, rights, physical) })
+    }
+
+    /// 类型匹配时借用槽内能力。
+    #[inline(always)]
+    pub(crate) const fn checked_from(raw: &RawCap) -> Option<&Self> {
+        if raw.is_kind(KIND) {
             // SAFETY: 位比较已确认类型，借用沿用原始能力的生命周期。
-            Some(unsafe { Self::from_raw_unchecked(raw) })
+            Some(unsafe { Self::unchecked_from(raw) })
         } else {
             None
         }
@@ -286,7 +321,7 @@ impl<const KIND: u64> Cap<KIND> {
     /// # Safety
     /// 原始能力的类型编号须等于 `KIND`。
     #[inline(always)]
-    pub(crate) const unsafe fn from_raw_unchecked(raw: &RawCap) -> &Self {
+    pub(crate) const unsafe fn unchecked_from(raw: &RawCap) -> &Self {
         // SAFETY: 透明表示与 RawCap 的大小、对齐和字段有效值一致。
         unsafe { &*ptr::from_ref(raw).cast::<Self>() }
     }
@@ -296,6 +331,7 @@ impl<const KIND: u64> Cap<KIND> {
         &self.0
     }
 
+    #[inline(always)]
     pub(crate) const fn into_raw(self) -> RawCap {
         self.0
     }
@@ -311,56 +347,12 @@ impl<const KIND: u64> Cap<KIND> {
     }
 }
 
-impl<const KIND: u64> Cap<KIND>
-where
-    Self: CapConfiguration,
-{
-    /// 从 Retype 分配的后备对象构造未配置能力。
-    ///
-    /// # Safety
-    /// 物理地址须指向对应种类的独占后备对象。
-    pub(crate) const unsafe fn new_unconfigured(physical: PhysAddr) -> Self {
-        // SAFETY: 调用方保证初始状态和独占后备对象有效。
-        unsafe { Self::encode(CapRights::ALL, physical, 0, 0) }
-    }
-
-    /// # Safety
-    /// 地址、数据和权限须满足能力的不变量，发布前须完成配置和所需登记。
-    pub(crate) const unsafe fn encode_configured(
-        rights: CapRights,
-        physical: PhysAddr,
-        data: u64,
-    ) -> Self {
-        // SAFETY: 调用方保证已配置的字段有效，此处设置该类型的配置位。
-        unsafe { Self::encode(rights, physical, Self::CONFIGURED_BIT, data) }
-    }
-
-    #[inline(always)]
-    pub(crate) const fn is_configured(&self) -> bool {
-        self.meta_private() & Self::CONFIGURED_BIT != 0
-    }
-
-    /// 同时检查类型和私有配置位，供调用和快速路径借用。
-    #[inline(always)]
-    pub(crate) const fn try_from_configured(raw: &RawCap) -> Option<&Self> {
-        let configured = RawCap::encode_private(Self::CONFIGURED_BIT);
-        let mask = RawCap::KIND_MASK | configured;
-        let expected = RawCap::encode_kind(Self::VERIFIED_KIND) | configured;
-        if raw.meta & mask == expected {
-            // SAFETY: 位比较已确认类型和配置状态，借用沿用原始能力的生命周期。
-            Some(unsafe { Self::from_raw_unchecked(raw) })
-        } else {
-            None
-        }
-    }
-}
-
 const _: () = {
     assert!(CapabilityKind::Zombie.value() <= RawCap::KIND_MASK >> RawCap::KIND_SHIFT);
     assert!(size_of::<RawCap>() == usize::SZ_16);
     assert!(offset_of!(RawCap, meta) == 0);
     assert!(offset_of!(RawCap, data) == usize::SZ_8);
-    assert!(size_of::<Cap<{ CapabilityKind::Frame.value() }>>() == usize::SZ_16);
+    assert!(size_of::<Cap<{ CapabilityKind::Frame }>>() == usize::SZ_16);
 };
 
 #[cfg(test)]
@@ -368,7 +360,7 @@ mod tests {
     use core::ptr;
 
     use moa_sizes::Sizes;
-    use moa_uapi::{CapRights, PhysAddr};
+    use moa_uapi::{CapRights, IpiNumber, PhysAddr};
 
     use super::{Cap, CapabilityKind, RawCap};
     use crate::object::{IpiSignalCap, IrqHandlerCap};
@@ -394,7 +386,7 @@ mod tests {
         let (unconfigured, configured) = unsafe {
             (
                 IpiSignalCap::new_unconfigured(physical),
-                IpiSignalCap::encode_configured(CapRights::WRITE, physical, 0),
+                IpiSignalCap::new_configured(physical, IpiNumber::try_from(0).unwrap()),
             )
         };
         assert!(configured.as_raw().same_kind(unconfigured.as_raw()));
@@ -407,24 +399,24 @@ mod tests {
         assert_eq!(meta >> 59, CapabilityKind::IpiSignal.value());
         assert_eq!((meta >> 55) & 0xf, CapRights::WRITE.value());
         assert_eq!((meta >> 48) & 0x7f, 1 << 6);
-        let restricted = configured.as_raw().with_rights_mask(CapRights::NONE);
+        let restricted = configured.as_raw().with_masked_rights(CapRights::NONE);
         assert!(IpiSignalCap::try_from_configured(&restricted).is_some());
     }
 
     #[test]
     fn typed_encoding_reserves_the_header_and_borrows_the_original_storage() {
-        type Control = Cap<{ CapabilityKind::AsidControl.value() }>;
-        type Frame = Cap<{ CapabilityKind::Frame.value() }>;
+        type Control = Cap<{ CapabilityKind::AsidControl }>;
+        type Frame = Cap<{ CapabilityKind::Frame }>;
 
         let reserved = CapRights::from(!CapRights::ALL.value());
         // SAFETY: ASID 控制能力只使用公共字段，测试期间不发布能力。
-        let raw = unsafe { Control::encode(reserved, PhysAddr::from(0), 0x80, 0) }.into_raw();
+        let raw = unsafe { Control::new(reserved, 0x80, PhysAddr::from(0), 0) }.into_raw();
         // SAFETY: ASID 控制能力不需要私有字段，测试不会发布该能力。
         assert_eq!(raw, unsafe { RawCap::new_with_kind(CapabilityKind::AsidControl) });
         assert_eq!(raw.kind(), Some(CapabilityKind::AsidControl));
         assert_eq!(raw.rights(), CapRights::NONE);
-        assert!(Frame::try_from_raw(&raw).is_none());
-        let control = Control::try_from_raw(&raw).unwrap();
+        assert!(Frame::checked_from(&raw).is_none());
+        let control = Control::checked_from(&raw).unwrap();
         assert_eq!(control.meta_private(), 0);
         assert_eq!(ptr::from_ref(control).cast::<RawCap>(), ptr::from_ref(&raw));
 
@@ -433,6 +425,6 @@ mod tests {
         let cap = unsafe { RawCap::new_with_rights(CapabilityKind::AsidControl, requested) };
         assert!(cap.permits(CapabilityKind::AsidControl, requested));
         assert_eq!(cap.rights(), CapRights::WRITE);
-        assert_eq!(cap.with_rights_mask(reserved), raw);
+        assert_eq!(cap.with_masked_rights(reserved), raw);
     }
 }

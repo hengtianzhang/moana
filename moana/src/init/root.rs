@@ -99,10 +99,10 @@ impl MappingSlots {
             pages.visit_mappings(|physical, address, table| {
                 let mapping = Mapping::new(ROOT_ASID, address);
                 let (slot, cap) = if table {
-                    let cap = RawCap::new_cap_from_virt(
+                    let cap = RawCap::new_with_rights_phys_data(
                         CapabilityKind::PageTable,
                         CapRights::ALL,
-                        arch::phys_to_virt(physical),
+                        physical,
                         mapping.value(),
                     );
                     (&mut tables, cap)
@@ -199,7 +199,7 @@ unsafe fn root_cnode(
             ),
         ] {
             cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(
-                RawCap::new_cap_from_virt(kind, CapRights::ALL, address, data),
+                RawCap::new_with_rights_virt_data(kind, CapRights::ALL, address, data),
             ));
         }
         for (slot, kind) in [
