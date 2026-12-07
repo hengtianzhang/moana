@@ -160,7 +160,7 @@ pub(super) extern "C" fn handle_user_serror() -> ! {
 pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
     let mut kernel = unsafe { KERNEL.fake_lock() };
     unsafe {
-        kernel.sched.now = regs::cntvct_el0();
+        kernel.sched.accounted_at = regs::cntvct_el0();
         kernel.make_ready(thread);
         let thread = kernel.schedule(ptr::null_mut());
         kernel.context.fp.init_fp();
@@ -235,13 +235,13 @@ unsafe fn finish_syscall<C: KernelConfig>(kernel: &mut KernelState, thread: *mut
             && !(*thread).queued
             && (*thread).yield_to.is_null()
             && kernel.sched.pending_yields == 0
-            && (*thread).domain == kernel.sched.domain
+            && (*thread).domain == kernel.sched.domains.current
             && kernel.highest_priority((*thread).priority)
             && !(*thread).sc.is_null()
-            && (*(*thread).sc).ready(kernel.sched.now)
+            && (*(*thread).sc).ready(kernel.sched.accounted_at)
         {
             let deadline = kernel.next_deadline(thread);
-            if deadline.is_none_or(|d| d > Tick::from(kernel.sched.now)) {
+            if deadline.is_none_or(|d| d > Tick::from(kernel.sched.accounted_at)) {
                 update_timer(deadline.as_ref());
                 if !kernel.syscall.restore_registers {
                     trap::return_to_current(thread)
@@ -270,8 +270,8 @@ unsafe fn dispatch<C: KernelConfig>(kernel: &mut KernelState, mut next: *mut Tcb
             next = interrupt::<C>(kernel, ptr::null_mut());
         }
         let ttbr = selected_ttbr(kernel, next);
-        let install = if kernel.context.active_ttbr0 == ttbr { mmu::KEEP_VSPACE } else { ttbr };
-        kernel.context.active_ttbr0 = ttbr;
+        let install = if kernel.context.active_mmu == ttbr { mmu::KEEP_VSPACE } else { ttbr };
+        kernel.context.active_mmu = ttbr;
         if Tcb::current() != next {
             Tcb::set_current(next);
         }
@@ -292,8 +292,8 @@ unsafe fn handoff(
     unsafe {
         let cap = (*next).cap(TcbSlot::VSpace);
         let ttbr = mmu::ttbr0_value(cap.physical_address().value(), cap.mapping().asid());
-        let install = if kernel.context.active_ttbr0 == ttbr { mmu::KEEP_VSPACE } else { ttbr };
-        kernel.context.active_ttbr0 = ttbr;
+        let install = if kernel.context.active_mmu == ttbr { mmu::KEEP_VSPACE } else { ttbr };
+        kernel.context.active_mmu = ttbr;
         Tcb::set_current(next);
         trap::return_to_ipc(badge, info, install, registers)
     }
@@ -305,7 +305,7 @@ unsafe fn selected_ttbr(kernel: &KernelState, thread: *mut Tcb) -> u64 {
     if kernel.valid_vspace(cap) {
         mmu::ttbr0_value(cap.physical_address().value(), cap.mapping().asid())
     } else {
-        kernel.vm.empty_root
+        kernel.vm.empty_mmu
     }
 }
 

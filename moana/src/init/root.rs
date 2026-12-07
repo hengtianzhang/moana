@@ -351,7 +351,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         {
             use crate::arch::SpiBank;
             let irqchip_data = boot::boot_table::<u8>(boot, boot.irqchip_data);
-            let cpuid = k.topology.cpuid;
+            let cpuid = k.cpuid;
             k.irq.gic.bind::<C>(cpus, cpuid, irqchip_data);
             if C::DEEP_SLEEP.is_some_and(|state| state.save_distributor) {
                 let count = (C::IRQCHIP.irq_count() as usize).div_ceil(32) - 1;
@@ -371,7 +371,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         (*pool).roots[usize::from(ROOT_ASID)] = pgd;
         k.vm.asid_pools[0] = AsidPoolEntry { pool, initialized: usize::from(ROOT_ASID) + 1 };
         let empty = allocate::<u8>(memblock, u64::SZ_4K, u64::SZ_4K);
-        k.vm.empty_root = arch::virt_to_phys(empty as u64).value();
+        k.vm.empty_mmu = arch::virt_to_phys(empty as u64).value();
         let tcb = allocate::<Tcb>(memblock, size_of::<Tcb>() as u64, align_of::<Tcb>() as u64);
         tcb.write(Tcb::STOPPED);
         let fp = allocate::<FpContext>(
@@ -396,7 +396,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
             publish_regions::<C>(memblock, boot, &pages, &mappings, cnode, radix, spis);
         (*tcb).frame = TrapFrame::root(boot.root_task.entry, info_address);
         arch::install_root_ttbr0::<C>(pages.pgd);
-        k.context.active_ttbr0 = arch::ttbr0_value(pages.pgd.value(), ROOT_ASID);
+        k.context.active_mmu = arch::ttbr0_value(pages.pgd.value(), ROOT_ASID);
         let now = arch::counter();
         let budget = (u64::from(C::COUNTER_FREQUENCY_HZ) / 100).max(1);
         (*sc).configure_refills(now, budget, 0, 4, false);

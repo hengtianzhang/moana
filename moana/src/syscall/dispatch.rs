@@ -15,6 +15,29 @@ use crate::kernel::{
 use crate::object::{IpiSignalCap, Notification, Reply, Tcb, TcbSlot, ThreadState};
 use crate::{arch, kernel};
 
+/// 当前系统调用的抢占、返回方式和对象调用回复。
+#[derive(Debug)]
+#[repr(C, align(16))]
+pub(crate) struct SyscallState {
+    pub(crate) operation_steps: usize,
+    pub(crate) preempted: bool,
+    pub(crate) restore_registers: bool,
+    pub(crate) result: [u64; 5],
+    pub(crate) result_len: usize,
+}
+
+impl SyscallState {
+    pub(crate) const fn new() -> Self {
+        Self {
+            operation_steps: 0,
+            preempted: false,
+            restore_registers: true,
+            result: [0; 5],
+            result_len: 0,
+        }
+    }
+}
+
 impl KernelState {
     /// 处理已经保存现场的系统调用，调度出口由目标入口用最新时间完成。
     ///
@@ -303,12 +326,32 @@ impl KernelState {
                     (*thread).frame.user.x[1] =
                         MessageInfo::new(error.code().value(), count as u64).value();
                 },
+                Ok(()) if self.syscall.result_len == self.syscall.result.len() => {
+                    Self::write_five_word_reply(thread, &self.syscall.result);
+                },
                 Ok(()) => Self::write_reply(
                     thread,
                     ErrorCode::NoError,
                     &self.syscall.result[..self.syscall.result_len],
                 ),
             }
+        }
+    }
+
+    unsafe fn write_five_word_reply(thread: *mut Tcb, words: &[u64; 5]) {
+        // SAFETY: 调用者的现场和缓冲区由本核独占。没有缓冲区时只交付寄存器消息字。
+        unsafe {
+            let buffer = (*thread).ipc_buffer(true);
+            let length = if buffer.is_null() {
+                4
+            } else {
+                kernel::store_word((&raw mut (*buffer).msg).cast::<u64>().add(4), words[4]);
+                5
+            };
+            let frame = &mut (*thread).frame;
+            frame.user.x[0] = 0;
+            frame.user.x[1] = MessageInfo::new(0, length).value();
+            frame.user.x[2..6].copy_from_slice(&words[..4]);
         }
     }
 
@@ -488,6 +531,21 @@ mod tests {
                 assert_eq!(thread.frame, saved);
             }
         }
+    }
+
+    #[test]
+    fn five_word_reply_without_ipc_buffer_delivers_four_register_words() {
+        let mut thread = Tcb::STOPPED;
+        thread.frame.user.x[6] = u64::MAX;
+        let words = [11, 22, 33, 44, 55];
+
+        // SAFETY: 测试独占线程现场，空 IPC buffer 槽只能交付寄存器消息字。
+        unsafe { KernelState::write_five_word_reply(&raw mut thread, &words) };
+
+        assert_eq!(thread.frame.user.x[0], 0);
+        assert_eq!(thread.frame.user.x[1], MessageInfo::new(0, 4).value());
+        assert_eq!(&thread.frame.user.x[2..6], &words[..4]);
+        assert_eq!(thread.frame.user.x[6], u64::MAX);
     }
 
     #[test]

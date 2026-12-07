@@ -29,4 +29,4 @@ pub(crate) use reply::Reply;
 pub(crate) use sched_context::{Refill, SchedulingContext};
 pub(crate) use tcb::{Tcb, TcbCap, TcbSlot, ThreadState, sanitize_context};
 pub(crate) use untyped::UntypedRegion;
-pub(crate) use vm::Mapping;
+pub(crate) use vm::{Mapping, VmState};

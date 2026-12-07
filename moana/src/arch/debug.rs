@@ -7,6 +7,20 @@ use super::regs::{self, DebugSlots};
 use crate::kernel::KERNEL;
 use crate::object::{DebugContext, Tcb};
 
+/// 本核实现的硬件调试槽，以及当前已启用的槽和单步状态。
+#[derive(Debug)]
+pub(crate) struct DebugRegisterState {
+    pub(crate) slots: u32,
+    pub(crate) slot_counts: DebugSlots,
+    pub(crate) step: bool,
+}
+
+impl DebugRegisterState {
+    pub(crate) const fn new() -> Self {
+        Self { slots: 0, slot_counts: DebugSlots::NONE, step: false }
+    }
+}
+
 #[inline(always)]
 pub(super) unsafe fn restore() {
     // SAFETY: 当前线程有效，硬件槽数量来自本处理器；EL0 不能修改这些寄存器。

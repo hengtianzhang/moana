@@ -22,9 +22,9 @@ pub(crate) extern "Rust" fn start_kernel<C: KernelConfig>(bootinfo: &BootInfo) -
     {
         // SAFETY: 本核独占启动入口，且全局状态尚未借用。
         let mut kernel = unsafe { KERNEL.fake_lock() };
-        kernel.vm.kimage_voffset = KERNEL_LINK_BASE - bootinfo.kernel_phys_base.value();
-        kernel.topology.cpuid = bootinfo.cpuid as usize;
-        kernel.sched.domain_count = bootinfo.domain_count;
+        kernel.kimage_voffset = KERNEL_LINK_BASE - bootinfo.kernel_phys_base.value();
+        kernel.cpuid = bootinfo.cpuid as usize;
+        kernel.sched.domains.count = bootinfo.domain_count;
         kernel.context.debug.slot_counts = arch::read_debug_slots();
         // SAFETY: 本核仍在 EL1 启动阶段，异常已屏蔽。
         unsafe { arch::reset_debug(kernel.context.debug.slot_counts) };

@@ -17,6 +17,30 @@ use crate::config::KernelConfig;
 use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap};
 use crate::syscall::{Invocation, InvocationError};
 
+/// 本核的用户地址空间登记表和空映射。
+#[derive(Debug)]
+#[repr(C)]
+pub(crate) struct VmState {
+    pub(crate) asid_pools: [AsidPoolEntry; 128],
+    pub(crate) empty_mmu: u64,
+}
+
+impl VmState {
+    pub(crate) const fn new() -> Self {
+        Self { asid_pools: [AsidPoolEntry::EMPTY; 128], empty_mmu: 0 }
+    }
+}
+
+// VmState 自身按 8 字节对齐，登记表的 16 字节对齐取决于它在 KernelState 中的位置。
+#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+const _: () = {
+    use core::mem::offset_of;
+
+    use moa_sizes::Sizes;
+
+    assert!(moa_align::is_aligned(offset_of!(KernelState, vm.asid_pools), usize::SZ_16));
+};
+
 newtype! {
     /// Frame、PageTable 和 VSpace 能力的映射记录。ASID 为零表示未映射。
     pub(crate) struct Mapping(u64);
@@ -481,7 +505,7 @@ impl KernelState {
             let ttbr = arch::ttbr0_value(arch::virt_to_phys(root as u64).value(), asid);
             let needs_va = operation != FrameOp::UnifyInstruction
                 || !(C::CPU_CAP.has_cache_idc && C::CPU_CAP.has_cache_dic);
-            let switch = needs_va && ttbr != self.context.active_ttbr0;
+            let switch = needs_va && ttbr != self.context.active_mmu;
             // SAFETY: ASID、根表和整段叶映射已核验。本核在异常屏蔽期间完成维护并恢复 TTBR0。
             unsafe {
                 if switch {
@@ -489,7 +513,7 @@ impl KernelState {
                 }
                 maintain();
                 if switch {
-                    arch::switch_ttbr0(self.context.active_ttbr0);
+                    arch::switch_ttbr0(self.context.active_mmu);
                 }
             }
             Ok(())

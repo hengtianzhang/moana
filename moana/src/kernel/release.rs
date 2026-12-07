@@ -12,10 +12,10 @@ impl KernelState {
         // SAFETY: thread 尚未排队。同组只有环首进入按截止点排序的双向链。
         unsafe {
             let key = (deadline, (*thread).domain, (*thread).priority);
-            let mut previous = self.sched.release.tail;
+            let mut previous = self.sched.release.waiting.tail;
             let mut next = ptr::null_mut();
             if !previous.is_null() && (*previous).release_key() > key {
-                next = self.sched.release.head;
+                next = self.sched.release.waiting.head;
                 previous = ptr::null_mut();
                 while (*next).release_key() <= key {
                     previous = next;
@@ -29,7 +29,7 @@ impl KernelState {
                 return;
             }
             Ready::singleton(thread);
-            self.sched.release.insert_between(previous, next, thread, thread);
+            self.sched.release.waiting.insert_between(previous, next, thread, thread);
             (*thread).release_leader = true;
         }
     }
@@ -37,16 +37,16 @@ impl KernelState {
     pub(crate) unsafe fn remove_release(&mut self, thread: *mut Tcb) {
         // SAFETY: 组内使用就绪链接成环，摘除组首时由下一成员接替。
         unsafe {
-            if (*thread).release_at <= self.sched.released_through {
+            if (*thread).release_at <= self.sched.release.released_through {
                 return;
             }
             let next = Ready::remove(thread);
             if (*thread).release_leader {
                 let previous = (*thread).release_links.previous;
                 if next == thread {
-                    self.sched.release.unlink(thread, previous);
+                    self.sched.release.waiting.unlink(thread, previous);
                 } else {
-                    self.sched.release.insert_between(
+                    self.sched.release.waiting.insert_between(
                         previous,
                         (*thread).release_links.next,
                         next,
@@ -64,7 +64,7 @@ impl KernelState {
     pub(super) unsafe fn release_due(&mut self, now: u64) {
         // SAFETY: 组内线程的域、优先级和截止点一致。修改它们前须先摘除线程。
         unsafe {
-            let mut head = self.sched.release.head;
+            let mut head = self.sched.release.waiting.head;
             loop {
                 let next = (*head).release_links.next;
                 let tail = (*head).ready_links.previous;
@@ -75,13 +75,13 @@ impl KernelState {
                     break;
                 }
             }
-            self.sched.release.head = head;
+            self.sched.release.waiting.head = head;
             if head.is_null() {
-                self.sched.release.tail = head;
+                self.sched.release.waiting.tail = head;
             } else {
                 (*head).release_links.previous = ptr::null_mut();
             }
-            self.sched.released_through = now;
+            self.sched.release.released_through = now;
         }
     }
 }
@@ -132,16 +132,16 @@ mod tests {
             kernel.unbind_sc_thread(&raw mut sc[32]);
             assert_eq!(kernel.tick::<TestBoard>(ptr::null_mut(), 50), &raw mut threads[66]);
             assert_eq!(kernel.next_deadline(&raw mut threads[66]), Some(Tick::from(51)));
-            assert_eq!(kernel.ready.queues[1][4].head, &raw mut threads[65]);
-            assert_eq!(kernel.ready.queues[0][5].head, &raw mut threads[2]);
+            assert_eq!(kernel.sched.ready.queues[1][4].head, &raw mut threads[65]);
+            assert_eq!(kernel.sched.ready.queues[0][5].head, &raw mut threads[2]);
             for i in (0..65).filter(|i| ![1, 2, 32].contains(i)) {
-                assert_eq!(kernel.ready.queues[0][4].head, &raw mut threads[i]);
+                assert_eq!(kernel.sched.ready.queues[0][4].head, &raw mut threads[i]);
                 kernel.dequeue_ready(&raw mut threads[i]);
             }
-            assert!(kernel.ready.queues[0][4].tail.is_null());
+            assert!(kernel.sched.ready.queues[0][4].tail.is_null());
             assert_eq!(kernel.tick::<TestBoard>(&raw mut threads[66], 51), &raw mut threads[66]);
-            assert_eq!(kernel.sched.release.head, ptr::null_mut());
-            assert_eq!(kernel.ready.queues[0][4].head, &raw mut threads[67]);
+            assert_eq!(kernel.sched.release.waiting.head, ptr::null_mut());
+            assert_eq!(kernel.sched.ready.queues[0][4].head, &raw mut threads[67]);
         }
     }
 }

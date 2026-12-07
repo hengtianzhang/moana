@@ -34,9 +34,9 @@ impl KernelState {
                 let sc = (*thread).sc;
                 if !self.sched.reschedule
                     && (*thread).state == ThreadState::Runnable
-                    && (*thread).domain == self.sched.domain
+                    && (*thread).domain == self.sched.domains.current
                     && !sc.is_null()
-                    && (*sc).ready(self.sched.now)
+                    && (*sc).ready(self.sched.accounted_at)
                     && self.highest_priority((*thread).priority)
                 {
                     self.dequeue_ready(thread);
@@ -49,12 +49,12 @@ impl KernelState {
                 }
             }
             self.sched.reschedule = false;
-            let domain = usize::from(self.sched.domain);
-            if self.sched.ready_groups[domain] != 0 {
-                let group = moa_align::floor_log2(self.sched.ready_groups[domain]) as usize;
-                let priority =
-                    group * 64 + moa_align::floor_log2(self.ready.bitmap[domain][group]) as usize;
-                let thread = self.ready.queues[domain][priority].head;
+            let domain = usize::from(self.sched.domains.current);
+            if self.sched.ready.groups[domain] != 0 {
+                let group = moa_align::floor_log2(self.sched.ready.groups[domain]) as usize;
+                let priority = group * 64
+                    + moa_align::floor_log2(self.sched.ready.bitmap[domain][group]) as usize;
+                let thread = self.sched.ready.queues[domain][priority].head;
                 self.dequeue_ready(thread);
                 return thread;
             }
@@ -65,9 +65,9 @@ impl KernelState {
     /// 当前域所有就绪线程的优先级是否不高于指定值。
     #[inline(always)]
     pub(crate) fn highest_priority(&self, priority: u8) -> bool {
-        let domain = usize::from(self.sched.domain);
+        let domain = usize::from(self.sched.domains.current);
         let group = usize::from(priority) / 64;
-        let groups = self.sched.ready_groups[domain];
+        let groups = self.sched.ready.groups[domain];
         if groups == 0 {
             return true;
         }
@@ -75,7 +75,7 @@ impl KernelState {
             return false;
         }
         let above = u64::MAX.checked_shl(u32::from(priority % 64) + 1).unwrap_or(0);
-        self.ready.bitmap[domain][group] & above == 0
+        self.sched.ready.bitmap[domain][group] & above == 0
     }
 
     /// 把线程插入其所属域的就绪队列尾部。
@@ -97,11 +97,11 @@ impl KernelState {
         // SAFETY: 调用者保证线程与队列链接有效，所有更新在本核独占期间执行。
         unsafe {
             if (*thread).queued {
-                if (*thread).release_at <= self.sched.released_through {
-                    if FRONT && (*thread).domain == self.sched.domain {
+                if (*thread).release_at <= self.sched.release.released_through {
+                    if FRONT && (*thread).domain == self.sched.domains.current {
                         let domain = usize::from((*thread).domain);
                         let priority = usize::from((*thread).priority);
-                        let queue = &mut self.ready.queues[domain][priority];
+                        let queue = &mut self.sched.ready.queues[domain][priority];
                         if queue.head != thread {
                             queue.unlink(thread, (*thread).ready_links.previous);
                             queue.insert_between(ptr::null_mut(), queue.head, thread, thread);
@@ -110,7 +110,7 @@ impl KernelState {
                     }
                     return;
                 }
-                if (*thread).release_at > self.sched.now {
+                if (*thread).release_at > self.sched.accounted_at {
                     return;
                 }
                 self.remove_release(thread);
@@ -129,7 +129,7 @@ impl KernelState {
             if sc.is_null() || (*sc).length == 0 {
                 return;
             }
-            if !(*sc).ready(self.sched.now) {
+            if !(*sc).ready(self.sched.accounted_at) {
                 self.queue_refill(thread, sc);
                 return;
             }
@@ -150,15 +150,15 @@ impl KernelState {
         unsafe {
             let domain = usize::from((*head).domain);
             let priority = usize::from((*head).priority);
-            let front = FRONT && (*head).domain == self.sched.domain;
-            let queue = &mut self.ready.queues[domain][priority];
+            let front = FRONT && (*head).domain == self.sched.domains.current;
+            let queue = &mut self.sched.ready.queues[domain][priority];
             if front {
                 queue.insert_between(ptr::null_mut(), queue.head, head, tail);
             } else {
                 queue.insert_between(queue.tail, ptr::null_mut(), head, tail);
             }
-            self.ready.bitmap[domain][priority / 64] |= 1 << (priority % 64);
-            self.sched.ready_groups[domain] |= 1 << (priority / 64);
+            self.sched.ready.bitmap[domain][priority / 64] |= 1 << (priority % 64);
+            self.sched.ready.groups[domain] |= 1 << (priority / 64);
         }
     }
 
@@ -166,19 +166,19 @@ impl KernelState {
     pub(crate) unsafe fn dequeue_ready(&mut self, thread: *mut Tcb) {
         // SAFETY: 调用方保持队列不变量，thread 及双向链接均由本实例独占。
         unsafe {
-            if !(*thread).queued || (*thread).release_at > self.sched.released_through {
+            if !(*thread).queued || (*thread).release_at > self.sched.release.released_through {
                 return;
             }
             let domain = usize::from((*thread).domain);
             let priority = usize::from((*thread).priority);
-            let queue = &mut self.ready.queues[domain][priority];
+            let queue = &mut self.sched.ready.queues[domain][priority];
             queue.unlink(thread, (*thread).ready_links.previous);
             (*thread).queued = false;
             (*thread).release_at = 0;
             if queue.head.is_null() {
-                self.ready.bitmap[domain][priority / 64] &= !(1 << (priority % 64));
-                if self.ready.bitmap[domain][priority / 64] == 0 {
-                    self.sched.ready_groups[domain] &= !(1 << (priority / 64));
+                self.sched.ready.bitmap[domain][priority / 64] &= !(1 << (priority % 64));
+                if self.sched.ready.bitmap[domain][priority / 64] == 0 {
+                    self.sched.ready.groups[domain] &= !(1 << (priority / 64));
                 }
             }
         }
@@ -215,13 +215,13 @@ mod tests {
             for (domain, order) in [(0, &[1, 2, 0][..]), (1, &[3, 4][..])] {
                 for &i in order {
                     let thread = &raw mut threads[i];
-                    assert_eq!(kernel.ready.queues[domain][0].head, thread);
+                    assert_eq!(kernel.sched.ready.queues[domain][0].head, thread);
                     assert!(threads[i].ready_links.previous.is_null());
                     kernel.dequeue_ready(thread);
                 }
-                assert!(kernel.ready.queues[domain][0].tail.is_null());
-                assert_eq!(kernel.ready.bitmap[domain][0], 0);
-                assert_eq!(kernel.sched.ready_groups[domain], 0);
+                assert!(kernel.sched.ready.queues[domain][0].tail.is_null());
+                assert_eq!(kernel.sched.ready.bitmap[domain][0], 0);
+                assert_eq!(kernel.sched.ready.groups[domain], 0);
             }
         }
     }

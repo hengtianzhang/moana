@@ -141,5 +141,3 @@ impl<L: Link> ThreadQueue<L> {
 pub(crate) type WaitQueue = ThreadQueue<Wait>;
 
 pub(crate) type ReadyQueue = ThreadQueue<Ready>;
-
-pub(crate) type ReleaseQueue = ThreadQueue<Release>;

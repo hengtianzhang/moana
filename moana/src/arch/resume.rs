@@ -3,6 +3,23 @@
 
 use crate::config::KernelConfig;
 
+/// 物理入口启用 MMU 前需要的五个字，其余现场保存在原内核栈中。
+#[repr(C)]
+#[derive(Debug)]
+pub(crate) struct Resume {
+    pub(crate) idmap: u64,
+    tcr: u64,
+    ttbr1: u64,
+    sctlr: u64,
+    stack: u64,
+}
+
+impl Resume {
+    pub(super) const fn new() -> Self {
+        Self { idmap: 0, tcr: 0, ttbr1: 0, sctlr: 0, stack: 0 }
+    }
+}
+
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         use core::mem::offset_of;
@@ -13,28 +30,9 @@ cfg_select! {
         use crate::config::IrqchipConfig;
         use crate::kernel::{KERNEL, KernelState};
 
-        /// 物理入口启用 MMU 前需要的五个字，其余现场保存在原内核栈中。
-        #[repr(C)]
-        #[derive(Debug)]
-        pub(crate) struct Resume {
-            pub(crate) idmap: u64,
-            tcr: u64,
-            ttbr1: u64,
-            sctlr: u64,
-            stack: u64,
-        }
-
-        impl Resume {
-            const TTBR1: usize = offset_of!(Self, ttbr1);
-            const STACK: usize = offset_of!(Self, stack);
-
-            pub(crate) const fn new() -> Self {
-                Self { idmap: 0, tcr: 0, ttbr1: 0, sctlr: 0, stack: 0 }
-            }
-        }
-
         // TTBR1 和 SCTLR 由同一条 STP 保存、同一条 LDP 恢复。
-        const _: () = assert!(offset_of!(Resume, sctlr) == Resume::TTBR1 + size_of::<u64>());
+        const _: () =
+            assert!(offset_of!(Resume, sctlr) == offset_of!(Resume, ttbr1) + size_of::<u64>());
 
         pub(super) unsafe fn transition<C: KernelConfig>(
             context: &mut Resume,
@@ -107,8 +105,8 @@ cfg_select! {
                 ret
             ",
                 TCR = const offset_of!(Resume, tcr),
-                TTBR1 = const Resume::TTBR1,
-                STACK = const Resume::STACK,
+                TTBR1 = const offset_of!(Resume, ttbr1),
+                STACK = const offset_of!(Resume, stack),
             );
         }
 
@@ -212,9 +210,9 @@ cfg_select! {
                     RESUME_OFFSET = const offset_of!(KernelState, power.resume),
                     GICV3 = const matches!(<$config>::IRQCHIP, IrqchipConfig::GicV3 { .. }) as u8,
                     MAIR_ATTR = const MAIR_ATTR,
-                    TTBR1 = const Resume::TTBR1,
+                    TTBR1 = const offset_of!(Resume, ttbr1),
                     SCTLR = const offset_of!(Resume, sctlr),
-                    STACK = const Resume::STACK,
+                    STACK = const offset_of!(Resume, stack),
                 )
             };
         }

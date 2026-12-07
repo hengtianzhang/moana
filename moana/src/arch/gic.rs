@@ -6,6 +6,7 @@ use core::{array, hint};
 use moa_boot::BootCpu;
 use moa_sizes::Sizes;
 
+use super::power::SpiBank;
 use crate::arch;
 use crate::config::{IrqchipConfig, KernelConfig};
 
@@ -361,17 +362,6 @@ pub(super) unsafe fn enabled<C: KernelConfig>(irq: usize) -> bool {
         moa_mmio::readl_relaxed(distributor::<C>() + ISENABLER + (irq / 32) * 4) & (1 << (irq % 32))
             != 0
     }
-}
-
-/// 一组 SPI 的分发器快照。深睡会丢失分发器状态的核按 SPI 数量预分配。
-#[derive(Debug)]
-pub(crate) struct SpiBank {
-    group: u32,
-    enabled: u32,
-    pending: u32,
-    priorities: [u32; 8],
-    config: [u32; 2],
-    routes: [u64; 32],
 }
 
 pub(super) unsafe fn distributor_save<C: KernelConfig>(banks: &mut [SpiBank]) -> u32 {

@@ -6,24 +6,28 @@ use core::ptr;
 use crate::kernel::KERNEL;
 use crate::object::{FpContext, Tcb};
 
+const FPEN_DISABLED: u64 = 0b00;
+const FPEN_EL1_ONLY: u64 = 0b01;
+const FPEN_EL0_AND_EL1: u64 = 0b11;
+
 #[derive(Debug)]
-pub(crate) struct FpOwner {
+pub(crate) struct FpRegisterState {
     owner: *mut FpContext,
     access: u64,
 }
 
-impl FpOwner {
+impl FpRegisterState {
     pub(crate) const fn new() -> Self {
-        Self { owner: ptr::null_mut(), access: 0 }
+        Self { owner: ptr::null_mut(), access: FPEN_DISABLED }
     }
 
     /// 启动时只启用 EL1 的 FP 访问，供内核保存和恢复现场。
     pub(crate) unsafe fn init_fp(&mut self) {
         // SAFETY: 本核独占初始化，内核使用 softfloat，在 ISB 后才允许访问 Q 寄存器。
         unsafe {
-            write_access(1);
+            write_access(FPEN_EL1_ONLY);
             moa_barrier::context_sync();
-            self.access = 1;
+            self.access = FPEN_EL1_ONLY;
         }
     }
 
@@ -43,7 +47,7 @@ impl FpOwner {
         unsafe {
             if self.owner == context {
                 self.save_owner();
-                self.set_access(1);
+                self.set_access(FPEN_EL1_ONLY);
             }
         }
     }
@@ -59,7 +63,7 @@ impl FpOwner {
     unsafe fn acquire(&mut self, context: *mut FpContext) {
         // SAFETY: 目标上下文已绑定，EL1 始终可以访问寄存器。
         unsafe {
-            self.set_access(3);
+            self.set_access(FPEN_EL0_AND_EL1);
             if self.owner != context {
                 self.switch_owner(context);
             }
@@ -96,7 +100,7 @@ pub(super) unsafe fn restore() {
         if (*thread).fp_used {
             fp.acquire((*thread).fp);
         } else {
-            fp.set_access(1);
+            fp.set_access(FPEN_EL1_ONLY);
         }
     }
 }

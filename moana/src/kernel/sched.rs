@@ -31,8 +31,8 @@ impl KernelState {
 
     #[inline(always)]
     pub(crate) unsafe fn account<C: KernelConfig>(&mut self, current: *mut Tcb, now: u64) -> bool {
-        let elapsed = now.saturating_sub(self.sched.now);
-        self.sched.now = now;
+        let elapsed = now.saturating_sub(self.sched.accounted_at);
+        self.sched.accounted_at = now;
         if current.is_null() || elapsed == 0 {
             return false;
         }
@@ -100,10 +100,12 @@ impl KernelState {
         // SAFETY: 统一调度出口串行维护运行、释放和域队列。
         unsafe {
             self.account::<C>(current, now);
-            if self.sched.domain_deadline != u64::MAX && now >= self.sched.domain_deadline {
+            if self.sched.domains.deadline != u64::MAX && now >= self.sched.domains.deadline {
                 self.advance_domain();
             }
-            if !self.sched.release.head.is_null() && (*self.sched.release.head).release_at <= now {
+            if !self.sched.release.waiting.head.is_null()
+                && (*self.sched.release.waiting.head).release_at <= now
+            {
                 self.release_due(now);
             }
             let selected = self.schedule(current);
@@ -125,9 +127,9 @@ impl KernelState {
             if !sc.is_null() {
                 (*sc).surrender();
                 if (*sc).period == 0
-                    && (*sc).ready(self.sched.now)
+                    && (*sc).ready(self.sched.accounted_at)
                     && !(*thread).queued
-                    && self.sched.ready_groups[usize::from(self.sched.domain)] == 0
+                    && self.sched.ready.groups[usize::from(self.sched.domains.current)] == 0
                 {
                     // 本核没有其他就绪线程，轮转后当前 SC 已取得完整的新时间片。
                     return;
@@ -144,18 +146,18 @@ impl KernelState {
     ///
     /// 当前线程及释放队列须由本核独占且链接有效。
     pub(crate) unsafe fn next_deadline(&self, current: *mut Tcb) -> Option<Tick> {
-        let mut deadline = self.sched.domain_deadline;
+        let mut deadline = self.sched.domains.deadline;
         // SAFETY: 调用者保证所有队列和 SC 有效。
         unsafe {
             if !current.is_null() {
                 let sc = (*current).sc;
                 if !sc.is_null() && (*sc).length != 0 {
                     let head = &*(*sc).refills.add((*sc).head);
-                    deadline = deadline.min(self.sched.now.saturating_add(head.amount));
+                    deadline = deadline.min(self.sched.accounted_at.saturating_add(head.amount));
                 }
             }
-            if !self.sched.release.head.is_null() {
-                deadline = deadline.min((*self.sched.release.head).release_at);
+            if !self.sched.release.waiting.head.is_null() {
+                deadline = deadline.min((*self.sched.release.waiting.head).release_at);
             }
         }
         (deadline != u64::MAX).then_some(Tick::from(deadline))
@@ -173,7 +175,7 @@ impl KernelState {
                 self.dequeue_ready(thread);
                 return;
             }
-            if (*sc).ready(self.sched.now) {
+            if (*sc).ready(self.sched.accounted_at) {
                 if thread != current {
                     self.enqueue_ready(thread);
                 }
@@ -192,22 +194,23 @@ impl KernelState {
     }
 
     pub(crate) const fn switch_domain(&mut self, index: usize) {
-        let domain = self.domains.entries[index].domain;
-        let duration = self.domains.entries[index].duration;
-        self.sched.domain = domain;
-        self.domains.index = index;
-        self.sched.domain_deadline = self.sched.now.saturating_add(duration);
+        let domain = self.sched.domains.entries[index].domain;
+        let duration = self.sched.domains.entries[index].duration;
+        self.sched.domains.current = domain;
+        self.sched.domains.index = index;
+        self.sched.domains.deadline = self.sched.accounted_at.saturating_add(duration);
         self.sched.reschedule = true;
     }
 
     const fn advance_domain(&mut self) {
-        let next = self.domains.index + 1;
-        let index =
-            if next >= self.domains.entries.len() || self.domains.entries[next].duration == 0 {
-                self.domains.start
-            } else {
-                next
-            };
+        let next = self.sched.domains.index + 1;
+        let index = if next >= self.sched.domains.entries.len()
+            || self.sched.domains.entries[next].duration == 0
+        {
+            self.sched.domains.start
+        } else {
+            next
+        };
         self.switch_domain(index);
     }
 
@@ -379,18 +382,18 @@ mod tests {
             }
             assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(10)));
             kernel.unbind_sc_thread(&raw mut contexts[4]);
-            assert_eq!(kernel.sched.release.tail, &raw mut threads[0]);
+            assert_eq!(kernel.sched.release.waiting.tail, &raw mut threads[0]);
             contexts[0].configure_refills(20, 1, 100, 2, false);
             kernel.refresh_sc(ptr::null_mut(), &raw mut contexts[0]);
             for (index, deadline) in [(2, 10), (1, 20), (3, 20), (0, 20)] {
-                let first = kernel.sched.release.head;
+                let first = kernel.sched.release.waiting.head;
                 assert_eq!(first, &raw mut threads[index]);
                 assert!((*first).release_links.previous.is_null());
                 assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(deadline)));
                 kernel.remove_release(first);
             }
-            assert_eq!(kernel.sched.release.head, ptr::null_mut());
-            assert_eq!(kernel.sched.release.tail, ptr::null_mut());
+            assert_eq!(kernel.sched.release.waiting.head, ptr::null_mut());
+            assert_eq!(kernel.sched.release.waiting.tail, ptr::null_mut());
             assert_eq!(kernel.next_deadline(ptr::null_mut()), None);
         }
     }
@@ -432,13 +435,13 @@ mod tests {
             second_sc.configure_refills(0, 100, 0, 2, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut first_sc, &raw mut first);
             kernel.bind_sc(ptr::null_mut(), &raw mut second_sc, &raw mut second);
-            kernel.domains.entries[0] = DomainEntry { domain: 0, duration: 10 };
-            kernel.domains.entries[1] = DomainEntry { domain: 1, duration: 20 };
+            kernel.sched.domains.entries[0] = DomainEntry { domain: 0, duration: 10 };
+            kernel.sched.domains.entries[1] = DomainEntry { domain: 1, duration: 20 };
             kernel.switch_domain(0);
             kernel.make_ready(&raw mut first);
             kernel.make_ready(&raw mut second);
-            assert_eq!(kernel.ready.queues[0][0].head, &raw mut first);
-            assert_eq!(kernel.ready.queues[1][0].head, &raw mut second);
+            assert_eq!(kernel.sched.ready.queues[0][0].head, &raw mut first);
+            assert_eq!(kernel.sched.ready.queues[1][0].head, &raw mut second);
             assert_eq!(kernel.finish_schedule::<TestBoard>(ptr::null_mut(), 0), &raw mut first);
             assert_eq!(kernel.tick::<TestBoard>(&raw mut first, 10), &raw mut second);
             assert_eq!(kernel.tick::<TestBoard>(&raw mut second, 30), &raw mut first);

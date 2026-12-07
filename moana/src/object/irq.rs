@@ -149,7 +149,7 @@ impl KernelState {
                         number,
                         self.topology.cpus,
                         cpu,
-                        cpu == self.topology.cpuid,
+                        cpu == self.cpuid,
                     );
                 }
             }

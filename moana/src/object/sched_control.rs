@@ -84,7 +84,7 @@ impl KernelState {
             let badge = request.word(3);
             let flags = request.word(4);
             (*sc).configure_refills(
-                self.sched.now,
+                self.sched.accounted_at,
                 budget,
                 period,
                 arch::word_to_usize(extra + SchedulingContext::MIN_REFILLS),
@@ -188,7 +188,7 @@ impl KernelState {
                 || !(*thread).sc.is_null()
                 || ((*thread).state != ThreadState::Runnable
                     && (*thread).state != ThreadState::Inactive
-                    && !(*sc).ready(self.sched.now))
+                    && !(*sc).ready(self.sched.accounted_at))
             {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
@@ -207,7 +207,7 @@ impl KernelState {
             (*sc).owner = thread;
             (*thread).sc = sc;
             if (*sc).sporadic() && thread != current {
-                (*sc).unblock(self.sched.now);
+                (*sc).unblock(self.sched.accounted_at);
             }
             self.refresh_sc(current, sc);
         }
@@ -243,8 +243,8 @@ impl KernelState {
             }
             self.refresh_sc(request.thread, sc);
             if (*target).state == ThreadState::Runnable
-                && (*sc).ready(self.sched.now)
-                && (*target).domain == self.sched.domain
+                && (*sc).ready(self.sched.accounted_at)
+                && (*target).domain == self.sched.domains.current
                 && (*target).priority >= (*caller).priority
             {
                 (*caller).yield_to = sc;
@@ -269,7 +269,7 @@ impl KernelState {
     ) -> Result<(), InvocationError> {
         let operation = DomainControlOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
-        let domain_count = u64::from(self.sched.domain_count);
+        let domain_count = u64::from(self.sched.domains.count);
         // SAFETY: 方法参数和对象种类在状态提交前完整验证。
         unsafe {
             match operation {
@@ -281,7 +281,7 @@ impl KernelState {
                         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
                     }
                     let thread = cap.pointer::<Tcb>();
-                    let pending = (*thread).release_at > self.sched.released_through;
+                    let pending = (*thread).release_at > self.sched.release.released_through;
                     self.remove_release(thread);
                     self.dequeue_ready(thread);
                     (*thread).domain = domain.truncate();
@@ -294,36 +294,36 @@ impl KernelState {
                     let index = arch::word_to_usize(request.word(0));
                     let domain = request.word(1);
                     let nanos = TimeNs::from(request.word(2));
-                    if index >= self.domains.entries.len() - 1 {
+                    if index >= self.sched.domains.entries.len() - 1 {
                         return Err(InvocationError::range(
                             0,
-                            (self.domains.entries.len() - 2) as u64,
+                            (self.sched.domains.entries.len() - 2) as u64,
                         ));
                     }
                     if domain >= domain_count {
                         return Err(InvocationError::range(0, domain_count - 1));
                     }
-                    if nanos.value() == 0 && (domain != 0 || index == self.domains.start) {
+                    if nanos.value() == 0 && (domain != 0 || index == self.sched.domains.start) {
                         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
                     }
                     let duration = Self::nanos_to_ticks::<C>(nanos, true)
                         .ok_or_else(|| InvocationError::argument(ErrorCode::InvalidArgument, 2))?;
-                    self.domains.entries[index] =
+                    self.sched.domains.entries[index] =
                         DomainEntry { domain: domain.truncate(), duration };
                 },
                 DomainControlOp::ScheduleSetStart => {
                     request.require(1, 0)?;
                     let index = arch::word_to_usize(request.word(0));
-                    if index >= self.domains.entries.len() {
+                    if index >= self.sched.domains.entries.len() {
                         return Err(InvocationError::range(
                             0,
-                            (self.domains.entries.len() - 1) as u64,
+                            (self.sched.domains.entries.len() - 1) as u64,
                         ));
                     }
-                    if self.domains.entries[index].duration == 0 {
+                    if self.sched.domains.entries[index].duration == 0 {
                         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
                     }
-                    self.domains.start = index;
+                    self.sched.domains.start = index;
                     self.switch_domain(index);
                 },
             }

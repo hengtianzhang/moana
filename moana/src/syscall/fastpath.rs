@@ -208,7 +208,7 @@ impl KernelState {
                 || !self.valid_vspace((*receiver).cap(TcbSlot::VSpace))
                 || ((*receiver).priority < (*sender).priority
                     && !self.highest_priority((*receiver).priority))
-                || (*receiver).domain != self.sched.domain
+                || (*receiver).domain != self.sched.domains.current
             {
                 return IpcPath::Invoke(slot);
             }
@@ -292,7 +292,7 @@ impl KernelState {
                 || !(*caller).sc.is_null()
                 || !self.valid_vspace((*caller).cap(TcbSlot::VSpace))
                 || !self.highest_priority((*caller).priority)
-                || (*caller).domain != self.sched.domain
+                || (*caller).domain != self.sched.domains.current
             {
                 return None;
             }

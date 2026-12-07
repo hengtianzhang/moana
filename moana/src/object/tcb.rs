@@ -531,7 +531,7 @@ impl KernelState {
     ) {
         // SAFETY: 必须在改变优先级之前，从使用旧优先级索引的队列摘除。
         unsafe {
-            let pending = (*thread).release_at > self.sched.released_through;
+            let pending = (*thread).release_at > self.sched.release.released_through;
             self.remove_release(thread);
             self.dequeue_ready(thread);
             let queue = (*thread).wait_queue;
@@ -674,7 +674,7 @@ impl KernelState {
             (*thread).state = ThreadState::Runnable;
             let sc = (*thread).sc;
             if !sc.is_null() && (*sc).sporadic() && thread != current {
-                (*sc).unblock(self.sched.now);
+                (*sc).unblock(self.sched.accounted_at);
             }
             self.enqueue_ready(thread);
         }

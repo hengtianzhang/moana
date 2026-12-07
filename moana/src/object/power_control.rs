@@ -26,7 +26,7 @@ const fn finish_cpu_on(status: i32) -> Result<(), InvocationError> {
 
 impl KernelState {
     fn cpu_state<C: KernelConfig>(&self, cpu: usize) -> Result<CpuState, InvocationError> {
-        if cpu == self.topology.cpuid {
+        if cpu == self.cpuid {
             return Ok(CpuState::Online);
         }
         // SAFETY: affinity 来自加载器的 CPU 表，层级零只查询该 PE。
@@ -60,7 +60,7 @@ impl KernelState {
                     self.syscall.result[0] = self.cpu_state::<C>(cpu)?.value();
                     self.syscall.result_len = 1;
                 } else {
-                    if cpu == self.topology.cpuid {
+                    if cpu == self.cpuid {
                         return Err(InvocationError::new(ErrorCode::ResourceBusy));
                     }
                     let target = &self.topology.cpus[cpu];
@@ -91,8 +91,7 @@ impl KernelState {
             | PowerControlOp::SuspendLight => {
                 if op == PowerControlOp::SuspendDeep {
                     for cpu in 0..self.topology.cpus.len() {
-                        if cpu != self.topology.cpuid && self.cpu_state::<C>(cpu)? != CpuState::Off
-                        {
+                        if cpu != self.cpuid && self.cpu_state::<C>(cpu)? != CpuState::Off {
                             return Err(InvocationError::new(ErrorCode::ResourceBusy));
                         }
                     }
@@ -101,9 +100,7 @@ impl KernelState {
                     // 管理应用负责协调下线顺序。固件中须还能看到另一颗在线的核。
                     let mut online = false;
                     for cpu in 0..self.topology.cpus.len() {
-                        if cpu != self.topology.cpuid
-                            && self.cpu_state::<C>(cpu)? == CpuState::Online
-                        {
+                        if cpu != self.cpuid && self.cpu_state::<C>(cpu)? == CpuState::Online {
                             online = true;
                             break;
                         }
@@ -112,18 +109,7 @@ impl KernelState {
                         return Err(InvocationError::new(ErrorCode::ResourceBusy));
                     }
                 }
-                #[cfg(all(
-                    target_arch = "aarch64",
-                    target_os = "none",
-                    target_abi = "softfloat"
-                ))]
-                return unsafe { arch::sleep::<C>(self, request.thread, op) };
-                #[cfg(not(all(
-                    target_arch = "aarch64",
-                    target_os = "none",
-                    target_abi = "softfloat"
-                )))]
-                Err(denied())
+                unsafe { arch::sleep::<C>(self, request.thread, op) }
             },
         }
     }
