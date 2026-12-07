@@ -36,7 +36,8 @@ impl KernelState {
                 return IpcPath::Slow;
             }
             let cap = &(*slot).cap;
-            if cap.kind() == CapabilityKind::IpiSignal && self.topology.cpus.len() <= 64 {
+            let kind = cap.kind_bits();
+            if kind == CapabilityKind::IpiSignal.value() && self.topology.cpus.len() <= 64 {
                 let signal = IpiSignalCap::from_raw_unchecked(cap);
                 let mask = signal.target_mask().read();
                 if mask.is_power_of_two() {
@@ -44,7 +45,7 @@ impl KernelState {
                     return IpcPath::Resume;
                 }
             }
-            if cap.kind() != CapabilityKind::Notification
+            if kind != CapabilityKind::Notification.value()
                 || !cap.rights().contains(CapRights::WRITE)
             {
                 return IpcPath::Invoke(slot);
@@ -70,7 +71,7 @@ impl KernelState {
             let lookup = slot_lookup((*current).cap(TcbSlot::CSpace));
             let Some(slot) = lookup(address).as_ref() else { return false };
             let cap = &slot.cap;
-            if cap.kind() != CapabilityKind::Endpoint || !cap.rights().contains(CapRights::WRITE) {
+            if !cap.is_kind(CapabilityKind::Endpoint) || !cap.rights().contains(CapRights::WRITE) {
                 return false;
             }
             let endpoint = cap.pointer::<Endpoint>();
@@ -97,20 +98,20 @@ impl KernelState {
             }
             let poll = matches!(syscall, Syscall::TryRecv | Syscall::TryRecvCall);
             let notification = match cap.kind() {
-                CapabilityKind::Notification => {
+                Some(CapabilityKind::Notification) => {
                     let n = cap.pointer::<Notification>();
                     if !(*n).bound.is_null() && (*n).bound != thread {
                         return false;
                     }
                     n
                 },
-                CapabilityKind::Endpoint => {
+                Some(CapabilityKind::Endpoint) => {
                     if matches!(syscall, Syscall::RecvCall | Syscall::TryRecvCall) {
                         let Some(slot) = lookup((*thread).frame.user.x[6]).as_ref() else {
                             return false;
                         };
                         let reply = &slot.cap;
-                        if reply.kind() != CapabilityKind::Reply
+                        if !reply.is_kind(CapabilityKind::Reply)
                             || !(*reply.pointer::<Reply>()).thread.is_null()
                         {
                             return false;
@@ -168,7 +169,7 @@ impl KernelState {
             }
             if !target.can_call_endpoint() {
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-                if target.kind() == CapabilityKind::IrqHandler
+                if target.is_kind(CapabilityKind::IrqHandler)
                     && MessageInfo::from(info).label() == moa_uapi::IrqHandlerOp::Ack.value()
                 {
                     self.ack_irq::<C>(target);
@@ -188,7 +189,6 @@ impl KernelState {
                     sender,
                     slot,
                     target,
-                    target.kind(),
                     MessageInfo::from(info),
                 ) {
                     (*sender).frame.user.x[0] = 0;
@@ -266,7 +266,7 @@ impl KernelState {
             let (endpoint_cap, reply_cap) =
                 lookup_ipc_pair((*server).cap(TcbSlot::CSpace), cap, reply_cap)?;
             if !endpoint_cap.permits(CapabilityKind::Endpoint, CapRights::READ)
-                || reply_cap.kind() != CapabilityKind::Reply
+                || !reply_cap.is_kind(CapabilityKind::Reply)
                 || reply_cap.pointer::<Reply>() != reply
             {
                 return None;

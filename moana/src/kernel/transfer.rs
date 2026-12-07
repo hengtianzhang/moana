@@ -105,7 +105,7 @@ impl KernelState {
                     };
                     let cap = &(*slot).cap;
                     if !endpoint.is_null()
-                        && cap.kind() == CapabilityKind::Endpoint
+                        && cap.is_kind(CapabilityKind::Endpoint)
                         && cap.pointer::<Endpoint>() == endpoint
                     {
                         ipc::store_word(&raw mut (*target).caps_or_badges[index], cap.data());
@@ -126,7 +126,7 @@ impl KernelState {
                         else {
                             break;
                         };
-                        if (*dest).cap.kind() != CapabilityKind::Null {
+                        if !(*dest).cap.is_empty() {
                             break;
                         }
                         let Ok(derived) = Self::derive_cap::<RAM_BASE>(slot, cap) else {

@@ -283,7 +283,7 @@ impl KernelState {
                 TcbOp::BindNotification => {
                     request.require(0, 1)?;
                     let cap = request.cap(0);
-                    if cap.kind() != CapabilityKind::Notification
+                    if !cap.is_kind(CapabilityKind::Notification)
                         || !cap.rights().contains(CapRights::READ)
                         || !(*thread).notification.is_null()
                     {
@@ -379,7 +379,7 @@ impl KernelState {
         // SAFETY: 源槽已经过调用者的 CSpace 查找。
         unsafe {
             let cap = &(*source).cap;
-            if cap.kind() != CapabilityKind::CNode {
+            if !cap.is_kind(CapabilityKind::CNode) {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             let cap =
@@ -408,7 +408,7 @@ impl KernelState {
         // SAFETY: 源槽已经过调用者的 CSpace 查找。
         unsafe {
             let cap = &(*source).cap;
-            if cap.kind() != CapabilityKind::VSpace {
+            if !cap.is_kind(CapabilityKind::VSpace) {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             Self::derive_cap::<RAM_BASE>(source, cap)
@@ -490,7 +490,7 @@ impl KernelState {
         // SAFETY: 验证能力类型、权限并派生后才允许进入线程内部槽。
         unsafe {
             let cap = &(*source).cap;
-            if cap.kind() == CapabilityKind::Null {
+            if cap.is_empty() {
                 return Ok(RawCap::NULL);
             }
             if !cap.can_call_endpoint() {
@@ -510,8 +510,8 @@ impl KernelState {
         // SAFETY: 目标为内部槽；删除旧引用后重新核对源，避免级联删除造成悬空能力。
         unsafe {
             self.delete_slot::<C, RAM_BASE>(current, destination)?;
-            if cap.kind() != CapabilityKind::Null {
-                if (*source).cap.kind() != cap.kind() || (*source).cap.address() != cap.address() {
+            if !cap.is_empty() {
+                if !(*source).cap.same_kind(cap) || (*source).cap.address() != cap.address() {
                     return Err(InvocationError::new(ErrorCode::IllegalOperation));
                 }
                 Self::insert_cap(source, destination, *cap);
@@ -521,7 +521,7 @@ impl KernelState {
     }
 
     unsafe fn authorized_priority(authority: &RawCap, value: u64) -> Result<u8, InvocationError> {
-        if authority.kind() != CapabilityKind::Tcb {
+        if !authority.is_kind(CapabilityKind::Tcb) {
             return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
         }
         // SAFETY: 类型已验证，TCB 能力保活目标对象。
@@ -637,7 +637,7 @@ impl KernelState {
         unsafe {
             let range = Self::register_range(request, 1)?;
             let cap = request.cap(0);
-            if cap.kind() != CapabilityKind::Tcb {
+            if !cap.is_kind(CapabilityKind::Tcb) {
                 return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
             }
             let source = cap.pointer::<Tcb>();

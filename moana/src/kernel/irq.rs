@@ -28,7 +28,7 @@ impl KernelState {
                 if !state.is_null() {
                     (*state).enabled_by_ack = false;
                     let notification = &(*state).notification.cap;
-                    if notification.kind() == CapabilityKind::Notification {
+                    if notification.is_kind(CapabilityKind::Notification) {
                         let target = notification.pointer::<Notification>();
                         let badge = notification.data();
                         self.send_signal(target, badge);

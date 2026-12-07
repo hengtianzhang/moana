@@ -25,11 +25,7 @@ pub(crate) struct CapabilitySlot {
 impl CapabilitySlot {
     /// 构造没有派生关系的槽；非空能力用于初始能力授予。
     pub(crate) const fn new(cap: RawCap) -> Self {
-        Self {
-            cap,
-            previous: ptr::null_mut(),
-            next_flags: if matches!(cap.kind(), CapabilityKind::Null) { 0 } else { 3 },
-        }
+        Self { cap, previous: ptr::null_mut(), next_flags: if cap.is_empty() { 0 } else { 3 } }
     }
 }
 
@@ -40,7 +36,7 @@ pub(crate) unsafe fn root_lookup(
 ) -> impl Fn(u64) -> Option<NonNull<CapabilitySlot>> + use<> {
     let radix = root.size_bits();
     let data = CapData::from(root.data());
-    let full = root.kind() == CapabilityKind::CNode && radix + data.guard_size() == 64;
+    let full = root.is_kind(CapabilityKind::CNode) && radix + data.guard_size() == 64;
     let guard = data.guard();
     let base = root.pointer::<CapabilitySlot>();
     move |address| {
@@ -160,7 +156,7 @@ unsafe fn walk_cspace(
     depth: u64,
     exact: bool,
 ) -> Result<*mut CapabilitySlot, LookupError> {
-    if root.kind() != CapabilityKind::CNode {
+    if !root.is_kind(CapabilityKind::CNode) {
         return Err(LookupError::InvalidRoot);
     }
     let mut remaining = depth;
@@ -193,7 +189,7 @@ unsafe fn walk_cspace(
         }
         // SAFETY: slot 指向上一行已经检查范围的有效能力槽。
         root = unsafe { &(*slot).cap };
-        if root.kind() != CapabilityKind::CNode {
+        if !root.is_kind(CapabilityKind::CNode) {
             if exact {
                 return Err(LookupError::DepthMismatch {
                     bits_left: remaining.truncate(),

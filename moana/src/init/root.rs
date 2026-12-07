@@ -270,20 +270,10 @@ unsafe fn publish_regions<C: KernelConfig>(
             let descriptor = bounds.add(index);
             descriptor.write(UntypedRegion::new(*range));
             records.add(index).write(BootMemory { range: *range, slot: next, kind });
-            let capability_kind = if kind == BootMemoryKind::Shared {
-                CapabilityKind::SharedUntyped
-            } else {
-                CapabilityKind::Untyped
-            };
             assert!(next < 1 << radix);
-            cnode.add(arch::word_to_usize(next)).write(CapabilitySlot::new(RawCap::new(
-                capability_kind,
-                descriptor as u64,
-                0,
-                CapRights::ALL,
-                0,
-                kind == BootMemoryKind::Device,
-            )));
+            cnode
+                .add(arch::word_to_usize(next))
+                .write(CapabilitySlot::new(RawCap::initial_untyped(descriptor, kind)));
             next += 1;
         });
         let spi = records.add(regions).cast::<u16>();

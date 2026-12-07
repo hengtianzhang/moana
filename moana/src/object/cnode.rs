@@ -31,23 +31,23 @@ impl KernelState {
         // SAFETY: slot 及其 MDB 链接由本核维护，cap 是 slot 的能力或其减权结果。
         unsafe {
             match cap.kind() {
-                CapabilityKind::Null
-                | CapabilityKind::IrqControl
-                | CapabilityKind::Zombie
-                | CapabilityKind::UnconfiguredIrqHandler
-                | CapabilityKind::UnconfiguredIpiSignal
-                | CapabilityKind::UnconfiguredAsidPool => {
-                    Err(InvocationError::new(ErrorCode::IllegalOperation))
-                },
-                CapabilityKind::Untyped | CapabilityKind::SharedUntyped
-                    if Self::has_children::<RAM_BASE>(slot) =>
-                {
+                None
+                | Some(
+                    CapabilityKind::IrqControl
+                    | CapabilityKind::Zombie
+                    | CapabilityKind::UnconfiguredIrqHandler
+                    | CapabilityKind::UnconfiguredIpiSignal
+                    | CapabilityKind::UnconfiguredAsidPool,
+                ) => Err(InvocationError::new(ErrorCode::IllegalOperation)),
+                Some(CapabilityKind::Untyped) if Self::has_children::<RAM_BASE>(slot) => {
                     Err(InvocationError::new(ErrorCode::RevokeFirst))
                 },
-                CapabilityKind::PageTable | CapabilityKind::VSpace if cap.mapping().asid() == 0 => {
+                Some(CapabilityKind::PageTable | CapabilityKind::VSpace)
+                    if cap.mapping().asid() == 0 =>
+                {
                     Err(InvocationError::new(ErrorCode::IllegalOperation))
                 },
-                CapabilityKind::Frame => {
+                Some(CapabilityKind::Frame) => {
                     Ok(FrameCap::from_raw_unchecked(cap).with_mapping(Mapping::NONE))
                 },
                 _ => Ok(*cap),
@@ -63,13 +63,15 @@ impl KernelState {
         // SAFETY: dest 是有效空槽且不同于 source，MDB 链由本核独占。
         unsafe {
             let old = &(*source).cap;
-            let revocable = old.is_untyped()
-                || (old.kind() == CapabilityKind::Frame
-                    && cap.kind() == CapabilityKind::DebugPatch)
-                || (matches!(old.kind(), CapabilityKind::Endpoint | CapabilityKind::Notification)
-                    && old.data() != cap.data());
-            let exhaust = old.is_untyped()
-                && cap.kind() == old.kind()
+            let untyped = old.is_kind(CapabilityKind::Untyped);
+            let revocable = untyped
+                || (old.is_kind(CapabilityKind::Frame) && cap.is_kind(CapabilityKind::DebugPatch))
+                || (matches!(
+                    old.kind(),
+                    Some(CapabilityKind::Endpoint | CapabilityKind::Notification)
+                ) && old.data() != cap.data());
+            let exhaust = untyped
+                && cap.is_kind(CapabilityKind::Untyped)
                 && old.address() == cap.address()
                 && old.untyped_bounds().1 == cap.untyped_bounds().1;
             if exhaust {
@@ -150,22 +152,22 @@ impl KernelState {
         unsafe {
             let a = &(*parent).cap;
             let b = &(*child).cap;
-            if a.kind() == CapabilityKind::Frame && b.kind() == CapabilityKind::DebugPatch {
+            if a.is_kind(CapabilityKind::Frame) && b.is_kind(CapabilityKind::DebugPatch) {
                 return a.address() == b.address();
             }
             if (*parent).next_flags & 2 == 0 {
                 return false;
             }
-            if a.is_untyped() {
+            if a.is_kind(CapabilityKind::Untyped) {
                 let (start, bytes) = a.untyped_bounds();
                 return Self::object_physical_address::<RAM_BASE>(b)
                     .is_some_and(|address| address >= start && address - start < bytes);
             }
-            if a.kind() != b.kind() || a.address() != b.address() {
+            if !a.same_kind(b) || a.address() != b.address() {
                 return false;
             }
             match a.kind() {
-                CapabilityKind::Endpoint | CapabilityKind::Notification => {
+                Some(CapabilityKind::Endpoint | CapabilityKind::Notification) => {
                     a.data() == 0 || (a.data() == b.data() && (*child).next_flags & 1 == 0)
                 },
                 _ => true,
@@ -179,7 +181,7 @@ impl KernelState {
             let cap = &(*slot).cap;
             for neighbour in [(*slot).previous, (*slot).next()] {
                 if !neighbour.is_null()
-                    && (*neighbour).cap.kind() == cap.kind()
+                    && (*neighbour).cap.same_kind(cap)
                     && (*neighbour).cap.address() == cap.address()
                 {
                     return false;
@@ -207,17 +209,19 @@ impl KernelState {
 
     fn object_physical_address<const RAM_BASE: u64>(cap: &RawCap) -> Option<u64> {
         match cap.kind() {
-            CapabilityKind::Untyped | CapabilityKind::SharedUntyped => Some(cap.untyped_bounds().0),
-            CapabilityKind::Frame | CapabilityKind::DebugPatch | CapabilityKind::IrqHandler => {
-                Some(cap.address())
-            },
-            CapabilityKind::Null
-            | CapabilityKind::SchedulingControl
-            | CapabilityKind::DomainControl
-            | CapabilityKind::IrqControl
-            | CapabilityKind::AsidControl
-            | CapabilityKind::PowerControl => None,
-            _ => Some((cap.pointer::<u8>() as u64).wrapping_sub(RAM_BASE)),
+            Some(CapabilityKind::Untyped) => Some(cap.untyped_bounds().0),
+            Some(
+                CapabilityKind::Frame | CapabilityKind::DebugPatch | CapabilityKind::IrqHandler,
+            ) => Some(cap.address()),
+            None
+            | Some(
+                CapabilityKind::SchedulingControl
+                | CapabilityKind::DomainControl
+                | CapabilityKind::IrqControl
+                | CapabilityKind::AsidControl
+                | CapabilityKind::PowerControl,
+            ) => None,
+            Some(_) => Some((cap.pointer::<u8>() as u64).wrapping_sub(RAM_BASE)),
         }
     }
 }
@@ -228,13 +232,13 @@ pub(crate) const fn update_data(
     preserve: bool,
 ) -> Result<RawCap, InvocationError> {
     let value = match cap.kind() {
-        CapabilityKind::Endpoint | CapabilityKind::Notification => {
+        Some(CapabilityKind::Endpoint | CapabilityKind::Notification) => {
             if preserve || cap.data() != 0 {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             data
         },
-        CapabilityKind::CNode => {
+        Some(CapabilityKind::CNode) => {
             let guard = CapData::from(data);
             if guard.guard_size() + cap.size_bits() > 64 {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
@@ -251,9 +255,11 @@ pub(crate) const fn update_data(
 
 pub(crate) fn mask_rights(cap: &RawCap, rights: CapRights) -> RawCap {
     let mask = match cap.kind() {
-        CapabilityKind::Endpoint | CapabilityKind::PowerControl => CapRights::ALL,
-        CapabilityKind::Notification | CapabilityKind::Frame => CapRights::READ | CapRights::WRITE,
-        CapabilityKind::Reply => CapRights::GRANT,
+        Some(CapabilityKind::Endpoint | CapabilityKind::PowerControl) => CapRights::ALL,
+        Some(CapabilityKind::Notification | CapabilityKind::Frame) => {
+            CapRights::READ | CapRights::WRITE
+        },
+        Some(CapabilityKind::Reply) => CapRights::GRANT,
         _ => return *cap,
     };
     cap.with_rights_mask(CapRights::from(rights.value() | !mask.value()))
@@ -287,7 +293,7 @@ impl KernelState {
                 },
                 CNodeOp::CancelBadgedSends => {
                     let cap = &(*dest).cap;
-                    if cap.kind() != CapabilityKind::Endpoint || cap.rights() != CapRights::ALL {
+                    if !cap.is_kind(CapabilityKind::Endpoint) || cap.rights() != CapRights::ALL {
                         return Err(InvocationError::new(ErrorCode::IllegalOperation));
                     }
                     let endpoint = cap.pointer::<Endpoint>();
@@ -302,7 +308,7 @@ impl KernelState {
                 _ => 4,
             };
             invocation.require(words, 1)?;
-            if (*dest).cap.kind() != CapabilityKind::Null {
+            if !(*dest).cap.is_empty() {
                 return Err(InvocationError::new(ErrorCode::DeleteFirst));
             }
             let source =
@@ -342,7 +348,7 @@ impl KernelState {
             if pivot == source || pivot == dest {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
-            if dest != source && (*dest).cap.kind() != CapabilityKind::Null {
+            if dest != source && !(*dest).cap.is_empty() {
                 return Err(InvocationError::new(ErrorCode::DeleteFirst));
             }
             let pivot_cap = update_data(&(*pivot).cap, invocation.word(2), true)?;
@@ -378,14 +384,14 @@ impl KernelState {
         unsafe {
             loop {
                 let cap = (*slot).cap;
-                if cap.kind() == CapabilityKind::Null {
+                if cap.is_empty() {
                     return Ok(());
                 }
-                if cap.kind() != CapabilityKind::Zombie {
+                if !cap.is_kind(CapabilityKind::Zombie) {
                     let final_cap = Self::final_cap(slot);
                     let remainder =
                         self.finalise_cap::<C, RAM_BASE>(current, slot, &cap, final_cap)?;
-                    if remainder.kind() == CapabilityKind::Null {
+                    if remainder.is_empty() {
                         Self::empty_slot(slot);
                         return Ok(());
                     }
@@ -426,10 +432,10 @@ impl KernelState {
         // SAFETY: slot 的能力有效，仅最后一份能力销毁对象和它持有的链接。
         unsafe {
             match cap.kind() {
-                CapabilityKind::Endpoint if final_cap => {
+                Some(CapabilityKind::Endpoint) if final_cap => {
                     self.cancel_waiters(Endpoint::wait_queue(cap.pointer()));
                 },
-                CapabilityKind::Notification if final_cap => {
+                Some(CapabilityKind::Notification) if final_cap => {
                     let notification = cap.pointer::<Notification>();
                     self.cancel_waiters(&raw mut (*notification).waiters);
                     if !(*notification).bound.is_null() {
@@ -441,20 +447,20 @@ impl KernelState {
                         (*notification).sc = ptr::null_mut();
                     }
                 },
-                CapabilityKind::Reply if final_cap => {
+                Some(CapabilityKind::Reply) if final_cap => {
                     self.cancel_reply(cap.pointer::<Reply>(), true);
                 },
-                CapabilityKind::SchedulingContext if final_cap => {
+                Some(CapabilityKind::SchedulingContext) if final_cap => {
                     self.forget_sc::<C>(cap.pointer::<SchedulingContext>());
                 },
-                CapabilityKind::FpContext if final_cap => {
+                Some(CapabilityKind::FpContext) if final_cap => {
                     self.detach_fp_context(current, cap.pointer());
                 },
-                CapabilityKind::DebugContext if final_cap => {
+                Some(CapabilityKind::DebugContext) if final_cap => {
                     self.detach_debug::<C>(current, cap.pointer());
                 },
-                CapabilityKind::DebugPatch => Self::restore_debug_patch::<C>(slot),
-                CapabilityKind::Tcb if final_cap => {
+                Some(CapabilityKind::DebugPatch) => Self::restore_debug_patch::<C>(slot),
+                Some(CapabilityKind::Tcb) if final_cap => {
                     let thread = cap.pointer::<Tcb>();
                     if !(*thread).fp.is_null() {
                         self.detach_fp_context(current, (*thread).fp);
@@ -480,7 +486,7 @@ impl KernelState {
                         false,
                     ));
                 },
-                CapabilityKind::CNode if final_cap => {
+                Some(CapabilityKind::CNode) if final_cap => {
                     return Ok(RawCap::new(
                         CapabilityKind::Zombie,
                         cap.address(),
@@ -490,13 +496,15 @@ impl KernelState {
                         false,
                     ));
                 },
-                CapabilityKind::VSpace
-                | CapabilityKind::PageTable
-                | CapabilityKind::Frame
-                | CapabilityKind::AsidPool => {
+                Some(
+                    CapabilityKind::VSpace
+                    | CapabilityKind::PageTable
+                    | CapabilityKind::Frame
+                    | CapabilityKind::AsidPool,
+                ) => {
                     self.finalise_vm::<C, RAM_BASE>(slot, cap, final_cap)?;
                 },
-                CapabilityKind::IrqHandler if final_cap => {
+                Some(CapabilityKind::IrqHandler) if final_cap => {
                     self.finalise_irq::<C, RAM_BASE>(current, cap)?;
                 },
                 _ => {},
@@ -523,7 +531,7 @@ impl KernelState {
 
 unsafe fn require_source(slot: *mut CapabilitySlot) -> Result<(), InvocationError> {
     // SAFETY: 调用方已完成槽寻址，这里只读取能力类型。
-    if unsafe { (*slot).cap.kind() } == CapabilityKind::Null {
+    if unsafe { (*slot).cap.is_empty() } {
         Err(InvocationError::Lookup {
             source: true,
             reason: LookupError::MissingCapability { bits_left: 0 },

@@ -86,10 +86,9 @@ impl Invocation {
     ) -> Result<&RawCap, InvocationError> {
         // SAFETY: 调用者已经验证请求至少携带一个能力。
         let cap = unsafe { self.cap(0) };
-        let kind = cap.kind();
-        if kind == unconfigured {
+        if cap.is_kind(unconfigured) {
             Ok(cap)
-        } else if kind == configured {
+        } else if cap.is_kind(configured) {
             Err(InvocationError::new(ErrorCode::IllegalOperation))
         } else {
             Err(InvocationError::argument(ErrorCode::InvalidCapability, 0))

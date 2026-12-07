@@ -12,13 +12,9 @@ use crate::arch;
 
 repr_enum! {
     /// 内核能力种类，不作为用户 ABI 编号。
-    pub(crate) enum CapabilityKind: u64, start = 0, step = 1 {
-        /// 空能力。
-        Null,
+    pub(crate) enum CapabilityKind: u64, start = 1, step = 1 {
         /// 未重类型化内存。
         Untyped,
-        /// 只允许创建子 Untyped 或 Frame 的共享 RAM。
-        SharedUntyped,
         /// 能力槽表。
         CNode,
         /// 线程。
@@ -133,13 +129,33 @@ impl RawCap {
         }
     }
 
-    /// 返回能力的实际种类。
+    /// 返回已登记的能力种类。空槽和保留编号返回 `None`。
     #[inline(always)]
-    pub(crate) const fn kind(&self) -> CapabilityKind {
-        match CapabilityKind::try_from((self.meta & Self::KIND_MASK) >> Self::KIND_SHIFT) {
-            Some(kind) => kind,
-            None => CapabilityKind::Null,
-        }
+    pub(crate) const fn kind(&self) -> Option<CapabilityKind> {
+        CapabilityKind::try_from(self.kind_bits())
+    }
+
+    /// 读取类型位的编码，供快速路径匹配固定编号。
+    #[inline(always)]
+    pub(crate) const fn kind_bits(&self) -> u64 {
+        (self.meta & Self::KIND_MASK) >> Self::KIND_SHIFT
+    }
+
+    /// 零类型位表示可供安装能力的空槽。
+    #[inline(always)]
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.meta & Self::KIND_MASK == 0
+    }
+
+    #[inline(always)]
+    pub(crate) const fn is_kind(&self, kind: CapabilityKind) -> bool {
+        self.meta & Self::KIND_MASK == kind.value() << Self::KIND_SHIFT
+    }
+
+    /// 比较两份能力写入槽中的类型位。
+    #[inline(always)]
+    pub(crate) const fn same_kind(&self, other: &Self) -> bool {
+        (self.meta ^ other.meta) & Self::KIND_MASK == 0
     }
 
     /// 同时匹配能力类型的编码和所需的全部权限位。
@@ -237,7 +253,7 @@ impl<const KIND: u64> Cap<KIND> {
 
     #[inline(always)]
     pub(crate) const fn try_from_raw(raw: &RawCap) -> Option<&Self> {
-        if raw.meta & RawCap::KIND_MASK == Self::VERIFIED_KIND.value() << RawCap::KIND_SHIFT {
+        if raw.is_kind(Self::VERIFIED_KIND) {
             // SAFETY: 位比较已确认类型，借用沿用原始能力的生命周期。
             Some(unsafe { Self::from_raw_unchecked(raw) })
         } else {
@@ -295,13 +311,25 @@ mod tests {
     use super::{Cap, CapabilityKind, RawCap};
 
     #[test]
+    fn capability_tags_start_at_one_and_empty_has_no_kind() {
+        assert_eq!(CapabilityKind::Untyped.value(), 1);
+        assert_eq!(CapabilityKind::Tcb.value(), 3);
+        assert_eq!(CapabilityKind::UnconfiguredAsidPool.value(), 25);
+        assert_eq!(RawCap::NULL.kind(), None);
+        assert!(RawCap::NULL.is_empty());
+        let reserved = RawCap { data: 0, meta: RawCap::KIND_MASK };
+        assert_eq!(reserved.kind(), None);
+        assert!(!reserved.is_empty());
+    }
+
+    #[test]
     fn typed_encoding_reserves_the_header_and_borrows_the_original_storage() {
         type Control = Cap<{ CapabilityKind::AsidControl.value() }>;
         type Frame = Cap<{ CapabilityKind::Frame.value() }>;
 
         // SAFETY: ASID 控制能力只使用公共字段。试写头部的位会被编码器掩掉。
         let raw = unsafe { Control::encode(0, RawCap::HEADER_MASK, CapRights::NONE) }.into_raw();
-        assert_eq!(raw.kind(), CapabilityKind::AsidControl);
+        assert_eq!(raw.kind(), Some(CapabilityKind::AsidControl));
         assert_eq!(raw.rights(), CapRights::NONE);
         assert!(Frame::try_from_raw(&raw).is_none());
         let control = Control::try_from_raw(&raw).unwrap();

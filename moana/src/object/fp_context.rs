@@ -74,7 +74,7 @@ impl KernelState {
                 FpContextOp::Bind => {
                     request.require(0, 1)?;
                     let cap = request.cap(0);
-                    if cap.kind() != CapabilityKind::Tcb {
+                    if !cap.is_kind(CapabilityKind::Tcb) {
                         return Err(InvocationError::argument(ErrorCode::InvalidCapability, 1));
                     }
                     FpContext::bind(context, cap.pointer())?;

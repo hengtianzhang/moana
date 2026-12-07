@@ -40,14 +40,16 @@ impl KernelState {
         unsafe {
             let cap = &(*request.slot).cap;
             match cap.kind() {
-                CapabilityKind::IrqControl => match IrqControlOp::try_from(request.label) {
+                Some(CapabilityKind::IrqControl) => match IrqControlOp::try_from(request.label) {
                     Some(IrqControlOp::ConfigureHandler) => {
                         self.configure_irq_handler::<C>(request)
                     },
                     Some(IrqControlOp::ConfigureIpiSignal) => self.configure_ipi_signal(request),
                     None => Err(InvocationError::new(ErrorCode::IllegalOperation)),
                 },
-                CapabilityKind::IrqHandler => self.invoke_irq_handler::<C, RAM_BASE>(request, cap),
+                Some(CapabilityKind::IrqHandler) => {
+                    self.invoke_irq_handler::<C, RAM_BASE>(request, cap)
+                },
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             }
         }
@@ -177,7 +179,7 @@ impl KernelState {
                 IrqHandlerOp::SetNotification => {
                     request.require(0, 1)?;
                     let notification = request.cap(0);
-                    if notification.kind() != CapabilityKind::Notification
+                    if !notification.is_kind(CapabilityKind::Notification)
                         || !notification.rights().contains(CapRights::WRITE)
                     {
                         return Err(InvocationError::argument(ErrorCode::InvalidCapability, 1));

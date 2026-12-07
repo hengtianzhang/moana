@@ -43,7 +43,7 @@ impl KernelState {
                     let reply_address = (*thread).frame.user.x[6];
                     if let Ok(slot) =
                         lookup_slot((*thread).cap(TcbSlot::CSpace), reply_address, 64, false, true)
-                        && (*slot).cap.kind() == CapabilityKind::Reply
+                        && (*slot).cap.is_kind(CapabilityKind::Reply)
                     {
                         let cap = &(*slot).cap;
                         self.send_reply::<RAM_BASE>(thread, cap.pointer(), cap.rights());
@@ -89,7 +89,7 @@ impl KernelState {
             if let Some(thread) = self.begin_syscall::<C, RAM_BASE>(current, now) {
                 let cap = &(*slot).cap;
                 if op == Syscall::Send
-                    && cap.kind() == CapabilityKind::Endpoint
+                    && cap.is_kind(CapabilityKind::Endpoint)
                     && cap.rights().contains(CapRights::WRITE)
                     && MessageInfo::from((*thread).frame.user.x[1]).extra_caps() == 0
                 {
@@ -177,11 +177,12 @@ impl KernelState {
         unsafe {
             let cap = &(*slot).cap;
             let kind = cap.kind();
-            if kind == CapabilityKind::Notification && cap.rights().contains(CapRights::WRITE) {
+            if kind == Some(CapabilityKind::Notification) && cap.rights().contains(CapRights::WRITE)
+            {
                 self.send_signal(cap.pointer::<Notification>(), cap.data());
                 return;
             }
-            if kind == CapabilityKind::IpiSignal {
+            if kind == Some(CapabilityKind::IpiSignal) {
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
                 self.signal_ipi::<C>(crate::object::IpiSignalCap::from_raw_unchecked(cap));
                 return;
@@ -189,13 +190,15 @@ impl KernelState {
             if combined
                 && matches!(
                     kind,
-                    CapabilityKind::Tcb
-                        | CapabilityKind::FpContext
-                        | CapabilityKind::DebugContext
-                        | CapabilityKind::CNode
-                        | CapabilityKind::DomainControl
-                        | CapabilityKind::SchedulingControl
-                        | CapabilityKind::SchedulingContext
+                    Some(
+                        CapabilityKind::Tcb
+                            | CapabilityKind::FpContext
+                            | CapabilityKind::DebugContext
+                            | CapabilityKind::CNode
+                            | CapabilityKind::DomainControl
+                            | CapabilityKind::SchedulingControl
+                            | CapabilityKind::SchedulingContext,
+                    )
                 )
             {
                 return;
@@ -211,33 +214,35 @@ impl KernelState {
             };
             self.syscall.result_len = 0;
             let result = match kind {
-                CapabilityKind::Endpoint if cap.rights().contains(CapRights::WRITE) => {
+                Some(CapabilityKind::Endpoint) if cap.rights().contains(CapRights::WRITE) => {
                     self.send_ipc::<RAM_BASE>(thread, *cap, blocking, call, donate);
                     return;
                 },
-                CapabilityKind::Reply => {
+                Some(CapabilityKind::Reply) => {
                     self.send_reply::<RAM_BASE>(thread, cap.pointer(), cap.rights());
                     return;
                 },
-                CapabilityKind::SharedUntyped | CapabilityKind::Untyped => {
-                    self.invoke_untyped::<C, RAM_BASE>(&invocation)
-                },
-                CapabilityKind::FpContext => self.invoke_fp_context(&invocation, call),
-                CapabilityKind::DebugContext => self.invoke_debug::<C, RAM_BASE>(&invocation),
-                CapabilityKind::CNode => self.invoke_cnode::<C, RAM_BASE>(&invocation),
-                CapabilityKind::Tcb => self.invoke_tcb::<C, RAM_BASE>(&invocation, call),
-                CapabilityKind::SchedulingContext
-                | CapabilityKind::SchedulingControl
-                | CapabilityKind::DomainControl => self.invoke_sched::<C>(&invocation),
-                CapabilityKind::Frame => self.invoke_frame::<C, RAM_BASE>(&invocation),
-                CapabilityKind::VSpace
-                | CapabilityKind::PageTable
-                | CapabilityKind::AsidControl
-                | CapabilityKind::AsidPool => self.invoke_vm::<C, RAM_BASE>(&invocation),
-                CapabilityKind::IrqControl | CapabilityKind::IrqHandler => {
+                Some(CapabilityKind::Untyped) => self.invoke_untyped::<C, RAM_BASE>(&invocation),
+                Some(CapabilityKind::FpContext) => self.invoke_fp_context(&invocation, call),
+                Some(CapabilityKind::DebugContext) => self.invoke_debug::<C, RAM_BASE>(&invocation),
+                Some(CapabilityKind::CNode) => self.invoke_cnode::<C, RAM_BASE>(&invocation),
+                Some(CapabilityKind::Tcb) => self.invoke_tcb::<C, RAM_BASE>(&invocation, call),
+                Some(
+                    CapabilityKind::SchedulingContext
+                    | CapabilityKind::SchedulingControl
+                    | CapabilityKind::DomainControl,
+                ) => self.invoke_sched::<C>(&invocation),
+                Some(CapabilityKind::Frame) => self.invoke_frame::<C, RAM_BASE>(&invocation),
+                Some(
+                    CapabilityKind::VSpace
+                    | CapabilityKind::PageTable
+                    | CapabilityKind::AsidControl
+                    | CapabilityKind::AsidPool,
+                ) => self.invoke_vm::<C, RAM_BASE>(&invocation),
+                Some(CapabilityKind::IrqControl | CapabilityKind::IrqHandler) => {
                     self.invoke_irq::<C, RAM_BASE>(&invocation)
                 },
-                CapabilityKind::PowerControl => self.invoke_power_control::<C>(&invocation),
+                Some(CapabilityKind::PowerControl) => self.invoke_power_control::<C>(&invocation),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             };
             if call
@@ -340,13 +345,13 @@ impl KernelState {
                 return;
             }
             match cap.kind() {
-                CapabilityKind::Endpoint => {
+                Some(CapabilityKind::Endpoint) => {
                     let reply = if with_reply {
                         let address = (*thread).frame.user.x[6];
                         let Some(slot) = self.receive_slot::<RAM_BASE>(thread, address) else {
                             return;
                         };
-                        if (*slot).cap.kind() != CapabilityKind::Reply {
+                        if !(*slot).cap.is_kind(CapabilityKind::Reply) {
                             self.receive_invalid::<RAM_BASE>(thread, address);
                             return;
                         }
@@ -356,7 +361,7 @@ impl KernelState {
                     };
                     self.receive_ipc::<RAM_BASE>(thread, cap.pointer(), blocking, reply);
                 },
-                CapabilityKind::Notification => {
+                Some(CapabilityKind::Notification) => {
                     let notification = cap.pointer::<Notification>();
                     if !(*notification).bound.is_null() && (*notification).bound != thread {
                         self.receive_invalid::<RAM_BASE>(thread, address);

@@ -31,9 +31,9 @@ impl KernelState {
         // SAFETY: 分发已解析并保活目标能力和附带槽，参数按方法逐项检查。
         unsafe {
             match (*request.slot).cap.kind() {
-                CapabilityKind::SchedulingControl => self.configure_sc::<C>(request),
-                CapabilityKind::SchedulingContext => self.invoke_sc::<C>(request),
-                CapabilityKind::DomainControl => self.invoke_domain_control::<C>(request),
+                Some(CapabilityKind::SchedulingControl) => self.configure_sc::<C>(request),
+                Some(CapabilityKind::SchedulingContext) => self.invoke_sc::<C>(request),
+                Some(CapabilityKind::DomainControl) => self.invoke_domain_control::<C>(request),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             }
         }
@@ -50,7 +50,7 @@ impl KernelState {
         // SAFETY: 消息长度和附带能力数已检查。
         unsafe {
             let cap = request.cap(0);
-            if cap.kind() != CapabilityKind::SchedulingContext {
+            if !cap.is_kind(CapabilityKind::SchedulingContext) {
                 return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
             }
             let budget_ns = TimeNs::from(request.word(0));
@@ -111,12 +111,12 @@ impl KernelState {
                     request.require(0, 1)?;
                     let cap = request.cap(0);
                     match cap.kind() {
-                        CapabilityKind::Tcb => {
+                        Some(CapabilityKind::Tcb) => {
                             let thread = cap.pointer::<Tcb>();
                             self.check_sc_bind(sc, thread)?;
                             self.bind_sc(request.thread, sc, thread);
                         },
-                        CapabilityKind::Notification => {
+                        Some(CapabilityKind::Notification) => {
                             let notification = cap.pointer::<Notification>();
                             if !(*sc).notification.is_null() || !(*notification).sc.is_null() {
                                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
@@ -147,14 +147,14 @@ impl KernelState {
                     request.require(0, 1)?;
                     let cap = request.cap(0);
                     match cap.kind() {
-                        CapabilityKind::Tcb => {
+                        Some(CapabilityKind::Tcb) => {
                             let thread = cap.pointer::<Tcb>();
                             if (*sc).owner != thread || thread == request.thread {
                                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
                             }
                             self.unbind_sc_thread(sc);
                         },
-                        CapabilityKind::Notification => {
+                        Some(CapabilityKind::Notification) => {
                             let notification = cap.pointer::<Notification>();
                             if (*sc).notification != notification {
                                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
@@ -277,7 +277,7 @@ impl KernelState {
                     request.require(1, 1)?;
                     let domain = request.word(0);
                     let cap = request.cap(0);
-                    if domain >= domain_count || cap.kind() != CapabilityKind::Tcb {
+                    if domain >= domain_count || !cap.is_kind(CapabilityKind::Tcb) {
                         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
                     }
                     let thread = cap.pointer::<Tcb>();

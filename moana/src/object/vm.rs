@@ -132,10 +132,10 @@ impl KernelState {
         unsafe {
             let cap = &(*request.slot).cap;
             match cap.kind() {
-                CapabilityKind::PageTable => self.invoke_page_table::<RAM_BASE>(request),
-                CapabilityKind::VSpace => self.invoke_vspace::<C, RAM_BASE>(request, cap),
-                CapabilityKind::AsidControl => self.configure_asid_pool::<C>(request),
-                CapabilityKind::AsidPool => self.assign_asid::<C>(request, cap),
+                Some(CapabilityKind::PageTable) => self.invoke_page_table::<RAM_BASE>(request),
+                Some(CapabilityKind::VSpace) => self.invoke_vspace::<C, RAM_BASE>(request, cap),
+                Some(CapabilityKind::AsidControl) => self.configure_asid_pool::<C>(request),
+                Some(CapabilityKind::AsidPool) => self.assign_asid::<C>(request, cap),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             }
         }
@@ -147,14 +147,14 @@ impl KernelState {
         thread: *mut super::Tcb,
         slot: *mut CapabilitySlot,
         target: &RawCap,
-        kind: CapabilityKind,
         info: moa_uapi::MessageInfo,
     ) -> bool {
         use moa_sizes::Sizes;
 
         let label = info.label();
-        let cache = match kind {
-            CapabilityKind::Frame => matches!(
+        let is_frame = target.is_kind(CapabilityKind::Frame);
+        let cache = if is_frame {
+            matches!(
                 FrameOp::try_from(label),
                 Some(
                     FrameOp::CleanData
@@ -162,8 +162,9 @@ impl KernelState {
                         | FrameOp::CleanInvalidateData
                         | FrameOp::UnifyInstruction
                 )
-            ),
-            CapabilityKind::VSpace => matches!(
+            )
+        } else if target.is_kind(CapabilityKind::VSpace) {
+            matches!(
                 VSpaceOp::try_from(label),
                 Some(
                     VSpaceOp::CleanData
@@ -171,13 +172,14 @@ impl KernelState {
                         | VSpaceOp::CleanInvalidateData
                         | VSpaceOp::UnifyInstruction
                 )
-            ),
-            _ => false,
+            )
+        } else {
+            false
         };
         if !cache || info.nr_mrs() != 2 {
             return false;
         }
-        // SAFETY: kind 来自目标槽，cache 已验证类型。消息字来自已保存的现场，
+        // SAFETY: cache 已验证目标类型。消息字来自已保存的现场，
         // 小范围请求仍经过完整的映射校验。
         unsafe {
             let start = (*thread).frame.user.x[2];
@@ -189,7 +191,7 @@ impl KernelState {
                 return false;
             }
             let Ok(request) = Invocation::decode(thread, slot) else { return false };
-            if kind == CapabilityKind::Frame {
+            if is_frame {
                 self.invoke_frame::<C, RAM_BASE>(&request).is_ok()
             } else {
                 self.invoke_vspace::<C, RAM_BASE>(&request, target).is_ok()
@@ -199,7 +201,7 @@ impl KernelState {
 
     #[inline(always)]
     pub(crate) fn valid_vspace(&self, cap: &RawCap) -> bool {
-        if cap.kind() != CapabilityKind::VSpace {
+        if !cap.is_kind(CapabilityKind::VSpace) {
             return false;
         }
         let mapping = cap.mapping();
@@ -227,7 +229,7 @@ impl KernelState {
 
     #[inline(always)]
     fn validate_vspace(&self, cap: &RawCap, index: u64) -> Result<*mut u64, InvocationError> {
-        if cap.kind() != CapabilityKind::VSpace || cap.mapping().asid() == 0 {
+        if !cap.is_kind(CapabilityKind::VSpace) || cap.mapping().asid() == 0 {
             return Err(invalid_cap(index));
         }
         let root = self.root_for_asid(cap.mapping().asid())?;
@@ -599,7 +601,7 @@ impl KernelState {
         // SAFETY: 池指针必须匹配全局登记，目标 VSpace 还没有可派生的 ASID。
         unsafe {
             let vspace = request.cap(0);
-            if vspace.kind() != CapabilityKind::VSpace || vspace.mapping().asid() != 0 {
+            if !vspace.is_kind(CapabilityKind::VSpace) || vspace.mapping().asid() != 0 {
                 return Err(invalid_cap(1));
             }
             let base = arch::word_to_usize(cap.data());
@@ -650,18 +652,20 @@ impl KernelState {
         unsafe {
             // 内部 VSpace 槽可随撤销而清空，删除 ASID 池也会使根表登记失效。
             // 返回用户态前须按仍有效的能力重新选择 TTBR0。
-            if matches!(cap.kind(), CapabilityKind::VSpace | CapabilityKind::AsidPool) {
+            if matches!(cap.kind(), Some(CapabilityKind::VSpace | CapabilityKind::AsidPool)) {
                 self.syscall.restore_registers = true;
             }
             match cap.kind() {
-                CapabilityKind::Frame => {
+                Some(CapabilityKind::Frame) => {
                     self.unmap_frame::<RAM_BASE>(FrameCap::from_raw_unchecked(cap));
                 },
-                CapabilityKind::PageTable if final_cap => self.unmap_page_table::<RAM_BASE>(cap),
-                CapabilityKind::VSpace if final_cap => {
+                Some(CapabilityKind::PageTable) if final_cap => {
+                    self.unmap_page_table::<RAM_BASE>(cap);
+                },
+                Some(CapabilityKind::VSpace) if final_cap => {
                     self.delete_asid(cap.mapping().asid(), cap.pointer::<u64>());
                 },
-                CapabilityKind::AsidPool if final_cap => {
+                Some(CapabilityKind::AsidPool) if final_cap => {
                     let base = arch::word_to_usize(cap.data());
                     if base >= 1usize << C::ASID_BITS || !base.is_multiple_of(512) {
                         return Err(invalid_cap(0));

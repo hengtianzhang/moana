@@ -5,7 +5,9 @@ use core::mem::size_of;
 use core::ptr;
 
 use moa_sizes::Sizes;
-use moa_uapi::{CapRights, ErrorCode, LookupError, ObjectType, PhysRange, UntypedOp};
+use moa_uapi::{
+    BootMemoryKind, CapRights, ErrorCode, LookupError, ObjectType, PhysRange, UntypedOp,
+};
 
 use super::{
     AsidPool, DebugContext, Endpoint, FpContext, FrameCap, IrqState, Mapping, Notification, Refill,
@@ -31,28 +33,65 @@ impl UntypedRegion {
 
 impl RawCap {
     const EXACT_UNTYPED: u8 = 1;
+    // Untyped 的大小编码只使用 0、1 和 35–47，保留其中的第 4 位给共享属性。
+    const SHARED_UNTYPED_BIT: u8 = 1 << 4;
 
-    pub(super) const fn is_untyped(&self) -> bool {
-        matches!(self.kind(), CapabilityKind::Untyped | CapabilityKind::SharedUntyped)
+    /// 建立指向启动区间描述符的 Untyped。
+    ///
+    /// # Safety
+    /// region 须指向本核持有的常驻描述符，内存类型须与该区间一致。
+    pub(crate) unsafe fn initial_untyped(
+        region: *mut UntypedRegion,
+        memory: BootMemoryKind,
+    ) -> Self {
+        let shared = if memory == BootMemoryKind::Shared { Self::SHARED_UNTYPED_BIT } else { 0 };
+        // SAFETY: 描述符在能力存续期间有效，大小编码零表示描述符。
+        unsafe {
+            Self::new(
+                CapabilityKind::Untyped,
+                region as u64,
+                0,
+                CapRights::ALL,
+                shared,
+                memory == BootMemoryKind::Device,
+            )
+        }
+    }
+
+    const fn untyped_size_bits(&self) -> u64 {
+        self.size_bits() & !(Self::SHARED_UNTYPED_BIT as u64)
+    }
+
+    const fn untyped_shared_bit(&self) -> u8 {
+        self.size_bits().truncate::<u8>() & Self::SHARED_UNTYPED_BIT
     }
 
     /// 创建子 Untyped。能装入 32 位的长度和游标均按 8 字节计，放在同一个数据字内。
     ///
     /// # Safety
-    /// 物理范围已验证为独占。超过精确编码上限的大小必须为 2 的幂。
-    unsafe fn child_untyped(parent: &Self, physical: u64, size: u64) -> Self {
+    /// 父能力须为 Untyped，物理范围须由 Retype 验证。超过精确编码上限的大小必须为 2 的幂。
+    unsafe fn child_untyped(&self, physical: u64, size: u64) -> Self {
         let (bits, data) = if size <= UntypedOp::MAX_EXACT_SIZE {
             (Self::EXACT_UNTYPED, (size / u64::SZ_8) << u32::BITS)
         } else {
             (size.trailing_zeros().truncate(), 0)
         };
-        // SAFETY: 范围已由 Retype 验证，内存类型和设备属性沿用父能力。
-        unsafe { Self::new(parent.kind(), physical, data, CapRights::ALL, bits, parent.device()) }
+        // SAFETY: 范围已由 Retype 验证，内存类型沿用父能力。
+        unsafe {
+            Self::new(
+                CapabilityKind::Untyped,
+                physical,
+                data,
+                CapRights::ALL,
+                bits | self.untyped_shared_bit(),
+                self.device(),
+            )
+        }
     }
 
     /// Untyped 的物理起点和字节数。大小位为零表示初始区间描述符。
     pub(super) fn untyped_bounds(&self) -> (u64, u64) {
-        match self.size_bits() {
+        match self.untyped_size_bits() {
             0 => {
                 // SAFETY: 初始能力的区间边界在启动时写定，描述符由本核保活。
                 let range = unsafe { &(*self.pointer::<UntypedRegion>()).range };
@@ -66,7 +105,7 @@ impl RawCap {
     }
 
     fn untyped_cursor(&self) -> u64 {
-        if self.size_bits() == u64::from(Self::EXACT_UNTYPED) {
+        if self.untyped_size_bits() == u64::from(Self::EXACT_UNTYPED) {
             (self.data() & u64::from(u32::MAX)) * u64::SZ_8
         } else {
             self.data()
@@ -79,7 +118,7 @@ impl RawCap {
     /// 能力须为 Untyped，游标按 8 字节对齐且不超过其长度。
     #[must_use]
     pub(super) unsafe fn with_untyped_cursor(&self, cursor: u64) -> Self {
-        let data = if self.size_bits() == u64::from(Self::EXACT_UNTYPED) {
+        let data = if self.untyped_size_bits() == u64::from(Self::EXACT_UNTYPED) {
             (self.data() & !u64::from(u32::MAX)) | (cursor / u64::SZ_8)
         } else {
             cursor
@@ -88,6 +127,15 @@ impl RawCap {
         unsafe { self.with_data(data) }
     }
 }
+
+const _: () = {
+    assert!(RawCap::EXACT_UNTYPED & RawCap::SHARED_UNTYPED_BIT == 0);
+    let mut bits = UntypedOp::MAX_EXACT_SIZE.ilog2() + 1;
+    while bits <= ObjectType::MAX_SIZE_BITS {
+        assert!(bits & RawCap::SHARED_UNTYPED_BIT as u32 == 0);
+        bits += 1;
+    }
+};
 
 struct ObjectLayout {
     size: u64,
@@ -201,7 +249,8 @@ impl KernelState {
             }
             // 清零和派生均可推进源槽游标，整批对象使用进入调用时的父能力。
             let cap = (*invocation.slot).cap;
-            if (cap.device() || cap.kind() == CapabilityKind::SharedUntyped)
+            let private = !cap.device() && cap.untyped_shared_bit() == 0;
+            if !private
                 && !matches!(
                     ty,
                     ObjectType::Untyped
@@ -221,7 +270,7 @@ impl KernelState {
                 let index = invocation.word(2);
                 root = &(*lookup_slot(root, index, depth, true, false)?).cap;
             }
-            if root.kind() != CapabilityKind::CNode {
+            if !root.is_kind(CapabilityKind::CNode) {
                 return Err(InvocationError::Lookup {
                     source: false,
                     reason: LookupError::InvalidRoot,
@@ -240,9 +289,8 @@ impl KernelState {
                 return Err(InvocationError::range(1, slots - offset));
             }
             for index in offset..offset + count {
-                if (*root.pointer::<CapabilitySlot>().add(arch::word_to_usize(index))).cap.kind()
-                    != CapabilityKind::Null
-                {
+                let slot = root.pointer::<CapabilitySlot>().add(arch::word_to_usize(index));
+                if !(*slot).cap.is_empty() {
                     return Err(InvocationError::new(ErrorCode::DeleteFirst));
                 }
             }
@@ -257,7 +305,7 @@ impl KernelState {
                 return Err(InvocationError::argument(ErrorCode::NotEnoughMemory, total - cursor));
             }
             let next = start + bytes;
-            if !cap.device() && cap.kind() == CapabilityKind::Untyped {
+            if private {
                 self.clear_untyped::<C, RAM_BASE>(
                     invocation.thread,
                     invocation.slot,
@@ -332,12 +380,13 @@ impl KernelState {
         layout: &ObjectLayout,
         parent: &RawCap,
     ) -> RawCap {
-        // SAFETY: 物理范围已经对齐、清零并检查为独占，尚无能力指向此新对象。
+        // SAFETY: 范围已对齐并通过内存类型检查，需要清零的私有范围已清零。
         unsafe {
             let address = physical.wrapping_add(RAM_BASE);
+            let device = parent.device();
             let kind = match ty {
                 ObjectType::Untyped => {
-                    return RawCap::child_untyped(parent, physical, layout.size);
+                    return parent.child_untyped(physical, layout.size);
                 },
                 ObjectType::Tcb => {
                     ptr::write(address as *mut Tcb, Tcb::STOPPED);
@@ -370,7 +419,7 @@ impl KernelState {
                         capacity as u64,
                         CapRights::ALL,
                         0,
-                        parent.device(),
+                        device,
                     );
                 },
                 ObjectType::DebugContext => {
@@ -395,12 +444,12 @@ impl KernelState {
                         Mapping::NONE,
                         CapRights::ALL,
                         layout.cap_bits,
-                        parent.device(),
+                        device,
                     )
                     .into_raw();
                 },
             };
-            RawCap::new(kind, address, 0, CapRights::ALL, layout.cap_bits, parent.device())
+            RawCap::new(kind, address, 0, CapRights::ALL, layout.cap_bits, device)
         }
     }
 }
@@ -415,7 +464,9 @@ mod tests {
 
     use config::TestBoard;
     use moa_sizes::Sizes;
-    use moa_uapi::{CapRights, ErrorCode, IpcBuffer, ObjectType, PhysRange, UntypedOp};
+    use moa_uapi::{
+        BootMemoryKind, CapRights, ErrorCode, IpcBuffer, ObjectType, PhysRange, UntypedOp,
+    };
 
     use super::{
         CapabilityKind, CapabilitySlot, Invocation, InvocationError, ObjectLayout, RawCap, Refill,
@@ -428,26 +479,29 @@ mod tests {
     struct Page([u8; usize::SZ_4K]);
 
     #[test]
-    fn untyped_bounds_survive_cursor_updates_at_both_encoding_limits() {
+    fn untyped_properties_survive_cursor_updates_at_encoding_limits() {
         let max = 1 << ObjectType::MAX_SIZE_BITS;
-        let mut region = UntypedRegion::new(PhysRange::new(u64::SZ_8, u64::SZ_8 + max));
-        // SAFETY: 测试只检查能力编码，模拟区间不会被解引用。
-        unsafe {
-            let parent = RawCap::new(
-                CapabilityKind::Untyped,
-                &raw mut region as u64,
-                0,
-                CapRights::ALL,
-                0,
-                true,
-            );
-            for size in [UntypedOp::MAX_EXACT_SIZE, max] {
-                let cap = RawCap::child_untyped(&parent, u64::SZ_8, size);
-                let consumed = cap.with_untyped_cursor(size);
-                assert_eq!(consumed.untyped_bounds(), (u64::SZ_8, size));
-                assert_eq!(consumed.untyped_cursor(), size);
-                assert_eq!(consumed.with_untyped_cursor(0), cap);
-                assert!(consumed.device());
+        for memory in [BootMemoryKind::Private, BootMemoryKind::Shared, BootMemoryKind::Device] {
+            let mut region = UntypedRegion::new(PhysRange::new(u64::SZ_8, u64::SZ_8 + max));
+            // SAFETY: 描述符在能力使用期间存活，测试仅解码模拟物理范围。
+            unsafe {
+                let parent = RawCap::initial_untyped(&raw mut region, memory);
+                assert_eq!(parent.kind(), Some(CapabilityKind::Untyped));
+                assert_eq!(parent.untyped_bounds(), (u64::SZ_8, max));
+                assert_eq!(parent.untyped_shared_bit() != 0, memory == BootMemoryKind::Shared);
+                assert_eq!(parent.device(), memory == BootMemoryKind::Device);
+                for size in
+                    [UntypedOp::MAX_EXACT_SIZE, UntypedOp::MAX_EXACT_SIZE.next_power_of_two(), max]
+                {
+                    let cap = parent.child_untyped(u64::SZ_8, size);
+                    let consumed = cap.with_untyped_cursor(size);
+                    assert_eq!(consumed.kind(), Some(CapabilityKind::Untyped));
+                    assert_eq!(consumed.untyped_bounds(), (u64::SZ_8, size));
+                    assert_eq!(consumed.untyped_cursor(), size);
+                    assert_eq!(consumed.with_untyped_cursor(0), cap);
+                    assert_eq!(consumed.untyped_shared_bit(), parent.untyped_shared_bit());
+                    assert_eq!(consumed.device(), parent.device());
+                }
             }
         }
     }
@@ -540,13 +594,9 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         // SAFETY: 本测试独占后备页、区间描述符和两个存活的槽表。
         unsafe {
-            let mut root = CapabilitySlot::new(RawCap::new(
-                CapabilityKind::Untyped,
-                &raw mut region as u64,
-                0,
-                CapRights::ALL,
-                0,
-                false,
+            let mut root = CapabilitySlot::new(RawCap::initial_untyped(
+                &raw mut region,
+                BootMemoryKind::Private,
             ));
             let child = |size, align| (ObjectType::Untyped, size, align);
             assert_eq!(retype(&mut kernel, &raw mut root, &mut slots, child(40, 0), 0, 2), Ok(80));
@@ -636,14 +686,7 @@ mod tests {
         let size = size_of::<Tcb>() as u64;
         // SAFETY: 连续三页属于同一区间，常驻描述符、源槽和目标槽均保活至测试结束。
         unsafe {
-            let cap = RawCap::new(
-                CapabilityKind::Untyped,
-                &raw mut region as u64,
-                0,
-                CapRights::ALL,
-                0,
-                false,
-            );
+            let cap = RawCap::initial_untyped(&raw mut region, BootMemoryKind::Private);
             let mut source = CapabilitySlot::new(cap);
             let src = &raw mut source;
             kernel.sched.reschedule = true;
@@ -707,14 +750,7 @@ mod tests {
             let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::NULL));
             // SAFETY: 设备页只发布物理地址；描述符和能力槽由测试独占。
             unsafe {
-                let cap = RawCap::new(
-                    CapabilityKind::Untyped,
-                    &raw mut region as u64,
-                    0,
-                    CapRights::ALL,
-                    0,
-                    true,
-                );
+                let cap = RawCap::initial_untyped(&raw mut region, BootMemoryKind::Device);
                 let mut source = CapabilitySlot::new(cap);
                 assert_eq!(
                     retype(&mut kernel, &raw mut source, &mut slots, (ty, 0, 0), 0, 1),
