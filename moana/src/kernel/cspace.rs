@@ -191,7 +191,7 @@ impl<'a> CSpaceLookup<'a> {
     }
 }
 
-#[inline(never)]
+#[inline(always)]
 unsafe fn find_nested_slot(root: &RawCap, path: u64) -> *mut CapabilitySlot {
     // SAFETY: 调用方保活所有可达节点，成功时返回已验证的槽。
     unsafe { walk_cspace(root, path, CAP_ADDRESS_BITS, false).unwrap_or(ptr::null_mut()) }
@@ -228,7 +228,6 @@ pub(crate) unsafe fn resolve_slot_at_depth(
     result.map_err(|reason| InvocationError::Lookup { source, reason })
 }
 
-#[inline(never)]
 unsafe fn walk_cspace(
     mut root: &RawCap,
     path: u64,
