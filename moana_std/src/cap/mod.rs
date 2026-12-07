@@ -40,8 +40,8 @@ mod vspace;
 pub use asid_control::{AsidControl, asid_control_configure_pool};
 pub use asid_pool::{AsidPool, asid_pool_assign};
 pub use cnode::{
-    CNode, CapData, CapPath, CapRights, cnode_cancel_badged_sends, cnode_copy, cnode_delete,
-    cnode_mint, cnode_move, cnode_mutate, cnode_revoke, cnode_rotate,
+    CAP_ADDRESS_BITS, CNode, CapData, CapPath, CapRights, cnode_cancel_badged_sends, cnode_copy,
+    cnode_delete, cnode_mint, cnode_move, cnode_mutate, cnode_revoke, cnode_rotate,
 };
 pub use debug::{
     BreakpointAccess, BreakpointId, BreakpointSize, BreakpointSpec, BreakpointState,

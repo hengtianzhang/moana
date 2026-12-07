@@ -4,7 +4,7 @@
 use core::mem::offset_of;
 use core::ptr;
 
-use moa_uapi::{CNodeOp, CapData, CapRights, ErrorCode, LookupError, PhysAddr};
+use moa_uapi::{CAP_ADDRESS_BITS, CNodeOp, CapData, CapRights, ErrorCode, LookupError, PhysAddr};
 
 use super::{
     AsidPoolCap, Endpoint, FrameCap, IpiSignalCap, IrqHandlerCap, Mapping, Notification, Reply,
@@ -13,7 +13,7 @@ use super::{
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{
-    CapabilityKind, CapabilitySlot, KernelState, MdbNode, RawCap, WaitQueue, lookup_slot,
+    CapabilityKind, CapabilitySlot, KernelState, MdbNode, RawCap, WaitQueue, resolve_slot_at_depth,
 };
 use crate::syscall::{Invocation, InvocationError};
 
@@ -21,7 +21,8 @@ impl RawCap {
     const CNODE_RADIX_MASK: u8 = 0x3f;
 
     /// # Safety
-    /// 地址须指向存活的槽表，radix 须与表大小一致，guard 与 radix 的位数之和至多为 64。
+    /// 地址须指向存活的槽表，radix 须与表大小一致。
+    /// `guard_size` 与 radix 之和须在能力地址位宽内。
     pub(crate) const unsafe fn new_cnode(
         physical: PhysAddr,
         guard: u64,
@@ -274,11 +275,14 @@ pub(crate) const fn update_data(
         },
         Some(CapabilityKind::CNode) => {
             let guard = CapData::from(data);
-            if guard.guard_size() + cap.cnode_radix() > 64 {
+            if guard.guard_size() + cap.cnode_radix() > CAP_ADDRESS_BITS {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
-            let mask =
-                if guard.guard_size() == 0 { 0 } else { u64::MAX >> (64 - guard.guard_size()) };
+            let mask = if guard.guard_size() == 0 {
+                0
+            } else {
+                u64::MAX >> (u64::BITS as u64 - guard.guard_size())
+            };
             CapData::cnode(guard.guard() & mask, guard.guard_size()).value()
         },
         _ => cap.data(),
@@ -309,7 +313,7 @@ impl KernelState {
             let op = CNodeOp::try_from(invocation.label)
                 .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
             invocation.require(2, 0)?;
-            let dest = lookup_slot(
+            let dest = resolve_slot_at_depth(
                 &(*invocation.slot).cap,
                 invocation.word(0),
                 invocation.word(1),
@@ -345,8 +349,13 @@ impl KernelState {
             if !(*dest).cap.is_empty() {
                 return Err(InvocationError::new(ErrorCode::DeleteFirst));
             }
-            let source =
-                lookup_slot(invocation.cap(0), invocation.word(2), invocation.word(3), true, true)?;
+            let source = resolve_slot_at_depth(
+                invocation.cap(0),
+                invocation.word(2),
+                invocation.word(3),
+                true,
+                true,
+            )?;
             require_source(source)?;
             let mut cap = (*source).cap;
             if matches!(op, CNodeOp::Copy | CNodeOp::Mint) {
@@ -373,10 +382,20 @@ impl KernelState {
         // SAFETY: dest 已验证，另外两个槽在更新数据和 MDB 之前完成查找及别名检查。
         unsafe {
             invocation.require(8, 2)?;
-            let pivot =
-                lookup_slot(invocation.cap(0), invocation.word(3), invocation.word(4), true, true)?;
-            let source =
-                lookup_slot(invocation.cap(1), invocation.word(6), invocation.word(7), true, true)?;
+            let pivot = resolve_slot_at_depth(
+                invocation.cap(0),
+                invocation.word(3),
+                invocation.word(4),
+                true,
+                true,
+            )?;
+            let source = resolve_slot_at_depth(
+                invocation.cap(1),
+                invocation.word(6),
+                invocation.word(7),
+                true,
+                true,
+            )?;
             require_source(pivot)?;
             require_source(source)?;
             if pivot == source || pivot == dest {

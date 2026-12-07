@@ -3,7 +3,7 @@
 //! MR0–MR3 直接通过寄存器传递，其余参数及附带能力写入当前线程的 IPC buffer。
 //! 成功回复没有消息字；失败时按错误码提取详情，直接放入返回值。
 
-pub use moa_uapi::{CNode, CapData, CapRights};
+pub use moa_uapi::{CAP_ADDRESS_BITS, CNode, CapData, CapRights};
 use moa_uapi::{CNodeOp, Cap, IpcBuffer, MessageInfo};
 
 use super::error::{Result, decode_status};
@@ -16,7 +16,7 @@ pub struct CapPath {
     pub root: Cap<CNode>,
     /// 槽位索引。
     pub index: u64,
-    /// 解析索引的位数。
+    /// 解析索引的位数，完整地址使用 [`CAP_ADDRESS_BITS`]。
     pub depth: u64,
 }
 

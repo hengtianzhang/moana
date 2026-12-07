@@ -5,7 +5,7 @@ use core::mem::{align_of, offset_of, size_of};
 use core::ptr::{self, NonNull};
 
 use moa_sizes::Sizes;
-use moa_uapi::{CapData, LookupError};
+use moa_uapi::{CAP_ADDRESS_BITS, CapData, LookupError};
 
 use super::{CapabilityKind, RawCap};
 use crate::arch;
@@ -90,83 +90,98 @@ pub(crate) struct CapabilitySlot {
 
 impl CapabilitySlot {
     /// 构造没有派生关系的槽；非空能力用于初始能力授予。
+    #[inline(always)]
     pub(crate) const fn new(cap: RawCap) -> Self {
         Self { cap, mdb: MdbNode::unlinked(!cap.is_empty()) }
     }
 }
 
-/// 预解码根节点。每个地址仍须通过 guard 校验才能取得其槽。
-#[inline(always)]
-pub(crate) unsafe fn root_lookup(
-    root: &RawCap,
-) -> impl Fn(u64) -> Option<NonNull<CapabilitySlot>> + use<> {
-    let radix = root.cnode_radix();
-    let data = CapData::from(root.data());
-    let full = root.is_kind(CapabilityKind::CNode) && radix + data.guard_size() == 64;
-    let guard = data.guard();
-    let base = root.pointer::<CapabilitySlot>();
-    move |address| {
-        if !full || address >> radix != guard {
+/// 供同一个 `CSpace` 内的多次查找复用根节点解码。
+pub(crate) struct CSpaceLookup<'a> {
+    root: &'a RawCap,
+    base: *mut CapabilitySlot,
+    guard: u64,
+    radix: u64,
+    single_level: bool,
+}
+
+impl<'a> CSpaceLookup<'a> {
+    #[inline(always)]
+    pub(crate) const fn new(root: &'a RawCap) -> Self {
+        let radix = root.cnode_radix();
+        let data = CapData::from(root.data());
+        let single_level =
+            root.is_kind(CapabilityKind::CNode) && radix + data.guard_size() == CAP_ADDRESS_BITS;
+        let guard = data.guard();
+        let base = root.pointer();
+        Self { root, base, guard, radix, single_level }
+    }
+
+    /// 根节点能解析完整能力路径且 guard 匹配时直接取槽。
+    #[inline(always)]
+    const unsafe fn find_in_root(&self, path: u64) -> Option<NonNull<CapabilitySlot>> {
+        if !self.single_level || path >> self.radix != self.guard {
             return None;
         }
-        let index = address - (guard << radix);
-        // SAFETY: 已确认根为存活的 CNode，槽表非空；去掉 guard 后的下标在表内。
-        Some(unsafe { NonNull::new_unchecked(base.add(arch::word_to_usize(index))) })
+        let index = path - (self.guard << self.radix);
+        // SAFETY: 根槽表存活，匹配 guard 后的下标在表内。
+        Some(unsafe { NonNull::new_unchecked(self.base.add(arch::word_to_usize(index))) })
     }
-}
 
-#[inline(always)]
-unsafe fn root_slots<const N: usize>(
-    root: &RawCap,
-    addresses: &[u64; N],
-) -> Option<[*mut CapabilitySlot; N]> {
-    // SAFETY: 调用者保活本次查找经过的所有节点。
-    let lookup = unsafe { root_lookup(root) };
-    let mut slots = [ptr::null_mut(); N];
-    for (slot, &address) in slots.iter_mut().zip(addresses) {
-        *slot = lookup(address)?.as_ptr();
+    /// 快路径查找。失败时返回 `None`。
+    ///
+    /// # Safety
+    /// 查找期间须保活根及其可达的槽表，并保持布局有效。
+    #[inline(always)]
+    pub(crate) unsafe fn find_slot(&self, path: u64) -> Option<NonNull<CapabilitySlot>> {
+        // SAFETY: 调用方保活可达节点，一级和逐层查找使用同一个根。
+        unsafe { self.find_in_root(path).or_else(|| find_nested_slot(self.root, path)) }
     }
-    Some(slots)
-}
 
-/// 从同一 `CSpace` 解析端点和回复能力。一级 `CNode` 共用 radix、guard 和槽表基址。
-#[inline(always)]
-pub(crate) unsafe fn lookup_ipc_pair(
-    root: &RawCap,
-    endpoint: u64,
-    reply: u64,
-) -> Option<(&RawCap, &RawCap)> {
-    // SAFETY: 调用者保活本核的 CSpace，返回的共享引用存续期间，已解析的能力槽须保持有效且不被改写。
-    unsafe {
-        let [endpoint_slot, reply_slot] = if let Some(slots) = root_slots(root, &[endpoint, reply])
-        {
-            slots
-        } else {
-            [lookup_nested(root, endpoint), lookup_nested(root, reply)]
-        };
-        Some((&endpoint_slot.as_ref()?.cap, &reply_slot.as_ref()?.cap))
+    /// 查找同一根节点下的两条能力路径，共用一级或多级的判断。
+    ///
+    /// # Safety
+    /// 查找期间须保活根及其可达的槽表，并保持布局有效。
+    #[inline(always)]
+    pub(crate) unsafe fn find_slot_pair(
+        &self,
+        first: u64,
+        second: u64,
+    ) -> Option<(NonNull<CapabilitySlot>, NonNull<CapabilitySlot>)> {
+        // SAFETY: 调用方保活可达节点。根覆盖完整地址时，guard 不匹配直接失败。
+        unsafe {
+            if self.single_level {
+                Some((self.find_in_root(first)?, self.find_in_root(second)?))
+            } else {
+                Some((find_nested_slot(self.root, first)?, find_nested_slot(self.root, second)?))
+            }
+        }
     }
-}
 
-/// 同一 `CSpace` 中的快速查找共用根节点解码，失败时返回空指针并交给慢路径。
-///
-/// # Safety
-///
-/// 查找期间，调用方须保活根节点和可达的能力槽，并保持节点布局不变。
-#[inline(always)]
-pub(crate) unsafe fn slot_lookup(root: &RawCap) -> impl Fn(u64) -> *mut CapabilitySlot {
-    // SAFETY: 调用方保证根节点和后备槽有效。
-    let lookup = unsafe { root_lookup(root) };
-    move |address| {
-        // SAFETY: 非一级地址按相同的有效性约束逐层解析。
-        lookup(address).map_or_else(|| unsafe { lookup_nested(root, address) }, NonNull::as_ptr)
+    /// 解析完整的能力地址，保留详细的查找错误。
+    ///
+    /// # Safety
+    /// 查找期间须保活根及其可达的槽表，并保持布局有效。
+    #[inline(always)]
+    pub(crate) unsafe fn resolve_cptr(
+        &self,
+        path: u64,
+        exact: bool,
+    ) -> Result<*mut CapabilitySlot, LookupError> {
+        // SAFETY: 一级查找和逐层查找使用同一个有效根。
+        unsafe {
+            if let Some(slot) = self.find_in_root(path) {
+                return Ok(slot.as_ptr());
+            }
+            walk_cspace(self.root, path, CAP_ADDRESS_BITS, exact)
+        }
     }
 }
 
 #[inline(never)]
-unsafe fn lookup_nested(root: &RawCap, address: u64) -> *mut CapabilitySlot {
+unsafe fn find_nested_slot(root: &RawCap, path: u64) -> Option<NonNull<CapabilitySlot>> {
     // SAFETY: 调用方保活所有可达节点，成功时返回已验证的槽。
-    unsafe { walk_cspace(root, address, 64, false).unwrap_or(ptr::null_mut()) }
+    unsafe { walk_cspace(root, path, CAP_ADDRESS_BITS, false).ok().and_then(NonNull::new) }
 }
 
 /// 慢路径的 `CSpace` 寻址，支持 `CNode` 方法要求的精确深度。
@@ -179,46 +194,31 @@ unsafe fn lookup_nested(root: &RawCap, address: u64) -> *mut CapabilitySlot {
 ///
 /// root 及其可达 `CNode` 必须满足 [`RawCap::new_cnode`] 的槽表有效性要求。
 #[inline(always)]
-pub(crate) unsafe fn lookup_slot(
+pub(crate) unsafe fn resolve_slot_at_depth(
     root: &RawCap,
-    address: u64,
+    path: u64,
     depth: u64,
     exact: bool,
     source: bool,
 ) -> Result<*mut CapabilitySlot, InvocationError> {
-    if !(1..=64).contains(&depth) {
-        return Err(InvocationError::range(1, 64));
+    if !(1..=CAP_ADDRESS_BITS).contains(&depth) {
+        return Err(InvocationError::range(1, CAP_ADDRESS_BITS));
     }
     // SAFETY: 根和可达槽由调用方保活，深度已经校验。
     let result = unsafe {
-        if depth == 64 {
-            lookup_address(root, address, exact)
+        if depth == CAP_ADDRESS_BITS {
+            CSpaceLookup::new(root).resolve_cptr(path, exact)
         } else {
-            walk_cspace(root, address, depth, exact)
+            walk_cspace(root, path, depth, exact)
         }
     };
     result.map_err(|reason| InvocationError::Lookup { source, reason })
 }
 
-/// 解析完整的能力地址。根及其可达槽须在查找期间保持有效。
-pub(crate) unsafe fn lookup_address(
-    root: &RawCap,
-    address: u64,
-    exact: bool,
-) -> Result<*mut CapabilitySlot, LookupError> {
-    // SAFETY: 一级查找和嵌套查找使用同一个有效根。
-    unsafe {
-        if let Some(slot) = root_lookup(root)(address) {
-            return Ok(slot.as_ptr());
-        }
-        walk_cspace(root, address, 64, exact)
-    }
-}
-
 #[inline(never)]
 unsafe fn walk_cspace(
     mut root: &RawCap,
-    address: u64,
+    path: u64,
     depth: u64,
     exact: bool,
 ) -> Result<*mut CapabilitySlot, LookupError> {
@@ -232,7 +232,7 @@ unsafe fn walk_cspace(
         let radix = root.cnode_radix();
         if guard_bits > remaining
             || (guard_bits != 0
-                && (address >> (remaining - guard_bits)) & mask(guard_bits) != data.guard())
+                && (path >> (remaining - guard_bits)) & mask(guard_bits) != data.guard())
         {
             return Err(LookupError::GuardMismatch {
                 bits_left: remaining.truncate(),
@@ -247,7 +247,7 @@ unsafe fn walk_cspace(
             });
         }
         remaining -= guard_bits + radix;
-        let index = arch::word_to_usize((address >> remaining) & mask(radix));
+        let index = arch::word_to_usize((path >> remaining) & mask(radix));
         // SAFETY: radix 限制槽下标，CNode 存储的有效性由调用方保证。
         let slot = unsafe { root.pointer::<CapabilitySlot>().add(index) };
         if remaining == 0 {
@@ -268,7 +268,7 @@ unsafe fn walk_cspace(
 }
 
 const fn mask(bits: u64) -> u64 {
-    u64::MAX >> (64 - bits)
+    u64::MAX >> (u64::BITS as u64 - bits)
 }
 
 const _: () = {

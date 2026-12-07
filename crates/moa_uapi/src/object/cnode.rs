@@ -3,6 +3,9 @@
 
 use moa_types::repr_enum;
 
+/// 完整能力地址的位宽。
+pub const CAP_ADDRESS_BITS: u64 = u64::BITS as u64;
+
 repr_enum! {
     /// [`CNode`](crate::CNode) 能力接受的方法编号。
     ///
@@ -17,7 +20,8 @@ repr_enum! {
     /// `(root, index, depth)` 描述一个能力槽。`root` 先在调用线程的 CSpace 中查找，
     /// 再从该 CNode 开始解析 `index` 的低 `depth` 位。
     /// 每级先检查 guard，再用槽索引位选择下一槽，直至恰好耗尽指定的位数。
-    /// `depth` 使用完整的消息字，必须在 1–64 之间；零不是直接使用根 CNode 的缩写。
+    /// `depth` 使用完整的消息字，允许范围为 1 到 [`CAP_ADDRESS_BITS`](crate::CAP_ADDRESS_BITS)。
+    /// 深度为零时返回 `RangeError`。
     /// 不同地址或根能力可能定位到同一个物理槽，槽是否相同以解析结果为准。
     ///
     /// CNode 能力本身不使用 [`CapRights`](crate::CapRights) 的四位权限掩码。

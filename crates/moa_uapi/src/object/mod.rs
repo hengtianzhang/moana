@@ -21,7 +21,7 @@ mod vspace;
 
 pub use asid_control::AsidControlOp;
 pub use asid_pool::AsidPoolOp;
-pub use cnode::CNodeOp;
+pub use cnode::{CAP_ADDRESS_BITS, CNodeOp};
 pub use debug::{
     BreakpointAccess, BreakpointId, BreakpointSize, BreakpointSpec, BreakpointState,
     BreakpointType, DebugContextOp,

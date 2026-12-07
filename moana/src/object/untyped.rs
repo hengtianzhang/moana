@@ -6,7 +6,8 @@ use core::ptr;
 
 use moa_sizes::Sizes;
 use moa_uapi::{
-    BootMemoryKind, CapRights, ErrorCode, LookupError, ObjectType, PhysAddr, PhysRange, UntypedOp,
+    BootMemoryKind, CAP_ADDRESS_BITS, CapRights, ErrorCode, LookupError, ObjectType, PhysAddr,
+    PhysRange, UntypedOp,
 };
 
 use super::{
@@ -15,7 +16,7 @@ use super::{
 };
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap, lookup_slot};
+use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap, resolve_slot_at_depth};
 use crate::syscall::{Invocation, InvocationError};
 
 /// 初始 Untyped 的常驻描述符，同一区间的能力副本共用首次清零进度。
@@ -268,13 +269,13 @@ impl KernelState {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
             }
             let depth = invocation.word(3);
-            if depth > 64 {
-                return Err(InvocationError::range(0, 64));
+            if depth > CAP_ADDRESS_BITS {
+                return Err(InvocationError::range(0, CAP_ADDRESS_BITS));
             }
             let mut root = invocation.cap(0);
             if depth != 0 {
                 let index = invocation.word(2);
-                root = &(*lookup_slot(root, index, depth, true, false)?).cap;
+                root = &(*resolve_slot_at_depth(root, index, depth, true, false)?).cap;
             }
             if !root.is_kind(CapabilityKind::CNode) {
                 return Err(InvocationError::Lookup {

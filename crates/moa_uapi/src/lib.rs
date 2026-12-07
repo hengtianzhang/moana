@@ -53,10 +53,11 @@ pub use moa_cpucap::HwCap;
 pub use msginfo::MessageInfo;
 pub use object::{
     AsidControlOp, AsidPoolOp, BreakpointAccess, BreakpointId, BreakpointSize, BreakpointSpec,
-    BreakpointState, BreakpointType, CNodeOp, CopyRegistersFlags, CpuState, DebugContextOp,
-    DomainControlOp, FpContextOp, FrameOp, IpiNumber, IrqControlOp, IrqHandlerOp, ObjectType,
-    PageTableOp, PhysAddr, PowerControlOp, Priority, ReadRegistersFlags, SchedContextFlags,
-    SchedContextOp, SchedControlOp, TcbOp, UntypedOp, VSpaceOp, WriteRegistersFlags,
+    BreakpointState, BreakpointType, CAP_ADDRESS_BITS, CNodeOp, CopyRegistersFlags, CpuState,
+    DebugContextOp, DomainControlOp, FpContextOp, FrameOp, IpiNumber, IrqControlOp, IrqHandlerOp,
+    ObjectType, PageTableOp, PhysAddr, PowerControlOp, Priority, ReadRegistersFlags,
+    SchedContextFlags, SchedContextOp, SchedControlOp, TcbOp, UntypedOp, VSpaceOp,
+    WriteRegistersFlags,
 };
 pub use rights::CapRights;
 pub use syscall::Syscall;

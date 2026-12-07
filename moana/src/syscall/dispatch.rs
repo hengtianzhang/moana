@@ -3,11 +3,15 @@
 
 use core::ptr;
 
-use moa_uapi::{CapRights, ErrorCode, FaultLabel, LookupError, MessageInfo, Syscall};
+use moa_uapi::{
+    CAP_ADDRESS_BITS, CapRights, ErrorCode, FaultLabel, LookupError, MessageInfo, Syscall,
+};
 
 use super::{Invocation, InvocationError};
 use crate::config::KernelConfig;
-use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, lookup_address, lookup_slot};
+use crate::kernel::{
+    CSpaceLookup, CapabilityKind, CapabilitySlot, KernelState, resolve_slot_at_depth,
+};
 use crate::object::{IpiSignalCap, Notification, Reply, Tcb, TcbSlot, ThreadState};
 use crate::{arch, kernel};
 
@@ -37,9 +41,13 @@ impl KernelState {
                 },
                 Syscall::ReplyRecvCall => {
                     let reply_address = (*thread).frame.user.x[6];
-                    if let Ok(slot) =
-                        lookup_slot((*thread).cap(TcbSlot::CSpace), reply_address, 64, false, true)
-                        && (*slot).cap.is_kind(CapabilityKind::Reply)
+                    if let Ok(slot) = resolve_slot_at_depth(
+                        (*thread).cap(TcbSlot::CSpace),
+                        reply_address,
+                        CAP_ADDRESS_BITS,
+                        false,
+                        true,
+                    ) && (*slot).cap.is_kind(CapabilityKind::Reply)
                     {
                         let cap = &(*slot).cap;
                         self.send_reply(thread, cap.pointer(), cap.rights());
@@ -146,7 +154,8 @@ impl KernelState {
     ) {
         // SAFETY: thread 为入口当前线程，CSpace 和消息缓冲区由已安装能力保活。
         unsafe {
-            let slot = match lookup_address((*thread).cap(TcbSlot::CSpace), address, false) {
+            let cspace = CSpaceLookup::new((*thread).cap(TcbSlot::CSpace));
+            let slot = match cspace.resolve_cptr(address, false) {
                 Ok(slot) => slot,
                 Err(error) => {
                     if matches!(syscall, Syscall::Send | Syscall::Call) {
@@ -384,7 +393,8 @@ impl KernelState {
     ) -> Option<*mut CapabilitySlot> {
         // SAFETY: thread 持有有效 CSpace，失败通过自身故障能力处理。
         unsafe {
-            match lookup_address((*thread).cap(TcbSlot::CSpace), address, false) {
+            let cspace = CSpaceLookup::new((*thread).cap(TcbSlot::CSpace));
+            match cspace.resolve_cptr(address, false) {
                 Ok(slot) => Some(slot),
                 Err(error) => {
                     self.capability_fault(thread, address, true, error);

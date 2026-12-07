@@ -32,7 +32,7 @@ impl CapData {
     ///
     /// 各字段只保留自身位宽内的低位，不影响相邻字段，不做运行时断言。
     /// 内核安装 guard 时还会按 `guard_size` 截取 guard 的低位，
-    /// 并要求 `guard_size` 与该 `CNode` 的槽索引位数之和不超过 64。
+    /// 并要求 `guard_size` 与槽索引位数之和不超过 [`CAP_ADDRESS_BITS`](crate::CAP_ADDRESS_BITS)。
     #[inline]
     pub const fn cnode(guard: u64, guard_size: u64) -> Self {
         Self::from((guard << Self::GUARD_SIZE_BITS) | (guard_size & Self::MAX_GUARD_SIZE))

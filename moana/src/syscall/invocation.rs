@@ -6,7 +6,7 @@ use core::ptr;
 use moa_uapi::{ErrorCode, LookupError, MessageInfo};
 
 use super::InvocationError;
-use crate::kernel::{Cap, CapabilityKind, CapabilitySlot, RawCap, lookup_address, root_lookup};
+use crate::kernel::{CSpaceLookup, Cap, CapabilityKind, CapabilitySlot, RawCap};
 use crate::object::{Tcb, TcbSlot};
 use crate::{arch, kernel};
 
@@ -43,15 +43,12 @@ impl Invocation {
                 let buffer = (*thread).ipc_buffer(false);
                 if !buffer.is_null() {
                     request.length = requested.min(arch::word_to_usize(MessageInfo::MAX_MRS));
-                    let root = (*thread).cap(TcbSlot::CSpace);
-                    let lookup = root_lookup(root);
+                    let cspace = CSpaceLookup::new((*thread).cap(TcbSlot::CSpace));
                     for (index, dest) in request.extra[..count].iter_mut().enumerate() {
                         let address = kernel::load_word(&raw mut (*buffer).caps_or_badges[index]);
-                        *dest = match lookup(address) {
-                            Some(slot) => slot.as_ptr(),
-                            None => lookup_address(root, address, false)
-                                .map_err(|error| (address, error))?,
-                        };
+                        *dest = cspace
+                            .resolve_cptr(address, false)
+                            .map_err(|error| (address, error))?;
                     }
                     request.extra_count = count;
                 }

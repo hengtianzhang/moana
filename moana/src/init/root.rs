@@ -6,8 +6,8 @@ use moa_boot::{BootCpu, BootInfo};
 use moa_sizes::Sizes;
 use moa_sync::FakeLock;
 use moa_uapi::{
-    BootMemory, BootMemoryKind, BootSlots, BootTable, CapData, CapRights, InitialCap, IpcBuffer,
-    PhysRange, RootBootInfo,
+    BootMemory, BootMemoryKind, BootSlots, BootTable, CAP_ADDRESS_BITS, CapData, CapRights,
+    InitialCap, IpcBuffer, PhysRange, RootBootInfo,
 };
 
 use super::paging::RootPages;
@@ -156,7 +156,7 @@ unsafe fn root_cnode(
         let radix = moa_align::floor_log2(slots).truncate();
         let root_cap = RawCap::new_cnode(
             arch::virt_to_phys(cnode as u64),
-            CapData::cnode(0, 64 - u64::from(radix)).value(),
+            CapData::cnode(0, CAP_ADDRESS_BITS - u64::from(radix)).value(),
             CapRights::ALL,
             radix,
         );
