@@ -2,7 +2,7 @@
 //! 能力槽布局和 `CSpace` 查找。
 
 use core::mem::{align_of, offset_of, size_of};
-use core::ptr::{self, NonNull};
+use core::ptr;
 
 use moa_sizes::Sizes;
 use moa_uapi::{CAP_ADDRESS_BITS, CapData, LookupError};
@@ -119,26 +119,30 @@ impl<'a> CSpaceLookup<'a> {
 
     /// 根节点能解析完整能力路径且 guard 匹配时直接取槽。
     #[inline(always)]
-    const unsafe fn find_in_root(&self, path: u64) -> Option<NonNull<CapabilitySlot>> {
+    const unsafe fn find_in_root(&self, path: u64) -> *mut CapabilitySlot {
         if !self.single_level || path >> self.radix != self.guard {
-            return None;
+            return ptr::null_mut();
         }
         let index = path - (self.guard << self.radix);
         // SAFETY: 根槽表存活，匹配 guard 后的下标在表内。
-        Some(unsafe { NonNull::new_unchecked(self.base.add(arch::word_to_usize(index))) })
+        unsafe { self.base.add(arch::word_to_usize(index)) }
     }
 
-    /// 快路径查找。失败时返回 `None`。
+    /// 快路径查找。失败时返回空指针。
     ///
     /// # Safety
     /// 查找期间须保活根及其可达的槽表，并保持布局有效。
     #[inline(always)]
-    pub(crate) unsafe fn find_slot(&self, path: u64) -> Option<NonNull<CapabilitySlot>> {
+    pub(crate) unsafe fn find_slot(&self, path: u64) -> *mut CapabilitySlot {
         // SAFETY: 调用方保活可达节点，一级和逐层查找使用同一个根。
-        unsafe { self.find_in_root(path).or_else(|| find_nested_slot(self.root, path)) }
+        unsafe {
+            let slot = self.find_in_root(path);
+            if slot.is_null() { find_nested_slot(self.root, path) } else { slot }
+        }
     }
 
     /// 查找同一根节点下的两条能力路径，共用一级或多级的判断。
+    /// 任一路径查找失败时，返回值中的第二个指针为空。
     ///
     /// # Safety
     /// 查找期间须保活根及其可达的槽表，并保持布局有效。
@@ -147,14 +151,22 @@ impl<'a> CSpaceLookup<'a> {
         &self,
         first: u64,
         second: u64,
-    ) -> Option<(NonNull<CapabilitySlot>, NonNull<CapabilitySlot>)> {
+    ) -> (*mut CapabilitySlot, *mut CapabilitySlot) {
         // SAFETY: 调用方保活可达节点。根覆盖完整地址时，guard 不匹配直接失败。
         unsafe {
             if self.single_level {
-                Some((self.find_in_root(first)?, self.find_in_root(second)?))
-            } else {
-                Some((find_nested_slot(self.root, first)?, find_nested_slot(self.root, second)?))
+                let first_slot = self.find_in_root(first);
+                if first_slot.is_null() {
+                    return (ptr::null_mut(), ptr::null_mut());
+                }
+                return (first_slot, self.find_in_root(second));
             }
+
+            let first_slot = find_nested_slot(self.root, first);
+            if first_slot.is_null() {
+                return (ptr::null_mut(), ptr::null_mut());
+            }
+            (first_slot, find_nested_slot(self.root, second))
         }
     }
 
@@ -170,8 +182,9 @@ impl<'a> CSpaceLookup<'a> {
     ) -> Result<*mut CapabilitySlot, LookupError> {
         // SAFETY: 一级查找和逐层查找使用同一个有效根。
         unsafe {
-            if let Some(slot) = self.find_in_root(path) {
-                return Ok(slot.as_ptr());
+            let slot = self.find_in_root(path);
+            if !slot.is_null() {
+                return Ok(slot);
             }
             walk_cspace(self.root, path, CAP_ADDRESS_BITS, exact)
         }
@@ -179,9 +192,9 @@ impl<'a> CSpaceLookup<'a> {
 }
 
 #[inline(never)]
-unsafe fn find_nested_slot(root: &RawCap, path: u64) -> Option<NonNull<CapabilitySlot>> {
+unsafe fn find_nested_slot(root: &RawCap, path: u64) -> *mut CapabilitySlot {
     // SAFETY: 调用方保活所有可达节点，成功时返回已验证的槽。
-    unsafe { walk_cspace(root, path, CAP_ADDRESS_BITS, false).ok().and_then(NonNull::new) }
+    unsafe { walk_cspace(root, path, CAP_ADDRESS_BITS, false).unwrap_or(ptr::null_mut()) }
 }
 
 /// 慢路径的 `CSpace` 寻址，支持 `CNode` 方法要求的精确深度。

@@ -33,8 +33,10 @@ impl KernelState {
         // SAFETY: 异常入口独占本核，当前线程的 CSpace 保活通知及其绑定。
         unsafe {
             let cspace = CSpaceLookup::new((*current).cap(TcbSlot::CSpace));
-            let Some(slot) = cspace.find_slot(address) else { return IpcPath::Slow };
-            let slot = slot.as_ptr();
+            let slot = cspace.find_slot(address);
+            if slot.is_null() {
+                return IpcPath::Slow;
+            }
             let cap = &(*slot).cap;
             let kind = cap.kind_bits();
             if kind == CapabilityKind::IpiSignal.value() && self.topology.cpus.len() <= 64 {
@@ -72,8 +74,8 @@ impl KernelState {
         // SAFETY: 本核独占已验证的端点，无接收者时没有消息传递或队列更新。
         unsafe {
             let cspace = CSpaceLookup::new((*current).cap(TcbSlot::CSpace));
-            let Some(slot) = cspace.find_slot(address) else { return false };
-            let cap = &slot.as_ref().cap;
+            let Some(slot) = cspace.find_slot(address).as_ref() else { return false };
+            let cap = &slot.cap;
             if !cap.is_kind(CapabilityKind::Endpoint) || !cap.rights().contains(CapRights::WRITE) {
                 return false;
             }
@@ -94,8 +96,8 @@ impl KernelState {
         // SAFETY: 当前运行线程独占寄存器现场。修改前核对能力与等待对象状态。
         unsafe {
             let cspace = CSpaceLookup::new((*thread).cap(TcbSlot::CSpace));
-            let Some(slot) = cspace.find_slot(address) else { return false };
-            let cap = &slot.as_ref().cap;
+            let Some(slot) = cspace.find_slot(address).as_ref() else { return false };
+            let cap = &slot.cap;
             if !cap.rights().contains(CapRights::READ) {
                 return false;
             }
@@ -110,10 +112,11 @@ impl KernelState {
                 },
                 Some(CapabilityKind::Endpoint) => {
                     if matches!(syscall, Syscall::RecvCall | Syscall::TryRecvCall) {
-                        let Some(slot) = cspace.find_slot((*thread).frame.user.x[6]) else {
+                        let Some(slot) = cspace.find_slot((*thread).frame.user.x[6]).as_ref()
+                        else {
                             return false;
                         };
-                        let reply = &slot.as_ref().cap;
+                        let reply = &slot.cap;
                         if !reply.is_kind(CapabilityKind::Reply)
                             || !(*reply.pointer::<Reply>()).thread.is_null()
                         {
@@ -162,8 +165,10 @@ impl KernelState {
                 return IpcPath::Slow;
             }
             let cspace = CSpaceLookup::new((*sender).cap(TcbSlot::CSpace));
-            let Some(slot) = cspace.find_slot(cap) else { return IpcPath::Slow };
-            let slot = slot.as_ptr();
+            let slot = cspace.find_slot(cap);
+            if slot.is_null() {
+                return IpcPath::Slow;
+            }
             let target = &(*slot).cap;
             if MessageInfo::from(info).extra_caps() != 0 {
                 return IpcPath::Invoke(slot);
@@ -260,9 +265,12 @@ impl KernelState {
                 return None;
             }
             let cspace = CSpaceLookup::new((*server).cap(TcbSlot::CSpace));
-            let (endpoint_slot, reply_slot) = cspace.find_slot_pair(cap, reply_cap)?;
-            let endpoint_cap = &endpoint_slot.as_ref().cap;
-            let reply_cap = &reply_slot.as_ref().cap;
+            let (endpoint_slot, reply_slot) = cspace.find_slot_pair(cap, reply_cap);
+            if reply_slot.is_null() {
+                return None;
+            }
+            let endpoint_cap = &(*endpoint_slot).cap;
+            let reply_cap = &(*reply_slot).cap;
             if !endpoint_cap.permits(CapabilityKind::Endpoint, CapRights::READ)
                 || !reply_cap.is_kind(CapabilityKind::Reply)
                 || reply_cap.pointer::<Reply>() != reply
