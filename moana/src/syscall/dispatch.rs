@@ -224,7 +224,7 @@ impl KernelState {
                 },
                 Some(CapabilityKind::Untyped) => self.invoke_untyped::<C, RAM_BASE>(&invocation),
                 Some(CapabilityKind::FpContext) => self.invoke_fp_context(&invocation, call),
-                Some(CapabilityKind::DebugContext) => self.invoke_debug::<C, RAM_BASE>(&invocation),
+                Some(CapabilityKind::DebugContext) => self.invoke_debug(&invocation),
                 Some(CapabilityKind::CNode) => self.invoke_cnode::<C, RAM_BASE>(&invocation),
                 Some(CapabilityKind::Tcb) => self.invoke_tcb::<C, RAM_BASE>(&invocation, call),
                 Some(

@@ -26,7 +26,7 @@ pub unsafe fn debug_bind(debug: Cap<DebugContext>, tcb: Cap<Tcb>) -> Result<()> 
     decode_status!(info, mr0)
 }
 
-/// 解除调试上下文与线程的绑定，恢复目标进程的软件断点。
+/// 解除调试上下文与线程的绑定。
 ///
 /// # Errors
 /// 上下文未绑定时返回对象操作错误。
@@ -49,7 +49,7 @@ pub unsafe fn debug_unbind(debug: Cap<DebugContext>) -> Result<()> {
 ///
 /// # Safety
 ///
-/// 同 [`debug_bind`]。使用软件断点时，调用者须协调目标代码的写入和执行。
+/// 同 [`debug_bind`]。
 #[inline]
 pub unsafe fn debug_set_breakpoint(
     debug: Cap<DebugContext>,
@@ -81,14 +81,6 @@ pub unsafe fn debug_set_breakpoint(
             let info = MessageInfo::new(label, 2);
             // SAFETY: 调用者保证目标线程的调试状态，参数位置遵循 UAPI。
             unsafe { call2_1(debug, info, BreakpointType::SingleStep.value(), count) }
-        },
-        BreakpointSpec::Software { addr, frame } => {
-            let info = MessageInfo::with_caps(label, 1, 2);
-            // SAFETY: 调用者独占缓冲区，Cap0 传递目标代码 Frame。
-            unsafe {
-                IpcBuffer::from_ptr(ipc_buffer()).set_cap(0, frame);
-                call2_1(debug, info, BreakpointType::SoftwareBreakRequest.value(), addr)
-            }
         },
     };
     decode_status!(info, mr0 => {
@@ -167,7 +159,6 @@ fn breakpoint_result(
             access: BreakpointAccess::try_from(access).ok_or(Error::InvalidReply)?,
         },
         BreakpointType::SingleStep => BreakpointState::SingleStep { remaining: argument },
-        BreakpointType::SoftwareBreakRequest => BreakpointState::Software { addr: argument },
     };
     let active = kind != BreakpointType::SingleStep || argument != 0;
     if enabled() != u64::from(active) {
@@ -205,10 +196,6 @@ mod tests {
             breakpoint_result(5, &[step, 0, 0, 0], || 0),
             Ok(BreakpointState::SingleStep { remaining: 0 })
         );
-        let software = BreakpointType::SoftwareBreakRequest.value();
-        assert_eq!(
-            breakpoint_result(5, &[software, 0x4000, 0, 0], || 1),
-            Ok(BreakpointState::Software { addr: 0x4000 })
-        );
+        assert_eq!(breakpoint_result(5, &[3, 0x4000, 0, 0], || 1), Err(Error::InvalidReply));
     }
 }

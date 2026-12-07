@@ -101,7 +101,6 @@ repr_enum! {
         ///
         /// 请求为 `MessageInfo::with_caps(3, 1, 0)`，附带能力 0 为 `vspace`。
         /// VSpace 无效或未分配 ASID 时返回 `IllegalOperation`。
-        /// 切换到不同 VSpace 时清除该线程的软件断点。
         /// 调用者须保证已有 IPC buffer 在新 VSpace 中仍对应同一 Frame 和偏移，
         /// 或通过 [`SetIpcBuffer`](Self::SetIpcBuffer) 调整绑定。
         SetVSpace,

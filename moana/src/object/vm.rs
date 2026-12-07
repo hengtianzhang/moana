@@ -239,60 +239,6 @@ impl KernelState {
         Ok(root)
     }
 
-    /// 验证指定的可写 Frame 能力和目标地址的可执行映射对应同一段私有 RAM。
-    pub(super) fn debug_instruction<const RAM_BASE: u64>(
-        &self,
-        vspace: &RawCap,
-        frame: &RawCap,
-        address: u64,
-    ) -> Result<*mut u32, InvocationError> {
-        let frame = FrameCap::try_from_raw(frame).ok_or_else(|| invalid_cap(1))?;
-        let mapping = frame.mapping();
-        if frame.is_device()
-            || !frame.rights().contains(CapRights::READ | CapRights::WRITE)
-            || mapping.asid() != vspace.mapping().asid()
-        {
-            return Err(invalid_cap(1));
-        }
-        let root = self.validate_vspace(vspace, 1)?;
-        let offset = address.wrapping_sub(mapping.vaddr());
-        let size = 1 << frame.size_bits();
-        let physical = frame.physical();
-        if offset >= size
-            || !self.topology.private_ram.iter().any(|range| {
-                physical >= range.start.value() && physical + size <= range.end.value()
-            })
-        {
-            return Err(invalid_cap(1));
-        }
-        // SAFETY: 根表已核对登记，address 来自已对齐的调试请求。
-        let found = unsafe { walk(root, address, RAM_BASE, 12) };
-        if !found.leaf()
-            || u64::from(found.bits) != frame.size_bits()
-            || found.entry.output() != physical
-            || !found.entry.user_code()
-        {
-            return Err(invalid_cap(1));
-        }
-        Ok((physical + offset + RAM_BASE) as *mut u32)
-    }
-
-    /// 命中软件断点时，再核对当前指令映射仍指向安装断点的物理位置。
-    pub(super) fn debug_code_matches<const RAM_BASE: u64>(
-        &self,
-        vspace: &RawCap,
-        address: u64,
-        instruction: *mut u32,
-    ) -> bool {
-        let Ok(root) = self.validate_vspace(vspace, 1) else { return false };
-        // SAFETY: 根表已核对登记，只读取当前用户 PC 对应的描述符。
-        let found = unsafe { walk(root, address, RAM_BASE, 12) };
-        let offset = address & ((1 << found.bits) - 1);
-        found.leaf()
-            && found.entry.user_code()
-            && found.entry.output() + offset + RAM_BASE == instruction as u64
-    }
-
     pub(crate) unsafe fn invoke_frame<C: KernelConfig, const RAM_BASE: u64>(
         &mut self,
         request: &Invocation,

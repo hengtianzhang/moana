@@ -67,8 +67,8 @@ mod tests {
             address: 28,
             id: BreakpointId::from(29),
         });
-        let brk = super::payload(info, 27, 3, 27, 0).unwrap();
-        assert_eq!(brk.kind, BreakpointType::SoftwareBreakRequest);
+        let brk = super::payload(info, 28, BreakpointType::Instruction.value(), 28, 0).unwrap();
+        assert_eq!(brk.kind, BreakpointType::Instruction);
         assert_eq!(brk.id, BreakpointId::NONE);
         assert_eq!(super::payload(info, 0, u64::MAX, 0, 0), Err(FaultDecodeError::InvalidPayload));
     }

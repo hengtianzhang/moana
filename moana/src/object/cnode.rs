@@ -65,7 +65,6 @@ impl KernelState {
             let old = &(*source).cap;
             let untyped = old.is_kind(CapabilityKind::Untyped);
             let revocable = untyped
-                || (old.is_kind(CapabilityKind::Frame) && cap.is_kind(CapabilityKind::DebugPatch))
                 || (matches!(
                     old.kind(),
                     Some(CapabilityKind::Endpoint | CapabilityKind::Notification)
@@ -152,9 +151,6 @@ impl KernelState {
         unsafe {
             let a = &(*parent).cap;
             let b = &(*child).cap;
-            if a.is_kind(CapabilityKind::Frame) && b.is_kind(CapabilityKind::DebugPatch) {
-                return a.address() == b.address();
-            }
             if (*parent).next_flags & 2 == 0 {
                 return false;
             }
@@ -210,9 +206,7 @@ impl KernelState {
     fn object_physical_address<const RAM_BASE: u64>(cap: &RawCap) -> Option<u64> {
         match cap.kind() {
             Some(CapabilityKind::Untyped) => Some(cap.untyped_bounds().0),
-            Some(
-                CapabilityKind::Frame | CapabilityKind::DebugPatch | CapabilityKind::IrqHandler,
-            ) => Some(cap.address()),
+            Some(CapabilityKind::Frame | CapabilityKind::IrqHandler) => Some(cap.address()),
             None
             | Some(
                 CapabilityKind::SchedulingControl
@@ -457,16 +451,15 @@ impl KernelState {
                     self.detach_fp_context(current, cap.pointer());
                 },
                 Some(CapabilityKind::DebugContext) if final_cap => {
-                    self.detach_debug::<C>(current, cap.pointer());
+                    self.detach_debug(current, cap.pointer());
                 },
-                Some(CapabilityKind::DebugPatch) => Self::restore_debug_patch::<C>(slot),
                 Some(CapabilityKind::Tcb) if final_cap => {
                     let thread = cap.pointer::<Tcb>();
                     if !(*thread).fp.is_null() {
                         self.detach_fp_context(current, (*thread).fp);
                     }
                     if !(*thread).debug.is_null() {
-                        self.detach_debug::<C>(current, (*thread).debug);
+                        self.detach_debug(current, (*thread).debug);
                     }
                     self.cancel_ipc(thread);
                     if !(*thread).sc.is_null() {

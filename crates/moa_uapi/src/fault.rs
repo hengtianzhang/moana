@@ -29,6 +29,9 @@ repr_enum! {
         Timeout = 4,
         /// 调试故障：MR0 为 PC，MR1 为 BreakpointType，MR2 为触发地址，
         /// MR3 为断点 ID，零表示无对应配置。零 label 回复可用 MR0 更新 PC。
+        /// 用户态 `BRK` 上报 [`BreakpointType::Instruction`]，触发地址为 PC，
+        /// ID 为 [`BreakpointId::NONE`]。调试器自行保存、改写和恢复指令，
+        /// 每次改写后通过目标执行映射同步取指。
         Debug = 5,
         /// 地址空间故障：MR0 为 PC，MR1 为 FAR，MR2 为 ESR，MR3 为指令访问标记。
         /// 零 label 回复在原 PC 重试，MR0 可指定新的 PC。

@@ -88,10 +88,6 @@ impl Descriptor {
     pub(crate) const fn device(self) -> bool {
         self.value() & (7 << 2) == DESC_DEVICE_NGNRE
     }
-
-    pub(crate) const fn user_code(self) -> bool {
-        self.value() & ((7 << 2) | DESC_UXN | Self::USER) == DESC_NORMAL | Self::USER
-    }
 }
 
 #[cfg(test)]

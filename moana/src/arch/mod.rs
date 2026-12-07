@@ -21,9 +21,7 @@ mod timer;
 mod tlb;
 mod trap;
 
-pub(crate) use cache::{
-    clean_data, clean_invalidate_data, invalidate_data, sync_debug_instruction, unify_instruction,
-};
+pub(crate) use cache::{clean_data, clean_invalidate_data, invalidate_data, unify_instruction};
 pub(crate) use debug::reset_debug;
 pub(crate) use descriptor::Descriptor;
 pub use entry::__entry;

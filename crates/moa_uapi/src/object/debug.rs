@@ -3,19 +3,15 @@
 
 use moa_types::{newtype, repr_enum};
 
-use crate::{Cap, Frame};
-
 repr_enum! {
     /// 断点或调试故障的种类。
     pub enum BreakpointType: u64, start = 0, step = 1 {
         /// 数据观察点。
         Data,
-        /// 指令断点。
+        /// 指令断点。用户态执行 `BRK` 时也以此种类报告故障。
         Instruction,
         /// 按指令条数停止的单步调试。
         SingleStep,
-        /// 软件断点请求；不接受作为 SetBreakpoint 的种类。
-        SoftwareBreakRequest,
     }
 }
 
@@ -91,13 +87,6 @@ pub enum BreakpointSpec {
         /// 恢复后要执行的指令条数。
         count: u64,
     },
-    /// 由内核安装的 `AArch64` 软件断点。
-    Software {
-        /// 指令地址。
-        addr: u64,
-        /// 映射到指令地址且带读写权限的代码 Frame。
-        frame: Cap<Frame>,
-    },
 }
 
 /// 通过 `GetBreakpoint` 读取的配置和启用状态。
@@ -122,11 +111,6 @@ pub enum BreakpointState {
         /// 剩余指令数，零表示已停止单步。
         remaining: u64,
     },
-    /// 已安装的软件断点。
-    Software {
-        /// 指令地址。
-        addr: u64,
-    },
 }
 
 repr_enum! {
@@ -138,10 +122,10 @@ repr_enum! {
         Bind,
         /// `pub fn debug_unbind(debug: Cap<DebugContext>) -> ErrorCode;`
         ///
-        /// 无参数。解除绑定并恢复已安装的软件断点，保留硬件配置和单步设置。
+        /// 无参数。解除绑定，保留硬件配置和单步设置。
         /// 未绑定时返回 `IllegalOperation`。
         Unbind,
-        /// 设置硬件指令断点、数据观察点、单步或软件断点。
+        /// 设置硬件指令断点、数据观察点或单步。
         ///
         /// ```text
         /// pub fn debug_set_breakpoint(debug: Cap<DebugContext>,
@@ -151,10 +135,6 @@ repr_enum! {
         /// 标签为 3，MR0 为 [`BreakpointType`]。指令断点的 MR1 为指令地址。
         /// 数据观察点的 MR1–MR3 为地址、大小、访问类型，支持 1、2、4 或 8 字节。
         /// 单步的 MR1 为非零指令条数。重复设置单步会用原 ID 重新计数。
-        /// 软件断点的 MR0 为 SoftwareBreakRequest，MR1 为指令地址。
-        /// Cap0 为映射到该地址的 Frame，须有读写权限且属于本核私有 RAM。
-        /// 内核写入 BRK 并保留原指令，清除断点时恢复仍匹配的指令。
-        /// 本核最多同时安装 32 个软件断点。
         /// 成功回复 MR0 为非零断点 ID。硬件槽用完时返回 `ResourceBusy`。
         /// 指令地址须按 4 字节对齐，观察点地址须按大小对齐。
         SetBreakpoint,

@@ -424,19 +424,12 @@ impl KernelState {
     ) -> Result<(), InvocationError> {
         // SAFETY: 目标 TCB 有效，源槽和派生能力已经校验。
         unsafe {
-            let old_vspace = (*thread).cap(TcbSlot::VSpace);
-            let changed = old_vspace.address() != cap.address()
-                || old_vspace.mapping().asid() != cap.mapping().asid();
             self.replace_thread_cap::<C, RAM_BASE>(
                 current,
                 &raw mut (*thread).slots[TcbSlot::VSpace.value()],
                 source,
                 cap,
-            )?;
-            if changed && !(*thread).debug.is_null() {
-                self.clear_software_breakpoints::<C>((*thread).debug);
-            }
-            Ok(())
+            )
         }
     }
 

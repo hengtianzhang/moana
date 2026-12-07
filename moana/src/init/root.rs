@@ -332,13 +332,6 @@ pub(super) unsafe fn start<C: KernelConfig>(
         dest.copy_from_nonoverlapping(cpus.as_ptr(), cpus.len());
         let cpus = slice::from_raw_parts(dest, cpus.len());
         k.topology.cpus = cpus;
-        let ranges = memblock.memory().regions();
-        let count = ranges.len();
-        let bytes = size_of_val(ranges) as u64;
-        let storage = memblock.alloc(bytes, align_of::<PhysRange>() as u64).unwrap();
-        let dest = slice::from_raw_parts_mut(arch::phys_to_virt(storage) as *mut PhysRange, count);
-        dest.copy_from_slice(memblock.memory().regions());
-        k.topology.private_ram = dest;
 
         let irq_count = C::IRQCHIP.irq_count() as usize;
         let lines = allocate::<*mut IrqState>(

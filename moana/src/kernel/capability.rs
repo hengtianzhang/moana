@@ -53,8 +53,6 @@ repr_enum! {
         DebugContext,
         /// 可绑定线程的浮点和 SIMD 寄存器现场。
         FpContext,
-        /// 软件断点持有的内部代码页引用。
-        DebugPatch,
         /// 等待渐进清理的内部对象。
         Zombie,
         /// 尚未领取 INTID 的 IRQ 处理对象。
@@ -314,7 +312,7 @@ mod tests {
     fn capability_tags_start_at_one_and_empty_has_no_kind() {
         assert_eq!(CapabilityKind::Untyped.value(), 1);
         assert_eq!(CapabilityKind::Tcb.value(), 3);
-        assert_eq!(CapabilityKind::UnconfiguredAsidPool.value(), 25);
+        assert_eq!(CapabilityKind::UnconfiguredAsidPool.value(), 24);
         assert_eq!(RawCap::NULL.kind(), None);
         assert!(RawCap::NULL.is_empty());
         let reserved = RawCap { data: 0, meta: RawCap::KIND_MASK };

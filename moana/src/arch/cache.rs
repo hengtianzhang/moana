@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 维护用户映射的缓存，同步内核写入的软件断点。
+//! 维护用户映射的数据和指令缓存。
 
 use moa_align::align_down;
 
@@ -86,34 +86,6 @@ pub(crate) unsafe fn unify_instruction<C: KernelConfig>(start: u64, end: u64) {
             moa_barrier::context_sync();
         }
         _ => { let _ = (start, end, C::CPU_CAP); unreachable!() }
-    }
-}
-
-/// 同步通过内核直映写入的一条对齐指令，供本核取指。
-pub(crate) unsafe fn sync_debug_instruction<C: KernelConfig>(address: u64) {
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use core::arch::asm;
-
-            // SAFETY: 调用者保活本核私有代码页，直映地址指向刚写入的对齐指令。
-            unsafe {
-                if C::CPU_CAP.has_cache_idc {
-                    moa_barrier::inner_store_complete();
-                } else {
-                    asm!("dc cvau, {}", "dsb ish", in(reg) address, options(nostack, preserves_flags));
-                }
-                if !C::CPU_CAP.has_cache_dic {
-                    if C::ICACHE_PIPT {
-                        asm!("ic ivau, {}", "dsb ish", in(reg) address, options(nostack, preserves_flags));
-                    } else {
-                        // 旧用户映射可能已撤销，按直映地址无法覆盖所有取指别名。
-                        asm!("ic iallu", "dsb nsh", options(nostack, preserves_flags));
-                    }
-                }
-            }
-            moa_barrier::context_sync();
-        }
-        _ => { let _ = (address, C::CPU_CAP); unreachable!() }
     }
 }
 

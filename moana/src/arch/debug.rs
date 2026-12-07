@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 调试寄存器属于线程；未启用调试时不反复写硬件寄存器。
 
-use moa_uapi::BreakpointType;
+use moa_uapi::{BreakpointId, BreakpointType};
 
 use super::regs::{self, DebugSlots};
-use crate::arch::RAM_VIRT_BASE;
 use crate::kernel::KERNEL;
 use crate::object::{DebugContext, Tcb};
 
@@ -141,10 +140,8 @@ pub(super) unsafe fn exception(class: u64, esr: u64) -> Option<[u64; 3]> {
                 (*tcb).frame.set_single_step(false);
                 (BreakpointType::SingleStep, pc, id)
             },
-            _ => {
-                let id = KERNEL.get().software_breakpoint_id::<RAM_VIRT_BASE>(pc, &*tcb, esr);
-                (BreakpointType::SoftwareBreakRequest, pc, id)
-            },
+            0x3c => (BreakpointType::Instruction, pc, BreakpointId::NONE.value()),
+            _ => unreachable!(),
         };
         Some([kind.value(), address, id])
     }

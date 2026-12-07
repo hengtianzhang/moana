@@ -142,12 +142,7 @@ fn ipi_numbers_accept_only_gic_sgis() {
 
 #[test]
 fn breakpoint_parameter_numbers_are_fixed() {
-    check_numbers!(BreakpointType, [
-        Data = 0,
-        Instruction = 1,
-        SingleStep = 2,
-        SoftwareBreakRequest = 3,
-    ]);
+    check_numbers!(BreakpointType, [Data = 0, Instruction = 1, SingleStep = 2,]);
     check_numbers!(BreakpointAccess, [Read = 0, Write = 1, ReadWrite = 2]);
 }
 
