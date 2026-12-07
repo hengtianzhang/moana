@@ -16,7 +16,7 @@ mod transfer;
 
 pub(crate) use capability::{Cap, CapabilityKind, RawCap};
 pub(crate) use cspace::{
-    CapabilitySlot, lookup_address, lookup_ipc_pair, lookup_slot, root_lookup, slot_lookup,
+    CapabilitySlot, MdbNode, lookup_address, lookup_ipc_pair, lookup_slot, root_lookup, slot_lookup,
 };
 pub(crate) use global::{KERNEL, KernelState};
 pub(crate) use ipc::{load_registers, load_word, store_registers, store_word};

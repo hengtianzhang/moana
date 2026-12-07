@@ -12,7 +12,9 @@ use super::{
 };
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap, WaitQueue, lookup_slot};
+use crate::kernel::{
+    CapabilityKind, CapabilitySlot, KernelState, MdbNode, RawCap, WaitQueue, lookup_slot,
+};
 use crate::syscall::{Invocation, InvocationError};
 
 impl RawCap {
@@ -42,16 +44,6 @@ impl RawCap {
     #[inline(always)]
     pub(crate) const fn cnode_radix(&self) -> u64 {
         (self.meta_private() & Self::CNODE_RADIX_MASK) as u64
-    }
-}
-
-impl CapabilitySlot {
-    pub(crate) const fn next(&self) -> *mut Self {
-        (self.next_flags & !3) as *mut Self
-    }
-
-    pub(crate) fn set_next(&mut self, next: *mut Self) {
-        self.next_flags = next as usize | (self.next_flags & 3);
     }
 }
 
@@ -117,13 +109,12 @@ impl KernelState {
             if exhaust {
                 (*source).cap = old.with_untyped_cursor(old.untyped_bounds().1);
             }
-            let next = (*source).next();
+            let next = (*source).mdb.next();
             (*dest).cap = cap;
-            (*dest).previous = source;
-            (*dest).next_flags = next as usize | if revocable { 3 } else { 0 };
-            (*source).set_next(dest);
+            (*dest).mdb = MdbNode::new(source, next, revocable);
+            (*source).mdb.set_next(dest);
             if !next.is_null() {
-                (*next).previous = dest;
+                (*next).mdb.set_prev(dest);
             }
         }
     }
@@ -136,13 +127,14 @@ impl KernelState {
         // SAFETY: 两个槽有效且不同，dest 为空，source 持有能力及有效 MDB 链接。
         unsafe {
             (*dest).cap = cap;
-            (*dest).previous = (*source).previous;
-            (*dest).next_flags = (*source).next_flags;
-            if !(*dest).previous.is_null() {
-                (*(*dest).previous).set_next(dest);
+            (*dest).mdb = (*source).mdb;
+            let previous = (*dest).mdb.prev();
+            if !previous.is_null() {
+                (*previous).mdb.set_next(dest);
             }
-            if !(*dest).next().is_null() {
-                (*(*dest).next()).previous = dest;
+            let next = (*dest).mdb.next();
+            if !next.is_null() {
+                (*next).mdb.set_prev(dest);
             }
             (*source).cap.clear();
         }
@@ -156,24 +148,28 @@ impl KernelState {
             }
             ptr::swap(a, b);
             for slot in [a, b] {
-                if (*slot).previous == a {
-                    (*slot).previous = b;
-                } else if (*slot).previous == b {
-                    (*slot).previous = a;
+                let mdb = &mut (*slot).mdb;
+                let previous = mdb.prev();
+                if previous == a {
+                    mdb.set_prev(b);
+                } else if previous == b {
+                    mdb.set_prev(a);
                 }
-                let next = (*slot).next();
+                let next = mdb.next();
                 if next == a {
-                    (*slot).set_next(b);
+                    mdb.set_next(b);
                 } else if next == b {
-                    (*slot).set_next(a);
+                    mdb.set_next(a);
                 }
             }
             for slot in [a, b] {
-                if !(*slot).previous.is_null() {
-                    (*(*slot).previous).set_next(slot);
+                let previous = (*slot).mdb.prev();
+                if !previous.is_null() {
+                    (*previous).mdb.set_next(slot);
                 }
-                if !(*slot).next().is_null() {
-                    (*(*slot).next()).previous = slot;
+                let next = (*slot).mdb.next();
+                if !next.is_null() {
+                    (*next).mdb.set_prev(slot);
                 }
             }
         }
@@ -182,7 +178,10 @@ impl KernelState {
     #[inline(always)]
     pub(crate) unsafe fn has_children(slot: *mut CapabilitySlot) -> bool {
         // SAFETY: slot 持有能力，其 MDB 后继槽有效或为空指针。
-        unsafe { !(*slot).next().is_null() && Self::is_parent(slot, (*slot).next()) }
+        unsafe {
+            let next = (*slot).mdb.next();
+            !next.is_null() && Self::is_parent(slot, next)
+        }
     }
 
     pub(crate) unsafe fn is_parent(
@@ -193,7 +192,7 @@ impl KernelState {
         unsafe {
             let a = &(*parent).cap;
             let b = &(*child).cap;
-            if (*parent).next_flags & 2 == 0 {
+            if !(*parent).mdb.is_revocable() {
                 return false;
             }
             if a.is_kind(CapabilityKind::Untyped) {
@@ -206,7 +205,7 @@ impl KernelState {
             }
             match a.kind() {
                 Some(CapabilityKind::Endpoint | CapabilityKind::Notification) => {
-                    a.data() == 0 || (a.data() == b.data() && (*child).next_flags & 1 == 0)
+                    a.data() == 0 || (a.data() == b.data() && !(*child).mdb.is_first_badged())
                 },
                 _ => true,
             }
@@ -217,7 +216,7 @@ impl KernelState {
         // SAFETY: 能力副本在 MDB 中保持相邻，前后链接均有效。
         unsafe {
             let cap = &(*slot).cap;
-            for neighbour in [(*slot).previous, (*slot).next()] {
+            for neighbour in [(*slot).mdb.prev(), (*slot).mdb.next()] {
                 if !neighbour.is_null()
                     && (*neighbour).cap.same_kind(cap)
                     && (*neighbour).cap.physical_address().value() == cap.physical_address().value()
@@ -232,14 +231,14 @@ impl KernelState {
     pub(crate) unsafe fn empty_slot(slot: *mut CapabilitySlot) {
         // SAFETY: 对象清理已经完成，只移除有效 MDB 节点。
         unsafe {
-            let previous = (*slot).previous;
-            let next = (*slot).next();
+            let previous = (*slot).mdb.prev();
+            let next = (*slot).mdb.next();
             if !previous.is_null() {
-                (*previous).set_next(next);
+                (*previous).mdb.set_next(next);
             }
             if !next.is_null() {
-                (*next).previous = previous;
-                (*next).next_flags |= (*slot).next_flags & 1;
+                (*next).mdb.set_prev(previous);
+                (*next).mdb.inherit_first_badged(&(*slot).mdb);
             }
             (*slot).cap.clear();
         }
@@ -321,7 +320,7 @@ impl KernelState {
                 CNodeOp::Delete => return self.delete_slot::<C>(invocation.thread, dest),
                 CNodeOp::Revoke => {
                     while !(*dest).cap.is_empty() && Self::has_children(dest) {
-                        self.delete_slot::<C>(invocation.thread, (*dest).next())?;
+                        self.delete_slot::<C>(invocation.thread, (*dest).mdb.next())?;
                         self.preemption_point::<C>(invocation.thread)?;
                     }
                     return Ok(());
@@ -616,8 +615,7 @@ mod tests {
                 PhysAddr::from(ptr::from_mut(&mut endpoint) as u64),
             );
             let base = slots.as_mut_ptr();
-            (*base).cap = cap;
-            (*base).next_flags = 3;
+            base.write(CapabilitySlot::new(cap));
             KernelState::insert_cap(base, base.add(3), cap.with_data(22));
             KernelState::insert_cap(base, base.add(1), cap.with_data(11));
             KernelState::insert_cap(base.add(1), base.add(2), cap.with_data(11));
@@ -631,6 +629,48 @@ mod tests {
                 KernelState::derive_cap(base, &RawCap::EMPTY).unwrap_err().code(),
                 ErrorCode::IllegalOperation
             );
+        }
+    }
+
+    #[test]
+    fn moving_swapping_and_unlinking_preserve_mdb_flags() {
+        let mut endpoint = Endpoint::new();
+        // SAFETY: 端点和槽在派生链操作期间存活且地址稳定。
+        unsafe {
+            let cap = RawCap::new_with_rights_phys(
+                CapabilityKind::Endpoint,
+                CapRights::ALL,
+                PhysAddr::from(ptr::from_mut(&mut endpoint) as u64),
+            );
+            let mut slots = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
+            let [root, parent, child, destination] = slots.each_mut().map(ptr::from_mut);
+            root.write(CapabilitySlot::new(cap));
+
+            let badge = cap.with_data(11);
+            KernelState::insert_cap(root, parent, badge);
+            KernelState::insert_cap(parent, child, badge);
+            KernelState::move_cap(parent, destination, badge);
+            assert!((*parent).cap.is_empty());
+            assert_eq!((*root).mdb.next(), destination);
+            assert_eq!((*destination).mdb.prev(), root);
+            assert_eq!((*destination).mdb.next(), child);
+            assert_eq!((*child).mdb.prev(), destination);
+
+            KernelState::swap_caps(destination, child);
+            assert_eq!((*root).mdb.next(), child);
+            assert_eq!((*child).mdb.prev(), root);
+            assert_eq!((*child).mdb.next(), destination);
+            assert_eq!((*destination).mdb.prev(), child);
+            assert!((*child).mdb.is_revocable());
+            assert!((*child).mdb.is_first_badged());
+            assert!(!(*destination).mdb.is_revocable());
+            assert!(!(*destination).mdb.is_first_badged());
+
+            KernelState::empty_slot(child);
+            assert_eq!((*root).mdb.next(), destination);
+            assert_eq!((*destination).mdb.prev(), root);
+            assert!(!(*destination).mdb.is_revocable());
+            assert!((*destination).mdb.is_first_badged());
         }
     }
 }

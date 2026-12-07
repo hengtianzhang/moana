@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 能力槽布局和 `CSpace` 查找。
 
-use core::mem::size_of;
+use core::mem::{align_of, offset_of, size_of};
 use core::ptr::{self, NonNull};
 
 use moa_sizes::Sizes;
@@ -11,6 +11,72 @@ use super::{CapabilityKind, RawCap};
 use crate::arch;
 use crate::syscall::InvocationError;
 
+/// 能力派生链节点。后继槽指针的低两位存放派生标志。
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MdbNode {
+    previous: *mut CapabilitySlot,
+    next_flags: usize,
+}
+
+impl MdbNode {
+    const FIRST_BADGED: usize = 1 << 0;
+    const REVOCABLE: usize = 1 << 1;
+    const FLAGS_MASK: usize = Self::FIRST_BADGED | Self::REVOCABLE;
+
+    const fn initial_flags(revocable: bool) -> usize {
+        if revocable { Self::FLAGS_MASK } else { 0 }
+    }
+
+    const fn unlinked(revocable: bool) -> Self {
+        Self { previous: ptr::null_mut(), next_flags: Self::initial_flags(revocable) }
+    }
+
+    #[inline(always)]
+    pub(crate) fn new(
+        previous: *mut CapabilitySlot,
+        next: *mut CapabilitySlot,
+        revocable: bool,
+    ) -> Self {
+        Self { previous, next_flags: next as usize | Self::initial_flags(revocable) }
+    }
+
+    #[inline(always)]
+    pub(crate) const fn prev(&self) -> *mut CapabilitySlot {
+        self.previous
+    }
+
+    #[inline(always)]
+    pub(crate) const fn set_prev(&mut self, previous: *mut CapabilitySlot) {
+        self.previous = previous;
+    }
+
+    #[inline(always)]
+    pub(crate) const fn next(&self) -> *mut CapabilitySlot {
+        (self.next_flags & !Self::FLAGS_MASK) as *mut CapabilitySlot
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_next(&mut self, next: *mut CapabilitySlot) {
+        self.next_flags = next as usize | (self.next_flags & Self::FLAGS_MASK);
+    }
+
+    #[inline(always)]
+    pub(crate) const fn is_first_badged(&self) -> bool {
+        self.next_flags & Self::FIRST_BADGED != 0
+    }
+
+    #[inline(always)]
+    pub(crate) const fn is_revocable(&self) -> bool {
+        self.next_flags & Self::REVOCABLE != 0
+    }
+
+    #[inline(always)]
+    pub(crate) const fn inherit_first_badged(&mut self, removed: &Self) {
+        self.next_flags |= removed.next_flags & Self::FIRST_BADGED;
+    }
+}
+
 /// 能力槽，能力与派生关系各占两个机器字。
 ///
 /// 槽地址在移动能力时保持不变。槽内存由所属内核对象持有。
@@ -19,14 +85,13 @@ use crate::syscall::InvocationError;
 #[derive(Debug)]
 pub(crate) struct CapabilitySlot {
     pub(crate) cap: RawCap,
-    pub(crate) previous: *mut Self,
-    pub(crate) next_flags: usize,
+    pub(crate) mdb: MdbNode,
 }
 
 impl CapabilitySlot {
     /// 构造没有派生关系的槽；非空能力用于初始能力授予。
     pub(crate) const fn new(cap: RawCap) -> Self {
-        Self { cap, previous: ptr::null_mut(), next_flags: if cap.is_empty() { 0 } else { 3 } }
+        Self { cap, mdb: MdbNode::unlinked(!cap.is_empty()) }
     }
 }
 
@@ -206,4 +271,12 @@ const fn mask(bits: u64) -> u64 {
     u64::MAX >> (64 - bits)
 }
 
-const _: () = assert!(size_of::<CapabilitySlot>() == usize::SZ_32);
+const _: () = {
+    assert!(size_of::<MdbNode>() == usize::SZ_16);
+    assert!(offset_of!(MdbNode, previous) == 0);
+    assert!(offset_of!(MdbNode, next_flags) == usize::SZ_8);
+    assert!(size_of::<CapabilitySlot>() == usize::SZ_32);
+    assert!(align_of::<CapabilitySlot>() == usize::SZ_8);
+    assert!(offset_of!(CapabilitySlot, cap) == 0);
+    assert!(offset_of!(CapabilitySlot, mdb) == usize::SZ_16);
+};
