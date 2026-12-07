@@ -6,7 +6,7 @@ use moatargets::{Cpu, TargetId, TargetSpec};
 use crate::{QemuError, profiles};
 
 /// `QEMU` `virt` 的 `RAM` 起始物理地址。
-const RAM_BASE: u64 = 0x4000_0000;
+const RAM_PHYS_BASE: u64 = 0x4000_0000;
 
 /// QEMU virt 按 GIC 目标列表宽度分配 MPIDR，与 `-smp` 的簇边界独立。
 const fn cpu_mpidr(index: usize, gic_version: u8) -> u64 {
@@ -96,7 +96,7 @@ pub struct Qemu {
 
 impl Qemu {
     /// `virt` 的裸加载器物理入口，位于 `RAM` 起点之后 512 `KiB`。
-    pub const KERNEL_LOAD_ADDRESS: u64 = RAM_BASE + u64::SZ_512K;
+    pub const KERNEL_LOAD_ADDRESS: u64 = RAM_PHYS_BASE + u64::SZ_512K;
 
     /// 查找指定目标的运行配置。
     #[expect(
@@ -159,7 +159,7 @@ impl Qemu {
         }
         let ram_end = (self.memory_mib.max as u64)
             .checked_mul(u64::SZ_1M)
-            .and_then(|bytes| bytes.checked_add(RAM_BASE))
+            .and_then(|bytes| bytes.checked_add(RAM_PHYS_BASE))
             .ok_or(QemuError::MemoryRange)?;
         if ram_end > 1u64 << core.parameters.pa_bits
             || (self.highmem == Switch::Off && ram_end > u64::SZ_4G)

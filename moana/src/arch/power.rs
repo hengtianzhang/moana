@@ -7,7 +7,6 @@ use moa_uapi::{ErrorCode, PowerControlOp};
 
 use super::gic::{Gic, LocalState};
 use super::{gic, handler, regs, resume};
-use crate::arch::RAM_VIRT_BASE;
 use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
 use crate::object::Tcb;
@@ -126,7 +125,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
             }
         }
         k.sched.now = k.sched.now.saturating_add(paused);
-        k.account::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0());
+        k.account::<C>(current, regs::cntvct_el0());
         handler::update_timer(k.next_deadline(current).as_ref());
         k.syscall.restore_registers = true;
         k.sched.reschedule = true;

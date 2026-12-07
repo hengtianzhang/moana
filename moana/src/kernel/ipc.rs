@@ -136,7 +136,7 @@ impl Tcb {
 
 impl KernelState {
     /// 投递附带能力时可能更新发送能力所在槽的派生链，进入队列操作前保存能力。
-    pub(crate) unsafe fn send_ipc<const RAM_BASE: u64>(
+    pub(crate) unsafe fn send_ipc(
         &mut self,
         sender: *mut Tcb,
         cap: RawCap,
@@ -151,7 +151,7 @@ impl KernelState {
                 let receiver = (*endpoint).waiters.head;
                 let reply = (*receiver).reply;
                 Self::remove_waiter(receiver);
-                Self::deliver::<RAM_BASE>(sender, receiver, endpoint, cap.data(), cap.rights());
+                Self::deliver(sender, receiver, endpoint, cap.data(), cap.rights());
                 self.establish_call(sender, receiver, reply, call, donate, cap.rights());
                 (*receiver).state = ThreadState::Runnable;
                 self.enqueue_ready(receiver);
@@ -166,7 +166,7 @@ impl KernelState {
         }
     }
 
-    pub(crate) unsafe fn receive_ipc<const RAM_BASE: u64>(
+    pub(crate) unsafe fn receive_ipc(
         &mut self,
         receiver: *mut Tcb,
         endpoint: *mut Endpoint,
@@ -190,7 +190,7 @@ impl KernelState {
                 let sender = (*endpoint).waiters.head;
                 let rights = CapRights::from((*sender).send_rights);
                 Self::remove_waiter(sender);
-                Self::deliver::<RAM_BASE>(sender, receiver, endpoint, (*sender).send_badge, rights);
+                Self::deliver(sender, receiver, endpoint, (*sender).send_badge, rights);
                 self.establish_call(
                     sender,
                     receiver,
@@ -252,7 +252,7 @@ impl KernelState {
         }
     }
 
-    pub(crate) unsafe fn send_reply<const RAM_BASE: u64>(
+    pub(crate) unsafe fn send_reply(
         &mut self,
         sender: *mut Tcb,
         reply: *mut Reply,
@@ -265,7 +265,7 @@ impl KernelState {
                 return;
             }
             if (*receiver).fault == 0 {
-                Self::deliver::<RAM_BASE>(sender, receiver, ptr::null_mut(), 0, rights);
+                Self::deliver(sender, receiver, ptr::null_mut(), 0, rights);
             } else {
                 Self::reply_fault(sender, receiver);
             }

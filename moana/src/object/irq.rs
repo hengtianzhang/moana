@@ -54,7 +54,7 @@ impl IpiSignalCap {
 }
 
 impl KernelState {
-    pub(crate) unsafe fn invoke_irq<C: KernelConfig, const RAM_BASE: u64>(
+    pub(crate) unsafe fn invoke_irq<C: KernelConfig>(
         &mut self,
         request: &Invocation,
     ) -> Result<(), InvocationError> {
@@ -72,7 +72,7 @@ impl KernelState {
             }
             let handler = IrqHandlerCap::try_from_configured(cap)
                 .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
-            self.invoke_irq_handler::<C, RAM_BASE>(request, handler)
+            self.invoke_irq_handler::<C>(request, handler)
         }
     }
 
@@ -179,7 +179,7 @@ impl KernelState {
         Ok(())
     }
 
-    unsafe fn invoke_irq_handler<C: KernelConfig, const RAM_BASE: u64>(
+    unsafe fn invoke_irq_handler<C: KernelConfig>(
         &mut self,
         request: &Invocation,
         handler: &IrqHandlerCap,
@@ -199,12 +199,12 @@ impl KernelState {
                     {
                         return Err(InvocationError::argument(ErrorCode::InvalidCapability, 1));
                     }
-                    let derived = Self::derive_cap::<RAM_BASE>(request.extra[0], notification)?;
-                    self.delete_slot::<C, RAM_BASE>(request.thread, destination)?;
+                    let derived = Self::derive_cap(request.extra[0], notification)?;
+                    self.delete_slot::<C>(request.thread, destination)?;
                     Self::insert_cap(request.extra[0], destination, derived);
                 },
                 IrqHandlerOp::Clear => {
-                    self.delete_slot::<C, RAM_BASE>(request.thread, destination)?;
+                    self.delete_slot::<C>(request.thread, destination)?;
                 },
                 IrqHandlerOp::Ack => {
                     #[cfg(all(
@@ -239,7 +239,7 @@ impl KernelState {
         }
     }
 
-    pub(crate) unsafe fn finalise_irq<C: KernelConfig, const RAM_BASE: u64>(
+    pub(crate) unsafe fn finalise_irq<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
         handler: &IrqHandlerCap,
@@ -252,7 +252,7 @@ impl KernelState {
                 self.irq.gic.mask_irq::<C>(irq, true);
             }
             let state = handler.state();
-            self.delete_slot::<C, RAM_BASE>(current, &raw mut (*state).notification)?;
+            self.delete_slot::<C>(current, &raw mut (*state).notification)?;
             self.irq.lines[irq as usize] = ptr::null_mut();
         }
         Ok(())

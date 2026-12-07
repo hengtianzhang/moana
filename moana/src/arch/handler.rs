@@ -10,7 +10,6 @@ use moa_uapi::{AnyObject, Cap, FaultLabel, MessageInfo, Reply, Syscall, Waitable
 use super::gic::Gic;
 use super::{TrapFrame, debug, fp, mmu, regs, timer, trap};
 use crate::arch;
-use crate::arch::RAM_VIRT_BASE;
 use crate::config::{IrqchipConfig, KernelConfig};
 use crate::kernel::{CapAddress, KERNEL, KernelState};
 use crate::object::{Tcb, TcbSlot, ThreadState};
@@ -35,7 +34,7 @@ pub(super) extern "C" fn handle_call<C: KernelConfig>(cap: Cap<AnyObject>, info:
     unsafe {
         let mut kernel = KERNEL.fake_lock();
         let current = Tcb::current();
-        let path = kernel.fast_call::<C, RAM_VIRT_BASE>(current, cap.value(), info.value());
+        let path = kernel.fast_call::<C>(current, cap.value(), info.value());
         finish_ipc::<C>(&mut kernel, current, &path, Syscall::Call)
     }
 }
@@ -66,7 +65,7 @@ unsafe fn finish_ipc<C: KernelConfig>(
             },
             IpcPath::Resume => trap::return_to_current(current),
             IpcPath::Invoke(slot) => {
-                kernel.handle_invocation::<C, RAM_VIRT_BASE>(current, slot, op, regs::cntvct_el0());
+                kernel.handle_invocation::<C>(current, slot, op, regs::cntvct_el0());
                 finish_syscall::<C>(kernel, current)
             },
             IpcPath::Slow => slow::<C>(kernel, current),
@@ -117,7 +116,7 @@ pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
 
 unsafe fn slow<C: KernelConfig>(k: &mut KernelState, current: *mut Tcb) -> ! {
     unsafe {
-        k.handle_syscall::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0());
+        k.handle_syscall::<C>(current, regs::cntvct_el0());
         finish_syscall::<C>(k, current)
     }
 }
@@ -214,9 +213,9 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
     unsafe {
         let next = if irq == u32::from(C::TIMER_INTID) {
             timer::disable_timer();
-            kernel.tick::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0())
+            kernel.tick::<C>(current, regs::cntvct_el0())
         } else {
-            kernel.handle_irq::<C, RAM_VIRT_BASE>(current, irq, regs::cntvct_el0())
+            kernel.handle_irq::<C>(current, irq, regs::cntvct_el0())
         };
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
         Gic::end::<C>(ack);
@@ -256,7 +255,7 @@ unsafe fn finish_syscall<C: KernelConfig>(kernel: &mut KernelState, thread: *mut
 
 unsafe fn finish<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb) -> ! {
     unsafe {
-        let next = kernel.finish_schedule::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0());
+        let next = kernel.finish_schedule::<C>(current, regs::cntvct_el0());
         update_timer(kernel.next_deadline(next).as_ref());
         dispatch::<C>(kernel, next)
     }
@@ -327,9 +326,9 @@ unsafe fn fault<C: KernelConfig>(label: FaultLabel, details: &[u64; 3]) -> ! {
         let mut k = KERNEL.fake_lock();
         let current = Tcb::current();
         let pc = (*current).frame.fault_ip();
-        k.account::<C, RAM_VIRT_BASE>(current, regs::cntvct_el0());
+        k.account::<C>(current, regs::cntvct_el0());
         if (*current).state == ThreadState::Runnable {
-            k.raise_exception::<RAM_VIRT_BASE>(current, label, pc, details);
+            k.raise_exception(current, label, pc, details);
         }
         finish::<C>(&mut k, current)
     }

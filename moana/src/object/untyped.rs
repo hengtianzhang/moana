@@ -231,7 +231,7 @@ impl ObjectLayout {
 }
 
 impl KernelState {
-    pub(crate) unsafe fn invoke_untyped<C: KernelConfig, const RAM_BASE: u64>(
+    pub(crate) unsafe fn invoke_untyped<C: KernelConfig>(
         &mut self,
         invocation: &Invocation,
     ) -> Result<(), InvocationError> {
@@ -304,7 +304,7 @@ impl KernelState {
                     return Err(InvocationError::new(ErrorCode::DeleteFirst));
                 }
             }
-            let reset = !Self::has_children::<RAM_BASE>(invocation.slot);
+            let reset = !Self::has_children(invocation.slot);
             let cursor = if reset { 0 } else { cap.untyped_cursor() };
             let (base, total) = cap.untyped_bounds();
             let align = layout.align.max(alignment);
@@ -316,7 +316,7 @@ impl KernelState {
             }
             let next = start + bytes;
             if private {
-                self.clear_untyped::<C, RAM_BASE>(
+                self.clear_untyped::<C>(
                     invocation.thread,
                     invocation.slot,
                     &cap,
@@ -327,7 +327,7 @@ impl KernelState {
             }
             for index in 0..count {
                 let physical = base + start + index * stride;
-                let created = Self::create_object::<RAM_BASE>(ty, physical, &layout, &cap);
+                let created = Self::create_object(ty, physical, &layout, &cap);
                 let dest = CapAddress::pointer::<CapabilitySlot>(root)
                     .add(arch::word_to_usize(offset + index));
                 Self::insert_cap(invocation.slot, dest, created);
@@ -339,7 +339,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn clear_untyped<C: KernelConfig, const RAM_BASE: u64>(
+    unsafe fn clear_untyped<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
         slot: *mut CapabilitySlot,
@@ -348,7 +348,7 @@ impl KernelState {
         reset: bool,
         next: u64,
     ) -> Result<(), InvocationError> {
-        let address = base.wrapping_add(RAM_BASE) as *mut u8;
+        let address = arch::phys_to_ptr::<u8>(PhysAddr::from(base));
         // SAFETY: 只有私有 Untyped 进入此处，重置前已确认没有子对象。
         // 每次抢占前保存清零进度，返回后由系统调用重新校验能力与目标槽。
         unsafe {
@@ -385,7 +385,7 @@ impl KernelState {
         Ok(())
     }
 
-    unsafe fn create_object<const RAM_BASE: u64>(
+    unsafe fn create_object(
         ty: ObjectType,
         physical: u64,
         layout: &ObjectLayout,
@@ -393,7 +393,6 @@ impl KernelState {
     ) -> RawCap {
         // SAFETY: 范围已对齐并通过内存类型检查，需要清零的私有范围已清零。
         unsafe {
-            let address = physical.wrapping_add(RAM_BASE);
             let physical = PhysAddr::from(physical);
             let device = parent.untyped_is_device();
             let kind = match ty {
@@ -401,40 +400,38 @@ impl KernelState {
                     return parent.child_untyped(physical, layout.size);
                 },
                 ObjectType::Tcb => {
-                    ptr::write(address as *mut Tcb, Tcb::STOPPED);
+                    ptr::write(arch::phys_to_ptr(physical), Tcb::STOPPED);
                     return TcbCap::new_tcb(physical).into_raw();
                 },
                 ObjectType::Endpoint => {
-                    ptr::write(address as *mut Endpoint, Endpoint::new());
+                    ptr::write(arch::phys_to_ptr(physical), Endpoint::new());
                     CapabilityKind::Endpoint
                 },
                 ObjectType::Notification => {
-                    ptr::write(address as *mut Notification, Notification::new());
+                    ptr::write(arch::phys_to_ptr(physical), Notification::new());
                     CapabilityKind::Notification
                 },
                 ObjectType::Reply => {
-                    ptr::write(address as *mut Reply, Reply::new());
+                    ptr::write(arch::phys_to_ptr(physical), Reply::new());
                     CapabilityKind::Reply
                 },
                 ObjectType::SchedContext => {
-                    let refills = (address as *mut SchedulingContext).add(1).cast::<Refill>();
+                    let context = arch::phys_to_ptr::<SchedulingContext>(physical);
+                    let refills = context.add(1).cast::<Refill>();
                     let capacity = (arch::word_to_usize(layout.size)
                         - size_of::<SchedulingContext>())
                         / size_of::<Refill>();
-                    ptr::write(
-                        address as *mut SchedulingContext,
-                        SchedulingContext::new(refills, capacity),
-                    );
+                    ptr::write(context, SchedulingContext::new(refills, capacity));
                     return CapAddress::new_cap_from_phys(
                         CapabilityKind::SchedContext,
+                        CapRights::ALL,
                         physical,
                         capacity as u64,
-                        CapRights::ALL,
                     );
                 },
                 ObjectType::DebugContext => {
                     DebugContext::init(
-                        address as *mut DebugContext,
+                        arch::phys_to_ptr(physical),
                         arch::word_to_usize(layout.size),
                     );
                     CapabilityKind::DebugContext
@@ -469,7 +466,7 @@ impl KernelState {
                     .into_raw();
                 },
             };
-            CapAddress::new_cap_from_phys(kind, physical, 0, CapRights::ALL)
+            CapAddress::new_cap_from_phys(kind, CapRights::ALL, physical, 0)
         }
     }
 }
@@ -595,7 +592,7 @@ mod tests {
                 extra: [ptr::from_mut(&mut root_slot), ptr::null_mut(), ptr::null_mut()],
                 extra_count: 1,
             };
-            kernel.invoke_untyped::<TestBoard, 0>(&invocation)?;
+            kernel.invoke_untyped::<TestBoard>(&invocation)?;
             assert_eq!(kernel.syscall.result_len, 1);
             Ok(kernel.syscall.result[0])
         }
@@ -633,8 +630,8 @@ mod tests {
                 retype(&mut kernel, &raw mut slots[0], &mut children, child(16, 0), 2, 1),
                 Err(InvocationError::argument(ErrorCode::NotEnoughMemory, 0))
             );
-            kernel.delete_slot::<TestBoard, 0>(ptr::null_mut(), &raw mut children[0]).unwrap();
-            kernel.delete_slot::<TestBoard, 0>(ptr::null_mut(), &raw mut children[1]).unwrap();
+            kernel.delete_slot::<TestBoard>(ptr::null_mut(), &raw mut children[0]).unwrap();
+            kernel.delete_slot::<TestBoard>(ptr::null_mut(), &raw mut children[1]).unwrap();
             assert_eq!(
                 retype(&mut kernel, &raw mut slots[0], &mut children, child(40, 0), 0, 1),
                 Ok(40)
@@ -734,20 +731,20 @@ mod tests {
             assert_eq!(CapAddress::value(&slots[2].cap), base + u64::SZ_4K);
             assert!(pages[2].0.iter().all(|&byte| byte == 0));
             for slot in &mut slots[..4] {
-                kernel.delete_slot::<TestBoard, 0>(ptr::null_mut(), slot).unwrap();
+                kernel.delete_slot::<TestBoard>(ptr::null_mut(), slot).unwrap();
             }
             let mut copy = CapabilitySlot::new(RawCap::EMPTY);
-            let derived = KernelState::derive_cap::<0>(src, &source.cap).unwrap();
+            let derived = KernelState::derive_cap(src, &source.cap).unwrap();
             KernelState::insert_cap(src, &raw mut copy, derived);
-            assert!(KernelState::has_children::<0>(src));
+            assert!(KernelState::has_children(src));
             assert_eq!(source.cap.data(), 3 * u64::SZ_4K);
             assert_eq!(
                 retype(&mut kernel, &raw mut copy, &mut slots, (ObjectType::Tcb, 0, 0), 0, 1),
                 Ok(size)
             );
-            kernel.delete_slot::<TestBoard, 0>(ptr::null_mut(), &raw mut copy).unwrap();
-            assert!(KernelState::has_children::<0>(src));
-            kernel.delete_slot::<TestBoard, 0>(ptr::null_mut(), &raw mut slots[0]).unwrap();
+            kernel.delete_slot::<TestBoard>(ptr::null_mut(), &raw mut copy).unwrap();
+            assert!(KernelState::has_children(src));
+            kernel.delete_slot::<TestBoard>(ptr::null_mut(), &raw mut slots[0]).unwrap();
             assert_eq!(
                 retype(&mut kernel, src, &mut slots, (ObjectType::Tcb, 0, 0), 0, 1),
                 Ok(size)

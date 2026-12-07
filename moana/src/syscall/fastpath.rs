@@ -156,7 +156,7 @@ impl KernelState {
     /// 当前线程的用户现场须已保存，调度上下文有效且预算定时器已设置。
     /// cap 和 info 来自当前线程的 x0 和 x1。
     #[inline(always)]
-    pub(crate) unsafe fn fast_call<C: KernelConfig, const RAM_BASE: u64>(
+    pub(crate) unsafe fn fast_call<C: KernelConfig>(
         &mut self,
         sender: *mut Tcb,
         cap: u64,
@@ -194,12 +194,7 @@ impl KernelState {
                     (*sender).frame.user.x[2] = frame.physical();
                     return IpcPath::Resume;
                 }
-                if self.fast_cache_line::<C, RAM_BASE>(
-                    sender,
-                    slot,
-                    target,
-                    MessageInfo::from(info),
-                ) {
+                if self.fast_cache_line::<C>(sender, slot, target, MessageInfo::from(info)) {
                     (*sender).frame.user.x[0] = 0;
                     (*sender).frame.user.x[1] = 0;
                     return IpcPath::Resume;
@@ -404,15 +399,15 @@ mod tests {
             unsafe {
                 slots[1] = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                     CapabilityKind::Endpoint,
+                    CapRights::ALL,
                     PhysAddr::from(ptr::from_mut(&mut *endpoint) as u64),
                     42,
-                    CapRights::ALL,
                 ));
                 slots[2] = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                     CapabilityKind::Reply,
+                    CapRights::GRANT,
                     PhysAddr::from(ptr::from_mut(&mut *reply) as u64),
                     0,
-                    CapRights::GRANT,
                 ));
                 let cspace = RawCap::new_cnode(
                     PhysAddr::from(slots.as_mut_ptr() as u64),
@@ -422,9 +417,9 @@ mod tests {
                 );
                 let vspace = CapAddress::new_cap_from_phys(
                     CapabilityKind::VSpace,
+                    CapRights::NONE,
                     PhysAddr::from(root.as_ptr() as u64),
                     Mapping::new(1, 0).value(),
-                    CapRights::NONE,
                 );
                 client.slots[TcbSlot::CSpace.value()].cap = cspace;
                 server.slots[TcbSlot::CSpace.value()].cap = cspace;
@@ -469,7 +464,7 @@ mod tests {
             f.server.frame.user.x[..2].copy_from_slice(&[55, 66]);
             f.client.frame.user.x[..2].copy_from_slice(&[11, 22]);
             assert_eq!(
-                kernel.fast_call::<TestBoard, 0>(&raw mut *f.client, 1, info.value()),
+                kernel.fast_call::<TestBoard>(&raw mut *f.client, 1, info.value()),
                 IpcPath::Handoff {
                     next: &raw mut *f.server,
                     badge: 42,
@@ -523,7 +518,7 @@ mod tests {
             let registers = unsafe {
                 let request = MessageInfo::received(9, 7, 0, length);
                 let IpcPath::Handoff { next, badge, info, registers } =
-                    kernel.fast_call::<TestBoard, 0>(&raw mut *f.client, 1, request.value())
+                    kernel.fast_call::<TestBoard>(&raw mut *f.client, 1, request.value())
                 else {
                     panic!();
                 };
@@ -563,7 +558,7 @@ mod tests {
             f.slots[1].cap = cap;
             let query = FrameOp::GetAddress.value();
             assert_eq!(
-                kernel.fast_call::<TestBoard, 0>(
+                kernel.fast_call::<TestBoard>(
                     &raw mut *f.client,
                     1,
                     MessageInfo::with_caps(query, 1, 0).value()
@@ -572,7 +567,7 @@ mod tests {
             );
             assert_eq!(f.client.frame, saved);
             assert_eq!(
-                kernel.fast_call::<TestBoard, 0>(
+                kernel.fast_call::<TestBoard>(
                     &raw mut *f.client,
                     1,
                     MessageInfo::new(query, 0).value()
@@ -600,9 +595,9 @@ mod tests {
                 f.slots[1].cap = unsafe {
                     CapAddress::new_cap_from_phys(
                         CapabilityKind::Endpoint,
+                        CapRights::READ,
                         PhysAddr::from(ptr::from_mut(&mut *f.endpoint) as u64),
                         42,
-                        CapRights::READ,
                     )
                 };
             }
@@ -630,7 +625,7 @@ mod tests {
                 } else {
                     IpcPath::Invoke(&raw mut f.slots[1])
                 };
-                assert_eq!(kernel.fast_call::<TestBoard, 0>(&raw mut *f.client, 1, info), fallback);
+                assert_eq!(kernel.fast_call::<TestBoard>(&raw mut *f.client, 1, info), fallback);
             }
             assert_eq!(f.client.state, ThreadState::Runnable);
             assert_eq!(f.server.state, ThreadState::Receiving);
@@ -653,7 +648,7 @@ mod tests {
         unsafe {
             let info = MessageInfo::new(0, 0);
             assert_eq!(
-                kernel.fast_call::<TestBoard, 0>(&raw mut *f.client, 1, info.value()),
+                kernel.fast_call::<TestBoard>(&raw mut *f.client, 1, info.value()),
                 IpcPath::Handoff {
                     next: &raw mut *f.server,
                     badge: 42,

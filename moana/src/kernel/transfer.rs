@@ -62,7 +62,7 @@ impl KernelState {
         length
     }
 
-    pub(crate) unsafe fn deliver<const RAM_BASE: u64>(
+    pub(crate) unsafe fn deliver(
         sender: *mut Tcb,
         receiver: *mut Tcb,
         endpoint: *mut Endpoint,
@@ -129,7 +129,7 @@ impl KernelState {
                         if !(*dest).cap.is_empty() {
                             break;
                         }
-                        let Ok(derived) = Self::derive_cap::<RAM_BASE>(slot, cap) else {
+                        let Ok(derived) = Self::derive_cap(slot, cap) else {
                             break;
                         };
                         Self::insert_cap(slot, dest, derived);

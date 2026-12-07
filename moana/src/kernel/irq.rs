@@ -11,7 +11,7 @@ impl KernelState {
     /// # Safety
     ///
     /// 异常入口已保存当前现场；所有对象、内部能力槽和队列由本核独占。
-    pub(crate) unsafe fn handle_irq<C: KernelConfig, const RAM_BASE: u64>(
+    pub(crate) unsafe fn handle_irq<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
         irq: u32,
@@ -19,7 +19,7 @@ impl KernelState {
     ) -> *mut Tcb {
         // SAFETY: 入口保证对象有效，通知能力的 MDB 关系保持对象存活。
         unsafe {
-            self.account::<C, RAM_BASE>(current, now);
+            self.account::<C>(current, now);
             if let Some(&state) = self.irq.lines.get(irq as usize) {
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
                 {
@@ -35,7 +35,7 @@ impl KernelState {
                     }
                 }
             }
-            self.finish_schedule::<C, RAM_BASE>(current, now)
+            self.finish_schedule::<C>(current, now)
         }
     }
 }

@@ -33,6 +33,20 @@ pub(crate) const fn phys_to_virt(phys: PhysAddr) -> u64 {
     RAM_VIRT_BASE + phys.value()
 }
 
+/// 还原 RAM 对象指针。宿主测试用低 48 位保存对象地址。
+#[inline(always)]
+pub(crate) const fn phys_to_ptr<T>(phys: PhysAddr) -> *mut T {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            phys_to_virt(phys) as *mut T
+        }
+        _ => {
+            let signed = i64::from_ne_bytes((phys.value() << 16).to_ne_bytes());
+            (signed >> 16) as *mut T
+        }
+    }
+}
+
 /// 将 RAM 线性映射窗口内的虚拟地址还原为物理地址。
 #[inline]
 pub(crate) const fn virt_to_phys(virt: u64) -> PhysAddr {

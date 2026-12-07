@@ -11,7 +11,7 @@ use crate::object::{Tcb, TcbSlot, ThreadState};
 use crate::{object, syscall};
 
 impl KernelState {
-    pub(crate) unsafe fn capability_fault<const RAM_BASE: u64>(
+    pub(crate) unsafe fn capability_fault(
         &mut self,
         thread: *mut Tcb,
         address: u64,
@@ -25,7 +25,7 @@ impl KernelState {
             (*thread).fault_address = address;
             (*thread).fault_receive = receive;
             (*thread).lookup_fault = lookup;
-            self.send_fault::<RAM_BASE>(thread, FaultLabel::Capability);
+            self.send_fault(thread, FaultLabel::Capability);
         }
     }
 
@@ -34,7 +34,7 @@ impl KernelState {
     /// # Safety
     ///
     /// 当前线程和全部内核对象必须有效且独占，现场须已保存。
-    pub(crate) unsafe fn raise_exception<const RAM_BASE: u64>(
+    pub(crate) unsafe fn raise_exception(
         &mut self,
         thread: *mut Tcb,
         label: FaultLabel,
@@ -46,11 +46,11 @@ impl KernelState {
             (*thread).fault = label.value();
             (*thread).fault_pc = pc;
             (*thread).fault_details = *details;
-            self.send_fault::<RAM_BASE>(thread, label);
+            self.send_fault(thread, label);
         }
     }
 
-    pub(crate) unsafe fn raise_timeout<const RAM_BASE: u64>(
+    pub(crate) unsafe fn raise_timeout(
         &mut self,
         thread: *mut Tcb,
         badge: u64,
@@ -61,11 +61,11 @@ impl KernelState {
             (*thread).fault = FaultLabel::Timeout.value();
             (*thread).fault_pc = (*thread).frame.user.pc;
             (*thread).fault_details = [badge, consumed_ns.value(), 0];
-            self.send_fault::<RAM_BASE>(thread, FaultLabel::Timeout);
+            self.send_fault(thread, FaultLabel::Timeout);
         }
     }
 
-    unsafe fn send_fault<const RAM_BASE: u64>(&mut self, thread: *mut Tcb, label: FaultLabel) {
+    unsafe fn send_fault(&mut self, thread: *mut Tcb, label: FaultLabel) {
         // SAFETY: 内部端点能力已在能力派生链中保活。
         unsafe {
             let cap = match label {
@@ -85,7 +85,7 @@ impl KernelState {
                 self.dequeue_ready(thread);
                 return;
             }
-            self.send_ipc::<RAM_BASE>(thread, *cap, true, true, label != FaultLabel::Timeout);
+            self.send_ipc(thread, *cap, true, true, label != FaultLabel::Timeout);
             self.sched.reschedule = true;
         }
     }

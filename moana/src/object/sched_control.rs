@@ -358,9 +358,9 @@ mod tests {
         unsafe {
             let mut slot = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                 CapabilityKind::Tcb,
+                CapRights::ALL,
                 PhysAddr::from(ptr::from_mut(&mut target) as u64),
                 0,
-                CapRights::ALL,
             ));
             let mut request = Invocation {
                 thread: &raw mut caller,

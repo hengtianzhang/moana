@@ -30,11 +30,7 @@ impl KernelState {
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn account<C: KernelConfig, const RAM_BASE: u64>(
-        &mut self,
-        current: *mut Tcb,
-        now: u64,
-    ) -> bool {
+    pub(crate) unsafe fn account<C: KernelConfig>(&mut self, current: *mut Tcb, now: u64) -> bool {
         let elapsed = now.saturating_sub(self.sched.now);
         self.sched.now = now;
         if current.is_null() || elapsed == 0 {
@@ -44,7 +40,7 @@ impl KernelState {
         unsafe {
             let sc = (*current).sc;
             if !sc.is_null() && (*sc).charge(elapsed) {
-                self.budget_exhausted::<C, RAM_BASE>(current, sc, now);
+                self.budget_exhausted::<C>(current, sc, now);
                 return true;
             }
         }
@@ -52,7 +48,7 @@ impl KernelState {
     }
 
     #[inline(never)]
-    unsafe fn budget_exhausted<C: KernelConfig, const RAM_BASE: u64>(
+    unsafe fn budget_exhausted<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
         sc: *mut SchedulingContext,
@@ -80,7 +76,7 @@ impl KernelState {
                         Self::reply_nanos::<C>(ticks)
                     };
                     self.remove_release(thread);
-                    self.raise_timeout::<RAM_BASE>(thread, (*sc).badge, nanos);
+                    self.raise_timeout(thread, (*sc).badge, nanos);
                 }
             }
         }
@@ -91,23 +87,19 @@ impl KernelState {
     /// # Safety
     ///
     /// 异常入口须保存当前线程，所有调度对象须地址稳定并由本核独占。
-    pub(crate) unsafe fn tick<C: KernelConfig, const RAM_BASE: u64>(
-        &mut self,
-        current: *mut Tcb,
-        now: u64,
-    ) -> *mut Tcb {
+    pub(crate) unsafe fn tick<C: KernelConfig>(&mut self, current: *mut Tcb, now: u64) -> *mut Tcb {
         // SAFETY: 调用者提供与普通异常入口相同的对象有效性保证。
-        unsafe { self.finish_schedule::<C, RAM_BASE>(current, now) }
+        unsafe { self.finish_schedule::<C>(current, now) }
     }
 
-    pub(crate) unsafe fn finish_schedule<C: KernelConfig, const RAM_BASE: u64>(
+    pub(crate) unsafe fn finish_schedule<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
         now: u64,
     ) -> *mut Tcb {
         // SAFETY: 统一调度出口串行维护运行、释放和域队列。
         unsafe {
-            self.account::<C, RAM_BASE>(current, now);
+            self.account::<C>(current, now);
             if self.sched.domain_deadline != u64::MAX && now >= self.sched.domain_deadline {
                 self.advance_domain();
             }
@@ -365,8 +357,8 @@ mod tests {
             kernel.bind_sc(ptr::null_mut(), &raw mut second_sc, &raw mut second);
             first.state = ThreadState::Runnable;
             kernel.make_ready(&raw mut second);
-            assert_eq!(kernel.finish_schedule::<TestBoard, 0>(&raw mut first, 3), &raw mut first);
-            assert_eq!(kernel.finish_schedule::<TestBoard, 0>(&raw mut first, 10), &raw mut second);
+            assert_eq!(kernel.finish_schedule::<TestBoard>(&raw mut first, 3), &raw mut first);
+            assert_eq!(kernel.finish_schedule::<TestBoard>(&raw mut first, 10), &raw mut second);
             assert_eq!(first_sc.consumed, 10);
             assert_eq!(second_sc.consumed, 0);
         }
@@ -415,13 +407,13 @@ mod tests {
             sc.configure_refills(0, 10, 100, 2, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut sc, &raw mut thread);
             thread.state = ThreadState::Runnable;
-            kernel.account::<TestBoard, 0>(&raw mut thread, 3);
+            kernel.account::<TestBoard>(&raw mut thread, 3);
             kernel.yield_budget(&raw mut thread);
-            assert!(kernel.finish_schedule::<TestBoard, 0>(&raw mut thread, 3).is_null());
+            assert!(kernel.finish_schedule::<TestBoard>(&raw mut thread, 3).is_null());
             assert_eq!(sc.consumed, 3);
             assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(100)));
-            assert!(kernel.tick::<TestBoard, 0>(ptr::null_mut(), 99).is_null());
-            assert_eq!(kernel.tick::<TestBoard, 0>(ptr::null_mut(), 100), &raw mut thread);
+            assert!(kernel.tick::<TestBoard>(ptr::null_mut(), 99).is_null());
+            assert_eq!(kernel.tick::<TestBoard>(ptr::null_mut(), 100), &raw mut thread);
         }
     }
 
@@ -441,13 +433,13 @@ mod tests {
                 thread.slots[TcbSlot::TimeoutEndpoint.value()] =
                     CapabilitySlot::new(CapAddress::new_cap_from_phys(
                         CapabilityKind::Endpoint,
+                        CapRights::ALL,
                         PhysAddr::from((&raw mut endpoint) as u64),
                         0,
-                        CapRights::ALL,
                     ));
                 thread.state = ThreadState::Runnable;
                 sc.consumed = prior;
-                assert!(kernel.tick::<TestBoard, 0>(&raw mut thread, 10).is_null());
+                assert!(kernel.tick::<TestBoard>(&raw mut thread, 10).is_null());
                 assert_eq!(thread.fault, FaultLabel::Timeout.value());
                 assert_eq!(thread.fault_details[..2], [27, expected_ns]);
                 assert_eq!(sc.consumed, prior + 10);
@@ -482,9 +474,9 @@ mod tests {
             kernel.make_ready(&raw mut second);
             assert_eq!(kernel.ready.queues[0][0].head, &raw mut first);
             assert_eq!(kernel.ready.queues[1][0].head, &raw mut second);
-            assert_eq!(kernel.finish_schedule::<TestBoard, 0>(ptr::null_mut(), 0), &raw mut first);
-            assert_eq!(kernel.tick::<TestBoard, 0>(&raw mut first, 10), &raw mut second);
-            assert_eq!(kernel.tick::<TestBoard, 0>(&raw mut second, 30), &raw mut first);
+            assert_eq!(kernel.finish_schedule::<TestBoard>(ptr::null_mut(), 0), &raw mut first);
+            assert_eq!(kernel.tick::<TestBoard>(&raw mut first, 10), &raw mut second);
+            assert_eq!(kernel.tick::<TestBoard>(&raw mut second, 30), &raw mut first);
             assert_eq!(first_sc.consumed, 10);
             assert_eq!(second_sc.consumed, 20);
         }

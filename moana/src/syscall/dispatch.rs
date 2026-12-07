@@ -19,16 +19,12 @@ impl KernelState {
     /// # Safety
     ///
     /// 当前线程、能力图和调度链接必须有效且由本核独占；now 为单调硬件时间。
-    pub(crate) unsafe fn handle_syscall<C: KernelConfig, const RAM_BASE: u64>(
-        &mut self,
-        current: *mut Tcb,
-        now: u64,
-    ) {
+    pub(crate) unsafe fn handle_syscall<C: KernelConfig>(&mut self, current: *mut Tcb, now: u64) {
         // SAFETY: 入口保证完整现场和全部内核对象有效，参数在各操作提交前验证。
         unsafe {
-            let Some(thread) = self.begin_syscall::<C, RAM_BASE>(current, now) else { return };
+            let Some(thread) = self.begin_syscall::<C>(current, now) else { return };
             let Some(syscall) = Syscall::try_from((*thread).frame.user.x[8]) else {
-                self.raise_exception::<RAM_BASE>(
+                self.raise_exception(
                     current,
                     FaultLabel::UnknownSyscall,
                     (*thread).frame.user.pc.wrapping_sub(4),
@@ -39,7 +35,7 @@ impl KernelState {
             let source = (*thread).frame.user.x[0];
             match syscall {
                 Syscall::Send | Syscall::TrySend | Syscall::Call => {
-                    self.invoke_send::<C, RAM_BASE>(thread, source, syscall);
+                    self.invoke_send::<C>(thread, source, syscall);
                 },
                 Syscall::ReplyRecvCall => {
                     let reply_address = (*thread).frame.user.x[6];
@@ -48,14 +44,14 @@ impl KernelState {
                         && (*slot).cap.is_kind(CapabilityKind::Reply)
                     {
                         let cap = &(*slot).cap;
-                        self.send_reply::<RAM_BASE>(thread, CapAddress::pointer(cap), cap.rights());
+                        self.send_reply(thread, CapAddress::pointer(cap), cap.rights());
                     }
-                    self.invoke_receive::<RAM_BASE>(thread, source, true, true);
+                    self.invoke_receive(thread, source, true, true);
                 },
                 Syscall::TrySendRecv | Syscall::TrySendRecvCall => {
-                    self.invoke_send::<C, RAM_BASE>(thread, (*thread).frame.user.x[7], syscall);
+                    self.invoke_send::<C>(thread, (*thread).frame.user.x[7], syscall);
                     if !self.syscall.preempted {
-                        self.invoke_receive::<RAM_BASE>(
+                        self.invoke_receive(
                             thread,
                             source,
                             true,
@@ -64,7 +60,7 @@ impl KernelState {
                     }
                 },
                 Syscall::Recv | Syscall::TryRecv | Syscall::RecvCall | Syscall::TryRecvCall => {
-                    self.invoke_receive::<RAM_BASE>(
+                    self.invoke_receive(
                         thread,
                         source,
                         matches!(syscall, Syscall::Recv | Syscall::RecvCall),
@@ -79,7 +75,7 @@ impl KernelState {
 
     /// 入口已解析发送或调用的目标槽。记账和超时投递仍先于对象操作。
     #[inline(always)]
-    pub(crate) unsafe fn handle_invocation<C: KernelConfig, const RAM_BASE: u64>(
+    pub(crate) unsafe fn handle_invocation<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
         slot: *mut CapabilitySlot,
@@ -88,16 +84,16 @@ impl KernelState {
     ) {
         // SAFETY: 本核独占当前线程，未超时时原 CSpace 的槽保持有效。
         unsafe {
-            if let Some(thread) = self.begin_syscall::<C, RAM_BASE>(current, now) {
+            if let Some(thread) = self.begin_syscall::<C>(current, now) {
                 let cap = &(*slot).cap;
                 if op == Syscall::Send
                     && cap.is_kind(CapabilityKind::Endpoint)
                     && cap.rights().contains(CapRights::WRITE)
                     && MessageInfo::from((*thread).frame.user.x[1]).extra_caps() == 0
                 {
-                    self.send_ipc::<RAM_BASE>(thread, *cap, true, false, false);
+                    self.send_ipc(thread, *cap, true, false, false);
                 } else {
-                    self.invoke_slot::<C, RAM_BASE>(thread, slot, op);
+                    self.invoke_slot::<C>(thread, slot, op);
                 }
                 self.restart_if_preempted(thread);
             }
@@ -105,7 +101,7 @@ impl KernelState {
     }
 
     #[inline]
-    unsafe fn begin_syscall<C: KernelConfig, const RAM_BASE: u64>(
+    unsafe fn begin_syscall<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
         now: u64,
@@ -113,7 +109,7 @@ impl KernelState {
         unsafe {
             self.syscall.restore_registers = false;
             // EL0 入口的当前线程可运行，只有用尽预算才会在此处改变它的运行状态。
-            if self.account::<C, RAM_BASE>(current, now) {
+            if self.account::<C>(current, now) {
                 if (*current).state != ThreadState::Runnable {
                     if (*current).fault == FaultLabel::Timeout.value() {
                         (*current).fault_pc = (*current).frame.user.pc.wrapping_sub(4);
@@ -144,7 +140,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn invoke_send<C: KernelConfig, const RAM_BASE: u64>(
+    unsafe fn invoke_send<C: KernelConfig>(
         &mut self,
         thread: *mut Tcb,
         address: u64,
@@ -156,16 +152,16 @@ impl KernelState {
                 Ok(slot) => slot,
                 Err(error) => {
                     if matches!(syscall, Syscall::Send | Syscall::Call) {
-                        self.capability_fault::<RAM_BASE>(thread, address, false, error);
+                        self.capability_fault(thread, address, false, error);
                     }
                     return;
                 },
             };
-            self.invoke_slot::<C, RAM_BASE>(thread, slot, syscall);
+            self.invoke_slot::<C>(thread, slot, syscall);
         }
     }
 
-    unsafe fn invoke_slot<C: KernelConfig, const RAM_BASE: u64>(
+    unsafe fn invoke_slot<C: KernelConfig>(
         &mut self,
         thread: *mut Tcb,
         slot: *mut CapabilitySlot,
@@ -216,7 +212,7 @@ impl KernelState {
                 Ok(request) => request,
                 Err((address, error)) => {
                     if blocking {
-                        self.capability_fault::<RAM_BASE>(thread, address, false, error);
+                        self.capability_fault(thread, address, false, error);
                     }
                     return;
                 },
@@ -224,32 +220,32 @@ impl KernelState {
             self.syscall.result_len = 0;
             let result = match kind {
                 Some(CapabilityKind::Endpoint) if cap.rights().contains(CapRights::WRITE) => {
-                    self.send_ipc::<RAM_BASE>(thread, *cap, blocking, call, donate);
+                    self.send_ipc(thread, *cap, blocking, call, donate);
                     return;
                 },
                 Some(CapabilityKind::Reply) => {
-                    self.send_reply::<RAM_BASE>(thread, CapAddress::pointer(cap), cap.rights());
+                    self.send_reply(thread, CapAddress::pointer(cap), cap.rights());
                     return;
                 },
-                Some(CapabilityKind::Untyped) => self.invoke_untyped::<C, RAM_BASE>(&invocation),
+                Some(CapabilityKind::Untyped) => self.invoke_untyped::<C>(&invocation),
                 Some(CapabilityKind::FpContext) => self.invoke_fp_context(&invocation, call),
                 Some(CapabilityKind::DebugContext) => self.invoke_debug(&invocation),
-                Some(CapabilityKind::CNode) => self.invoke_cnode::<C, RAM_BASE>(&invocation),
-                Some(CapabilityKind::Tcb) => self.invoke_tcb::<C, RAM_BASE>(&invocation, call),
+                Some(CapabilityKind::CNode) => self.invoke_cnode::<C>(&invocation),
+                Some(CapabilityKind::Tcb) => self.invoke_tcb::<C>(&invocation, call),
                 Some(
                     CapabilityKind::SchedContext
                     | CapabilityKind::SchedControl
                     | CapabilityKind::DomainControl,
                 ) => self.invoke_sched::<C>(&invocation),
-                Some(CapabilityKind::Frame) => self.invoke_frame::<C, RAM_BASE>(&invocation),
+                Some(CapabilityKind::Frame) => self.invoke_frame::<C>(&invocation),
                 Some(
                     CapabilityKind::VSpace
                     | CapabilityKind::PageTable
                     | CapabilityKind::AsidControl
                     | CapabilityKind::AsidPool,
-                ) => self.invoke_vm::<C, RAM_BASE>(&invocation),
+                ) => self.invoke_vm::<C>(&invocation),
                 Some(CapabilityKind::IrqControl | CapabilityKind::IrqHandler) => {
-                    self.invoke_irq::<C, RAM_BASE>(&invocation)
+                    self.invoke_irq::<C>(&invocation)
                 },
                 Some(CapabilityKind::PowerControl) => self.invoke_power_control::<C>(&invocation),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
@@ -336,7 +332,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn invoke_receive<const RAM_BASE: u64>(
+    unsafe fn invoke_receive(
         &mut self,
         thread: *mut Tcb,
         address: u64,
@@ -345,45 +341,45 @@ impl KernelState {
     ) {
         // SAFETY: thread 和 CSpace 有效；失败在修改接收队列前转为能力故障。
         unsafe {
-            let Some(slot) = self.receive_slot::<RAM_BASE>(thread, address) else {
+            let Some(slot) = self.receive_slot(thread, address) else {
                 return;
             };
             let cap = &(*slot).cap;
             if !cap.rights().contains(CapRights::READ) {
-                self.receive_invalid::<RAM_BASE>(thread, address);
+                self.receive_invalid(thread, address);
                 return;
             }
             match cap.kind() {
                 Some(CapabilityKind::Endpoint) => {
                     let reply = if with_reply {
                         let address = (*thread).frame.user.x[6];
-                        let Some(slot) = self.receive_slot::<RAM_BASE>(thread, address) else {
+                        let Some(slot) = self.receive_slot(thread, address) else {
                             return;
                         };
                         if !(*slot).cap.is_kind(CapabilityKind::Reply) {
-                            self.receive_invalid::<RAM_BASE>(thread, address);
+                            self.receive_invalid(thread, address);
                             return;
                         }
                         CapAddress::pointer::<Reply>(&(*slot).cap)
                     } else {
                         ptr::null_mut()
                     };
-                    self.receive_ipc::<RAM_BASE>(thread, CapAddress::pointer(cap), blocking, reply);
+                    self.receive_ipc(thread, CapAddress::pointer(cap), blocking, reply);
                 },
                 Some(CapabilityKind::Notification) => {
                     let notification = CapAddress::pointer::<Notification>(cap);
                     if !(*notification).bound.is_null() && (*notification).bound != thread {
-                        self.receive_invalid::<RAM_BASE>(thread, address);
+                        self.receive_invalid(thread, address);
                         return;
                     }
                     self.receive_signal(thread, notification, blocking);
                 },
-                _ => self.receive_invalid::<RAM_BASE>(thread, address),
+                _ => self.receive_invalid(thread, address),
             }
         }
     }
 
-    unsafe fn receive_slot<const RAM_BASE: u64>(
+    unsafe fn receive_slot(
         &mut self,
         thread: *mut Tcb,
         address: u64,
@@ -393,22 +389,19 @@ impl KernelState {
             match lookup_address((*thread).cap(TcbSlot::CSpace), address, false) {
                 Ok(slot) => Some(slot),
                 Err(error) => {
-                    self.capability_fault::<RAM_BASE>(thread, address, true, error);
+                    self.capability_fault(thread, address, true, error);
                     None
                 },
             }
         }
     }
 
-    unsafe fn receive_invalid<const RAM_BASE: u64>(&mut self, thread: *mut Tcb, address: u64) {
+    unsafe fn receive_invalid(&mut self, thread: *mut Tcb, address: u64) {
         // SAFETY: 同 receive_slot；类型和权限错误采用缺失能力故障布局。
         unsafe {
-            self.capability_fault::<RAM_BASE>(
-                thread,
-                address,
-                true,
-                LookupError::MissingCapability { bits_left: 0 },
-            );
+            self.capability_fault(thread, address, true, LookupError::MissingCapability {
+                bits_left: 0,
+            });
         }
     }
 
@@ -487,11 +480,11 @@ mod tests {
             thread.frame.user.pc = 0x1004;
             let mut slot = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                 CapabilityKind::Notification,
+                CapRights::ALL,
                 PhysAddr::from((&raw mut notification) as u64),
                 8,
-                CapRights::ALL,
             ));
-            kernel.handle_invocation::<TestBoard, 0>(
+            kernel.handle_invocation::<TestBoard>(
                 &raw mut thread,
                 &raw mut slot,
                 Syscall::Send,
@@ -500,9 +493,9 @@ mod tests {
             assert!(!notification.pending);
             assert!(kernel.syscall.restore_registers);
             assert_eq!(thread.frame.user.pc, thread.frame.fault_ip());
-            assert!(kernel.finish_schedule::<TestBoard, 0>(&raw mut thread, 10).is_null());
-            assert_eq!(kernel.tick::<TestBoard, 0>(ptr::null_mut(), 100), &raw mut thread);
-            kernel.handle_invocation::<TestBoard, 0>(
+            assert!(kernel.finish_schedule::<TestBoard>(&raw mut thread, 10).is_null());
+            assert_eq!(kernel.tick::<TestBoard>(ptr::null_mut(), 100), &raw mut thread);
+            kernel.handle_invocation::<TestBoard>(
                 &raw mut thread,
                 &raw mut slot,
                 Syscall::Send,
@@ -532,7 +525,7 @@ mod tests {
                 [Syscall::Send, Syscall::TrySend, Syscall::TrySendRecv, Syscall::TrySendRecvCall]
             {
                 kernel.syscall.result[0] = u64::MAX;
-                kernel.invoke_slot::<TestBoard, 0>(&raw mut thread, &raw mut slot, syscall);
+                kernel.invoke_slot::<TestBoard>(&raw mut thread, &raw mut slot, syscall);
                 assert_eq!(kernel.syscall.result_len, 1);
                 assert_eq!(kernel.syscall.result[0], CpuState::Online.value());
                 assert_eq!(thread.frame, saved);
@@ -555,9 +548,9 @@ mod tests {
             caller.buffer_ptr = buffer;
             let mut slot = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                 CapabilityKind::Tcb,
+                CapRights::ALL,
                 PhysAddr::from((&raw mut target) as u64),
                 0,
-                CapRights::ALL,
             ));
             let request = |caller: &mut Tcb, op: TcbOp, flags: u64| {
                 caller.frame.user.x[1..6].copy_from_slice(&[
@@ -569,7 +562,7 @@ mod tests {
                 ]);
             };
             request(&mut caller, TcbOp::WriteRegisters, WriteRegistersFlags::RESUME_TARGET.value());
-            kernel.invoke_slot::<TestBoard, 0>(&raw mut caller, &raw mut slot, Syscall::Call);
+            kernel.invoke_slot::<TestBoard>(&raw mut caller, &raw mut slot, Syscall::Call);
             assert_eq!(
                 caller.frame.user.x[1],
                 MessageInfo::new(ErrorCode::TruncatedMessage.value(), 0).value()
@@ -589,12 +582,12 @@ mod tests {
             caller.slots[TcbSlot::IpcBuffer.value()] = frame;
             (&mut (*buffer).msg)[2..6].copy_from_slice(&[12, 13, 14, 15]);
             request(&mut caller, TcbOp::WriteRegisters, 0);
-            kernel.invoke_slot::<TestBoard, 0>(&raw mut caller, &raw mut slot, Syscall::Call);
+            kernel.invoke_slot::<TestBoard>(&raw mut caller, &raw mut slot, Syscall::Call);
             assert_eq!(caller.frame.user.x[1], 0);
             assert_eq!(target.frame.user.x[..7], [0, 0, 12, 13, 14, 15, 0]);
 
             request(&mut caller, TcbOp::ReadRegisters, ReadRegistersFlags::SUSPEND_SOURCE.value());
-            kernel.invoke_slot::<TestBoard, 0>(&raw mut caller, &raw mut slot, Syscall::Call);
+            kernel.invoke_slot::<TestBoard>(&raw mut caller, &raw mut slot, Syscall::Call);
             assert_eq!(
                 caller.frame.user.x[1],
                 MessageInfo::new(ErrorCode::TruncatedMessage.value(), 0).value()
@@ -613,9 +606,9 @@ mod tests {
             );
             (&mut (*buffer).msg)[2..6].fill(99);
             request(&mut caller, TcbOp::ReadRegisters, 0);
-            kernel.invoke_slot::<TestBoard, 0>(&raw mut caller, &raw mut slot, Syscall::Send);
+            kernel.invoke_slot::<TestBoard>(&raw mut caller, &raw mut slot, Syscall::Send);
             assert_eq!((&mut (*buffer).msg)[..7], [99; 7]);
-            kernel.invoke_slot::<TestBoard, 0>(&raw mut caller, &raw mut slot, Syscall::Call);
+            kernel.invoke_slot::<TestBoard>(&raw mut caller, &raw mut slot, Syscall::Call);
             assert_eq!(caller.frame.user.x[1..6], [0, 0, 2, 4, 77]);
             assert_eq!((&mut (*buffer).msg)[..7], [99, 99, 12, 13, 14, 15, 99]);
         }
@@ -631,9 +624,9 @@ mod tests {
         unsafe {
             slots[1] = CapabilitySlot::new(CapAddress::new_cap_from_phys(
                 CapabilityKind::Notification,
+                CapRights::ALL,
                 PhysAddr::from(ptr::from_mut(&mut notification) as u64),
                 0x90,
-                CapRights::ALL,
             ));
             thread.slots[TcbSlot::CSpace.value()] = CapabilitySlot::new(RawCap::new_cnode(
                 PhysAddr::from(slots.as_mut_ptr() as u64),
@@ -652,19 +645,19 @@ mod tests {
             thread.frame.user.x[7] = 66;
             let saved = thread.frame;
             let thread_ptr = ptr::from_mut(&mut thread);
-            kernel.invoke_send::<TestBoard, 0>(thread_ptr, 1, Syscall::Send);
+            kernel.invoke_send::<TestBoard>(thread_ptr, 1, Syscall::Send);
             assert_eq!(thread.frame, saved);
             assert!(notification.pending);
-            kernel.invoke_receive::<0>(thread_ptr, 1, false, false);
+            kernel.invoke_receive(thread_ptr, 1, false, false);
             assert_eq!(thread.frame.user.x[0], 0x90);
             assert_eq!(&thread.frame.user.x[1..], &saved.user.x[1..]);
-            kernel.invoke_receive::<0>(thread_ptr, 1, false, false);
+            kernel.invoke_receive(thread_ptr, 1, false, false);
             assert_eq!(thread.frame.user.x[0], 0);
             assert_eq!(&thread.frame.user.x[1..], &saved.user.x[1..]);
             thread.frame = saved;
-            kernel.invoke_send::<TestBoard, 0>(thread_ptr, 0, Syscall::Send);
+            kernel.invoke_send::<TestBoard>(thread_ptr, 0, Syscall::Send);
             assert_eq!(thread.frame, saved);
-            kernel.invoke_send::<TestBoard, 0>(thread_ptr, 0, Syscall::Call);
+            kernel.invoke_send::<TestBoard>(thread_ptr, 0, Syscall::Call);
             assert_eq!(
                 MessageInfo::from(thread.frame.user.x[1]).label(),
                 ErrorCode::IllegalOperation.value()

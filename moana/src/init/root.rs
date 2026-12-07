@@ -12,7 +12,7 @@ use moa_uapi::{
 
 use super::paging::RootPages;
 use super::{boot, paging};
-use crate::arch::{self, RAM_VIRT_BASE, TrapFrame};
+use crate::arch::{self, TrapFrame};
 use crate::config;
 use crate::config::KernelConfig;
 use crate::init::Memblock;
@@ -101,9 +101,9 @@ impl MappingSlots {
                 let (slot, cap) = if table {
                     let cap = CapAddress::new_cap_from_virt(
                         CapabilityKind::PageTable,
+                        CapRights::ALL,
                         arch::phys_to_virt(physical),
                         mapping.value(),
-                        CapRights::ALL,
                     );
                     (&mut tables, cap)
                 } else if address == pages.ipc_address {
@@ -199,7 +199,7 @@ unsafe fn root_cnode(
             ),
         ] {
             cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(
-                CapAddress::new_cap_from_virt(kind, address, data, CapRights::ALL),
+                CapAddress::new_cap_from_virt(kind, CapRights::ALL, address, data),
             ));
         }
         for (slot, kind) in [
@@ -218,7 +218,7 @@ unsafe fn root_cnode(
             (InitialCap::IpcBufferFrame, &raw mut (*tcb).slots[TcbSlot::IpcBuffer.value()]),
         ] {
             let source = cnode.add(arch::word_to_usize(slot.value()));
-            let cap = KernelState::derive_cap::<RAM_VIRT_BASE>(source, &(*source).cap).unwrap();
+            let cap = KernelState::derive_cap(source, &(*source).cap).unwrap();
             KernelState::insert_cap(source, dest, cap);
         }
 
@@ -371,7 +371,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         (*pool).roots[usize::from(ROOT_ASID)] = pgd;
         k.vm.asid_pools[0] = AsidPoolEntry { pool, initialized: usize::from(ROOT_ASID) + 1 };
         let empty = allocate::<u8>(memblock, u64::SZ_4K, u64::SZ_4K);
-        k.vm.empty_root = empty as u64 - RAM_VIRT_BASE;
+        k.vm.empty_root = arch::virt_to_phys(empty as u64).value();
         let tcb = allocate::<Tcb>(memblock, size_of::<Tcb>() as u64, align_of::<Tcb>() as u64);
         tcb.write(Tcb::STOPPED);
         let fp = allocate::<FpContext>(
@@ -391,7 +391,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         let mappings = MappingSlots::new(&pages, stack_base);
         let (cnode, radix) = root_cnode(memblock, &pages, &mappings, tcb, sc, pool);
         mappings.install(&pages, stack_base, cnode);
-        (*tcb).set_buffer_address(pages.ipc_address, RAM_VIRT_BASE);
+        (*tcb).set_buffer_address(pages.ipc_address);
         let info_address =
             publish_regions::<C>(memblock, boot, &pages, &mappings, cnode, radix, spis);
         (*tcb).frame = TrapFrame::root(boot.root_task.entry, info_address);

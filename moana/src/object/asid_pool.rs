@@ -23,7 +23,7 @@ impl CapConfiguration for AsidPoolCap {
 impl AsidPoolCap {
     /// # Safety
     /// 物理地址须指向本核已登记的池，base 须与登记的 ASID 范围一致。
-    pub(crate) unsafe fn new_pool(physical: PhysAddr, base: u64) -> Self {
+    pub(crate) const unsafe fn new_pool(physical: PhysAddr, base: u64) -> Self {
         // SAFETY: 调用方保证池地址和 ASID 范围已经登记。
         unsafe {
             Self::encode_configured(base, CapAddress::phys_to_payload(physical), CapRights::ALL)

@@ -228,15 +228,15 @@ mod tests {
         unsafe {
             let ep = CapAddress::new_cap_from_phys(
                 CapabilityKind::Endpoint,
+                CapRights::WRITE,
                 PhysAddr::from((&raw mut endpoint) as u64),
                 0,
-                CapRights::WRITE,
             );
             let rp = CapAddress::new_cap_from_phys(
                 CapabilityKind::Reply,
+                CapRights::NONE,
                 PhysAddr::from((&raw mut reply) as u64),
                 0,
-                CapRights::NONE,
             );
             slots[1].cap = ep;
             slots[2].cap = rp;

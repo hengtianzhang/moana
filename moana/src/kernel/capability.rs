@@ -192,7 +192,7 @@ impl RawCap {
 pub(crate) struct CapAddress;
 
 impl CapAddress {
-    const MASK: u64 = (1 << 48) - 1;
+    const PHYS_MASK: u64 = (1 << 48) - 1;
 
     /// 取已校验的 48 位物理地址作为能力字段。
     #[inline(always)]
@@ -209,11 +209,12 @@ impl CapAddress {
     /// # Safety
     /// kind 的 `meta` 私有部分须只需地址，数据和权限须符合其不变量。
     /// 地址须指向 RAM 直映区内的存活对象。
+    #[inline(always)]
     pub(crate) const unsafe fn new_cap_from_virt(
         kind: CapabilityKind,
+        rights: CapRights,
         address: u64,
         data: u64,
-        rights: CapRights,
     ) -> RawCap {
         // SAFETY: 调用方保证类型私有字段和对象生命周期有效。
         unsafe { RawCap::new(kind, rights, Self::virt_to_payload(address), data) }
@@ -222,11 +223,12 @@ impl CapAddress {
     /// # Safety
     /// kind 的 `meta` 私有部分须只需地址。物理地址须在 48 位以内，
     /// 后备对象、数据和权限须符合该类型的不变量。
+    #[inline(always)]
     pub(crate) const unsafe fn new_cap_from_phys(
         kind: CapabilityKind,
+        rights: CapRights,
         physical: PhysAddr,
         data: u64,
-        rights: CapRights,
     ) -> RawCap {
         // SAFETY: 调用方保证类型私有字段和对象生命周期有效。
         unsafe { RawCap::new(kind, rights, Self::phys_to_payload(physical), data) }
@@ -234,21 +236,13 @@ impl CapAddress {
 
     #[inline(always)]
     pub(crate) const fn value(cap: &RawCap) -> u64 {
-        cap.meta_payload() & Self::MASK
+        cap.meta_payload() & Self::PHYS_MASK
     }
 
     /// 还原按此布局编码的内核对象地址。
     #[inline(always)]
     pub(crate) const fn pointer<T>(cap: &RawCap) -> *mut T {
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-        {
-            (arch::RAM_VIRT_BASE + Self::value(cap)) as *mut T
-        }
-        #[cfg(not(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat")))]
-        {
-            let signed = i64::from_ne_bytes((Self::value(cap) << 16).to_ne_bytes());
-            (signed >> 16) as *mut T
-        }
+        arch::phys_to_ptr(PhysAddr::from(Self::value(cap)))
     }
 }
 
