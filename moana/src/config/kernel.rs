@@ -1,62 +1,13 @@
 //! 内核镜像的配置及其静态和逐核校验。
 
 use moa_boot::{
-    BootConfig, BootInfo, KernelBootStatus, validate_boot_config, validate_counter_frequency,
+    BootConfig, BootInfo, IrqchipConfig, KernelBootStatus, validate_boot_config,
+    validate_counter_frequency,
 };
-use moa_sizes::Sizes;
 use moa_time::Tick;
-use moa_uapi::{PhysAddr, PhysRange};
 
 use super::{cpucap, psci};
 use crate::arch;
-
-/// 板型的中断控制器类型和寄存器布局。
-/// 内核根据控制器版本和寄存器布局确定需要以 `Device` 属性映射的物理区间。
-#[derive(Clone, Copy, Debug)]
-pub enum IrqchipConfig {
-    /// `GICv2` 使用 MMIO 访问分发器和 `CPU` 接口。
-    GicV2 {
-        /// 分发器实现的常规 INTID 数量，包括 SGI、PPI 和 SPI。
-        irq_count: u32,
-        /// `GICD` 的物理基址。
-        distributor: PhysAddr,
-        /// `GICC` 的物理基址。
-        cpu_interface: PhysAddr,
-    },
-    /// `GICv3` 通过系统寄存器访问 `CPU` 接口。
-    GicV3 {
-        /// 分发器实现的常规 INTID 数量，包括 SGI、PPI 和 SPI。
-        irq_count: u32,
-        /// `GICD` 的物理基址。
-        distributor: PhysAddr,
-        /// `GICR` 的物理区间，可包含多个不连续区间。查找本核重分发器时按区间遍历。
-        redistributors: &'static [PhysRange],
-    },
-}
-
-impl IrqchipConfig {
-    pub(crate) const fn irq_count(&self) -> u32 {
-        match self {
-            Self::GicV2 { irq_count, .. } | Self::GicV3 { irq_count, .. } => *irq_count,
-        }
-    }
-
-    pub(crate) fn try_for_each_mmio_range<E>(
-        &self,
-        mut visit: impl FnMut(&PhysRange) -> Result<(), E>,
-    ) -> Result<(), E> {
-        match self {
-            Self::GicV2 { distributor, cpu_interface, .. } => {
-                visit(&PhysRange::from(*distributor, u64::SZ_4K))?;
-                visit(&PhysRange::from(*cpu_interface, u64::SZ_8K))
-            },
-            Self::GicV3 { distributor, redistributors, .. } => {
-                visit(&PhysRange::from(*distributor, u64::SZ_64K))?;
-                redistributors.iter().try_for_each(visit)
-            },
-        }
-    }
-}
 
 /// 由板型固件描述的 PSCI 空闲状态。退出时延使用系统计数器 tick。
 #[derive(Clone, Copy, Debug)]
@@ -99,13 +50,8 @@ pub const fn __validate<C: KernelConfig>() {
     if let Some(state) = C::LIGHT_SLEEP {
         assert!(!state.quiesce_gic && !state.save_distributor);
     }
-    validate_boot_config::<C>(matches!(C::IRQCHIP, IrqchipConfig::GicV3 { .. }));
+    validate_boot_config::<C>(matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)));
     assert!(matches!(C::TIMER_INTID, 16..=31), "TIMER_INTID must be a GIC PPI (16..=31)");
-    let count = C::IRQCHIP.irq_count();
-    assert!(
-        matches!(count, 32..=992) && count.is_multiple_of(32) || count == 1020,
-        "invalid GIC INTID count"
-    );
 }
 
 /// 核对本核的硬件和固件配置，向加载器报告首个错误并停机。

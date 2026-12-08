@@ -1,12 +1,12 @@
 //! 16550 兼容的 MMIO 串口。
 
 use moa_align::is_aligned;
+use moa_boot::{MmioRanges, const_mmio_table};
 use moa_mmio::{readb, readl, readw, writeb, writel, writew};
 use moa_uapi::{PhysAddr, PhysRange};
 
 use super::config::{self, SerialDataBits, SerialLineConfig, SerialParity, SerialStopBits};
 use super::dispatch::{BASE, Serial};
-use crate::drivers::dispatch::{MmioRanges, const_mmio_table};
 use crate::mmap::phys_to_device_virt;
 
 const UART_THR: usize = 0;
@@ -209,10 +209,10 @@ const fn divisor(config: &SerialLineConfig) -> u16 {
 
 #[cfg(test)]
 mod tests {
+    use moa_boot::MmioRanges;
     use moa_uapi::PhysAddr;
 
     use super::{Uart16550Config, Uart16550IoWidth, Uart16550Registers};
-    use crate::drivers::dispatch::MmioRanges;
     use crate::drivers::serial::{
         SerialBaudrate, SerialDataBits, SerialLineConfig, SerialParity, SerialStopBits,
     };

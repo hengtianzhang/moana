@@ -134,6 +134,11 @@ pub struct BootInfo {
     pub kernel_status: AtomicU32,
     /// 本核开放的调度域数量，至少为一且不超过 [`Self::MAX_DOMAINS`]。
     pub domain_count: u32,
+    /// 加载器从分发器读取的常规 INTID 数量。
+    pub irq_count: u32,
+    /// 启动时逐核查找的中断控制器物理基址。
+    /// `GICv2` 填零。
+    pub irqchip_local_base: PhysAddr,
 
     /// 已经装载到本核私有 RAM 的首个用户任务。
     pub root_task: RootTaskImage,
@@ -153,7 +158,7 @@ pub struct BootInfo {
     /// 表项数记录实际分配的 INTID 数量。
     pub spi_intids: BootTable,
     /// 中断控制器的启动数据，`count` 为字节数，格式由板型的中断控制器决定。
-    /// `GICv2` 按逻辑核号存放每核一个字节的目标掩码，`GICv3` 为空。
+    /// 交接格式见 [`IrqchipConfig`](crate::IrqchipConfig)。
     pub irqchip_data: BootTable,
 }
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use moa_boot::{BootConfig, PsciConduit};
+use moa_boot::{BootConfig, GicV2Config, PsciConduit};
 use moa_cpucap::CpuCap;
 use moa_uapi::PhysAddr;
 
@@ -24,9 +24,6 @@ impl<const HZ: u32> BootConfig for TestBoard<HZ> {
 
 impl<const HZ: u32> KernelConfig for TestBoard<HZ> {
     const TIMER_INTID: u16 = 27;
-    const IRQCHIP: IrqchipConfig = IrqchipConfig::GicV2 {
-        irq_count: 1020,
-        distributor: PhysAddr::from(0),
-        cpu_interface: PhysAddr::from(0),
-    };
+    const IRQCHIP: IrqchipConfig =
+        IrqchipConfig::GicV2(GicV2Config::new(PhysAddr::from(0), PhysAddr::from(0)));
 }

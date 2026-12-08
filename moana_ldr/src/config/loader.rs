@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 加载器板型配置及其通用校验。
 
-use moa_boot::{BootConfig, validate_boot_config};
+use moa_boot::{BootConfig, IrqchipConfig, validate_boot_config};
 use moa_uapi::PhysRange;
 
 use super::cpu::{self, CpuMapEntry};
-use super::irqchip::{self, IrqchipConfig};
+use super::irqchip;
 use super::memory::LoaderLayout;
 use super::serial::SerialConfig;
 

@@ -66,8 +66,7 @@ impl IpiSignalCap {
 
     #[inline(always)]
     pub(crate) const fn is_single_group<C: KernelConfig>(&self) -> bool {
-        matches!(C::IRQCHIP, IrqchipConfig::GicV2 { .. })
-            || self.meta_private() & Self::GROUPS_BIT == 0
+        matches!(C::IRQCHIP, IrqchipConfig::GicV2(_)) || self.meta_private() & Self::GROUPS_BIT == 0
     }
 
     /// # Safety
@@ -78,13 +77,13 @@ impl IpiSignalCap {
         unsafe {
             let data = self.as_raw().data();
             if self.is_single_group::<C>() {
-                arch::send_sgi::<C>(data, self.meta_private() & Self::LOCAL_ONLY_BIT != 0);
+                arch::send_ipi::<C>(data, self.meta_private() & Self::LOCAL_ONLY_BIT != 0);
             } else {
                 let operands = slice::from_raw_parts(
                     self.as_raw().pointer::<u64>(),
                     arch::word_to_usize(data),
                 );
-                arch::send_sgi_groups(operands);
+                arch::send_ipi_groups(operands);
             }
         }
     }
@@ -94,12 +93,12 @@ impl KernelState {
     #[moa_sec_macros::init]
     pub(crate) fn init_ipi<C: KernelConfig>(&mut self, irqchip_data: &[u8]) {
         let cpus = self.topology.cpus;
-        match C::IRQCHIP {
-            IrqchipConfig::GicV2 { .. } => {
+        match &C::IRQCHIP {
+            IrqchipConfig::GicV2(_) => {
                 self.irq.sgi_targets[..cpus.len()].copy_from_slice(irqchip_data);
                 self.irq.sgi_groups = 1;
             },
-            IrqchipConfig::GicV3 { .. } => {
+            IrqchipConfig::GicV3(_) => {
                 assert!(irqchip_data.is_empty());
                 for (index, cpu) in cpus.iter().enumerate() {
                     let group = arch::sgi_target(cpu.affinity) & !SGI_TARGET_LIST;
@@ -141,8 +140,8 @@ impl KernelState {
             }
 
             let physical = signal.as_raw().physical_address();
-            let configured = match C::IRQCHIP {
-                IrqchipConfig::GicV2 { .. } => {
+            let configured = match &C::IRQCHIP {
+                IrqchipConfig::GicV2(_) => {
                     if last == 0 {
                         return Err(invalid_mask);
                     }
@@ -155,7 +154,7 @@ impl KernelState {
                     let operand = u64::from(targets) << 16 | number.value();
                     IpiSignalCap::new_configured(physical, operand, false)
                 },
-                IrqchipConfig::GicV3 { .. } => {
+                IrqchipConfig::GicV3(_) => {
                     let base = signal.as_raw().pointer::<u64>();
                     let mut count = 0;
                     let mut local_only = true;

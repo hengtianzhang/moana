@@ -2,7 +2,7 @@
 //! 从本核 memblock 建立首个线程、调度上下文和初始能力。
 use core::{ptr, slice};
 
-use moa_boot::{BootCpu, BootInfo};
+use moa_boot::{BootCpu, BootInfo, FIRST_SPI, MAX_GIC_IRQS};
 use moa_sizes::Sizes;
 use moa_sync::FakeLock;
 use moa_time::Tick;
@@ -324,7 +324,12 @@ pub(super) unsafe fn start<C: KernelConfig>(
         let cpus = slice::from_raw_parts(dest, cpus.len());
         k.topology.cpus = cpus;
 
-        let irq_count = C::IRQCHIP.irq_count() as usize;
+        let irq_count = boot.irq_count as usize;
+        assert!(
+            (FIRST_SPI..MAX_GIC_IRQS as usize).contains(&irq_count) && irq_count.is_multiple_of(32)
+                || irq_count == MAX_GIC_IRQS as usize,
+            "invalid GIC INTID count"
+        );
         let lines = allocate::<*mut IrqState>(
             memblock,
             (irq_count * size_of::<*mut IrqState>()) as u64,
@@ -337,7 +342,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         let routes = slice::from_raw_parts_mut(routes, banks);
         for &irq in spis {
             let irq = usize::from(irq);
-            assert!((32..irq_count).contains(&irq));
+            assert!((FIRST_SPI..irq_count).contains(&irq));
             routes[irq / 32] |= 1 << (irq % 32);
         }
         k.irq.routed_spis = routes;
@@ -347,10 +352,9 @@ pub(super) unsafe fn start<C: KernelConfig>(
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
         {
             use crate::arch::SpiBank;
-            let cpuid = k.cpuid;
-            k.irq.sgi_base = arch::bind_irqchip::<C>(cpus[cpuid].affinity);
+            k.irq.local_base = arch::local_base::<C>(boot.irqchip_local_base);
             if C::DEEP_SLEEP.is_some_and(|state| state.save_distributor) {
-                let count = (C::IRQCHIP.irq_count() as usize).div_ceil(32) - 1;
+                let count = banks - 1;
                 if count != 0 {
                     let banks = allocate::<SpiBank>(
                         memblock,

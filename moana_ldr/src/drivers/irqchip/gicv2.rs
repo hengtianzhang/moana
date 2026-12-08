@@ -7,15 +7,13 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use moa_boot::{FIRST_SPI, GicV2Config, MAX_GIC_IRQS, MmioRanges};
 use moa_mmio::{readl_relaxed, writel, writel_relaxed};
-use moa_sizes::Sizes;
 use moa_sync::InitOnce;
 use moa_uapi::{PhysAddr, PhysRange};
 
 use super::dispatch::Irqchip;
-use super::gic_common::{FIRST_SPI, MAX_GIC_IRQS};
 use crate::config::{IrqTrigger, LoaderConfig, spi_routes};
-use crate::drivers::dispatch::{MmioRanges, const_mmio_table};
 use crate::mmap::phys_to_device_virt;
 
 const UNREGISTERED_AFFINITY: u64 = u64::MAX;
@@ -51,23 +49,6 @@ const GICC_IIDR_ARCH_MASK: u32 = 0xf << GICC_IIDR_ARCH_SHIFT;
 const GICC_IIDR_MASK: u32 = 0x00ff_0fff;
 const GICC_IIDR_GICV2: u32 = 0x0002_043b;
 
-/// `GICv2` 分发器和 CPU 接口的物理寄存器布局。
-#[derive(Clone, Copy, Debug)]
-pub struct GicV2Config {
-    distributor: PhysAddr,
-    cpu_interface: PhysAddr,
-}
-
-impl GicV2Config {
-    /// `GICD_ITARGETSR` 为每条 SPI 提供的 CPU 目标位数。
-    pub(crate) const MAX_CPUS: usize = u8::BITS as usize;
-
-    /// 以 4 KiB 的 `GICD` 和 8 KiB 的 `GICC` 窗口基址构造配置。
-    pub const fn new(distributor: PhysAddr, cpu_interface: PhysAddr) -> Self {
-        Self { distributor, cpu_interface }
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 struct Registers {
     dist: usize,
@@ -94,9 +75,7 @@ impl GicV2 {
 
 impl const MmioRanges<GicV2Config> for GicV2 {
     fn mmio_ranges(config: &GicV2Config) -> &[PhysRange] {
-        let distributor = PhysRange::from(config.distributor, u64::SZ_4K);
-        let cpu_interface = PhysRange::from(config.cpu_interface, u64::SZ_8K);
-        const_mmio_table(&[&[distributor, cpu_interface]])
+        GicV2Config::mmio_ranges(config)
     }
 }
 
@@ -110,10 +89,11 @@ impl Irqchip for GicV2 {
     /// 要配置的中断须对加载器当前安全状态可见。
     /// 须从启动核调用一次，调用期间须独占控制器并屏蔽本地 IRQ。
     /// 板级串口须已初始化。
-    unsafe fn init_global<C: LoaderConfig>(&self, config: &Self::Config) {
-        let GicV2Config { distributor, cpu_interface } = *config;
+    unsafe fn init_global<C: LoaderConfig>(&self, config: &Self::Config) -> u32 {
+        let distributor = config.distributor();
+        let cpu_interface = config.cpu_interface();
         // SAFETY: 调用方保证寄存器映射有效，并独占控制器。
-        let (version, irqs) = unsafe {
+        let (version, irq_count) = unsafe {
             let dist = phys_to_device_virt(distributor);
             let cpu = phys_to_device_virt(cpu_interface);
 
@@ -122,7 +102,8 @@ impl Irqchip for GicV2 {
 
             // ITLinesNumber 给出 32 路寄存器组数量减一。有效 INTID 最高为 1019。
             let typer = readl_relaxed(dist + GIC_DIST_CTR);
-            let irqs = ((((typer & GICD_TYPER_LINES_MASK) + 1) as usize) * 32).min(MAX_GIC_IRQS);
+            let irq_count = (((typer & GICD_TYPER_LINES_MASK) + 1) * 32).min(MAX_GIC_IRQS);
+            let irqs = irq_count as usize;
 
             // ITARGETSR 每个 32 位寄存器覆盖四条 SPI，写零清除所有可配置目标。
             // 目标核登记后，init_spi_routes 按板型配置逐条写入路由。
@@ -137,14 +118,15 @@ impl Irqchip for GicV2 {
             self.regs.set(Registers { dist, cpu, irqs });
             let iidr = readl_relaxed(cpu + GIC_CPU_IDENT);
             let version = (iidr & GICC_IIDR_ARCH_MASK) >> GICC_IIDR_ARCH_SHIFT;
-            (version, irqs)
+            (version, irq_count)
         };
         println!(
             "GICv{version}: GICD={:#018x}, GICC={:#018x}, SPIs={}",
             distributor.value(),
             cpu_interface.value(),
-            irqs - FIRST_SPI
+            irq_count as usize - FIRST_SPI
         );
+        irq_count
     }
 
     /// 配置本核接口和优先级，启用 SGI，并记录硬件目标位。
@@ -152,7 +134,7 @@ impl Irqchip for GicV2 {
     /// # Safety
     /// 全局初始化须已完成并对本核可见。须在本核 IRQ 屏蔽时调用，
     /// `mpidr_affinity` 须是当前核的 affinity。
-    unsafe fn init_cpu<C: LoaderConfig>(&self, _: &Self::Config, mpidr_affinity: u64) {
+    unsafe fn init_cpu<C: LoaderConfig>(&self, _: &Self::Config, mpidr_affinity: u64) -> PhysAddr {
         // SAFETY: 全局初始化已发布基址，本核访问银行化的分发器和 CPU 接口寄存器。
         unsafe {
             let &Registers { dist, cpu, .. } = self.regs.get_ref();
@@ -179,6 +161,7 @@ impl Irqchip for GicV2 {
             let bypass = readl_relaxed(cpu + GIC_CPU_CTRL) & GICC_DIS_BYPASS_MASK;
             writel(cpu + GIC_CPU_CTRL, bypass | GICC_ENABLE);
         }
+        PhysAddr::from(0)
     }
 
     /// 设置 SPI 的目标和触发方式，保持中断禁用。

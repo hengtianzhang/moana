@@ -1,13 +1,13 @@
 //! PL011 和固定波特率 SBSA 串口。
 
 use moa_align::is_aligned;
+use moa_boot::{MmioRanges, const_mmio_table};
 use moa_mmio::{readl, writel};
 use moa_sizes::Sizes;
 use moa_uapi::{PhysAddr, PhysRange};
 
 use super::config::{self, SerialBaudrate};
 use super::dispatch::{BASE, Serial};
-use crate::drivers::dispatch::{MmioRanges, const_mmio_table};
 use crate::mmap::phys_to_device_virt;
 
 const UART_DR: usize = 0x00;

@@ -3,17 +3,15 @@
 //! 启动核配置常规 SPI。每个核按 MPIDR affinity 找到自己的重分发器，
 //! 再配置本核的 SGI、PPI 和 Group 1 CPU 接口。
 
-use moa_align::is_aligned;
 use moa_barrier::cpu_relax;
+use moa_boot::{FIRST_SPI, GicV3Config, MAX_GIC_IRQS, MmioRanges};
 use moa_mmio::{readl_relaxed, readq_relaxed, writel, writel_relaxed, writeq_relaxed};
 use moa_sizes::Sizes;
 use moa_sync::InitOnce;
 use moa_uapi::{PhysAddr, PhysRange};
 
 use super::dispatch::Irqchip;
-use super::gic_common::{FIRST_SPI, MAX_GIC_IRQS};
 use crate::config::{IrqTrigger, LoaderConfig, spi_routes};
-use crate::drivers::dispatch::{MmioRanges, const_mmio_table};
 use crate::mmap::{phys_ranges, phys_to_device_virt};
 
 const GICD_CTLR: usize = 0x0000;
@@ -66,72 +64,42 @@ const GIC_INT_EN_CLR_PPI: u32 = 0xffff_0000;
 const MPIDR_AFF0_RS_MASK: u64 = 0xf0;
 const REGISTER_WAIT_SPINS: usize = 1_000_000;
 
-/// `GICv3` 分发器和重分发器的物理寄存器布局。
-#[derive(Clone, Copy, Debug)]
-pub struct GicV3Config {
-    distributor: PhysAddr,
-    redistributors: &'static [PhysRange],
-    redistributor_stride: usize,
-}
-
-impl GicV3Config {
-    /// 以 64 KiB 的 `GICD` 窗口基址和可不连续的 `GICR` 区间构造配置。
-    /// 重分发器间距以字节为单位，零表示由驱动根据 `GICR_TYPER` 推导。
-    ///
-    /// # Panics
-    /// 重分发器区间表为空，或非零间距小于 128 KiB 或未按 64 KiB 对齐时触发。
-    pub const fn new(
-        distributor: PhysAddr,
-        redistributors: &'static [PhysRange],
-        redistributor_stride: usize,
-    ) -> Self {
-        assert!(!redistributors.is_empty(), "GICv3 requires at least one redistributor range");
-        assert!(
-            redistributor_stride == 0
-                || (redistributor_stride >= GICR_FRAME_SIZE
-                    && is_aligned(redistributor_stride, usize::SZ_64K)),
-            "invalid GICv3 redistributor stride"
-        );
-        Self { distributor, redistributors, redistributor_stride }
-    }
-
-    /// 读取各重分发器的 `GICR_TYPER`，找到所属 affinity 的标准帧。
-    ///
-    /// # Safety
-    /// 所有板型提供的 GICR 窗口须为有效的 Device 映射，帧间距须与硬件一致。
-    unsafe fn rdist_base(&self, mpidr_affinity: u64) -> usize {
-        // GICR_TYPER.Affinity_Value 将 MPIDR 的 Aff3 放在连续编码的最高字节。
-        let affinity = (((mpidr_affinity >> 32) & 0xff) << 24) | (mpidr_affinity & 0x00ff_ffff);
-        for region in self.redistributors {
-            // SAFETY: 调用方保证整个 GICR 窗口已映射，并按硬件帧布局遍历。
-            let base = unsafe { phys_to_device_virt(region.start) };
-            let size = usize::try_from(region.end.value() - region.start.value())
-                .expect("GICv3: redistributor window exceeds usize");
-            let mut offset = 0usize;
-            while size.saturating_sub(offset) >= GICR_FRAME_SIZE {
-                let frame = base + offset;
-                // SAFETY: 完整帧在窗口内，GICR_TYPER 是 64 位对齐的只读寄存器。
-                let typer = unsafe { readq_relaxed(frame + GICR_TYPER) };
-                if typer >> 32 == affinity {
-                    return frame;
-                }
-                if typer & GICR_TYPER_LAST != 0 {
-                    break;
-                }
-
-                // RD 和 SGI 帧各占 64 KiB。VLPIS 置位时，再跨过 128 KiB 虚拟帧。
-                let stride = if self.redistributor_stride != 0 {
-                    self.redistributor_stride
-                } else if typer & GICR_TYPER_VLPIS != 0 {
-                    GICR_FRAME_SIZE + GICR_VLPI_FRAME_SIZE
-                } else {
-                    GICR_FRAME_SIZE
-                };
-                offset = offset.saturating_add(stride);
+/// 读取各重分发器的 `GICR_TYPER`，找到所属 affinity 的标准帧。
+///
+/// # Safety
+/// 所有板型提供的 GICR 窗口须为有效的 Device 映射，帧间距须与硬件一致。
+unsafe fn rdist_base(config: &GicV3Config, mpidr_affinity: u64) -> PhysAddr {
+    // GICR_TYPER.Affinity_Value 将 MPIDR 的 Aff3 放在连续编码的最高字节。
+    let affinity = (((mpidr_affinity >> 32) & 0xff) << 24) | (mpidr_affinity & 0x00ff_ffff);
+    for region in config.redistributors() {
+        // SAFETY: 调用方保证整个 GICR 窗口已映射，并按硬件帧布局遍历。
+        let base = unsafe { phys_to_device_virt(region.start) };
+        let size = usize::try_from(region.end.value() - region.start.value())
+            .expect("GICv3: redistributor window exceeds usize");
+        let mut offset = 0usize;
+        while size.saturating_sub(offset) >= GICR_FRAME_SIZE {
+            let frame = base + offset;
+            // SAFETY: 完整帧在窗口内，GICR_TYPER 是 64 位对齐的只读寄存器。
+            let typer = unsafe { readq_relaxed(frame + GICR_TYPER) };
+            if typer >> 32 == affinity {
+                return PhysAddr::from(region.start.value() + offset as u64);
             }
+            if typer & GICR_TYPER_LAST != 0 {
+                break;
+            }
+
+            // RD 和 SGI 帧各占 64 KiB。VLPIS 置位时，再跨过 128 KiB 虚拟帧。
+            let stride = if config.redistributor_stride() != 0 {
+                config.redistributor_stride()
+            } else if typer & GICR_TYPER_VLPIS != 0 {
+                GICR_FRAME_SIZE + GICR_VLPI_FRAME_SIZE
+            } else {
+                GICR_FRAME_SIZE
+            };
+            offset = offset.saturating_add(stride);
         }
-        panic!("GICv3: redistributor not found for affinity {mpidr_affinity:#010x}");
     }
+    panic!("GICv3: redistributor not found for affinity {mpidr_affinity:#010x}");
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -147,8 +115,7 @@ pub(super) struct GicV3 {
 
 impl const MmioRanges<GicV3Config> for GicV3 {
     fn mmio_ranges(config: &GicV3Config) -> &[PhysRange] {
-        let distributor = PhysRange::from(config.distributor, u64::SZ_64K);
-        const_mmio_table(&[&[distributor], config.redistributors])
+        GicV3Config::mmio_ranges(config)
     }
 }
 
@@ -161,10 +128,10 @@ impl Irqchip for GicV3 {
     /// GICD 须已有有效的 Device 映射，调用者须处于非安全状态或单安全状态平台。
     /// 须由启动核在屏蔽本地 IRQ 时独占调用一次。
     /// 板级串口须已初始化。
-    unsafe fn init_global<C: LoaderConfig>(&self, config: &Self::Config) {
-        let distributor = config.distributor;
+    unsafe fn init_global<C: LoaderConfig>(&self, config: &Self::Config) -> u32 {
+        let distributor = config.distributor();
         // SAFETY: 调用方保证寄存器映射有效，对分发器有独占访问权。
-        let (arch, irqs) = unsafe {
+        let (arch, irq_count) = unsafe {
             let dist = phys_to_device_virt(distributor);
             let arch = readl_relaxed(dist + GICD_PIDR2) & GIC_PIDR2_ARCH_MASK;
             assert!(
@@ -178,7 +145,8 @@ impl Irqchip for GicV3 {
 
             // ITLinesNumber 按 32 条中断计数，常规 INTID 的上限为 1019。
             let typer = readl_relaxed(dist + GICD_TYPER);
-            let irqs = ((((typer & GICD_TYPER_LINES_MASK) + 1) as usize) * 32).min(MAX_GIC_IRQS);
+            let irq_count = (((typer & GICD_TYPER_LINES_MASK) + 1) * 32).min(MAX_GIC_IRQS);
+            let irqs = irq_count as usize;
             assert!(
                 !const { needs_rss::<C>() } || typer & GICD_TYPER_RSS != 0,
                 "GICv3: topology requires RSS but distributor does not support it"
@@ -192,11 +160,16 @@ impl Irqchip for GicV3 {
             writel(dist + GICD_CTLR, GICD_CTLR_ARE_NS | GICD_CTLR_ENABLE_G1A | GICD_CTLR_ENABLE_G1);
             wait_clear(dist + GICD_CTLR, GICD_CTLR_RWP, "GICD_CTLR.RWP");
             self.dist.set(Distributor { base: dist, irqs });
-            (arch, irqs)
+            (arch, irq_count)
         };
         let version = arch >> GIC_PIDR2_ARCH_SHIFT;
-        println!("GICv{version}: GICD={:#018x}, SPIs={}", distributor.value(), irqs - FIRST_SPI);
-        phys_ranges("GICR", config.redistributors);
+        println!(
+            "GICv{version}: GICD={:#018x}, SPIs={}",
+            distributor.value(),
+            irq_count as usize - FIRST_SPI
+        );
+        phys_ranges("GICR", config.redistributors());
+        irq_count
     }
 
     /// 唤醒本核重分发器，配置本地中断和系统寄存器接口。
@@ -205,13 +178,19 @@ impl Irqchip for GicV3 {
     /// 全局初始化须已完成并对本核可见。GICR 窗口须已有有效的 Device 映射，
     /// EL1 须可访问 GIC 系统寄存器。调用时本核 IRQ 须屏蔽，affinity 须属于本核。
     /// 若 `GICR_WAKER` 由固件管理，固件须已唤醒本核的重分发器。
-    unsafe fn init_cpu<C: LoaderConfig>(&self, config: &Self::Config, mpidr_affinity: u64) {
+    unsafe fn init_cpu<C: LoaderConfig>(
+        &self,
+        config: &Self::Config,
+        mpidr_affinity: u64,
+    ) -> PhysAddr {
         // SAFETY: 调用方保证 GICR 已映射，本核独占对应的重分发器和 CPU 接口。
         unsafe {
-            let rdist = config.rdist_base(mpidr_affinity);
+            let physical = rdist_base(config, mpidr_affinity);
+            let rdist = phys_to_device_virt(physical);
             wake_rdist(rdist);
             rdist_init(rdist);
             cpu_interface_init(const { needs_rss::<C>() });
+            physical
         }
     }
 

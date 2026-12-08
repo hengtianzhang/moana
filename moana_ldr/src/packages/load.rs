@@ -29,6 +29,8 @@ pub(crate) struct KernelLaunch {
     pub(crate) entry: u64,
     /// 传给内核入口的启动信息虚拟地址。
     pub(crate) bootinfo: u64,
+    /// 加载器在恒等映射中访问启动信息的地址。
+    pub(crate) bootinfo_phys: PhysAddr,
     pub(crate) pgd: PhysAddr,
 }
 
@@ -121,14 +123,15 @@ impl<'a> PreparedPackages<'a> {
         packages
     }
 
-    /// 完成指定 CPU 的装载和缓存维护，返回入口状态及启动信息的物理地址。
+    /// 完成指定 CPU 的装载和缓存维护，返回入口状态。
     /// # Safety
     /// 同一逻辑 CPU 只可装载一次，期间目标核须还在加载器等待放行。
     /// 静态配置须如实描述本次启动可写的物理内存及其恒等映射。
     pub(crate) unsafe fn load_cpu<C: LoaderConfig>(
         &self,
         cpuid: usize,
-    ) -> (KernelLaunch, PhysAddr) {
+        irq_count: u32,
+    ) -> KernelLaunch {
         let images = self.plan_cpu::<C>(cpuid);
         let kernel = &images.kernel;
         let layout = &images.layout;
@@ -182,6 +185,8 @@ impl<'a> PreparedPackages<'a> {
                 kernel_phys_base: layout.kernel.start,
                 kernel_status: AtomicU32::new(KernelBootStatus::PENDING.value()),
                 domain_count: cpu.domain_count(),
+                irq_count,
+                irqchip_local_base: PhysAddr::from(0),
                 root_task: RootTaskImage {
                     entry: images.root.entry(),
                     stack: images.root_stack,
@@ -222,8 +227,12 @@ impl<'a> PreparedPackages<'a> {
             phys_ranges(label, [range]);
         }
         let bootinfo = KERNEL_LINK_BASE - u64::from(byte_len);
-        let launch = KernelLaunch { entry: kernel.entry(), bootinfo, pgd: layout.ttbr1.start };
-        (launch, layout.bootinfo.start)
+        KernelLaunch {
+            entry: kernel.entry(),
+            bootinfo,
+            bootinfo_phys: layout.bootinfo.start,
+            pgd: layout.ttbr1.start,
+        }
     }
 
     fn plan_cpu<C: LoaderConfig>(&self, cpuid: usize) -> CpuImages<'a> {

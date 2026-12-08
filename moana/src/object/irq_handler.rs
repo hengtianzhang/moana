@@ -3,6 +3,7 @@
 
 use core::ptr;
 
+use moa_boot::FIRST_SPI;
 use moa_uapi::{CapRights, ErrorCode, IrqHandlerOp, PhysAddr};
 
 use super::Tcb;
@@ -72,12 +73,13 @@ impl KernelState {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             let number = request.word(0);
-            if number >= u64::from(C::IRQCHIP.irq_count()) {
-                return Err(InvocationError::range(0, u64::from(C::IRQCHIP.irq_count()) - 1));
+            let irq_count = self.irq.lines.len() as u64;
+            if number >= irq_count {
+                return Err(InvocationError::range(0, irq_count - 1));
             }
             let index = arch::word_to_usize(number);
             if index == usize::from(C::TIMER_INTID)
-                || (index >= 32 && !self.irq.spi_is_routed(index))
+                || (index >= FIRST_SPI && !self.irq.spi_is_routed(index))
                 || !self.irq.lines[index].is_null()
             {
                 return Err(InvocationError::new(ErrorCode::RevokeFirst));
@@ -147,7 +149,7 @@ impl KernelState {
         unsafe {
             let state = handler.state();
             if !(*state).enabled_by_ack {
-                arch::mask_irq::<C>(self.irq.sgi_base, handler.intid(), false);
+                arch::set_masked::<C>(self.irq.local_base, handler.intid(), false);
                 (*state).enabled_by_ack = true;
             }
         }
@@ -163,7 +165,7 @@ impl KernelState {
         unsafe {
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             {
-                arch::mask_irq::<C>(self.irq.sgi_base, irq, true);
+                arch::set_masked::<C>(self.irq.local_base, irq, true);
             }
             let state = handler.state();
             self.delete_slot::<C>(current, &raw mut (*state).notification)?;

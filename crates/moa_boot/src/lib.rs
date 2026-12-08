@@ -17,9 +17,11 @@
 //! ## SPI 分配
 //!
 //! 加载器配置 SPI 的路由和触发方式，交接时各条 SPI 保持禁用。
+//! [`BootInfo::irq_count`] 记录硬件实现的常规 INTID 数量，
 //! [`BootInfo::spi_intids`] 记录分配给本核的 SPI 硬件 INTID。
 //! 内核须以该表限制 `IrqControl` 的 SPI 领取范围。
 //! 首个用户任务通过内核提供的启动信息获知本核分配到的 SPI INTID。
+//! 加载器在交接前填写 [`BootInfo::irqchip_local_base`] 和 [`BootInfo::irqchip_data`]。
 //!
 //! ## 私有 RAM 布局
 //!
@@ -129,11 +131,15 @@
 //!    主核完成本核的栈、异常向量和页表切换后，可以回收原加载器映像及其页表页。
 
 #![no_std]
+#![allow(internal_features)]
+#![feature(const_heap, const_trait_impl, core_intrinsics)]
 
 mod bootinfo;
 mod config;
 mod descriptor;
+mod irqchip;
 mod layout;
+mod mmio;
 mod paging;
 mod psci;
 
@@ -145,10 +151,12 @@ pub use descriptor::{
     DESC_AF, DESC_BLOCK, DESC_CONT, DESC_DEVICE_NGNRE, DESC_INNER_SHAREABLE, DESC_NORMAL,
     DESC_NORMAL_NC, DESC_PXN, DESC_TABLE, DESC_UXN, MAIR_ATTR,
 };
+pub use irqchip::{FIRST_SPI, GicV2Config, GicV3Config, IrqchipConfig, MAX_GIC_IRQS};
 pub use layout::{
     KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_RESUME_FIELD, KERNEL_STACK_SIZE, KERNEL_WINDOW_BASE,
     LOADER_STACK_SIZE, ROOT_TASK_STACK_SIZE, USER_LINK_BASE, USER_STACK_TOP,
 };
+pub use mmio::{MmioRanges, const_mmio_table};
 pub use moa_elf::SegmentFlags;
 pub use paging::{PAGE_SIZE, PGD_SIZE, PMD_CONT_SIZE, PMD_SIZE, PT_ENTRIES, PUD_SIZE};
 pub use psci::{PSCI_0_2, PsciConduit, PsciFunction};

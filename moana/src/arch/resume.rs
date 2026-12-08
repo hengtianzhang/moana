@@ -208,7 +208,7 @@ cfg_select! {
                 ",
                     context = sym KERNEL,
                     RESUME_OFFSET = const offset_of!(KernelState, power.resume),
-                    GICV3 = const matches!(<$config>::IRQCHIP, IrqchipConfig::GicV3 { .. }) as u8,
+                    GICV3 = const matches!(<$config>::IRQCHIP, IrqchipConfig::GicV3(_)) as u8,
                     MAIR_ATTR = const MAIR_ATTR,
                     TTBR1 = const offset_of!(Resume, ttbr1),
                     SCTLR = const offset_of!(Resume, sctlr),

@@ -41,9 +41,9 @@ pub(super) unsafe fn init_memblock<C: KernelConfig>(
         memblock.add_device(range)?;
     }
     let devices = memblock.device();
-    C::IRQCHIP.try_for_each_mmio_range(|range| {
-        if devices.overlaps(range) { Err(MemBlockError::InvalidRange) } else { Ok(()) }
-    })?;
+    if arch::mmio_ranges::<C>().iter().any(|range| devices.overlaps(range)) {
+        return Err(MemBlockError::InvalidRange);
+    }
 
     // BootInfo 和两套仍在使用的页表紧接内核映像之前。
     let bootinfo_phys = arch::kernel_to_phys(ptr::from_ref(info).addr() as u64);

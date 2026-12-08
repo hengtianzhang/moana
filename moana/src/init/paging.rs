@@ -253,9 +253,9 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
         let range = tables.memblock.share().regions()[i];
         tables.map_window(&range, RAM_VIRT_BASE, Descriptor::RAM_BLOCK)?;
     }
-    C::IRQCHIP.try_for_each_mmio_range(|range| {
-        tables.map_window(range, DEVICE_VIRT_BASE, Descriptor::DEVICE_BLOCK)
-    })?;
+    for range in arch::mmio_ranges::<C>() {
+        tables.map_window(range, DEVICE_VIRT_BASE, Descriptor::DEVICE_BLOCK)?;
+    }
 
     // SAFETY: 新表保持镜像内所有在用地址的翻译，且本核仍可通过 TTBR0 执行切换代码。
     unsafe { arch::install_ttbr1(pgd, offset) };
