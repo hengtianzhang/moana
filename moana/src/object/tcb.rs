@@ -11,7 +11,7 @@ use moa_uapi::{
 };
 
 use super::{DebugContext, FpContext, FrameCap, Notification, Reply, SchedContext, cnode};
-use crate::arch::{self, TrapFrame};
+use crate::arch::TrapFrame;
 use crate::config::KernelConfig;
 use crate::kernel::{
     Cap, CapabilityKind, CapabilitySlot, FaultState, KernelState, PendingSend, RawCap, ThreadLinks,
@@ -184,18 +184,6 @@ impl Tcb {
                 unreachable!()
             }
         }
-    }
-
-    /// 安装或清空内部 Frame 槽后，记录 IPC buffer 在内核线性映射中的位置。
-    pub(crate) const fn set_buffer_address(&mut self, user_address: u64) {
-        self.ipcbuf = if user_address != 0
-            && let Some(cap) = FrameCap::checked_from(self.cap(TcbSlot::IpcBuffer))
-        {
-            let offset = user_address & ((1 << cap.size_bits()) - 1);
-            arch::phys_to_virt_ptr(PhysAddr::from(cap.physical() + offset))
-        } else {
-            ptr::null_mut()
-        };
     }
 }
 

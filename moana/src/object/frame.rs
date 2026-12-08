@@ -33,7 +33,7 @@ impl FrameCap {
         self.as_raw().physical_address().value()
     }
 
-    pub(super) const fn size_bits(&self) -> u64 {
+    pub(crate) const fn size_bits(&self) -> u64 {
         (self.meta_private() & Self::SIZE_MASK) as u64
     }
 

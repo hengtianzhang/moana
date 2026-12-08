@@ -3,9 +3,10 @@
 
 use core::ptr;
 
-use moa_uapi::{CapRights, IpcBuffer, MessageInfo};
+use moa_uapi::{CapRights, IpcBuffer, MessageInfo, PhysAddr};
 
 use crate::arch;
+use crate::kernel::CapabilityKind;
 use crate::object::{FrameCap, Tcb, TcbSlot};
 
 impl Tcb {
@@ -42,20 +43,6 @@ impl Tcb {
         }
     }
 
-    pub(crate) const fn ipc_buffer(&self, write: bool) -> *mut IpcBuffer {
-        let Some(cap) = FrameCap::checked_from(self.cap(TcbSlot::IpcBuffer)) else {
-            return ptr::null_mut();
-        };
-        let rights = cap.rights();
-        if cap.is_device()
-            || !rights.contains(CapRights::READ)
-            || (write && !rights.contains(CapRights::WRITE))
-        {
-            return ptr::null_mut();
-        }
-        self.ipcbuf
-    }
-
     pub(crate) fn message_length(&self) -> usize {
         let length = arch::word_to_usize(MessageInfo::from(self.frame.user.x[1]).nr_mrs());
         if length <= 4 {
@@ -67,5 +54,27 @@ impl Tcb {
             arch::word_to_usize(MessageInfo::MAX_MRS)
         };
         length.min(max)
+    }
+
+    /// 安装或清空内部 Frame 槽后，记录 IPC buffer 在内核线性映射中的位置。
+    pub(crate) const fn set_buffer_address(&mut self, user_address: u64) {
+        self.ipcbuf = if user_address != 0
+            && let Some(cap) = FrameCap::checked_from(self.cap(TcbSlot::IpcBuffer))
+        {
+            let offset = user_address & ((1 << cap.size_bits()) - 1);
+            arch::phys_to_virt_ptr(PhysAddr::from(cap.physical() + offset))
+        } else {
+            ptr::null_mut()
+        };
+    }
+
+    pub(crate) const fn ipc_buffer(&self, write: bool) -> *mut IpcBuffer {
+        let required =
+            if write { CapRights::READ.union(CapRights::WRITE) } else { CapRights::READ };
+        if self.cap(TcbSlot::IpcBuffer).permits(CapabilityKind::Frame, required) {
+            self.ipcbuf
+        } else {
+            ptr::null_mut()
+        }
     }
 }
