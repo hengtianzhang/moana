@@ -160,7 +160,7 @@ impl KernelState {
     ) -> IpcPath {
         // SAFETY: 入口契约保证所有可达对象有效且本核独占，提交前不修改对象。
         unsafe {
-            if (*sender).fault.label != 0 {
+            if (*sender).fault.label.is_some() {
                 return IpcPath::Slow;
             }
             let cspace = CSpaceLookup::new((*sender).cap(TcbSlot::CSpace));
@@ -255,7 +255,7 @@ impl KernelState {
             if MessageInfo::from(info).extra_caps() != 0 {
                 return None;
             }
-            if (*server).fault.label != 0 {
+            if (*server).fault.label.is_some() {
                 return None;
             }
             let sc = (*server).sc;
@@ -287,7 +287,7 @@ impl KernelState {
             if caller.is_null() || (*reply).sc != sc || !(*reply).next.is_null() {
                 return None;
             }
-            if (*caller).fault.label != 0
+            if (*caller).fault.label.is_some()
                 || !(*caller).sc.is_null()
                 || !self.valid_vspace((*caller).cap(TcbSlot::VSpace))
                 || !self.highest_priority((*caller).priority)

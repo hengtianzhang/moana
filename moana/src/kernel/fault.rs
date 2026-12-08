@@ -2,17 +2,17 @@
 //! 故障投递与回复。故障现场留在原线程内，不创建完整寄存器快照。
 
 use moa_time::TimeNs;
-use moa_uapi::{BreakpointType, FaultLabel, LookupError, MessageInfo};
+use moa_uapi::{FaultLabel, LookupError, MessageInfo};
 
-use super::KernelState;
+use super::{KernelState, RawCap};
 use crate::object::{Tcb, TcbSlot, ThreadState};
 use crate::{object, syscall};
 
-/// 原线程保存的故障记录。标签为零时没有待处理故障。
+/// 原线程保存的故障记录。标签为空时没有待处理故障。
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct FaultState {
-    pub(crate) label: u64,
+    pub(crate) label: Option<FaultLabel>,
     pub(crate) pc: u64,
     address: u64,
     details: [u64; 3],
@@ -22,7 +22,7 @@ pub(crate) struct FaultState {
 
 impl FaultState {
     pub(crate) const EMPTY: Self = Self {
-        label: 0,
+        label: None,
         pc: 0,
         address: 0,
         details: [0; 3],
@@ -31,7 +31,29 @@ impl FaultState {
     };
 }
 
+impl Tcb {
+    /// 超时只检查专用端点。调试端点不可用时，检查普通故障端点。
+    #[inline(always)]
+    pub(super) fn fault_endpoint(&self, label: FaultLabel) -> Option<&RawCap> {
+        if label == FaultLabel::Timeout {
+            let endpoint = self.cap(TcbSlot::TimeoutEndpoint);
+            return endpoint.can_call_endpoint().then_some(endpoint);
+        }
+
+        if label == FaultLabel::Debug {
+            let endpoint = self.cap(TcbSlot::DebugEndpoint);
+            if endpoint.can_call_endpoint() {
+                return Some(endpoint);
+            }
+        }
+
+        let endpoint = self.cap(TcbSlot::FaultEndpoint);
+        endpoint.can_call_endpoint().then_some(endpoint)
+    }
+}
+
 impl KernelState {
+    /// 记录查找失败的能力地址和具体原因，并投递能力故障。
     pub(crate) unsafe fn capability_fault(
         &mut self,
         thread: *mut Tcb,
@@ -41,8 +63,8 @@ impl KernelState {
     ) {
         // SAFETY: thread 是当前有效线程，故障元数据由本核独占修改。
         unsafe {
-            (*thread).fault.label = FaultLabel::Capability.value();
-            (*thread).fault.pc = (*thread).frame.user.pc.wrapping_sub(4);
+            (*thread).fault.label = Some(FaultLabel::Capability);
+            (*thread).fault.pc = (*thread).frame.fault_ip();
             (*thread).fault.address = address;
             (*thread).fault.receive = receive;
             (*thread).fault.lookup = lookup;
@@ -50,7 +72,7 @@ impl KernelState {
         }
     }
 
-    /// 从异常入口投递用户态故障，并选择下一线程。
+    /// 保存异常指令地址及详情，并投递用户态故障。
     ///
     /// # Safety
     ///
@@ -64,60 +86,53 @@ impl KernelState {
     ) {
         // SAFETY: 调用方保证当前线程有效，故障发送只使用已安装并保活的能力。
         unsafe {
-            (*thread).fault.label = label.value();
+            (*thread).fault.label = Some(label);
             (*thread).fault.pc = pc;
             (*thread).fault.details = *details;
             self.send_fault(thread, label);
         }
     }
 
+    /// 记录预算耗尽时的 SC badge 和已消耗时间，并投递超时故障。
     pub(crate) unsafe fn raise_timeout(
         &mut self,
         thread: *mut Tcb,
+        endpoint: &RawCap,
         badge: u64,
         consumed_ns: TimeNs,
     ) {
-        // SAFETY: 调度器在预算耗尽时传入有效线程，不借出已经耗尽的 SC。
+        // SAFETY: 调度器保活线程及端点能力，并已请求重新调度。
         unsafe {
-            (*thread).fault.label = FaultLabel::Timeout.value();
+            (*thread).fault.label = Some(FaultLabel::Timeout);
             (*thread).fault.pc = (*thread).frame.user.pc;
             (*thread).fault.details = [badge, consumed_ns.value(), 0];
-            self.send_fault(thread, FaultLabel::Timeout);
+            self.send_ipc(thread, *endpoint, true, true, false);
         }
     }
 
+    /// 按故障类型选择端点并发起故障 IPC。没有可调用的端点时停止故障线程。
     unsafe fn send_fault(&mut self, thread: *mut Tcb, label: FaultLabel) {
         // SAFETY: 内部端点能力已在能力派生链中保活。
         unsafe {
-            let cap = match label {
-                FaultLabel::Timeout => (*thread).cap(TcbSlot::TimeoutEndpoint),
-                FaultLabel::Debug => {
-                    let endpoint = (*thread).cap(TcbSlot::DebugEndpoint);
-                    if endpoint.can_call_endpoint() {
-                        endpoint
-                    } else {
-                        (*thread).cap(TcbSlot::FaultEndpoint)
-                    }
-                },
-                _ => (*thread).cap(TcbSlot::FaultEndpoint),
-            };
-            if !cap.can_call_endpoint() {
+            let Some(cap) = (*thread).fault_endpoint(label) else {
                 (*thread).state = ThreadState::Inactive;
                 self.dequeue_ready(thread);
                 return;
-            }
+            };
             self.send_ipc(thread, *cap, true, true, label != FaultLabel::Timeout);
             self.sched.reschedule = true;
         }
     }
 
-    #[moa_sec_macros::trap]
-    pub(crate) unsafe fn deliver_fault(sender: *mut Tcb, receiver: *mut Tcb, badge: u64) {
+    /// 将故障记录编码为 IPC 消息，写入处理线程的接收现场。
+    pub(crate) unsafe fn deliver_fault(
+        sender: *mut Tcb,
+        receiver: *mut Tcb,
+        badge: u64,
+        label: FaultLabel,
+    ) {
         // SAFETY: 双方是不同的有效线程，接收长度受后备 IPC buffer 的可写性限制。
         unsafe {
-            let Some(label) = FaultLabel::try_from((*sender).fault.label) else {
-                return;
-            };
             let pc = (*sender).fault.pc;
             let [first, second, third] = (*sender).fault.details;
             let frame = &mut (*receiver).frame;
@@ -126,11 +141,7 @@ impl KernelState {
                 FaultLabel::UserException => {
                     [pc, (*sender).frame.user.sp, (*sender).frame.user.spsr, first]
                 },
-                FaultLabel::Debug => {
-                    let kind =
-                        BreakpointType::try_from(first).expect("invalid kernel breakpoint type");
-                    [pc, kind.value(), second, third]
-                },
+                FaultLabel::Debug => [pc, first, second, third],
                 FaultLabel::Vm => [pc, first, second, u64::from(third != 0)],
                 FaultLabel::Timeout => {
                     frame.user.x[..4].copy_from_slice(&[
@@ -152,6 +163,8 @@ impl KernelState {
         }
     }
 
+    /// 投递能力故障或未知系统调用故障。前四个消息字写入寄存器，
+    /// 剩余消息字在接收方有可写 IPC buffer 时写入缓冲区。
     unsafe fn deliver_extended_fault(
         sender: *mut Tcb,
         receiver: *mut Tcb,
@@ -186,27 +199,24 @@ impl KernelState {
         }
     }
 
-    #[moa_sec_macros::trap]
-    pub(crate) unsafe fn reply_fault(sender: *mut Tcb, receiver: *mut Tcb) {
+    /// 接受标签为零的故障回复，更新故障线程的现场并清除故障状态。
+    pub(crate) unsafe fn reply_fault(sender: *mut Tcb, receiver: *mut Tcb, label: FaultLabel) {
         // SAFETY: receiver 正等待故障回复，发送长度和后备 Frame 已经过内核验证。
         unsafe {
             let info = MessageInfo::from((*sender).frame.user.x[1]);
             if info.label() != 0 {
                 return;
             }
-            let Some(label) = FaultLabel::try_from((*receiver).fault.label) else {
-                return;
-            };
             (*receiver).frame.user.pc = (*receiver).fault.pc;
             if info.nr_mrs() != 0 {
                 Self::write_fault_reply(sender, receiver, label);
             }
             object::sanitize_context(receiver);
-            (*receiver).fault.label = 0;
+            (*receiver).fault.label = None;
         }
     }
 
-    #[cold]
+    /// 按故障类型把回复中允许修改的寄存器写回故障线程。
     unsafe fn write_fault_reply(sender: *mut Tcb, receiver: *mut Tcb, label: FaultLabel) {
         // SAFETY: 故障线程与回复线程均由当前核保活，读取长度受 IPC buffer 约束。
         unsafe {
@@ -230,10 +240,9 @@ impl KernelState {
                     }
                 },
                 FaultLabel::UserException | FaultLabel::Timeout => {
-                    let head = (&(*sender).frame.user.x)[2..].first_chunk().unwrap();
                     (*receiver)
                         .frame
-                        .write_fault_prefix(count, head, |index| (*sender).message_word(index));
+                        .write_fault_prefix(count, |index| (*sender).message_word(index));
                 },
                 FaultLabel::Debug | FaultLabel::Vm if count != 0 => {
                     (*receiver).frame.user.pc = (*sender).message_word(0);

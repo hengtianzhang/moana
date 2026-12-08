@@ -9,7 +9,9 @@ use crate::{BreakpointId, BreakpointType, LookupError};
 repr_enum! {
     /// 故障端点收到的消息标签。
     ///
-    /// 普通故障通过 TCB 的故障端点发送，Timeout 通过超时端点发送。
+    /// 普通故障通过 TCB 的故障端点发送。
+    /// 调试故障优先使用调试端点，端点不可用时改用普通故障端点。
+    /// 超时故障只通过超时端点发送。该端点不可用时，线程等待预算补充。
     /// 接收方须提供 Reply 保存故障线程；没有可用回复关系时故障线程停止。
     /// 回复 label 为零表示恢复，非零表示停止；故障回复不传递能力。
     pub enum FaultLabel: u64 {

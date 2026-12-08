@@ -242,7 +242,7 @@ impl KernelState {
                 (*reply).thread = ptr::null_mut();
                 (*receiver).reply = ptr::null_mut();
             }
-            if call || (*sender).fault.label != 0 {
+            if call || (*sender).fault.label.is_some() {
                 if reply.is_null() || !rights.allows_reply_chain() {
                     (*sender).state = ThreadState::Inactive;
                     return;
@@ -257,7 +257,7 @@ impl KernelState {
             if donate && !sc.is_null() && (*receiver).sc.is_null() {
                 self.remove_release(sender);
                 self.dequeue_ready(sender);
-                if call || (*sender).fault.label != 0 {
+                if call || (*sender).fault.label.is_some() {
                     Reply::push(reply, sc);
                 }
                 SchedContext::handoff(sc, sender, receiver);
@@ -277,13 +277,13 @@ impl KernelState {
             if receiver.is_null() || (*receiver).state != ThreadState::WaitReply {
                 return;
             }
-            if (*receiver).fault.label == 0 {
-                Self::deliver(sender, receiver, ptr::null_mut(), 0, rights);
+            if let Some(label) = (*receiver).fault.label {
+                Self::reply_fault(sender, receiver, label);
             } else {
-                Self::reply_fault(sender, receiver);
+                Self::deliver(sender, receiver, ptr::null_mut(), 0, rights);
             }
             self.cancel_reply(reply, true);
-            if (*receiver).fault.label == 0 {
+            if (*receiver).fault.label.is_none() {
                 (*receiver).state = ThreadState::Runnable;
                 self.enqueue_ready(receiver);
             }
@@ -337,7 +337,7 @@ impl KernelState {
             }
 
             (*thread).reply = ptr::null_mut();
-            (*thread).fault.label = 0;
+            (*thread).fault.label = None;
             (*thread).state = ThreadState::Inactive;
         }
     }

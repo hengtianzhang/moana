@@ -4,11 +4,11 @@
 use core::ptr;
 
 use moa_time::{NSEC_PER_SEC, Tick, TickRate, TimeNs};
-use moa_uapi::MessageInfo;
+use moa_uapi::{FaultLabel, MessageInfo};
 
 use super::KernelState;
 use crate::config::KernelConfig;
-use crate::object::{SchedContext, Tcb, TcbSlot, ThreadState};
+use crate::object::{SchedContext, Tcb, ThreadState};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DomainEntry {
@@ -61,13 +61,12 @@ impl KernelState {
             if (*sc).period != 0 {
                 let thread = current;
                 let sc = (*thread).sc;
-                let endpoint = (*thread).cap(TcbSlot::TimeoutEndpoint);
                 if (*thread).state == ThreadState::Runnable
                     && !sc.is_null()
                     && (*sc).period != 0
                     && (*sc).length != 0
                     && !(*sc).ready(now)
-                    && endpoint.can_call_endpoint()
+                    && let Some(endpoint) = (*thread).fault_endpoint(FaultLabel::Timeout)
                 {
                     let ticks = &(*sc).consumed;
                     let nanos = if *ticks > Self::max_reply_ticks::<C>() {
@@ -76,7 +75,7 @@ impl KernelState {
                         Self::reply_nanos::<C>(ticks)
                     };
                     self.remove_release(thread);
-                    self.raise_timeout(thread, (*sc).badge, nanos);
+                    self.raise_timeout(thread, endpoint, (*sc).badge, nanos);
                 }
             }
         }

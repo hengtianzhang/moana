@@ -41,17 +41,12 @@ impl TrapFrame {
 
     /// 按故障回复的顺序更新 PC、SP、SPSR、x0–x30 和 TLS。
     #[inline]
-    pub(crate) fn write_fault_prefix(
-        &mut self,
-        count: usize,
-        head: &[u64; 2],
-        mut read: impl FnMut(usize) -> u64,
-    ) {
+    pub(crate) fn write_fault_prefix(&mut self, count: usize, mut read: impl FnMut(usize) -> u64) {
         if count >= 1 {
-            self.user.pc = head[0];
+            self.user.pc = read(0);
         }
         if count >= 2 {
-            self.user.sp = head[1];
+            self.user.sp = read(1);
         }
         if count >= 3 {
             self.user.spsr = read(2);
@@ -115,8 +110,8 @@ mod tests {
             unsafe {
                 ptr::from_mut(&mut dest).byte_add(TrapFrame::FAULT_IP).cast::<u64>().write(99);
             }
-            dest.write_fault_prefix(count, &[32, 31], |index| {
-                assert!((2..count).contains(&index));
+            dest.write_fault_prefix(count, |index| {
+                assert!(index < count);
                 abi[index]
             });
             assert_eq!(dest.fault_ip(), 99);

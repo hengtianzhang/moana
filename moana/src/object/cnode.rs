@@ -572,7 +572,7 @@ impl KernelState {
                 let thread = (*queue).head;
                 let fault = (*thread).fault.label;
                 self.cancel_ipc(thread);
-                if fault == 0 {
+                if fault.is_none() {
                     (*thread).state = ThreadState::Runnable;
                     self.enqueue_ready(thread);
                 }

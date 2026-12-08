@@ -653,7 +653,7 @@ impl KernelState {
         unsafe {
             let state = (*thread).state;
             let fault = (*thread).fault.label;
-            if fault != 0 {
+            if fault.is_some() {
                 (*thread).frame.user.pc = (*thread).fault.pc;
             } else if state != ThreadState::Inactive && state != ThreadState::Runnable {
                 (*thread).frame.user.pc = (*thread).frame.user.pc.saturating_sub(4);

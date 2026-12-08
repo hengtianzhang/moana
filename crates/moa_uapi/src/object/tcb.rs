@@ -143,7 +143,7 @@ repr_enum! {
         /// 上限取 authority 的 MCP，不自动降低目标线程的当前优先级。
         /// authority 不是 TCB 返回 `InvalidCapability`，MCP 越界返回 `RangeError`。
         SetMcPriority,
-        /// 设置普通故障端点。
+        /// 设置普通故障端点，同时作为调试故障的备用端点。
         ///
         /// ```text
         /// pub fn tcb_set_fault_endpoint(tcb: Cap<Tcb>, fault_ep: Cap<Endpoint>) -> ErrorCode;
@@ -159,7 +159,8 @@ repr_enum! {
         /// ```
         ///
         /// 请求为 `MessageInfo::with_caps(8, 1, 0)`，附带能力 0 为 `timeout_ep`。
-        /// 接受空能力以停用；非空时遵循故障端点的权限要求，否则返回 `InvalidCapability`。
+        /// 非空时遵循故障端点的权限要求，否则返回 `InvalidCapability`。
+        /// 接受空能力以停用超时故障投递。超时端点能力撤销后也停止投递。
         /// 配置本身不发出故障，也不充值预算。
         SetTimeoutEndpoint,
         /// 设置调试故障端点。

@@ -140,7 +140,7 @@ impl KernelState {
             // EL0 入口的当前线程可运行，只有用尽预算才会在此处改变它的运行状态。
             if self.account::<C>(current, now) {
                 if (*current).state != ThreadState::Runnable {
-                    if (*current).fault.label == FaultLabel::Timeout.value() {
+                    if (*current).fault.label == Some(FaultLabel::Timeout) {
                         (*current).fault.pc = (*current).frame.user.pc.wrapping_sub(4);
                     }
                     return None;
