@@ -342,12 +342,13 @@ pub(super) unsafe fn start<C: KernelConfig>(
         }
         k.irq.routed_spis = routes;
 
+        let irqchip_data = boot::boot_table::<u8>(boot, boot.irqchip_data);
+        k.init_ipi::<C>(irqchip_data);
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
         {
             use crate::arch::SpiBank;
-            let irqchip_data = boot::boot_table::<u8>(boot, boot.irqchip_data);
             let cpuid = k.cpuid;
-            k.irq.gic.bind::<C>(cpus, cpuid, irqchip_data);
+            k.irq.sgi_base = arch::bind_irqchip::<C>(cpus[cpuid].affinity);
             if C::DEEP_SLEEP.is_some_and(|state| state.save_distributor) {
                 let count = (C::IRQCHIP.irq_count() as usize).div_ceil(32) - 1;
                 if count != 0 {

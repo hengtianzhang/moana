@@ -30,7 +30,7 @@ repr_enum! {
         SchedContext,
         /// 未配置的中断处理对象，由 `IrqControl` 分配 INTID 后启用。
         IrqHandler,
-        /// 未配置的核间中断发送对象，大小由启动核数决定。
+        /// 未配置的核间中断发送对象，大小由中断控制器和启动拓扑决定。
         IpiSignal,
         /// 未配置的 4 KiB ASID 池，由 `AsidControl` 分配 ASID 范围后启用。
         AsidPool,

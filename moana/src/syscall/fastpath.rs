@@ -78,11 +78,7 @@ impl KernelState {
 
     /// 没有线程等待时直接累积通知位。唤醒涉及队列和预算，由慢路径完成。
     #[inline(always)]
-    pub(crate) unsafe fn fast_signal<C: KernelConfig>(
-        &mut self,
-        current: *mut Tcb,
-        address: u64,
-    ) -> IpcPath {
+    pub(crate) unsafe fn fast_signal<C: KernelConfig>(current: *mut Tcb, address: u64) -> IpcPath {
         // SAFETY: 异常入口独占本核，当前线程的 CSpace 保活通知及其绑定。
         unsafe {
             let cspace = CSpaceLookup::new((*current).cap(TcbSlot::CSpace));
@@ -92,16 +88,13 @@ impl KernelState {
             }
             let cap = &(*slot).cap;
             let kind = cap.kind_bits();
-            if kind == CapabilityKind::IpiSignal.value() && self.topology.cpus.len() <= 64 {
+            if kind == CapabilityKind::IpiSignal.value() {
                 let signal = IpiSignalCap::unchecked_from(cap);
-                if !signal.is_configured() {
-                    return IpcPath::Invoke(slot);
-                }
-                let mask = signal.target_mask().read();
-                if mask.is_power_of_two() {
-                    self.send_ipi_to::<C>(signal, mask.trailing_zeros() as usize);
+                if signal.is_configured() && signal.is_single_group::<C>() {
+                    signal.signal::<C>();
                     return IpcPath::Resume;
                 }
+                return IpcPath::Invoke(slot);
             }
             if kind != CapabilityKind::Notification.value()
                 || !cap.rights().contains(CapRights::WRITE)

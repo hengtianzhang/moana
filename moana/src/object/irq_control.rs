@@ -18,7 +18,7 @@ impl KernelState {
         unsafe {
             match IrqControlOp::try_from(request.label) {
                 Some(IrqControlOp::ConfigureHandler) => self.configure_irq_handler::<C>(request),
-                Some(IrqControlOp::ConfigureIpiSignal) => self.configure_ipi_signal(request),
+                Some(IrqControlOp::ConfigureIpiSignal) => self.configure_ipi_signal::<C>(request),
                 None => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             }
         }

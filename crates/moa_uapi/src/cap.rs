@@ -185,7 +185,8 @@ macro_rules! object_capabilities {
             /// 配置时固定中断编号与目标集合。
             /// 发送给集合中在线或正在挂起的核。
             /// `IpiSignal` 没有对象方法 label，也不使用 `CapRights` 的四位权限掩码。
-            /// 能力副本共享同一块保存目标集合的内存，并保留中断编号。接收端的 handler 独立领取。
+            /// 能力副本保留相同的目标集合和中断编号。多组目标使用共享的后备内存。
+            /// 接收端的 handler 独立领取。
             /// 撤销后备 Untyped 将移除这些能力。最后一份能力删除后，后备内存可再次使用。
             ///
             /// 对能力使用 [`Send`](crate::Syscall::Send) 或 [`TrySend`](crate::Syscall::TrySend)，

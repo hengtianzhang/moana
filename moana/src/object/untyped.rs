@@ -156,7 +156,7 @@ impl ObjectLayout {
         Self { size: size_of::<T>() as u64, align: align_of::<T>() as u64, cap_bits: 0 }
     }
 
-    fn new(ty: ObjectType, object_arg: u64, debug_slots: usize, cpu_count: u64) -> Result<Self> {
+    fn new(ty: ObjectType, object_arg: u64, debug_slots: usize, sgi_groups: usize) -> Result<Self> {
         if !matches!(ty, ObjectType::Untyped | ObjectType::SchedContext) && object_arg >= 64 {
             return Err(InvocationError::range(0, 63));
         }
@@ -183,7 +183,7 @@ impl ObjectLayout {
             ObjectType::IrqHandler => return Ok(Self::fixed::<IrqState>()),
             ObjectType::AsidPool => return Ok(Self::fixed::<AsidPool>()),
             ObjectType::IpiSignal => {
-                let bytes = cpu_count.div_ceil(64) * u64::SZ_8;
+                let bytes = sgi_groups as u64 * u64::SZ_8;
                 let size = bytes.max(1 << ObjectType::MIN_SIZE_BITS);
                 return Ok(Self { size, ..Self::fixed::<u64>() });
             },
@@ -241,7 +241,7 @@ impl KernelState {
                 ty,
                 invocation.word(1),
                 self.context.debug.slot_counts.slot_count(),
-                self.topology.cpus.len() as u64,
+                self.irq.sgi_groups,
             )?;
             let alignment = invocation.word(6);
             if alignment > 1 << ObjectType::MAX_SIZE_BITS {
@@ -457,9 +457,9 @@ mod tests {
     use super::{InvocationError, ObjectLayout, Refill, SchedContext};
 
     #[test]
-    fn ipi_signal_layout_uses_exact_mask_bytes_with_a_16_byte_minimum() {
-        for (cpus, bytes) in [(1, 16), (64, 16), (65, 16), (128, 16), (129, 24), (193, 32)] {
-            let layout = ObjectLayout::new(ObjectType::IpiSignal, 0, 0, cpus).unwrap();
+    fn ipi_signal_layout_reserves_an_operand_per_group() {
+        for (groups, bytes) in [(1, 16), (2, 16), (3, 24), (4, 32)] {
+            let layout = ObjectLayout::new(ObjectType::IpiSignal, 0, 0, groups).unwrap();
             assert_eq!(layout.size, bytes);
             assert_eq!(layout.align, u64::SZ_8);
         }

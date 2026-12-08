@@ -216,12 +216,7 @@ impl KernelState {
             if kind == Some(CapabilityKind::IpiSignal) {
                 let signal = IpiSignalCap::unchecked_from(cap);
                 if signal.is_configured() {
-                    #[cfg(all(
-                        target_arch = "aarch64",
-                        target_os = "none",
-                        target_abi = "softfloat"
-                    ))]
-                    self.signal_ipi::<C>(signal);
+                    signal.signal::<C>();
                     return;
                 }
             }

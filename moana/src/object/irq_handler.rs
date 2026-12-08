@@ -147,7 +147,7 @@ impl KernelState {
         unsafe {
             let state = handler.state();
             if !(*state).enabled_by_ack {
-                self.irq.gic.mask_irq::<C>(handler.intid(), false);
+                arch::mask_irq::<C>(self.irq.sgi_base, handler.intid(), false);
                 (*state).enabled_by_ack = true;
             }
         }
@@ -163,7 +163,7 @@ impl KernelState {
         unsafe {
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             {
-                self.irq.gic.mask_irq::<C>(irq, true);
+                arch::mask_irq::<C>(self.irq.sgi_base, irq, true);
             }
             let state = handler.state();
             self.delete_slot::<C>(current, &raw mut (*state).notification)?;

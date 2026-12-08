@@ -40,7 +40,7 @@ cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         use moa_boot::PsciFunction;
 
-        use super::gic::{Gic, LocalState};
+        use super::gic::LocalState;
         use super::{gic, handler, regs, resume};
 
         /// 在进入固件前按板级退出时延为释放队列和域切换预留时间。
@@ -97,7 +97,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
             unsafe {
                 let alarm = wake_deadline(k, state)?;
                 let wake = (*current).notification;
-                if (!wake.is_null() && (*wake).pending) || Gic::pending::<C>() {
+                if (!wake.is_null() && (*wake).pending) || gic::pending::<C>() {
                     return if offline { Err(busy) } else { Ok(()) };
                 }
                 handler::update_timer(alarm.as_ref());
@@ -107,19 +107,19 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
                     for irq in 32..C::IRQCHIP.irq_count() {
                         if k.irq.spi_is_routed(irq as usize) && gic::enabled::<C>(irq as usize) {
                             masked[irq as usize / 32] |= 1 << (irq % 32);
-                            k.irq.gic.mask_irq::<C>(irq, true);
+                            gic::mask_irq::<C>(k.irq.sgi_base, irq, true);
                         }
                     }
                 }
-                let local = (!light).then(|| LocalState::save::<C>(&k.irq.gic));
+                let local = (!light).then(|| LocalState::save::<C>(k.irq.sgi_base));
                 let dist = state.save_distributor.then(|| gic::distributor_save::<C>(k.power.spi_save));
                 let mut paused = Tick::ZERO;
                 let interrupted =
-                    Gic::pending::<C>() || alarm.is_some_and(|d| d <= regs::counter());
+                    gic::pending::<C>() || alarm.is_some_and(|d| d <= regs::counter());
                 let quiesce = local.as_ref().filter(|_| state.quiesce_gic && !interrupted);
                 let result = if interrupted {
                     if offline { Err(busy) } else { Ok(0) }
-                } else if quiesce.is_some_and(|local| !local.quiesce::<C>(&k.irq.gic)) {
+                } else if quiesce.is_some_and(|local| !local.quiesce::<C>(k.irq.sgi_base)) {
                     Err(busy)
                 } else {
                     if !light {
@@ -151,12 +151,12 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
                 if let Some(local) = &local
                     && (quiesce.is_some() || matches!(result, Ok(1)))
                 {
-                    local.restore::<C>(&k.irq.gic);
+                    local.restore::<C>(k.irq.sgi_base);
                 }
                 for (bank, bits) in (0u32..).zip(masked.iter().copied()).filter(|(_, bits)| *bits != 0) {
                     let mut bits = bits;
                     while bits != 0 {
-                        k.irq.gic.mask_irq::<C>(bank * 32 + bits.trailing_zeros(), false);
+                        gic::mask_irq::<C>(k.irq.sgi_base, bank * 32 + bits.trailing_zeros(), false);
                         bits &= bits - 1;
                     }
                 }

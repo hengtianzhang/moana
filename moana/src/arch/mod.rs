@@ -15,6 +15,7 @@ mod mmu;
 mod power;
 mod regs;
 mod resume;
+mod sgi;
 mod timer;
 mod tlb;
 mod trap;
@@ -29,7 +30,7 @@ pub use entry::__entry;
 pub(crate) use fp::FpRegisterState;
 pub(crate) use frame::TrapFrame;
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-pub(crate) use gic::Gic;
+pub(crate) use gic::{bind_irqchip, mask_irq};
 pub use halt::__halt;
 pub(crate) use handler::{begin, preemption_pending};
 pub(crate) use layout::{
@@ -44,5 +45,6 @@ pub(crate) use power::SpiBank;
 pub(crate) use power::{PowerState, sleep};
 pub(crate) use regs::{Ctr, Isar0, Pfr0, asid_bits, counter, read_debug_slots};
 pub use resume::__resume;
+pub(crate) use sgi::{SGI_TARGET_LIST, send_sgi, send_sgi_groups, sgi_target};
 pub(crate) use tlb::{tlb_invalidate_asid, tlb_invalidate_asid_va};
 pub(crate) use word::word_to_usize;

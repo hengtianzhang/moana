@@ -49,7 +49,7 @@ repr_enum! {
         /// 掩码过长、未选择任何核或置位超出启动核数时返回 `InvalidArgument`，参数序号为 1。
         /// 中断号越界返回 `RangeError`，平台不支持 IPI 发送时返回 `IllegalOperation`。
         ///
-        /// 成功时将内核校验过的目标掩码保存到 `IpiSignal` 的后备内存。
+        /// 成功时将内核校验过的目标集合编码到 `IpiSignal`。
         /// 同一编号可以配置多个对象，各对象的目标集合可以相同或不同。
         /// 接收端的 handler 通过 [`ConfigureHandler`](Self::ConfigureHandler) 单独启用。
         ConfigureIpiSignal,

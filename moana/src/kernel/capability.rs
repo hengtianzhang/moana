@@ -352,7 +352,7 @@ mod tests {
     use core::ptr;
 
     use moa_sizes::Sizes;
-    use moa_uapi::{CapRights, IpiNumber, PhysAddr};
+    use moa_uapi::{CapRights, PhysAddr};
 
     use super::{Cap, CapabilityKind, RawCap};
     use crate::object::{IpiSignalCap, IrqHandlerCap};
@@ -378,18 +378,19 @@ mod tests {
         let (unconfigured, configured) = unsafe {
             (
                 IpiSignalCap::new_unconfigured(physical),
-                IpiSignalCap::new_configured(physical, IpiNumber::try_from(0).unwrap()),
+                IpiSignalCap::new_configured(physical, 1 << 16, false),
             )
         };
         assert!(configured.as_raw().same_kind(unconfigured.as_raw()));
         assert!(IpiSignalCap::try_from_configured(unconfigured.as_raw()).is_none());
         assert!(IrqHandlerCap::try_from_configured(configured.as_raw()).is_none());
         assert_eq!(configured.as_raw().physical_address(), physical);
-        assert_eq!(configured.as_raw().data(), 0);
-        assert_eq!(configured.rights(), CapRights::WRITE);
+        assert_eq!(configured.as_raw().data(), 1 << 16);
+        assert_eq!(unconfigured.rights(), CapRights::NONE);
+        assert_eq!(configured.rights(), CapRights::NONE);
         let meta = configured.as_raw().meta;
         assert_eq!(meta >> 59, CapabilityKind::IpiSignal.value());
-        assert_eq!((meta >> 55) & 0xf, CapRights::WRITE.value());
+        assert_eq!((meta >> 55) & 0xf, 0);
         assert_eq!((meta >> 48) & 0x7f, 1 << 6);
         let restricted = configured.as_raw().with_masked_rights(CapRights::NONE);
         assert!(IpiSignalCap::try_from_configured(&restricted).is_some());
