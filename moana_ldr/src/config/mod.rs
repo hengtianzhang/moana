@@ -14,7 +14,12 @@ pub use irqchip::{IrqTrigger, SpiConfig};
 pub use loader::__validate;
 pub use loader::LoaderConfig;
 pub(crate) use memory::LoaderLayout;
-pub use moa_boot::{BootConfig, IrqchipConfig, PsciConduit};
+pub use moa_boot::{BootConfig, GicV2Config, GicV3Config, IrqchipConfig, PsciConduit};
 pub use moa_cpucap::CpuCap;
 pub use moa_uapi::{PhysAddr, PhysRange};
 pub use serial::SerialConfig;
+
+pub use crate::drivers::{
+    Pl011Config, SerialBaudrate, SerialDataBits, SerialLineConfig, SerialParity, SerialStopBits,
+    Uart16550Config, Uart16550IoWidth, Uart16550Registers,
+};

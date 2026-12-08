@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 加载器串口配置。
 
-use crate::drivers::serial::{Pl011Config, Uart16550Config};
+use super::{Pl011Config, Uart16550Config};
 
 /// 板型的串口类型和硬件参数。
 #[derive(Clone, Copy, Debug)]

@@ -13,6 +13,7 @@ mod print;
 mod arch;
 mod boot;
 mod cpus;
+mod drivers;
 mod mmap;
 mod packages;
 mod panic;
@@ -20,7 +21,6 @@ mod stack;
 mod tick;
 
 pub mod config;
-pub mod drivers;
 pub mod moa;
 pub mod sync;
 

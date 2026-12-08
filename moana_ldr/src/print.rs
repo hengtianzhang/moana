@@ -4,7 +4,7 @@ use core::fmt::{self, Write};
 use core::marker::PhantomData;
 
 use crate::config::LoaderConfig;
-use crate::drivers::serial;
+use crate::drivers;
 use crate::sync::Spinlock;
 
 unsafe extern "Rust" {
@@ -21,7 +21,7 @@ struct SerialWriter<C>(PhantomData<C>);
 impl<C: LoaderConfig> Write for SerialWriter<C> {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         // SAFETY: SerialWriter 只在串口已初始化且持有控制台锁时使用。
-        unsafe { serial::write_bytes::<C>(text.as_bytes()) };
+        unsafe { drivers::serial_write_bytes::<C>(text.as_bytes()) };
         Ok(())
     }
 }

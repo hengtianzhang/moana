@@ -37,7 +37,7 @@ pub(crate) const fn mmio_ranges<C: LoaderConfig>() -> &'static [PhysRange] {
 }
 
 /// 启动主核完成板型初始化后，配置所选串口。
-pub(crate) fn init<C: LoaderConfig>() {
+pub(crate) fn serial_init<C: LoaderConfig>() {
     // SAFETY: 唯一调用点在主核的 primary 中，Device 映射和板型 early_init 已完成。
     // 本核 IRQ 仍屏蔽，从核尚未启动，主核独占串口寄存器和 BASE。
     unsafe {
@@ -52,7 +52,7 @@ pub(crate) fn init<C: LoaderConfig>() {
 ///
 /// # Safety
 /// 初始化须已完成并对调用核可见。调用期间设备映射须有效且串口须独占。
-pub(crate) unsafe fn write_bytes<C: LoaderConfig>(bytes: &[u8]) {
+pub(crate) unsafe fn serial_write_bytes<C: LoaderConfig>(bytes: &[u8]) {
     // SAFETY: 调用方保证初始化完成、映射有效且持有控制台锁。
     unsafe {
         match &C::SERIAL {

@@ -213,7 +213,7 @@ mod tests {
     use moa_uapi::PhysAddr;
 
     use super::{Uart16550Config, Uart16550IoWidth, Uart16550Registers};
-    use crate::drivers::serial::{
+    use crate::config::{
         SerialBaudrate, SerialDataBits, SerialLineConfig, SerialParity, SerialStopBits,
     };
 

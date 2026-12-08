@@ -16,7 +16,7 @@ use moa_uapi::{BootTable, PhysAddr, PhysRange};
 use super::{archive, image, memory};
 use crate::arch::clean_kernel_code;
 use crate::config::LoaderConfig;
-use crate::drivers::irqchip;
+use crate::drivers;
 use crate::mmap::{Ttbr1Tables, phys_ranges, write_kernel_ttbr0, write_kernel_ttbr1};
 
 const EMPTY_REGION: ImageRegion = ImageRegion { paddr: PhysAddr::from(0), vaddr: 0, len: 0 };
@@ -172,7 +172,7 @@ impl<'a> PreparedPackages<'a> {
             let irqchip_data = write_table(
                 info,
                 &mut table_offset,
-                irqchip::init_boot_data::<C>().iter().copied(),
+                drivers::irqchip_init_boot_data::<C>().iter().copied(),
             );
             let header = info as *mut BootInfo;
             header.write(BootInfo {
@@ -245,7 +245,7 @@ impl<'a> PreparedPackages<'a> {
             + C::CPU_MAP.len() * size_of::<BootCpu>()
             + range_count * size_of::<PhysRange>()
             + align_up(spi_count * size_of::<u16>(), size_of::<u64>())
-            + align_up(irqchip::init_boot_data::<C>().len(), size_of::<u64>());
+            + align_up(drivers::irqchip_init_boot_data::<C>().len(), size_of::<u64>());
         let info_len = u64::from(u32::try_from(info_len).expect("BootInfo exceeds maximum length"));
         let root_end = rams.iter().map(|range| range.end.value()).max().unwrap_or(0);
         let root_end = align_down(root_end, PAGE_SIZE);

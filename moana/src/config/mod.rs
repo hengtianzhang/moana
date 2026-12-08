@@ -9,6 +9,6 @@ pub(crate) use cpucap::user_hwcap;
 pub use kernel::__validate;
 pub(crate) use kernel::check_kernel_config;
 pub use kernel::{KernelConfig, SuspendState};
-pub use moa_boot::{BootConfig, IrqchipConfig, PsciConduit};
+pub use moa_boot::{BootConfig, GicV2Config, GicV3Config, IrqchipConfig, PsciConduit};
 pub use moa_cpucap::CpuCap;
 pub use moa_uapi::{PhysAddr, PhysRange};

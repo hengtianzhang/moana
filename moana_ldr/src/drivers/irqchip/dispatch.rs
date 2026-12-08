@@ -52,7 +52,7 @@ pub(crate) const fn mmio_ranges<C: LoaderConfig>() -> &'static [PhysRange] {
 ///
 /// # Safety
 /// 主核须已初始化串口和设备映射，并在本核 IRQ 屏蔽时独占调用一次。
-pub(crate) unsafe fn init_global<C: LoaderConfig>() -> u32 {
+pub(crate) unsafe fn irqchip_init_global<C: LoaderConfig>() -> u32 {
     // SAFETY: 调用方保证设备映射及独占访问。
     unsafe {
         match &C::IRQCHIP {
@@ -66,7 +66,7 @@ pub(crate) unsafe fn init_global<C: LoaderConfig>() -> u32 {
 ///
 /// # Safety
 /// 全局初始化须已发布，调用时须屏蔽本核 IRQ，参数须为本核的逻辑编号。
-pub(crate) unsafe fn init_cpu<C: LoaderConfig>(cpuid: usize) {
+pub(crate) unsafe fn irqchip_init_cpu<C: LoaderConfig>(cpuid: usize) {
     // SAFETY: 调用方保证全局配置可见且当前核独占本核中断接口。
     unsafe {
         match &C::IRQCHIP {
@@ -80,7 +80,7 @@ pub(crate) unsafe fn init_cpu<C: LoaderConfig>(cpuid: usize) {
 ///
 /// # Safety
 /// 所有目标核的本地初始化须已发布，调用期间须独占分发器。
-pub(crate) unsafe fn init_spi_routes<C: LoaderConfig>() {
+pub(crate) unsafe fn irqchip_init_spi_routes<C: LoaderConfig>() {
     // SAFETY: 调用方保证设备映射有效及本地初始化已发布。
     unsafe {
         match C::IRQCHIP {
@@ -91,7 +91,7 @@ pub(crate) unsafe fn init_spi_routes<C: LoaderConfig>() {
 }
 
 /// 返回中断控制器的启动数据。
-pub(crate) fn init_boot_data<C: LoaderConfig>() -> &'static [u8] {
+pub(crate) fn irqchip_init_boot_data<C: LoaderConfig>() -> &'static [u8] {
     match C::IRQCHIP {
         IrqchipConfig::GicV2(_) => gicv2::GIC.init_boot_data::<C>(),
         IrqchipConfig::GicV3(_) => gicv3::GIC.init_boot_data::<C>(),

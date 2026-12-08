@@ -10,7 +10,7 @@ use moa_uapi::{PhysAddr, PhysRange};
 use crate::arch::{enable_exceptions, enter_kernel, loader_range};
 use crate::config::LoaderConfig;
 use crate::cpus::{bringup, cpus_init_cpu, psci_init, publish_secondary_online};
-use crate::drivers::{irqchip, serial};
+use crate::drivers;
 use crate::mmap::phys_ranges;
 use crate::packages::{BootPackages, KernelLaunch};
 use crate::tick::{tick, tick_init};
@@ -39,18 +39,18 @@ static LAUNCH: LaunchSlot =
 pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, allocated_end: u64) -> ! {
     C::early_init();
 
-    serial::init::<C>();
+    drivers::serial_init::<C>();
     println!("Entering Moana loader ({})", C::BOARDNAME);
     tick_init::<C>();
     psci_init::<C>();
 
     // SAFETY: 启动主核独占控制器，Device 映射有效，本核 IRQ 仍处于屏蔽状态。
-    let irq_count = unsafe { irqchip::init_global::<C>() };
+    let irq_count = unsafe { drivers::irqchip_init_global::<C>() };
     bringup::<C>(cpuid);
     // SAFETY: 主核独占分发器，所有从核的本地初始化结果均已发布。
     unsafe {
-        irqchip::init_cpu::<C>(cpuid);
-        irqchip::init_spi_routes::<C>();
+        drivers::irqchip_init_cpu::<C>(cpuid);
+        drivers::irqchip_init_spi_routes::<C>();
     }
     enable_exceptions();
 
@@ -120,7 +120,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
 pub(crate) unsafe extern "Rust" fn secondary<C: LoaderConfig>(cpuid: usize) -> ! {
     assert_eq!(cpus_init_cpu::<C>(), cpuid, "secondary CPU ID does not match its affinity");
     // SAFETY: 主核在 CPU_ON 前已发布全局配置，从核在 IRQ 屏蔽时初始化本地接口。
-    unsafe { irqchip::init_cpu::<C>(cpuid) };
+    unsafe { drivers::irqchip_init_cpu::<C>(cpuid) };
     enable_exceptions();
     publish_secondary_online(cpuid);
 
