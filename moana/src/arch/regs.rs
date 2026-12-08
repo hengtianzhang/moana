@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 内核使用的 `AArch64` 系统寄存器和字段。
 
+use moa_time::Tick;
+
 /// `SPSR_EL1.SS` 控制返回用户态时的软件单步状态。
 pub(super) const SPSR_SS: u64 = 1 << 21;
 
@@ -27,9 +29,9 @@ cfg_select! {
 
 /// 定义内核在 EL1 读取本核系统寄存器的函数。
 macro_rules! read_register {
-    ($reg:ident, $vis:vis) => {
+    ($reg:ident $(, $vis:vis)?) => {
         #[inline]
-        $vis fn $reg() -> u64 {
+        $($vis)? fn $reg() -> u64 {
             cfg_select! {
                 all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                     let value: u64;
@@ -58,7 +60,13 @@ read_register!(ctr_el0, pub(super));
 read_register!(clidr_el1, pub(super));
 read_register!(esr_el1, pub(super));
 read_register!(far_el1, pub(super));
-read_register!(cntvct_el0, pub(crate));
+read_register!(cntvct_el0);
+
+/// 当前虚拟计数器的读数。
+#[inline]
+pub(crate) fn counter() -> Tick {
+    Tick::from(cntvct_el0())
+}
 
 /// 仅在架构化 RAS `SError` 报告错误已纠正或尚未被消费时允许继续执行。
 #[inline]

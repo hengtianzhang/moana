@@ -3,6 +3,7 @@
 
 use core::ptr;
 
+use moa_time::Tick;
 use moa_uapi::{
     CAP_ADDRESS_BITS, CapRights, ErrorCode, FaultLabel, LookupError, MessageInfo, Syscall,
 };
@@ -44,7 +45,7 @@ impl KernelState {
     /// # Safety
     ///
     /// 当前线程、能力图和调度链接必须有效且由本核独占；now 为单调硬件时间。
-    pub(crate) unsafe fn handle_syscall<C: KernelConfig>(&mut self, current: *mut Tcb, now: u64) {
+    pub(crate) unsafe fn handle_syscall<C: KernelConfig>(&mut self, current: *mut Tcb, now: Tick) {
         // SAFETY: 入口保证完整现场和全部内核对象有效，参数在各操作提交前验证。
         unsafe {
             let Some(thread) = self.begin_syscall::<C>(current, now) else { return };
@@ -109,7 +110,7 @@ impl KernelState {
         current: *mut Tcb,
         slot: *mut CapabilitySlot,
         op: Syscall,
-        now: u64,
+        now: Tick,
     ) {
         // SAFETY: 本核独占当前线程，未超时时原 CSpace 的槽保持有效。
         unsafe {
@@ -133,7 +134,7 @@ impl KernelState {
     unsafe fn begin_syscall<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
-        now: u64,
+        now: Tick,
     ) -> Option<*mut Tcb> {
         unsafe {
             self.syscall.restore_registers = false;
@@ -146,7 +147,7 @@ impl KernelState {
                     return None;
                 }
                 let sc = (*current).sc;
-                if !sc.is_null() && !(*sc).ready(now) {
+                if !sc.is_null() && !(*sc).refills.ready(now) {
                     self.syscall.restore_registers = true;
                     (*current).frame.user.pc = (*current).frame.fault_ip();
                     return None;

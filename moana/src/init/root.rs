@@ -5,6 +5,7 @@ use core::{ptr, slice};
 use moa_boot::{BootCpu, BootInfo};
 use moa_sizes::Sizes;
 use moa_sync::FakeLock;
+use moa_time::Tick;
 use moa_uapi::{
     BootMemory, BootMemoryKind, BootSlots, BootTable, CAP_ADDRESS_BITS, CapData, CapRights,
     InitialCap, IpcBuffer, PhysRange, RootBootInfo,
@@ -386,8 +387,8 @@ pub(super) unsafe fn start<C: KernelConfig>(
         arch::install_root_ttbr0::<C>(pages.pgd);
         k.context.active_mmu = arch::ttbr0_value(pages.pgd.value(), ROOT_ASID);
         let now = arch::counter();
-        let budget = (u64::from(C::COUNTER_FREQUENCY_HZ) / 100).max(1);
-        (*sc).configure_refills(now, budget, 0, 4, false);
+        let budget = Tick::from((u64::from(C::COUNTER_FREQUENCY_HZ) / 100).max(1));
+        (*sc).refills.configure(now, budget, Tick::ZERO, 4, false);
         FakeLock::fake_unlock(k);
         arch::begin::<C>(tcb)
     }

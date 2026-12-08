@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! DAIF 屏蔽期间执行本核电源转换，两条恢复路径共用同一调度出口。
 
+use moa_time::Tick;
 use moa_uapi::{ErrorCode, PowerControlOp};
 
 use super::resume::Resume;
@@ -38,7 +39,6 @@ impl PowerState {
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         use moa_boot::PsciFunction;
-        use moa_time::Tick;
 
         use super::gic::{Gic, LocalState};
         use super::{gic, handler, regs, resume};
@@ -54,11 +54,11 @@ cfg_select! {
                 if !k.sched.release.waiting.head.is_null() {
                     wall = wall.min((*k.sched.release.waiting.head).release_at);
                 }
-                if wall != u64::MAX && !state.timer_wakes {
+                if wall != Tick::MAX && !state.timer_wakes {
                     return Err(InvocationError::new(ErrorCode::ResourceBusy));
                 }
-                let alarm = (wall != u64::MAX).then(|| Tick::from(wall.saturating_sub(state.exit_ticks)));
-                if alarm.is_some_and(|d| d <= Tick::from(regs::cntvct_el0())) {
+                let alarm = (wall != Tick::MAX).then(|| wall.saturating_sub(state.exit_ticks));
+                if alarm.is_some_and(|d| d <= regs::counter()) {
                     return Err(InvocationError::new(ErrorCode::ResourceBusy));
                 }
                 Ok(alarm)
@@ -79,7 +79,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
         PowerControlOp::SuspendDeep => C::DEEP_SLEEP.as_ref().ok_or(denied)?,
         PowerControlOp::Offline => &SuspendState {
             parameter: 0,
-            exit_ticks: 0,
+            exit_ticks: Tick::ZERO,
             timer_wakes: false,
             quiesce_gic: true,
             save_distributor: false,
@@ -113,9 +113,9 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
                 }
                 let local = (!light).then(|| LocalState::save::<C>(&k.irq.gic));
                 let dist = state.save_distributor.then(|| gic::distributor_save::<C>(k.power.spi_save));
-                let mut paused = 0;
+                let mut paused = Tick::ZERO;
                 let interrupted =
-                    Gic::pending::<C>() || alarm.is_some_and(|d| d <= Tick::from(regs::cntvct_el0()));
+                    Gic::pending::<C>() || alarm.is_some_and(|d| d <= regs::counter());
                 let quiesce = local.as_ref().filter(|_| state.quiesce_gic && !interrupted);
                 let result = if interrupted {
                     if offline { Err(busy) } else { Ok(0) }
@@ -125,7 +125,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
                     if !light {
                         k.context.fp.save_owner();
                     }
-                    let before = regs::cntvct_el0();
+                    let before = regs::counter();
                     let status = if light {
                         C::PSCI_CONDUIT.invoke(PsciFunction::Suspend, u64::from(state.parameter), 0, 0)
                     } else {
@@ -136,7 +136,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
                     if status < 0 {
                         Err(denied)
                     } else {
-                        paused = regs::cntvct_el0().saturating_sub(before);
+                        paused = regs::counter().saturating_sub(before);
                         Ok(status)
                     }
                 };
@@ -161,7 +161,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
                     }
                 }
                 k.sched.accounted_at = k.sched.accounted_at.saturating_add(paused);
-                k.account::<C>(current, regs::cntvct_el0());
+                k.account::<C>(current, regs::counter());
                 handler::update_timer(k.next_deadline(current).as_ref());
                 k.syscall.restore_registers = true;
                 k.sched.reschedule = true;

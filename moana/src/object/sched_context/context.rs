@@ -3,22 +3,14 @@
 
 use core::ptr;
 
+use moa_time::Tick;
 use moa_uapi::{ErrorCode, SchedContextOp, Syscall};
 
+use super::refill::{Refill, RefillQueue};
 use crate::config::KernelConfig;
 use crate::kernel::{CapabilityKind, KernelState};
 use crate::object::{Notification, Reply, Tcb, ThreadState};
 use crate::syscall::{Invocation, InvocationError};
-
-/// 一份到期补充的预算，单位为硬件 tick。
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Refill {
-    /// 最早可以使用的时刻。
-    pub(crate) ready: u64,
-    /// 可使用的预算。
-    pub(crate) amount: u64,
-}
 
 /// 单核心 MCS 调度上下文。
 ///
@@ -26,17 +18,19 @@ pub(crate) struct Refill {
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct SchedContext {
+    /// 当前持有预算的线程，可随 IPC 交接改变。
     pub(crate) owner: *mut Tcb,
+    /// 可把此 SC 借给被唤醒线程的通知对象。
     pub(crate) notification: *mut Notification,
+    /// IPC 预算借用链的链顶。
     pub(crate) reply: *mut Reply,
-    pub(crate) refills: *mut Refill,
-    // 低位记录 sporadic，其余位记录补充环容量。
-    refill_config: usize,
-    pub(crate) head: usize,
-    pub(crate) length: usize,
-    pub(crate) period: u64,
-    pub(crate) consumed: u128,
+    /// 当前预算及补充计划。
+    pub(crate) refills: RefillQueue,
+    /// 尚未结算给用户的实际执行时间，单位为 tick。
+    pub(crate) consumed: Tick,
+    /// 随超时故障上报的用户标识。
     pub(crate) badge: u64,
+    /// 等待本次 `YieldTo` 结算的线程。
     pub(crate) yield_from: *mut Tcb,
 }
 
@@ -54,12 +48,9 @@ impl SchedContext {
             owner: ptr::null_mut(),
             notification: ptr::null_mut(),
             reply: ptr::null_mut(),
-            refills,
-            refill_config: capacity << 1,
-            head: 0,
-            length: 0,
-            period: 0,
-            consumed: 0,
+            // SAFETY: 调用方按 SC 的存续期提供独占的补充数组。
+            refills: unsafe { RefillQueue::new(refills, capacity) },
+            consumed: Tick::ZERO,
             badge: 0,
             yield_from: ptr::null_mut(),
         }
@@ -78,35 +69,15 @@ impl SchedContext {
         }
     }
 
-    pub(super) const fn capacity(&self) -> usize {
-        self.refill_config >> 1
-    }
-
-    pub(super) const fn set_capacity(&mut self, capacity: usize) {
-        self.refill_config = (capacity << 1) | (self.refill_config & 1);
-    }
-
-    pub(crate) const fn sporadic(&self) -> bool {
-        self.refill_config & 1 != 0
-    }
-
-    pub(crate) const fn set_sporadic(&mut self, sporadic: bool) {
-        self.refill_config = (self.refill_config & !1) | sporadic as usize;
-    }
-
-    /// 当前是否存在已经到期的可用预算。
-    ///
-    /// # Safety
-    ///
-    /// SC 及补充数组必须满足构造时的有效性和独占访问条件。
+    /// 累计实际运行时间，并从补充环扣除本次用量。
     #[inline(always)]
-    pub(crate) unsafe fn ready(&self, now: u64) -> bool {
-        if self.length == 0 {
+    pub(crate) unsafe fn charge(&mut self, usage: Tick) -> bool {
+        if !self.refills.is_configured() || usage == Tick::ZERO {
             return false;
         }
-        // SAFETY: head 由补充队列维护，非空队列保证它落在有效数组中。
-        let head = unsafe { &*self.refills.add(self.head) };
-        head.ready <= now && head.amount != 0
+        self.consumed += usage;
+        // SAFETY: 补充环已配置，调用方保证 SC 及补充数组有效且独占。
+        unsafe { self.refills.charge(usage) }
     }
 }
 
@@ -202,7 +173,7 @@ impl KernelState {
                 || !(*thread).sc.is_null()
                 || ((*thread).state != ThreadState::Runnable
                     && (*thread).state != ThreadState::Inactive
-                    && !(*sc).ready(self.sched.accounted_at))
+                    && !(*sc).refills.ready(self.sched.accounted_at))
             {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
@@ -227,7 +198,7 @@ impl KernelState {
             }
             self.refresh_sc(request.thread, sc);
             if (*target).state == ThreadState::Runnable
-                && (*sc).ready(self.sched.accounted_at)
+                && (*sc).refills.ready(self.sched.accounted_at)
                 && (*target).domain == self.sched.domains.current
                 && (*target).priority >= (*caller).priority
             {
@@ -251,9 +222,8 @@ impl KernelState {
 #[cfg(test)]
 mod tests {
     use core::array;
-    use core::mem::size_of;
 
-    use moa_sizes::Sizes;
+    use moa_time::Tick;
     use moa_uapi::Syscall;
 
     use super::{Invocation, KernelState, Refill, SchedContext, Tcb, ThreadState, ptr};
@@ -264,24 +234,6 @@ mod tests {
 
     use config::TestBoard;
 
-    impl Refill {
-        /// 空补充项。
-        pub(crate) const EMPTY: Self = Self { ready: 0, amount: 0 };
-    }
-
-    #[test]
-    fn minimum_sc_keeps_two_refills_and_preserves_the_sporadic_flag() {
-        assert!(size_of::<SchedContext>() + 2 * size_of::<Refill>() <= usize::SZ_128);
-        let mut storage = [Refill::EMPTY; 2];
-        // SAFETY: 两个补充项在此 SC 的使用期间保持独占且地址稳定。
-        let mut sc = unsafe { SchedContext::new(storage.as_mut_ptr(), storage.len()) };
-        sc.set_sporadic(true);
-        sc.set_capacity(storage.len());
-        assert!(sc.sporadic());
-        sc.set_sporadic(false);
-        assert_eq!(sc.capacity(), 2);
-    }
-
     #[test]
     fn replacing_a_yield_waiter_leaves_other_contexts_pending() {
         let mut kernel = KernelState::test_storage();
@@ -291,7 +243,7 @@ mod tests {
         unsafe {
             let mut contexts = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
             for i in 0..2 {
-                contexts[i].configure_refills(0, 10, 0, 2, false);
+                contexts[i].refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false);
                 threads[i].state = ThreadState::Runnable;
                 kernel.bind_sc(ptr::null_mut(), &raw mut contexts[i], &raw mut threads[i]);
             }
@@ -305,7 +257,7 @@ mod tests {
                     extra: [ptr::null_mut(); 3],
                     extra_count: 0,
                 };
-                contexts[target].consumed = 7;
+                contexts[target].consumed = Tick::from(7);
                 kernel.yield_to::<TestBoard>(&request, &raw mut contexts[target]).unwrap();
             }
             assert_eq!(threads[2].frame.user.x[2], 7);

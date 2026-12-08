@@ -5,6 +5,7 @@ use core::mem::offset_of;
 use core::ops::Range;
 use core::ptr;
 
+use moa_time::Tick;
 use moa_types::repr_enum;
 use moa_uapi::{
     CapRights, CopyRegistersFlags, ErrorCode, IpcBuffer, PhysAddr, ReadRegistersFlags, TcbOp,
@@ -75,7 +76,7 @@ pub(crate) struct Tcb {
     pub(crate) ready_links: ThreadLinks,
     pub(crate) release_links: ThreadLinks,
     /// 零表示直接就绪。大于本核已释放时刻表示仍在等待补充。
-    pub(crate) release_at: u64,
+    pub(crate) release_at: Tick,
     pub(crate) yield_to: *mut SchedContext,
 
     // IPC 等待和回复。
@@ -118,7 +119,7 @@ impl Tcb {
         yield_reply: false,
         ready_links: ThreadLinks::EMPTY,
         release_links: ThreadLinks::EMPTY,
-        release_at: 0,
+        release_at: Tick::ZERO,
         yield_to: ptr::null_mut(),
 
         notification: ptr::null_mut(),
@@ -691,8 +692,8 @@ impl KernelState {
             self.suspend_thread(thread);
             (*thread).state = ThreadState::Runnable;
             let sc = (*thread).sc;
-            if !sc.is_null() && (*sc).sporadic() && thread != current {
-                (*sc).unblock(self.sched.accounted_at);
+            if !sc.is_null() && (*sc).refills.sporadic() && thread != current {
+                (*sc).refills.unblock(self.sched.accounted_at);
             }
             self.enqueue_ready(thread);
         }

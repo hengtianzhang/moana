@@ -65,7 +65,7 @@ unsafe fn finish_ipc<C: KernelConfig>(
             },
             IpcPath::Resume => trap::return_to_current(current),
             IpcPath::Invoke(slot) => {
-                kernel.handle_invocation::<C>(current, slot, op, regs::cntvct_el0());
+                kernel.handle_invocation::<C>(current, slot, op, regs::counter());
                 finish_syscall::<C>(kernel, current)
             },
             IpcPath::Slow => slow::<C>(kernel, current),
@@ -116,7 +116,7 @@ pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
 
 unsafe fn slow<C: KernelConfig>(k: &mut KernelState, current: *mut Tcb) -> ! {
     unsafe {
-        k.handle_syscall::<C>(current, regs::cntvct_el0());
+        k.handle_syscall::<C>(current, regs::counter());
         finish_syscall::<C>(k, current)
     }
 }
@@ -160,7 +160,7 @@ pub(super) extern "C" fn handle_user_serror() -> ! {
 pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
     let mut kernel = unsafe { KERNEL.fake_lock() };
     unsafe {
-        kernel.sched.accounted_at = regs::cntvct_el0();
+        kernel.sched.accounted_at = regs::counter();
         kernel.make_ready(thread);
         let thread = kernel.schedule(ptr::null_mut());
         kernel.context.fp.init_fp();
@@ -189,7 +189,7 @@ pub(crate) fn preemption_pending<C: KernelConfig>(kernel: &KernelState, current:
             // SAFETY: 此处只检查抢占条件，调用方先记录重试位置，调度出口再投递超时。
             let deadline = unsafe { kernel.next_deadline(current) };
             Gic::pending::<C>()
-                || deadline.is_some_and(|d| Tick::from(regs::cntvct_el0()) >= d)
+                || deadline.is_some_and(|d| regs::counter() >= d)
         }
         _ => { let _ = (kernel, current, &C::IRQCHIP); unreachable!() }
     }
@@ -213,9 +213,9 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
     unsafe {
         let next = if irq == u32::from(C::TIMER_INTID) {
             timer::disable_timer();
-            kernel.tick::<C>(current, regs::cntvct_el0())
+            kernel.tick::<C>(current, regs::counter())
         } else {
-            kernel.handle_irq::<C>(current, irq, regs::cntvct_el0())
+            kernel.handle_irq::<C>(current, irq, regs::counter())
         };
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
         Gic::end::<C>(ack);
@@ -238,10 +238,10 @@ unsafe fn finish_syscall<C: KernelConfig>(kernel: &mut KernelState, thread: *mut
             && (*thread).domain == kernel.sched.domains.current
             && kernel.highest_priority((*thread).priority)
             && !(*thread).sc.is_null()
-            && (*(*thread).sc).ready(kernel.sched.accounted_at)
+            && (*(*thread).sc).refills.ready(kernel.sched.accounted_at)
         {
             let deadline = kernel.next_deadline(thread);
-            if deadline.is_none_or(|d| d > Tick::from(kernel.sched.accounted_at)) {
+            if deadline.is_none_or(|d| d > kernel.sched.accounted_at) {
                 update_timer(deadline.as_ref());
                 if !kernel.syscall.restore_registers {
                     trap::return_to_current(thread)
@@ -255,7 +255,7 @@ unsafe fn finish_syscall<C: KernelConfig>(kernel: &mut KernelState, thread: *mut
 
 unsafe fn finish<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb) -> ! {
     unsafe {
-        let next = kernel.finish_schedule::<C>(current, regs::cntvct_el0());
+        let next = kernel.finish_schedule::<C>(current, regs::counter());
         update_timer(kernel.next_deadline(next).as_ref());
         dispatch::<C>(kernel, next)
     }
@@ -328,7 +328,7 @@ unsafe fn fault<C: KernelConfig>(label: FaultLabel, details: &[u64; 3]) -> ! {
         let mut k = KERNEL.fake_lock();
         let current = Tcb::current();
         let pc = (*current).frame.fault_ip();
-        k.account::<C>(current, regs::cntvct_el0());
+        k.account::<C>(current, regs::counter());
         if (*current).state == ThreadState::Runnable {
             k.raise_exception(current, label, pc, details);
         }

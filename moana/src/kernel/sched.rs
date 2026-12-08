@@ -3,7 +3,7 @@
 
 use core::ptr;
 
-use moa_time::{NSEC_PER_SEC, Tick, TickRate, TimeNs};
+use moa_time::{Tick, TickRate, TimeNs};
 use moa_uapi::{FaultLabel, MessageInfo};
 
 use super::KernelState;
@@ -13,11 +13,11 @@ use crate::object::{SchedContext, Tcb, ThreadState};
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DomainEntry {
     pub(crate) domain: u8,
-    pub(crate) duration: u64,
+    pub(crate) duration: Tick,
 }
 
 impl DomainEntry {
-    pub(crate) const EMPTY: Self = Self { domain: 0, duration: 0 };
+    pub(crate) const EMPTY: Self = Self { domain: 0, duration: Tick::ZERO };
 }
 
 impl KernelState {
@@ -25,24 +25,27 @@ impl KernelState {
         const { TickRate::new(C::COUNTER_FREQUENCY_HZ).expect("COUNTER_FREQUENCY_HZ must be nonzero") }
     }
 
-    pub(crate) fn nanos_to_ticks<C: KernelConfig>(nanos: TimeNs, round_up: bool) -> Option<u64> {
+    pub(crate) fn nanos_to_ticks<C: KernelConfig>(nanos: TimeNs, round_up: bool) -> Option<Tick> {
         let ticks = if round_up {
             Self::tick_rate::<C>().nanos_to_ticks_ceil(nanos)
         } else {
             Self::tick_rate::<C>().nanos_to_ticks_floor(nanos)
         }?;
-        (ticks.value() <= u64::MAX / 4).then_some(ticks.value())
+        (ticks.value() <= u64::MAX / 4).then_some(ticks)
     }
 
-    const fn max_reply_ticks<C: KernelConfig>() -> u128 {
-        u64::MAX as u128 * C::COUNTER_FREQUENCY_HZ as u128 / NSEC_PER_SEC as u128
+    const fn max_reply_ticks<C: KernelConfig>() -> Tick {
+        match Self::tick_rate::<C>().nanos_to_ticks_floor(TimeNs::from(u64::MAX)) {
+            Some(ticks) => ticks,
+            None => Tick::MAX,
+        }
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn account<C: KernelConfig>(&mut self, current: *mut Tcb, now: u64) -> bool {
+    pub(crate) unsafe fn account<C: KernelConfig>(&mut self, current: *mut Tcb, now: Tick) -> bool {
         let elapsed = now.saturating_sub(self.sched.accounted_at);
         self.sched.accounted_at = now;
-        if current.is_null() || elapsed == 0 {
+        if current.is_null() || elapsed == Tick::ZERO {
             return false;
         }
         // SAFETY: 入口已保存当前线程现场，SC 和线程仅由本核访问。
@@ -61,24 +64,24 @@ impl KernelState {
         &mut self,
         current: *mut Tcb,
         sc: *mut SchedContext,
-        now: u64,
+        now: Tick,
     ) {
         // SAFETY: 记账入口保活当前线程和 SC，并已结算本次用量。
         unsafe {
             self.sched.reschedule = true;
             self.refresh_sc(current, sc);
-            if (*sc).period != 0 {
+            if (*sc).refills.is_periodic() {
                 let thread = current;
                 let sc = (*thread).sc;
                 if (*thread).state == ThreadState::Runnable
                     && !sc.is_null()
-                    && (*sc).period != 0
-                    && (*sc).length != 0
-                    && !(*sc).ready(now)
+                    && (*sc).refills.is_periodic()
+                    && (*sc).refills.is_configured()
+                    && !(*sc).refills.ready(now)
                     && let Some(endpoint) = (*thread).fault_endpoint(FaultLabel::Timeout)
                 {
-                    let ticks = &(*sc).consumed;
-                    let nanos = if *ticks > Self::max_reply_ticks::<C>() {
+                    let ticks = (*sc).consumed;
+                    let nanos = if ticks > const { Self::max_reply_ticks::<C>() } {
                         TimeNs::from(u64::MAX)
                     } else {
                         Self::reply_nanos::<C>(ticks)
@@ -95,7 +98,11 @@ impl KernelState {
     /// # Safety
     ///
     /// 异常入口须保存当前线程，所有调度对象须地址稳定并由本核独占。
-    pub(crate) unsafe fn tick<C: KernelConfig>(&mut self, current: *mut Tcb, now: u64) -> *mut Tcb {
+    pub(crate) unsafe fn tick<C: KernelConfig>(
+        &mut self,
+        current: *mut Tcb,
+        now: Tick,
+    ) -> *mut Tcb {
         // SAFETY: 调用者提供与普通异常入口相同的对象有效性保证。
         unsafe { self.finish_schedule::<C>(current, now) }
     }
@@ -103,12 +110,12 @@ impl KernelState {
     pub(crate) unsafe fn finish_schedule<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
-        now: u64,
+        now: Tick,
     ) -> *mut Tcb {
         // SAFETY: 统一调度出口串行维护运行、释放和域队列。
         unsafe {
             self.account::<C>(current, now);
-            if self.sched.domains.deadline != u64::MAX && now >= self.sched.domains.deadline {
+            if self.sched.domains.deadline != Tick::MAX && now >= self.sched.domains.deadline {
                 self.advance_domain();
             }
             if !self.sched.release.waiting.head.is_null()
@@ -119,8 +126,8 @@ impl KernelState {
             let selected = self.schedule(current);
             if !selected.is_null() {
                 let sc = (*selected).sc;
-                if selected != current && !(*sc).sporadic() {
-                    (*sc).unblock(now);
+                if selected != current && !(*sc).refills.sporadic() {
+                    (*sc).refills.unblock(now);
                 }
                 self.complete_yield::<C>(selected);
             }
@@ -133,9 +140,9 @@ impl KernelState {
         unsafe {
             let sc = (*thread).sc;
             if !sc.is_null() {
-                (*sc).surrender();
-                if (*sc).period == 0
-                    && (*sc).ready(self.sched.accounted_at)
+                (*sc).refills.surrender();
+                if !(*sc).refills.is_periodic()
+                    && (*sc).refills.ready(self.sched.accounted_at)
                     && !(*thread).queued
                     && self.sched.ready.groups[usize::from(self.sched.domains.current)] == 0
                 {
@@ -159,8 +166,8 @@ impl KernelState {
         unsafe {
             if !current.is_null() {
                 let sc = (*current).sc;
-                if !sc.is_null() && (*sc).length != 0 {
-                    let head = &*(*sc).refills.add((*sc).head);
+                if !sc.is_null() && (*sc).refills.is_configured() {
+                    let head = (*sc).refills.front();
                     deadline = deadline.min(self.sched.accounted_at.saturating_add(head.amount));
                 }
             }
@@ -168,7 +175,7 @@ impl KernelState {
                 deadline = deadline.min((*self.sched.release.waiting.head).release_at);
             }
         }
-        (deadline != u64::MAX).then_some(Tick::from(deadline))
+        (deadline != Tick::MAX).then_some(deadline)
     }
 
     pub(crate) unsafe fn bind_sc(
@@ -181,8 +188,8 @@ impl KernelState {
         unsafe {
             (*sc).owner = thread;
             (*thread).sc = sc;
-            if (*sc).sporadic() && thread != current {
-                (*sc).unblock(self.sched.accounted_at);
+            if (*sc).refills.sporadic() && thread != current {
+                (*sc).refills.unblock(self.sched.accounted_at);
             }
             self.refresh_sc(current, sc);
         }
@@ -209,11 +216,11 @@ impl KernelState {
                 return;
             }
             self.remove_release(thread);
-            if (*thread).state != ThreadState::Runnable || (*sc).length == 0 {
+            if (*thread).state != ThreadState::Runnable || !(*sc).refills.is_configured() {
                 self.dequeue_ready(thread);
                 return;
             }
-            if (*sc).ready(self.sched.accounted_at) {
+            if (*sc).refills.ready(self.sched.accounted_at) {
                 if thread != current {
                     self.enqueue_ready(thread);
                 }
@@ -226,7 +233,7 @@ impl KernelState {
     pub(super) unsafe fn queue_refill(&mut self, thread: *mut Tcb, sc: *mut SchedContext) {
         unsafe {
             self.dequeue_ready(thread);
-            let deadline = (*(*sc).refills.add((*sc).head)).ready;
+            let deadline = (*sc).refills.front().ready;
             self.insert_release(thread, deadline);
         }
     }
@@ -243,7 +250,7 @@ impl KernelState {
     const fn advance_domain(&mut self) {
         let next = self.sched.domains.index + 1;
         let index = if next >= self.sched.domains.entries.len()
-            || self.sched.domains.entries[next].duration == 0
+            || self.sched.domains.entries[next].duration.value() == 0
         {
             self.sched.domains.start
         } else {
@@ -252,24 +259,17 @@ impl KernelState {
         self.switch_domain(index);
     }
 
-    /// 将不超过 `MAX_REPLY_TICKS` 的计数换算为一个消息字的纳秒数。
-    fn reply_nanos<C: KernelConfig>(ticks: &u128) -> TimeNs {
-        if let Ok(ticks) = u64::try_from(*ticks) {
-            return Self::tick_rate::<C>().ticks_to_nanos_floor(Tick::from(ticks)).unwrap();
-        }
-        // 仅高于 1 GHz 的计数器可能在一次回复内表示超过 u64::MAX 的 tick。
-        let nanos =
-            u64::try_from(ticks * u128::from(NSEC_PER_SEC) / u128::from(C::COUNTER_FREQUENCY_HZ))
-                .unwrap();
-        TimeNs::from(nanos)
+    /// 将一次回复可表示的 tick 数换算成纳秒。
+    const fn reply_nanos<C: KernelConfig>(ticks: Tick) -> TimeNs {
+        Self::tick_rate::<C>().ticks_to_nanos_floor(ticks).unwrap()
     }
 
     pub(crate) unsafe fn consumed_ns<C: KernelConfig>(sc: *mut SchedContext) -> TimeNs {
         // SAFETY: SC 有效并由本核独占；分段读取保留超出返回值的计数。
         unsafe {
-            let ticks = (*sc).consumed.min(Self::max_reply_ticks::<C>());
+            let ticks = (*sc).consumed.min(const { Self::max_reply_ticks::<C>() });
             (*sc).consumed -= ticks;
-            Self::reply_nanos::<C>(&ticks)
+            Self::reply_nanos::<C>(ticks)
         }
     }
 
@@ -347,7 +347,7 @@ mod tests {
         unsafe {
             let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
             for ticks in [narrow, narrow + 1, maximum, maximum + 3] {
-                sc.consumed = u128::from(ticks);
+                sc.consumed = Tick::from(ticks);
                 assert_eq!(
                     KernelState::consumed_ns::<TestBoard<62_500_000>>(&raw mut sc),
                     TimeNs::from(ticks.min(maximum) * 16)
@@ -356,27 +356,23 @@ mod tests {
                     KernelState::consumed_ns::<TestBoard<62_500_000>>(&raw mut sc),
                     TimeNs::from(ticks.saturating_sub(maximum) * 16)
                 );
-                assert_eq!(sc.consumed, 0);
+                assert_eq!(sc.consumed, Tick::ZERO);
             }
         }
     }
 
     #[test]
-    fn wide_consumption_at_high_frequency_preserves_the_excess() {
-        let max = u128::from(u64::MAX);
+    fn high_frequency_consumption_can_be_read_in_one_reply() {
         let mut refills = [Refill::EMPTY; 2];
-        // SAFETY: 本测试独占 SC 和它的补给队列。
+        // SAFETY: 本测试独占 SC 和它的补充环。
         unsafe {
             let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
-            for ticks in [max + 1, 2 * max - 1, 2 * max, 2 * max + 1, u128::MAX] {
-                let expected = u64::try_from(ticks / 2).unwrap_or(u64::MAX);
-                sc.consumed = ticks;
-                assert_eq!(
-                    KernelState::consumed_ns::<TestBoard<2_000_000_000>>(&raw mut sc),
-                    TimeNs::from(expected)
-                );
-                assert_eq!(sc.consumed, ticks.saturating_sub(2 * max));
-            }
+            sc.consumed = Tick::MAX;
+            assert_eq!(
+                KernelState::consumed_ns::<TestBoard<2_000_000_000>>(&raw mut sc),
+                TimeNs::from(u64::MAX / 2)
+            );
+            assert_eq!(sc.consumed, Tick::ZERO);
         }
     }
 
@@ -391,16 +387,22 @@ mod tests {
         unsafe {
             let mut first_sc = SchedContext::new(first_refills.as_mut_ptr(), 2);
             let mut second_sc = SchedContext::new(second_refills.as_mut_ptr(), 2);
-            first_sc.configure_refills(0, 10, 0, 2, false);
-            second_sc.configure_refills(0, 10, 0, 2, false);
+            first_sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false);
+            second_sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut first_sc, &raw mut first);
             kernel.bind_sc(ptr::null_mut(), &raw mut second_sc, &raw mut second);
             first.state = ThreadState::Runnable;
             kernel.make_ready(&raw mut second);
-            assert_eq!(kernel.finish_schedule::<TestBoard>(&raw mut first, 3), &raw mut first);
-            assert_eq!(kernel.finish_schedule::<TestBoard>(&raw mut first, 10), &raw mut second);
-            assert_eq!(first_sc.consumed, 10);
-            assert_eq!(second_sc.consumed, 0);
+            assert_eq!(
+                kernel.finish_schedule::<TestBoard>(&raw mut first, Tick::from(3)),
+                &raw mut first
+            );
+            assert_eq!(
+                kernel.finish_schedule::<TestBoard>(&raw mut first, Tick::from(10)),
+                &raw mut second
+            );
+            assert_eq!(first_sc.consumed, Tick::from(10));
+            assert_eq!(second_sc.consumed, Tick::ZERO);
         }
     }
 
@@ -413,14 +415,20 @@ mod tests {
         unsafe {
             let mut contexts = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
             for (i, deadline) in [30, 20, 10, 20, 30].into_iter().enumerate() {
-                contexts[i].configure_refills(deadline, 1, 100, 2, false);
+                contexts[i].refills.configure(
+                    Tick::from(deadline),
+                    Tick::from(1),
+                    Tick::from(100),
+                    2,
+                    false,
+                );
                 threads[i].state = ThreadState::Runnable;
                 kernel.bind_sc(ptr::null_mut(), &raw mut contexts[i], &raw mut threads[i]);
             }
             assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(10)));
             kernel.unbind_sc_thread(&raw mut contexts[4]);
             assert_eq!(kernel.sched.release.waiting.tail, &raw mut threads[0]);
-            contexts[0].configure_refills(20, 1, 100, 2, false);
+            contexts[0].refills.configure(Tick::from(20), Tick::from(1), Tick::from(100), 2, false);
             kernel.refresh_sc(ptr::null_mut(), &raw mut contexts[0]);
             for (index, deadline) in [(2, 10), (1, 20), (3, 20), (0, 20)] {
                 let first = kernel.sched.release.waiting.head;
@@ -443,16 +451,16 @@ mod tests {
         // SAFETY: SC 数组和线程保持地址稳定，所有入口时间单调。
         unsafe {
             let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
-            sc.configure_refills(0, 10, 100, 2, false);
+            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::from(100), 2, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut sc, &raw mut thread);
             thread.state = ThreadState::Runnable;
-            kernel.account::<TestBoard>(&raw mut thread, 3);
+            kernel.account::<TestBoard>(&raw mut thread, Tick::from(3));
             kernel.yield_budget(&raw mut thread);
-            assert!(kernel.finish_schedule::<TestBoard>(&raw mut thread, 3).is_null());
-            assert_eq!(sc.consumed, 3);
+            assert!(kernel.finish_schedule::<TestBoard>(&raw mut thread, Tick::from(3)).is_null());
+            assert_eq!(sc.consumed, Tick::from(3));
             assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(100)));
-            assert!(kernel.tick::<TestBoard>(ptr::null_mut(), 99).is_null());
-            assert_eq!(kernel.tick::<TestBoard>(ptr::null_mut(), 100), &raw mut thread);
+            assert!(kernel.tick::<TestBoard>(ptr::null_mut(), Tick::from(99)).is_null());
+            assert_eq!(kernel.tick::<TestBoard>(ptr::null_mut(), Tick::from(100)), &raw mut thread);
         }
     }
 
@@ -468,22 +476,25 @@ mod tests {
         unsafe {
             let mut first_sc = SchedContext::new(first_refills.as_mut_ptr(), 2);
             let mut second_sc = SchedContext::new(second_refills.as_mut_ptr(), 2);
-            first_sc.configure_refills(0, 100, 0, 2, false);
-            second_sc.configure_refills(0, 100, 0, 2, false);
+            first_sc.refills.configure(Tick::ZERO, Tick::from(100), Tick::ZERO, 2, false);
+            second_sc.refills.configure(Tick::ZERO, Tick::from(100), Tick::ZERO, 2, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut first_sc, &raw mut first);
             kernel.bind_sc(ptr::null_mut(), &raw mut second_sc, &raw mut second);
-            kernel.sched.domains.entries[0] = DomainEntry { domain: 0, duration: 10 };
-            kernel.sched.domains.entries[1] = DomainEntry { domain: 1, duration: 20 };
+            kernel.sched.domains.entries[0] = DomainEntry { domain: 0, duration: Tick::from(10) };
+            kernel.sched.domains.entries[1] = DomainEntry { domain: 1, duration: Tick::from(20) };
             kernel.switch_domain(0);
             kernel.make_ready(&raw mut first);
             kernel.make_ready(&raw mut second);
             assert_eq!(kernel.sched.ready.queues[0][0].head, &raw mut first);
             assert_eq!(kernel.sched.ready.queues[1][0].head, &raw mut second);
-            assert_eq!(kernel.finish_schedule::<TestBoard>(ptr::null_mut(), 0), &raw mut first);
-            assert_eq!(kernel.tick::<TestBoard>(&raw mut first, 10), &raw mut second);
-            assert_eq!(kernel.tick::<TestBoard>(&raw mut second, 30), &raw mut first);
-            assert_eq!(first_sc.consumed, 10);
-            assert_eq!(second_sc.consumed, 20);
+            assert_eq!(
+                kernel.finish_schedule::<TestBoard>(ptr::null_mut(), Tick::ZERO),
+                &raw mut first
+            );
+            assert_eq!(kernel.tick::<TestBoard>(&raw mut first, Tick::from(10)), &raw mut second);
+            assert_eq!(kernel.tick::<TestBoard>(&raw mut second, Tick::from(30)), &raw mut first);
+            assert_eq!(first_sc.consumed, Tick::from(10));
+            assert_eq!(second_sc.consumed, Tick::from(20));
         }
     }
 
@@ -498,13 +509,13 @@ mod tests {
         // SAFETY: 构造一条有效的 SC 绑定和延期读取链，删除发生在对象销毁之前。
         unsafe {
             let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
-            sc.configure_refills(0, 10, 100, 2, false);
+            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::from(100), 2, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut sc, &raw mut owner);
             sc.notification = &raw mut notification;
             notification.sc = &raw mut sc;
             sc.reply = &raw mut reply;
             reply.sc = &raw mut sc;
-            sc.consumed = 7;
+            sc.consumed = Tick::from(7);
             waiter.yield_to = &raw mut sc;
             waiter.yield_reply = true;
             sc.yield_from = &raw mut waiter;
@@ -529,17 +540,17 @@ mod tests {
                         TimeNs::from(nanos),
                         false
                     ),
-                    Some(nanos / 16)
+                    Some(Tick::from(nanos / 16))
                 );
                 assert_eq!(
                     KernelState::nanos_to_ticks::<TestBoard<62_500_000>>(TimeNs::from(nanos), true),
-                    Some(nanos.div_ceil(16))
+                    Some(Tick::from(nanos.div_ceil(16)))
                 );
             }
         }
         assert_eq!(
             KernelState::nanos_to_ticks::<TestBoard>(TimeNs::from(u64::MAX / 4), true),
-            Some(u64::MAX / 4)
+            Some(Tick::from(u64::MAX / 4))
         );
         assert_eq!(
             KernelState::nanos_to_ticks::<TestBoard>(TimeNs::from(u64::MAX / 4 + 1), false),

@@ -33,13 +33,13 @@ impl KernelState {
                 .ticks_to_nanos_floor(Tick::from(u64::MAX / 4))
                 .unwrap_or(TimeNs::from(u64::MAX));
             let budget = Self::nanos_to_ticks::<C>(budget_ns, false)
-                .filter(|ticks| *ticks != 0)
+                .filter(|ticks| *ticks != Tick::ZERO)
                 .ok_or_else(|| InvocationError::range(minimum.value(), maximum.value()))?;
             if period_ns < budget_ns {
                 return Err(InvocationError::range(budget_ns.value(), maximum.value()));
             }
             let period = if period_ns == budget_ns {
-                0
+                Tick::ZERO
             } else {
                 Self::nanos_to_ticks::<C>(period_ns, true)
                     .ok_or_else(|| InvocationError::range(budget_ns.value(), maximum.value()))?
@@ -49,13 +49,13 @@ impl KernelState {
                 return Err(InvocationError::range(0, max_extra));
             }
             let sc = cap.pointer::<SchedContext>();
-            let preserve = (*sc).length != 0
+            let preserve = (*sc).refills.is_configured()
                 && (!(*sc).owner.is_null()
                     || !(*sc).notification.is_null()
                     || !(*sc).reply.is_null());
             let badge = request.word(3);
             let flags = request.word(4);
-            (*sc).configure_refills(
+            (*sc).refills.configure(
                 self.sched.accounted_at,
                 budget,
                 period,
@@ -63,7 +63,7 @@ impl KernelState {
                 preserve,
             );
             (*sc).badge = badge;
-            (*sc).set_sporadic(flags & SchedContextFlags::SPORADIC.value() != 0);
+            (*sc).refills.set_sporadic(flags & SchedContextFlags::SPORADIC.value() != 0);
             self.refresh_sc(request.thread, sc);
             Ok(())
         }

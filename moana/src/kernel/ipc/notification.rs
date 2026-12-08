@@ -84,7 +84,7 @@ impl KernelState {
             if (*receiver).sc.is_null()
                 && !sc.is_null()
                 && (*sc).owner.is_null()
-                && (*sc).ready(self.sched.accounted_at)
+                && (*sc).refills.ready(self.sched.accounted_at)
             {
                 (*sc).owner = receiver;
                 (*receiver).sc = sc;

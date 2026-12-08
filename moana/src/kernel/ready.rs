@@ -3,6 +3,8 @@
 
 use core::ptr;
 
+use moa_time::Tick;
+
 use super::KernelState;
 use crate::object::{Tcb, ThreadState};
 
@@ -36,7 +38,7 @@ impl KernelState {
                     && (*thread).state == ThreadState::Runnable
                     && (*thread).domain == self.sched.domains.current
                     && !sc.is_null()
-                    && (*sc).ready(self.sched.accounted_at)
+                    && (*sc).refills.ready(self.sched.accounted_at)
                     && self.highest_priority((*thread).priority)
                 {
                     self.dequeue_ready(thread);
@@ -105,7 +107,7 @@ impl KernelState {
                         if queue.head != thread {
                             queue.unlink(thread, (*thread).ready_links.previous);
                             queue.insert_between(ptr::null_mut(), queue.head, thread, thread);
-                            (*thread).release_at = 0;
+                            (*thread).release_at = Tick::ZERO;
                         }
                     }
                     return;
@@ -126,10 +128,10 @@ impl KernelState {
         // SAFETY: 调用者已确认线程可运行，且不在就绪或释放队列中。
         unsafe {
             let sc = (*thread).sc;
-            if sc.is_null() || (*sc).length == 0 {
+            if sc.is_null() || !(*sc).refills.is_configured() {
                 return;
             }
-            if !(*sc).ready(self.sched.accounted_at) {
+            if !(*sc).refills.ready(self.sched.accounted_at) {
                 self.queue_refill(thread, sc);
                 return;
             }
@@ -174,7 +176,7 @@ impl KernelState {
             let queue = &mut self.sched.ready.queues[domain][priority];
             queue.unlink(thread, (*thread).ready_links.previous);
             (*thread).queued = false;
-            (*thread).release_at = 0;
+            (*thread).release_at = Tick::ZERO;
             if queue.head.is_null() {
                 self.sched.ready.bitmap[domain][priority / 64] &= !(1 << (priority % 64));
                 if self.sched.ready.bitmap[domain][priority / 64] == 0 {
@@ -189,6 +191,8 @@ impl KernelState {
 mod tests {
     use core::{array, ptr};
 
+    use moa_time::Tick;
+
     use crate::kernel::KernelState;
     use crate::object::{Refill, SchedContext, Tcb, ThreadState};
 
@@ -201,7 +205,7 @@ mod tests {
         unsafe {
             let mut contexts = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
             for (i, thread) in threads.iter_mut().enumerate() {
-                contexts[i].configure_refills(0, 10, 0, 2, false);
+                contexts[i].refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false);
                 thread.domain = u8::from(i >= 3);
                 kernel.bind_sc(ptr::null_mut(), &raw mut contexts[i], thread);
                 thread.state = ThreadState::Runnable;

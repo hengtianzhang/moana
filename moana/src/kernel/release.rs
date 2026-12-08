@@ -3,12 +3,14 @@
 
 use core::ptr;
 
+use moa_time::Tick;
+
 use super::KernelState;
 use super::queue::{Ready, Ring};
 use crate::object::Tcb;
 
 impl KernelState {
-    pub(super) unsafe fn insert_release(&mut self, thread: *mut Tcb, deadline: u64) {
+    pub(super) unsafe fn insert_release(&mut self, thread: *mut Tcb, deadline: Tick) {
         // SAFETY: thread 尚未排队。同组只有环首进入按截止点排序的双向链。
         unsafe {
             let key = (deadline, (*thread).domain, (*thread).priority);
@@ -56,12 +58,12 @@ impl KernelState {
                 }
                 (*thread).release_leader = false;
             }
-            (*thread).release_at = 0;
+            (*thread).release_at = Tick::ZERO;
             (*thread).queued = false;
         }
     }
 
-    pub(super) unsafe fn release_due(&mut self, now: u64) {
+    pub(super) unsafe fn release_due(&mut self, now: Tick) {
         // SAFETY: 组内线程的域、优先级和截止点一致。修改它们前须先摘除线程。
         unsafe {
             let mut head = self.sched.release.waiting.head;
@@ -87,7 +89,7 @@ impl KernelState {
 }
 
 impl Tcb {
-    const fn release_key(&self) -> (u64, u8, u8) {
+    const fn release_key(&self) -> (Tick, u8, u8) {
         (self.release_at, self.domain, self.priority)
     }
 }
@@ -121,7 +123,13 @@ mod tests {
                     67 => 51,
                     _ => 50,
                 };
-                sc[i].configure_refills(deadline, 10, 100, 2, false);
+                sc[i].refills.configure(
+                    Tick::from(deadline),
+                    Tick::from(10),
+                    Tick::from(100),
+                    2,
+                    false,
+                );
                 threads[i].domain = u8::from(i == 65);
                 threads[i].priority = if i == 66 { 255 } else { 4 };
                 threads[i].state = ThreadState::Runnable;
@@ -130,7 +138,10 @@ mod tests {
             kernel.set_priority(ptr::null_mut(), &raw mut threads[2], 5);
             kernel.cancel_ipc(&raw mut threads[1]);
             kernel.unbind_sc_thread(&raw mut sc[32]);
-            assert_eq!(kernel.tick::<TestBoard>(ptr::null_mut(), 50), &raw mut threads[66]);
+            assert_eq!(
+                kernel.tick::<TestBoard>(ptr::null_mut(), Tick::from(50)),
+                &raw mut threads[66]
+            );
             assert_eq!(kernel.next_deadline(&raw mut threads[66]), Some(Tick::from(51)));
             assert_eq!(kernel.sched.ready.queues[1][4].head, &raw mut threads[65]);
             assert_eq!(kernel.sched.ready.queues[0][5].head, &raw mut threads[2]);
@@ -139,7 +150,10 @@ mod tests {
                 kernel.dequeue_ready(&raw mut threads[i]);
             }
             assert!(kernel.sched.ready.queues[0][4].tail.is_null());
-            assert_eq!(kernel.tick::<TestBoard>(&raw mut threads[66], 51), &raw mut threads[66]);
+            assert_eq!(
+                kernel.tick::<TestBoard>(&raw mut threads[66], Tick::from(51)),
+                &raw mut threads[66]
+            );
             assert_eq!(kernel.sched.release.waiting.head, ptr::null_mut());
             assert_eq!(kernel.sched.ready.queues[0][4].head, &raw mut threads[67]);
         }

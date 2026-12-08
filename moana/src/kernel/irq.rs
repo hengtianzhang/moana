@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 交付设备中断并处理线程调度。
 
+use moa_time::Tick;
+
 use super::{CapabilityKind, KernelState};
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use crate::arch::Gic;
@@ -41,7 +43,7 @@ impl KernelState {
         &mut self,
         current: *mut Tcb,
         irq: u32,
-        now: u64,
+        now: Tick,
     ) -> *mut Tcb {
         // SAFETY: 入口保证对象有效，通知能力的 MDB 关系保持对象存活。
         unsafe {

@@ -5,6 +5,7 @@ use core::mem;
 
 use moa_boot::BootInfo;
 use moa_sizes::Sizes;
+use moa_time::Tick;
 
 use super::DomainEntry;
 use super::queue::{ReadyQueue, Release, ThreadQueue};
@@ -41,12 +42,12 @@ const _: () = {
 pub(crate) struct ReleaseQueue {
     pub(crate) waiting: ThreadQueue<Release>,
     /// 上一次批量释放处理到的计数器时刻。
-    pub(crate) released_through: u64,
+    pub(crate) released_through: Tick,
 }
 
 impl ReleaseQueue {
     const fn new() -> Self {
-        Self { waiting: ThreadQueue::EMPTY, released_through: 0 }
+        Self { waiting: ThreadQueue::EMPTY, released_through: Tick::ZERO }
     }
 }
 
@@ -58,7 +59,7 @@ pub(crate) struct DomainSchedule {
     /// 当前运行窗口对应的域编号。
     pub(crate) current: u8,
     /// 当前运行窗口的绝对截止时刻。
-    pub(crate) deadline: u64,
+    pub(crate) deadline: Tick,
     pub(crate) entries: [DomainEntry; 16],
     /// 时间表循环时返回的下标。
     pub(crate) start: usize,
@@ -69,11 +70,11 @@ pub(crate) struct DomainSchedule {
 impl DomainSchedule {
     const fn new() -> Self {
         let mut entries = [DomainEntry::EMPTY; 16];
-        entries[0] = DomainEntry { domain: 0, duration: u64::MAX };
+        entries[0] = DomainEntry { domain: 0, duration: Tick::MAX };
         Self {
             count: BootInfo::MAX_DOMAINS,
             current: 0,
-            deadline: u64::MAX,
+            deadline: Tick::MAX,
             entries,
             start: 0,
             index: 0,
@@ -86,7 +87,7 @@ impl DomainSchedule {
 #[repr(C)]
 pub(crate) struct Scheduler {
     /// 上一次 CPU 时间记账的计数器时刻。
-    pub(crate) accounted_at: u64,
+    pub(crate) accounted_at: Tick,
     /// 是否需要重新选择运行线程。
     pub(crate) reschedule: bool,
     /// 本核待完成的延期 `YieldTo` 请求数。
@@ -102,7 +103,7 @@ pub(crate) struct Scheduler {
 impl Scheduler {
     pub(super) const fn new() -> Self {
         Self {
-            accounted_at: 0,
+            accounted_at: Tick::ZERO,
             reschedule: false,
             pending_yields: 0,
             ready: ReadyQueues::new(),

@@ -4,6 +4,7 @@ use moa_boot::{
     BootConfig, BootInfo, KernelBootStatus, validate_boot_config, validate_counter_frequency,
 };
 use moa_sizes::Sizes;
+use moa_time::Tick;
 use moa_uapi::{PhysAddr, PhysRange};
 
 use super::{cpucap, psci};
@@ -63,7 +64,7 @@ pub struct SuspendState {
     /// 固件接受的 `CPU_SUSPEND` 的 `power_state` 编码。
     pub parameter: u32,
     /// 从唤醒事件到内核可继续执行的最坏时延。
-    pub exit_ticks: u64,
+    pub exit_ticks: Tick,
     /// 此状态下本核虚拟定时器能否触发唤醒。
     pub timer_wakes: bool,
     /// 入睡时须由内核静止本核 GIC 接口，唤醒后恢复。

@@ -1,13 +1,75 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 计数器 tick、纳秒时长及其整数换算。
 
+use core::ops::{Add, AddAssign, Sub, SubAssign};
+
 use moa_types::newtype;
 
 use crate::NSEC_PER_SEC;
 
 newtype! {
-    /// 同一频率计数器的计数值，单位为 tick。
+    /// 以同一频率计数器的 tick 表示的时刻或时长。
     pub struct Tick(u64);
+}
+
+impl Tick {
+    /// 零 tick。
+    pub const ZERO: Self = Self::from(0);
+    /// 计数器类型能表示的最大值。
+    pub const MAX: Self = Self::from(u64::MAX);
+
+    /// 相加，超过计数范围时取最大值。
+    #[must_use]
+    #[inline(always)]
+    pub const fn saturating_add(self, rhs: Self) -> Self {
+        Self::from(self.value().saturating_add(rhs.value()))
+    }
+
+    /// 相减，结果为负时取零。
+    #[must_use]
+    #[inline(always)]
+    pub const fn saturating_sub(self, rhs: Self) -> Self {
+        Self::from(self.value().saturating_sub(rhs.value()))
+    }
+
+    /// 乘以无单位的倍数，超过计数范围时取最大值。
+    #[must_use]
+    #[inline(always)]
+    pub const fn saturating_mul(self, factor: u64) -> Self {
+        Self::from(self.value().saturating_mul(factor))
+    }
+}
+
+impl Add for Tick {
+    type Output = Self;
+
+    #[inline(always)]
+    fn add(self, rhs: Self) -> Self {
+        Self::from(self.value() + rhs.value())
+    }
+}
+
+impl AddAssign for Tick {
+    #[inline(always)]
+    fn add_assign(&mut self, rhs: Self) {
+        *self = *self + rhs;
+    }
+}
+
+impl Sub for Tick {
+    type Output = Self;
+
+    #[inline(always)]
+    fn sub(self, rhs: Self) -> Self {
+        Self::from(self.value() - rhs.value())
+    }
+}
+
+impl SubAssign for Tick {
+    #[inline(always)]
+    fn sub_assign(&mut self, rhs: Self) {
+        *self = *self - rhs;
+    }
 }
 
 newtype! {

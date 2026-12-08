@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 调度域分配和域时间窗口设置。
 
-use moa_time::TimeNs;
+use moa_time::{Tick, TimeNs};
 use moa_uapi::{DomainControlOp, ErrorCode};
 
 use super::Tcb;
@@ -68,7 +68,7 @@ impl KernelState {
                             (self.sched.domains.entries.len() - 1) as u64,
                         ));
                     }
-                    if self.sched.domains.entries[index].duration == 0 {
+                    if self.sched.domains.entries[index].duration == Tick::ZERO {
                         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
                     }
                     self.sched.domains.start = index;
