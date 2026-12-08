@@ -7,9 +7,9 @@ use core::ptr;
 use moa_uapi::{ErrorCode, FpContextOp, UserFpContext};
 
 use super::Tcb;
+use crate::arch;
 use crate::kernel::{CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError};
-use crate::{arch, kernel};
 
 /// `AArch64` 用户浮点现场和反向 TCB 绑定。全零表示初始的未绑定对象。
 #[derive(Debug)]
@@ -101,17 +101,19 @@ impl KernelState {
                         if !call {
                             return Ok(());
                         }
-                        let buffer = (*request.thread).register_buffer(true)?;
+                        let buffer = request.register_buffer(true)?;
                         self.context.fp.snapshot(context);
                         let words = (&raw const (*context).user).cast::<u64>();
-                        kernel::store_registers(buffer, words, start, count);
+                        let message = (&raw mut (*buffer).msg).cast::<u64>();
+                        ptr::copy_nonoverlapping(words.add(start), message.add(start), count);
                         return Ok(());
                     }
-                    let buffer = (*request.thread).register_buffer(false)?;
+                    let buffer = request.register_buffer(false)?;
                     self.context.fp.detach(context);
                     self.syscall.restore_registers |= (*context).bound == request.thread;
+                    let message = (&raw const (*buffer).msg).cast::<u64>();
                     let words = (&raw mut (*context).user).cast::<u64>();
-                    kernel::load_registers(buffer, words, start, count);
+                    ptr::copy_nonoverlapping(message.add(start), words.add(start), count);
                 },
             }
             Ok(())

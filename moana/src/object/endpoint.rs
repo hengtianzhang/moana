@@ -29,9 +29,41 @@ impl Endpoint {
     pub(crate) const fn new() -> Self {
         Self { waiters: WaitQueue::EMPTY, sending: false, badges: ptr::null_mut() }
     }
-}
 
-impl Endpoint {
+    /// 发送者进入等待队列后，更新端点的发送状态和 badge 索引。
+    #[inline(always)]
+    pub(crate) unsafe fn sender_enqueued(
+        queue: *mut WaitQueue,
+        thread: *mut Tcb,
+        badge: u64,
+        before: *mut Tcb,
+    ) {
+        // SAFETY: queue 来自 Endpoint::wait_queue，thread 已进入队列。
+        // before 是排在 thread 之后的首个同 badge 发送者，或为空。
+        unsafe {
+            let endpoint = queue.cast::<Self>();
+            (*endpoint).sending = true;
+            if badge != 0 {
+                (*endpoint).index_sender(thread, before);
+            }
+        }
+    }
+
+    /// 发送者离开等待队列后，移除索引并在队列为空时清除发送状态。
+    #[inline(always)]
+    pub(crate) unsafe fn sender_dequeued(queue: *mut WaitQueue, thread: *mut Tcb) {
+        // SAFETY: queue 来自 Endpoint::wait_queue，thread 已从主队列摘下。
+        unsafe {
+            let endpoint = queue.cast::<Self>();
+            if (*thread).pending_send.badge != 0 {
+                (*endpoint).unindex_sender(thread);
+            }
+            if (*queue).head.is_null() {
+                (*endpoint).sending = false;
+            }
+        }
+    }
+
     /// 每层消耗 badge 的一位，最多走 64 条边。返回命中节点或插入位置。
     unsafe fn badge_slot(&mut self, badge: u64) -> *mut *mut Tcb {
         let mut slot = &raw mut self.badges;
@@ -46,7 +78,7 @@ impl Endpoint {
         slot
     }
 
-    pub(crate) unsafe fn index_sender(&mut self, thread: *mut Tcb, before: *mut Tcb) {
+    unsafe fn index_sender(&mut self, thread: *mut Tcb, before: *mut Tcb) {
         // SAFETY: 主队列中间插入时，before 指向其后首个同 badge 发送者或为空。
         unsafe {
             let slot = self.badge_slot((*thread).pending_send.badge);
@@ -67,7 +99,7 @@ impl Endpoint {
         }
     }
 
-    pub(crate) unsafe fn unindex_sender(&mut self, thread: *mut Tcb) {
+    unsafe fn unindex_sender(&mut self, thread: *mut Tcb) {
         // SAFETY: thread 正在此端点等待，树和同 badge 的环均由本核独占。
         unsafe {
             let slot = self.badge_slot((*thread).pending_send.badge);

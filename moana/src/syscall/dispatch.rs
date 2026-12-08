@@ -8,12 +8,12 @@ use moa_uapi::{
 };
 
 use super::{Invocation, InvocationError};
+use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{
     CSpaceLookup, CapabilityKind, CapabilitySlot, KernelState, resolve_slot_at_depth,
 };
 use crate::object::{IpiSignalCap, Notification, Reply, Tcb, TcbSlot, ThreadState};
-use crate::{arch, kernel};
 
 /// 当前系统调用的抢占、返回方式和对象调用回复。
 #[derive(Debug)]
@@ -345,7 +345,7 @@ impl KernelState {
             let length = if buffer.is_null() {
                 4
             } else {
-                kernel::store_word((&raw mut (*buffer).msg).cast::<u64>().add(4), words[4]);
+                (*buffer).set_mr(4, words[4]);
                 5
             };
             let frame = &mut (*thread).frame;
@@ -369,11 +369,8 @@ impl KernelState {
             if !tail.is_empty() {
                 let buffer = (*thread).ipc_buffer(true);
                 if !buffer.is_null() {
-                    let mut dest = (&raw mut (*buffer).msg).cast::<u64>().add(4);
-                    for &word in tail {
-                        kernel::store_word(dest, word);
-                        dest = dest.add(1);
-                    }
+                    let dest = (&raw mut (*buffer).msg).cast::<u64>().add(4);
+                    ptr::copy_nonoverlapping(tail.as_ptr(), dest, tail.len());
                     delivered = length;
                 }
             }

@@ -9,6 +9,8 @@
 #![feature(integer_widen_truncate)]
 #![feature(const_trait_impl)]
 
+extern crate moa_mem as _;
+
 mod arch;
 mod kernel;
 mod object;

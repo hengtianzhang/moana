@@ -13,7 +13,6 @@ use moa_uapi::{
 use super::{DebugContext, FpContext, FrameCap, Notification, Reply, SchedContext, cnode};
 use crate::arch::{self, TrapFrame};
 use crate::config::KernelConfig;
-use crate::kernel;
 use crate::kernel::{
     Cap, CapabilityKind, CapabilitySlot, FaultState, KernelState, PendingSend, RawCap, ThreadLinks,
     WaitQueue,
@@ -578,14 +577,16 @@ impl KernelState {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
             }
             // 单向发送可以挂起目标，只有 Call 才交付读取结果。
-            let buffer = if call { Some((*request.thread).register_buffer(true)?) } else { None };
+            let buffer = if call { Some(request.register_buffer(true)?) } else { None };
             if request.word(0) & ReadRegistersFlags::SUSPEND_SOURCE.value() != 0 {
                 self.syscall.restore_registers = true;
                 self.suspend_thread(thread);
             }
             if let Some(buffer) = buffer {
+                let start = usize::from(range.start);
                 let words = (&raw const (*thread).frame.user).cast::<u64>();
-                kernel::store_registers(buffer, words, usize::from(range.start), range.len());
+                let message = (&raw mut (*buffer).msg).cast::<u64>();
+                ptr::copy_nonoverlapping(words.add(start), message.add(start), range.len());
             }
             Ok(())
         }
@@ -604,9 +605,11 @@ impl KernelState {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             if count != 0 {
-                let buffer = (*request.thread).register_buffer(false)?;
+                let buffer = request.register_buffer(false)?;
+                let start = usize::from(range.start);
+                let message = (&raw const (*buffer).msg).cast::<u64>();
                 let words = (&raw mut (*thread).frame.user).cast::<u64>();
-                kernel::load_registers(buffer, words, usize::from(range.start), count);
+                ptr::copy_nonoverlapping(message.add(start), words.add(start), count);
                 sanitize_context(thread);
             }
             if request.word(0) & WriteRegistersFlags::RESUME_TARGET.value() != 0 {

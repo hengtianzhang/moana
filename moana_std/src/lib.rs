@@ -41,6 +41,8 @@
 #![feature(integer_widen_truncate)]
 #![feature(linkage, macro_metavar_expr_concat, never_type, thread_local)]
 
+extern crate moa_mem as _;
+
 mod panic;
 mod rt;
 mod sys;

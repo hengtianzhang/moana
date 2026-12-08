@@ -275,6 +275,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "moa_mem"
+version = "0.9.0"
+
+[[package]]
 name = "moa_mmio"
 version = "0.9.0"
 dependencies = [
@@ -386,6 +390,7 @@ dependencies = [
  "moa_barrier",
  "moa_boot",
  "moa_cpucap",
+ "moa_mem",
  "moa_mmio",
  "moa_rt_macros",
  "moa_sec_macros",
@@ -407,6 +412,7 @@ dependencies = [
  "moa_cpio",
  "moa_cpucap",
  "moa_elf",
+ "moa_mem",
  "moa_mmio",
  "moa_rt_ldr_macros",
  "moa_sec_macros",
@@ -426,6 +432,7 @@ dependencies = [
  "moa_bitflags",
  "moa_cpio",
  "moa_elf",
+ "moa_mem",
  "moa_mmio",
  "moa_rt_std_macros",
  "moa_sizes",

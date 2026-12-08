@@ -3,12 +3,12 @@
 
 use core::ptr;
 
-use moa_uapi::{ErrorCode, LookupError, MessageInfo};
+use moa_uapi::{ErrorCode, IpcBuffer, LookupError, MessageInfo};
 
 use super::InvocationError;
+use crate::arch;
 use crate::kernel::{CSpaceLookup, Cap, CapabilityKind, CapabilitySlot, RawCap};
 use crate::object::{Tcb, TcbSlot};
-use crate::{arch, kernel};
 
 #[derive(Debug)]
 pub(crate) struct Invocation {
@@ -45,7 +45,7 @@ impl Invocation {
                     request.length = requested.min(arch::word_to_usize(MessageInfo::MAX_MRS));
                     let cspace = CSpaceLookup::new((*thread).cap(TcbSlot::CSpace));
                     for (index, dest) in request.extra[..count].iter_mut().enumerate() {
-                        let address = kernel::load_word(&raw mut (*buffer).caps_or_badges[index]);
+                        let address = (*buffer).cap(index).value();
                         *dest = cspace
                             .resolve_cptr(address, false)
                             .map_err(|error| (address, error))?;
@@ -62,6 +62,20 @@ impl Invocation {
             Err(InvocationError::new(ErrorCode::TruncatedMessage))
         } else {
             Ok(())
+        }
+    }
+
+    /// 非空寄存器传输要求调用线程已绑定具备相应权限的缓冲区。
+    pub(crate) unsafe fn register_buffer(
+        &self,
+        write: bool,
+    ) -> Result<*mut IpcBuffer, InvocationError> {
+        // SAFETY: 调用方保活发起对象调用的线程。
+        let buffer = unsafe { (*self.thread).ipc_buffer(write) };
+        if buffer.is_null() {
+            Err(InvocationError::new(ErrorCode::TruncatedMessage))
+        } else {
+            Ok(buffer)
         }
     }
 

@@ -3,10 +3,10 @@
 
 use core::ptr;
 
-use moa_uapi::{CAP_ADDRESS_BITS, CapRights, IpcBuffer, MessageInfo};
+use moa_uapi::{Badge, CAP_ADDRESS_BITS, CapRights, IpcBuffer, MessageInfo};
 
-use super::{CapabilityKind, KernelState, ipc, resolve_slot_at_depth};
 use crate::arch;
+use crate::kernel::{CapabilityKind, KernelState, resolve_slot_at_depth};
 use crate::object::{Endpoint, Tcb, TcbSlot};
 
 impl KernelState {
@@ -51,12 +51,12 @@ impl KernelState {
     ) -> u64 {
         let limit = if source.is_null() || target.is_null() { 4 } else { MessageInfo::MAX_MRS };
         let length = requested.min(limit);
-        // SAFETY: 消息区已按能力验证，按字访问允许共享 Frame 及别名。
-        unsafe {
-            for index in 4..arch::word_to_usize(length) {
-                let from = ptr::addr_of_mut!((*source).msg[index]);
-                let to = ptr::addr_of_mut!((*target).msg[index]);
-                ipc::store_word(to, ipc::load_word(from));
+        if length > 4 {
+            // SAFETY: 两端消息范围有效且无冲突访问，允许缓冲区相互重叠。
+            unsafe {
+                let from = (&raw const (*source).msg).cast::<u64>().add(4);
+                let to = (&raw mut (*target).msg).cast::<u64>().add(4);
+                ptr::copy(from, to, arch::word_to_usize(length - 4));
             }
         }
         length
@@ -97,7 +97,7 @@ impl KernelState {
             let mut installed = false;
             if !source.is_null() && !target.is_null() && rights.contains(CapRights::GRANT) {
                 for index in 0..arch::word_to_usize(info.extra_caps()) {
-                    let address = ipc::load_word(&raw mut (*source).caps_or_badges[index]);
+                    let address = (*source).cap(index).value();
                     let Ok(slot) = resolve_slot_at_depth(
                         (*sender).cap(TcbSlot::CSpace),
                         address,
@@ -112,18 +112,16 @@ impl KernelState {
                         && cap.is_kind(CapabilityKind::Endpoint)
                         && cap.pointer::<Endpoint>() == endpoint
                     {
-                        ipc::store_word(&raw mut (*target).caps_or_badges[index], cap.data());
+                        (*target).set_badge(index, Badge::from(cap.data()));
                         unwrapped |= 1 << index;
                     } else {
                         if installed {
                             break;
                         }
-                        let root = ipc::load_word((&raw mut (*target).receive_cnode).cast());
-                        let index = ipc::load_word(&raw mut (*target).receive_index);
-                        let depth = ipc::load_word(&raw mut (*target).receive_depth);
+                        let (root, index, depth) = (*target).receive_path();
                         let Ok(root_slot) = resolve_slot_at_depth(
                             (*receiver).cap(TcbSlot::CSpace),
-                            root,
+                            root.value(),
                             CAP_ADDRESS_BITS,
                             false,
                             false,

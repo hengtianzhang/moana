@@ -7,6 +7,8 @@
 #![feature(const_trait_impl)]
 #![feature(core_intrinsics)]
 
+extern crate moa_mem as _;
+
 #[macro_use]
 mod print;
 
