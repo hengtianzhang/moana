@@ -6,34 +6,35 @@ use core::ptr;
 
 use moa_types::repr_enum;
 use moa_uapi::{
-    CapRights, CopyRegistersFlags, ErrorCode, IpcBuffer, LookupError, PhysAddr, ReadRegistersFlags,
-    TcbOp, UserContext, WriteRegistersFlags,
+    CapRights, CopyRegistersFlags, ErrorCode, IpcBuffer, PhysAddr, ReadRegistersFlags, TcbOp,
+    UserContext, WriteRegistersFlags,
 };
 
-use super::{DebugContext, FpContext, FrameCap, Notification, Reply, SchedulingContext, cnode};
+use super::{DebugContext, FpContext, FrameCap, Notification, Reply, SchedContext, cnode};
 use crate::arch::{self, TrapFrame};
 use crate::config::KernelConfig;
 use crate::kernel;
 use crate::kernel::{
-    Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap, ThreadLinks, WaitQueue,
+    Cap, CapabilityKind, CapabilitySlot, FaultState, KernelState, PendingSend, RawCap, ThreadLinks,
+    WaitQueue,
 };
 use crate::syscall::{Invocation, InvocationError};
 
 repr_enum! {
     /// 线程的内核执行状态。
     pub(crate) enum ThreadState: u64, start = 0, step = 1 {
-        /// 显式停止或没有可恢复的调用关系。
-        Inactive,
         /// 可以参与调度，仍须检查 SC 预算。
         Runnable,
-        /// 等待发送。
-        Sending,
-        /// 等待接收。
-        Receiving,
-        /// 等待通知。
-        Waiting,
-        /// 等待回复。
-        Calling,
+        /// 显式停止或没有可恢复的调用关系。
+        Inactive,
+        /// 阻塞在 Endpoint 的发送队列，等待接收方。
+        WaitSend,
+        /// 阻塞在 Endpoint 的接收队列，等待发送方。
+        WaitRecv,
+        /// 阻塞在 Notification 的等待队列，等待信号。
+        WaitNtfn,
+        /// 请求已交付，等待已建立的 Reply 关系完成。
+        WaitReply,
     }
 }
 
@@ -56,86 +57,84 @@ repr_enum! {
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct Tcb {
-    /// 已保存的用户寄存器；PC 是下一条待执行指令。
+    // 执行现场。
     pub(crate) frame: TrapFrame,
+    pub(crate) fp: *mut FpContext,
+    pub(crate) fp_used: bool,
+
+    // 调度和预算。
     pub(crate) state: ThreadState,
+    pub(crate) sc: *mut SchedContext,
     pub(crate) priority: u8,
     pub(crate) mcp: u8,
     pub(crate) domain: u8,
-    pub(crate) sc: *mut SchedulingContext,
+    /// 线程已链接到就绪队列或等待补充的同组线程环。
+    pub(crate) queued: bool,
+    pub(crate) release_leader: bool,
+    pub(crate) yield_reply: bool,
+    pub(crate) ready_links: ThreadLinks,
+    pub(crate) release_links: ThreadLinks,
+    /// 零表示直接就绪。大于本核已释放时刻表示仍在等待补充。
+    pub(crate) release_at: u64,
+    pub(crate) yield_to: *mut SchedContext,
+
+    // IPC 等待和回复。
     pub(crate) notification: *mut Notification,
     pub(crate) reply: *mut Reply,
     /// 当前等待队列。发送线程的指针由 `Endpoint::wait_queue` 从完整端点取得。
     pub(crate) wait_queue: *mut WaitQueue,
     pub(crate) wait_links: ThreadLinks,
-    pub(crate) fault: u64,
-    pub(crate) fp: *mut FpContext,
-    /// 本次绑定以来已执行 FP/SIMD 指令，切回线程时需要恢复其硬件现场。
-    pub(crate) fp_used: bool,
+
+    // 内部能力槽和 IPC buffer。
     pub(crate) slots: [CapabilitySlot; TcbSlot::ALL.len()],
     /// 绑定时计算的内核线性地址，使用前须检查 buffer 槽仍持有相应权限。
-    pub(crate) buffer_ptr: *mut IpcBuffer,
-    pub(crate) ready_links: ThreadLinks,
-    /// 线程已链接到就绪队列或等待补充的同组线程环。
-    pub(crate) queued: bool,
-    pub(crate) release_leader: bool,
-    pub(crate) release_links: ThreadLinks,
-    /// 零表示直接就绪。大于本核已释放时刻表示仍在等待补充。
-    pub(crate) release_at: u64,
-    pub(crate) yield_to: *mut SchedulingContext,
-    pub(crate) yield_reply: bool,
-    pub(crate) debug: *mut DebugContext,
-    pub(crate) fault_address: u64,
-    pub(crate) fault_receive: bool,
-    pub(crate) fault_pc: u64,
-    pub(crate) fault_details: [u64; 3],
-    pub(crate) lookup_fault: LookupError,
-    pub(crate) send_badge: u64,
+    pub(crate) ipcbuf: *mut IpcBuffer,
+
+    // 阻塞发送与发送队列的 badge 索引。
+    pub(crate) pending_send: PendingSend,
     // 同一 badge 的发送者按端点顺序成环，环首同时是按 badge 位查找的树节点。
     pub(crate) badge_links: ThreadLinks,
     pub(super) badge_children: [*mut Self; 2],
-    pub(crate) send_rights: u64,
-    pub(crate) send_call: bool,
-    pub(crate) send_donate: bool,
+
+    // 故障和调试。
+    pub(crate) fault: FaultState,
+    pub(crate) debug: *mut DebugContext,
 }
 
 impl Tcb {
     /// 构造停止的线程，不授予能力、预算或地址空间。
     pub(crate) const STOPPED: Self = Self {
         frame: TrapFrame::EMPTY,
+        fp: ptr::null_mut(),
+        fp_used: false,
+
         state: ThreadState::Inactive,
+        sc: ptr::null_mut(),
         priority: 0,
         mcp: 0,
         domain: 0,
-        sc: ptr::null_mut(),
+        queued: false,
+        release_leader: false,
+        yield_reply: false,
+        ready_links: ThreadLinks::EMPTY,
+        release_links: ThreadLinks::EMPTY,
+        release_at: 0,
+        yield_to: ptr::null_mut(),
+
         notification: ptr::null_mut(),
         reply: ptr::null_mut(),
         wait_queue: ptr::null_mut(),
         wait_links: ThreadLinks::EMPTY,
-        fault: 0,
-        fp: ptr::null_mut(),
-        fp_used: false,
+
         slots: [const { CapabilitySlot::new(RawCap::EMPTY) }; TcbSlot::ALL.len()],
-        buffer_ptr: ptr::null_mut(),
-        ready_links: ThreadLinks::EMPTY,
-        queued: false,
-        release_leader: false,
-        release_links: ThreadLinks::EMPTY,
-        release_at: 0,
-        yield_to: ptr::null_mut(),
-        yield_reply: false,
-        debug: ptr::null_mut(),
-        fault_address: 0,
-        fault_receive: false,
-        fault_pc: 0,
-        fault_details: [0; 3],
-        lookup_fault: LookupError::InvalidRoot,
-        send_badge: 0,
+        ipcbuf: ptr::null_mut(),
+
+        pending_send: PendingSend::EMPTY,
         badge_links: ThreadLinks::EMPTY,
         badge_children: [ptr::null_mut(); 2],
-        send_rights: 0,
-        send_call: false,
-        send_donate: false,
+
+        fault: FaultState::EMPTY,
+        debug: ptr::null_mut(),
     };
 
     #[inline(always)]
@@ -144,7 +143,7 @@ impl Tcb {
     }
 
     /// 读取本核当前 TCB 的指针，空指针表示尚未选中线程。
-    #[inline]
+    #[inline(always)]
     pub(crate) fn current() -> *mut Self {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
@@ -168,7 +167,7 @@ impl Tcb {
     /// # Safety
     /// 调用时须屏蔽异常。选中的 TCB 须由本核独占并保持地址稳定，
     /// 直到线程再次陷入内核并被换出。返回用户态前须准备好有效的 EL0 现场。
-    #[inline]
+    #[inline(always)]
     pub(crate) unsafe fn set_current(tcb: *mut Self) {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
@@ -187,18 +186,17 @@ impl Tcb {
             }
         }
     }
-}
 
-impl Tcb {
     /// 安装或清空内部 Frame 槽后，记录 IPC buffer 在内核线性映射中的位置。
     pub(crate) const fn set_buffer_address(&mut self, user_address: u64) {
-        self.buffer_ptr = ptr::null_mut();
-        if user_address != 0
+        self.ipcbuf = if user_address != 0
             && let Some(cap) = FrameCap::checked_from(self.cap(TcbSlot::IpcBuffer))
         {
             let offset = user_address & ((1 << cap.size_bits()) - 1);
-            self.buffer_ptr = arch::phys_to_virt_ptr(PhysAddr::from(cap.physical() + offset));
-        }
+            arch::phys_to_virt_ptr(PhysAddr::from(cap.physical() + offset))
+        } else {
+            ptr::null_mut()
+        };
     }
 }
 
@@ -654,9 +652,9 @@ impl KernelState {
         // SAFETY: 先取消 IPC 及调度链接，再发布停止状态。
         unsafe {
             let state = (*thread).state;
-            let fault = (*thread).fault;
+            let fault = (*thread).fault.label;
             if fault != 0 {
-                (*thread).frame.user.pc = (*thread).fault_pc;
+                (*thread).frame.user.pc = (*thread).fault.pc;
             } else if state != ThreadState::Inactive && state != ThreadState::Runnable {
                 (*thread).frame.user.pc = (*thread).frame.user.pc.saturating_sub(4);
             }

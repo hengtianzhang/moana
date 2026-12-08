@@ -8,7 +8,7 @@ use moa_uapi::{CAP_ADDRESS_BITS, CNodeOp, CapData, CapRights, ErrorCode, LookupE
 
 use super::{
     AsidPoolCap, Endpoint, FrameCap, IpiSignalCap, IrqHandlerCap, Mapping, Notification, Reply,
-    SchedulingContext, Tcb, TcbSlot, ThreadState,
+    SchedContext, Tcb, TcbSlot, ThreadState,
 };
 use crate::arch;
 use crate::config::KernelConfig;
@@ -507,7 +507,7 @@ impl KernelState {
                     self.cancel_reply(cap.pointer::<Reply>(), true);
                 },
                 Some(CapabilityKind::SchedContext) if final_cap => {
-                    self.forget_sc::<C>(cap.pointer::<SchedulingContext>());
+                    self.forget_sc::<C>(cap.pointer::<SchedContext>());
                 },
                 Some(CapabilityKind::FpContext) if final_cap => {
                     self.detach_fp_context(current, cap.pointer());
@@ -570,7 +570,7 @@ impl KernelState {
         unsafe {
             while !(*queue).head.is_null() {
                 let thread = (*queue).head;
-                let fault = (*thread).fault;
+                let fault = (*thread).fault.label;
                 self.cancel_ipc(thread);
                 if fault == 0 {
                     (*thread).state = ThreadState::Runnable;

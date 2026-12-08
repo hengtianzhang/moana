@@ -12,7 +12,7 @@ use moa_uapi::{
 
 use super::{
     AsidPool, AsidPoolCap, DebugContext, Endpoint, FpContext, FrameCap, IpiSignalCap,
-    IrqHandlerCap, IrqState, Mapping, Notification, Refill, Reply, SchedulingContext, Tcb, TcbCap,
+    IrqHandlerCap, IrqState, Mapping, Notification, Refill, Reply, SchedContext, Tcb, TcbCap,
 };
 use crate::arch;
 use crate::config::KernelConfig;
@@ -201,11 +201,11 @@ impl ObjectLayout {
                 });
             },
             ObjectType::SchedContext => {
-                let layout = Self::fixed::<SchedulingContext>();
+                let layout = Self::fixed::<SchedContext>();
                 let refill_bytes = size_of::<Refill>() as u64;
                 let max = ((1 << ObjectType::MAX_SIZE_BITS) - layout.size) / refill_bytes;
-                if !(SchedulingContext::MIN_REFILLS..=max).contains(&object_arg) {
-                    return Err(InvocationError::range(SchedulingContext::MIN_REFILLS, max));
+                if !(SchedContext::MIN_REFILLS..=max).contains(&object_arg) {
+                    return Err(InvocationError::range(SchedContext::MIN_REFILLS, max));
                 }
                 return Ok(Self { size: layout.size + object_arg * refill_bytes, ..layout });
             },
@@ -413,12 +413,11 @@ impl KernelState {
                     CapabilityKind::Reply
                 },
                 ObjectType::SchedContext => {
-                    let context = arch::phys_to_virt_ptr::<SchedulingContext>(physical);
+                    let context = arch::phys_to_virt_ptr::<SchedContext>(physical);
                     let refills = context.add(1).cast::<Refill>();
-                    let capacity = (arch::word_to_usize(layout.size)
-                        - size_of::<SchedulingContext>())
+                    let capacity = (arch::word_to_usize(layout.size) - size_of::<SchedContext>())
                         / size_of::<Refill>();
-                    ptr::write(context, SchedulingContext::new(refills, capacity));
+                    ptr::write(context, SchedContext::new(refills, capacity));
                     return RawCap::new_with_rights_phys_data(
                         CapabilityKind::SchedContext,
                         CapRights::ALL,
@@ -470,7 +469,7 @@ mod tests {
     use moa_sizes::Sizes;
     use moa_uapi::ObjectType;
 
-    use super::{InvocationError, ObjectLayout, Refill, SchedulingContext};
+    use super::{InvocationError, ObjectLayout, Refill, SchedContext};
 
     #[test]
     fn ipi_signal_layout_uses_exact_mask_bytes_with_a_16_byte_minimum() {
@@ -483,13 +482,13 @@ mod tests {
 
     #[test]
     fn sched_context_layout_uses_exact_refill_count() {
-        let header = size_of::<SchedulingContext>() as u64;
+        let header = size_of::<SchedContext>() as u64;
         let refill = size_of::<Refill>() as u64;
         let max = ((1 << ObjectType::MAX_SIZE_BITS) - header) / refill;
         for count in [2, 3, 65, max] {
             let layout = ObjectLayout::new(ObjectType::SchedContext, count, 0, 1).unwrap();
             assert_eq!(layout.size, header + count * refill);
-            assert_eq!(layout.align, align_of::<SchedulingContext>() as u64);
+            assert_eq!(layout.align, align_of::<SchedContext>() as u64);
         }
         for count in [0, 1, max + 1, u64::MAX] {
             assert_eq!(

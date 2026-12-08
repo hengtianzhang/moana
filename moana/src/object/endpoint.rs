@@ -38,7 +38,7 @@ impl Endpoint {
         let mut bits = badge;
         // SAFETY: 树中每个代表均为此端点的存活发送者。
         unsafe {
-            while !(*slot).is_null() && (**slot).send_badge != badge {
+            while !(*slot).is_null() && (**slot).pending_send.badge != badge {
                 slot = &raw mut (**slot).badge_children[(bits & 1) as usize];
                 bits >>= 1;
             }
@@ -49,7 +49,7 @@ impl Endpoint {
     pub(crate) unsafe fn index_sender(&mut self, thread: *mut Tcb, before: *mut Tcb) {
         // SAFETY: 主队列中间插入时，before 指向其后首个同 badge 发送者或为空。
         unsafe {
-            let slot = self.badge_slot((*thread).send_badge);
+            let slot = self.badge_slot((*thread).pending_send.badge);
             let head = *slot;
             if head.is_null() {
                 (*thread).badge_children = [ptr::null_mut(); 2];
@@ -70,7 +70,7 @@ impl Endpoint {
     pub(crate) unsafe fn unindex_sender(&mut self, thread: *mut Tcb) {
         // SAFETY: thread 正在此端点等待，树和同 badge 的环均由本核独占。
         unsafe {
-            let slot = self.badge_slot((*thread).send_badge);
+            let slot = self.badge_slot((*thread).pending_send.badge);
             let next = Badge::remove(thread);
             if next == thread {
                 Self::remove_badge(slot);
@@ -128,7 +128,7 @@ impl KernelState {
                 for _ in 0..8 {
                     let next = (*thread).badge_links.next;
                     Self::unlink_waiter(Endpoint::wait_queue(endpoint), thread);
-                    if (*thread).fault == 0 {
+                    if (*thread).fault.label == 0 {
                         self.make_ready(thread);
                     } else {
                         (*thread).state = ThreadState::Inactive;
@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn waiters_keep_fifo_within_each_priority() {
         let mut kernel = KernelState::test_storage();
-        for state in [ThreadState::Receiving, ThreadState::Sending] {
+        for state in [ThreadState::WaitRecv, ThreadState::WaitSend] {
             let mut endpoint = Endpoint::new();
             let mut threads: [Tcb; 7] = array::from_fn(|_| Tcb::STOPPED);
             let entries = [(100, 2), (40, 1), (130, 1), (130, 1), (115, 2), (10, 1), (130, 2)];
@@ -176,7 +176,7 @@ mod tests {
                 for (thread, (priority, badge)) in threads.iter_mut().zip(entries) {
                     thread.state = state;
                     thread.priority = priority;
-                    thread.send_badge = badge;
+                    thread.pending_send.badge = badge;
                     kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
                 }
                 assert_eq!(endpoint.waiters.tail, &raw mut threads[5]);
@@ -200,9 +200,9 @@ mod tests {
         // SAFETY: 两条队列及所有线程在本测试内地址稳定，线程没有可捐出的 SC。
         unsafe {
             for (i, thread) in threads.iter_mut().enumerate() {
-                thread.send_badge = if i % 2 == 0 { 1 } else { 1 << (i / 2) | 2 };
+                thread.pending_send.badge = if i % 2 == 0 { 1 } else { 1 << (i / 2) | 2 };
                 thread.priority = u8::try_from(i).unwrap();
-                thread.state = ThreadState::Sending;
+                thread.state = ThreadState::WaitSend;
                 kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
             }
             kernel
@@ -219,12 +219,12 @@ mod tests {
             }
             kernel.suspend_thread(&raw mut threads[14]);
             kernel.set_priority(ptr::null_mut(), &raw mut threads[0], 100);
-            threads[2].fault = 1;
+            threads[2].fault.label = 1;
             kernel.cancel_badged_sends::<TestBoard>(ptr::null_mut(), &raw mut endpoint, 1).unwrap();
             assert_eq!(threads[2].state, ThreadState::Inactive);
             assert_eq!(threads[14].state, ThreadState::Inactive);
             for i in (1..32).step_by(2) {
-                let badge = threads[i].send_badge;
+                let badge = threads[i].pending_send.badge;
                 assert_eq!(*endpoint.badge_slot(badge), &raw mut threads[i]);
                 kernel
                     .cancel_badged_sends::<TestBoard>(ptr::null_mut(), &raw mut endpoint, badge)
@@ -245,8 +245,8 @@ mod tests {
         // SAFETY: 相同低位前缀形成深树，逐个摘除内部节点后重新核对所有存活链接。
         unsafe {
             for (i, thread) in threads.iter_mut().enumerate() {
-                thread.send_badge = if i == 64 { 0 } else { 1 << i };
-                thread.state = ThreadState::Sending;
+                thread.pending_send.badge = if i == 64 { 0 } else { 1 << i };
+                thread.state = ThreadState::WaitSend;
                 kernel.append_waiter(Endpoint::wait_queue(&raw mut endpoint), thread);
             }
             kernel.cancel_badged_sends::<TestBoard>(ptr::null_mut(), &raw mut endpoint, 0).unwrap();

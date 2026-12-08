@@ -19,7 +19,7 @@ use crate::init::Memblock;
 use crate::kernel::{CapabilityKind, CapabilitySlot, KERNEL, KernelState, RawCap};
 use crate::object::{
     AsidPool, AsidPoolCap, AsidPoolEntry, FpContext, FrameCap, IrqState, Mapping, Refill,
-    SchedulingContext, Tcb, TcbCap, TcbSlot, ThreadState, UntypedRegion,
+    SchedContext, Tcb, TcbCap, TcbSlot, ThreadState, UntypedRegion,
 };
 
 #[moa_sec_macros::init]
@@ -55,7 +55,7 @@ const ROOT_ASID: u16 = 1;
 
 const ROOT_SC_BYTES: u64 = u64::SZ_256;
 const ROOT_SC_CAPACITY: u64 =
-    (ROOT_SC_BYTES - size_of::<SchedulingContext>() as u64) / size_of::<Refill>() as u64;
+    (ROOT_SC_BYTES - size_of::<SchedContext>() as u64) / size_of::<Refill>() as u64;
 
 struct MappingSlots {
     image_frames: BootSlots,
@@ -142,7 +142,7 @@ unsafe fn root_cnode(
     pages: &RootPages,
     mappings: &MappingSlots,
     tcb: *mut Tcb,
-    sc: *mut SchedulingContext,
+    sc: *mut SchedContext,
     pool: *mut AsidPool,
 ) -> (*mut CapabilitySlot, u8) {
     // SAFETY: 传入的对象来自本核独占启动分配，目标槽刚刚清零。
@@ -380,8 +380,8 @@ pub(super) unsafe fn start<C: KernelConfig>(
             align_of::<FpContext>() as u64,
         );
         FpContext::bind(fp, tcb).unwrap();
-        let sc = allocate::<SchedulingContext>(memblock, ROOT_SC_BYTES, ROOT_SC_BYTES);
-        sc.write(SchedulingContext::new(sc.add(1).cast::<Refill>(), 4));
+        let sc = allocate::<SchedContext>(memblock, ROOT_SC_BYTES, ROOT_SC_BYTES);
+        sc.write(SchedContext::new(sc.add(1).cast::<Refill>(), 4));
         (*tcb).sc = sc;
         (*sc).owner = tcb;
         (*tcb).state = ThreadState::Runnable;

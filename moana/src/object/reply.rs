@@ -3,7 +3,7 @@
 
 use core::ptr;
 
-use super::{SchedulingContext, Tcb};
+use super::{SchedContext, Tcb};
 
 /// MCS 回复对象及双向 SC 调用链。
 #[repr(C)]
@@ -12,7 +12,7 @@ pub(crate) struct Reply {
     pub(crate) thread: *mut Tcb,
     pub(crate) previous: *mut Self,
     pub(crate) next: *mut Self,
-    pub(crate) sc: *mut SchedulingContext,
+    pub(crate) sc: *mut SchedContext,
 }
 
 impl Reply {
@@ -28,7 +28,7 @@ impl Reply {
 
     /// 把 Reply 压到 SC 调用链顶，只有链顶持有 SC 指针。
     #[inline(always)]
-    pub(crate) unsafe fn push(reply: *mut Self, sc: *mut SchedulingContext) {
+    pub(crate) unsafe fn push(reply: *mut Self, sc: *mut SchedContext) {
         // SAFETY: 调用方独占 SC 的调用链，reply 尚未入链。
         unsafe {
             let previous = (*sc).reply;
@@ -45,7 +45,7 @@ impl Reply {
 
     /// 摘下链顶。正常回复将 SC 交回上一层，取消捐赠时断开原调用链。
     #[inline(always)]
-    pub(crate) unsafe fn pop(reply: *mut Self, sc: *mut SchedulingContext, return_sc: bool) {
+    pub(crate) unsafe fn pop(reply: *mut Self, sc: *mut SchedContext, return_sc: bool) {
         // SAFETY: reply 是本核独占的 SC 链顶，前驱若存在则仍然存活。
         unsafe {
             let previous = (*reply).previous;

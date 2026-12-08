@@ -1,14 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 故障投递与回复。故障现场留在原线程内，不创建完整寄存器快照。
 
-use core::ptr;
-
 use moa_time::TimeNs;
 use moa_uapi::{BreakpointType, FaultLabel, LookupError, MessageInfo};
 
 use super::KernelState;
 use crate::object::{Tcb, TcbSlot, ThreadState};
 use crate::{object, syscall};
+
+/// 原线程保存的故障记录。标签为零时没有待处理故障。
+#[repr(C)]
+#[derive(Debug)]
+pub(crate) struct FaultState {
+    pub(crate) label: u64,
+    pub(crate) pc: u64,
+    address: u64,
+    details: [u64; 3],
+    lookup: LookupError,
+    receive: bool,
+}
+
+impl FaultState {
+    pub(crate) const EMPTY: Self = Self {
+        label: 0,
+        pc: 0,
+        address: 0,
+        details: [0; 3],
+        lookup: LookupError::InvalidRoot,
+        receive: false,
+    };
+}
 
 impl KernelState {
     pub(crate) unsafe fn capability_fault(
@@ -20,11 +41,11 @@ impl KernelState {
     ) {
         // SAFETY: thread 是当前有效线程，故障元数据由本核独占修改。
         unsafe {
-            (*thread).fault = FaultLabel::Capability.value();
-            (*thread).fault_pc = (*thread).frame.user.pc.wrapping_sub(4);
-            (*thread).fault_address = address;
-            (*thread).fault_receive = receive;
-            (*thread).lookup_fault = lookup;
+            (*thread).fault.label = FaultLabel::Capability.value();
+            (*thread).fault.pc = (*thread).frame.user.pc.wrapping_sub(4);
+            (*thread).fault.address = address;
+            (*thread).fault.receive = receive;
+            (*thread).fault.lookup = lookup;
             self.send_fault(thread, FaultLabel::Capability);
         }
     }
@@ -43,9 +64,9 @@ impl KernelState {
     ) {
         // SAFETY: 调用方保证当前线程有效，故障发送只使用已安装并保活的能力。
         unsafe {
-            (*thread).fault = label.value();
-            (*thread).fault_pc = pc;
-            (*thread).fault_details = *details;
+            (*thread).fault.label = label.value();
+            (*thread).fault.pc = pc;
+            (*thread).fault.details = *details;
             self.send_fault(thread, label);
         }
     }
@@ -58,9 +79,9 @@ impl KernelState {
     ) {
         // SAFETY: 调度器在预算耗尽时传入有效线程，不借出已经耗尽的 SC。
         unsafe {
-            (*thread).fault = FaultLabel::Timeout.value();
-            (*thread).fault_pc = (*thread).frame.user.pc;
-            (*thread).fault_details = [badge, consumed_ns.value(), 0];
+            (*thread).fault.label = FaultLabel::Timeout.value();
+            (*thread).fault.pc = (*thread).frame.user.pc;
+            (*thread).fault.details = [badge, consumed_ns.value(), 0];
             self.send_fault(thread, FaultLabel::Timeout);
         }
     }
@@ -94,11 +115,11 @@ impl KernelState {
     pub(crate) unsafe fn deliver_fault(sender: *mut Tcb, receiver: *mut Tcb, badge: u64) {
         // SAFETY: 双方是不同的有效线程，接收长度受后备 IPC buffer 的可写性限制。
         unsafe {
-            let Some(label) = FaultLabel::try_from((*sender).fault) else {
+            let Some(label) = FaultLabel::try_from((*sender).fault.label) else {
                 return;
             };
-            let pc = (*sender).fault_pc;
-            let [first, second, third] = (*sender).fault_details;
+            let pc = (*sender).fault.pc;
+            let [first, second, third] = (*sender).fault.details;
             let frame = &mut (*receiver).frame;
             // 只有能力查找故障和未知系统调用可能用到 IPC buffer。
             let words = match label {
@@ -149,16 +170,16 @@ impl KernelState {
                 }
             };
             if label == FaultLabel::Capability {
-                write((*sender).fault_pc);
-                write((*sender).fault_address);
-                write(u64::from((*sender).fault_receive));
-                syscall::write_lookup_error(&(*sender).lookup_fault, write);
+                write((*sender).fault.pc);
+                write((*sender).fault.address);
+                write(u64::from((*sender).fault.receive));
+                syscall::write_lookup_error(&(*sender).fault.lookup, write);
             } else {
                 let frame = &(*sender).frame;
                 for &word in &frame.user.x[..9] {
                     write(word);
                 }
-                write((*sender).fault_pc);
+                write((*sender).fault.pc);
                 write(frame.user.sp);
             }
             (*receiver).frame.user.x[1] = MessageInfo::new(label.value(), count as u64).value();
@@ -173,15 +194,15 @@ impl KernelState {
             if info.label() != 0 {
                 return;
             }
-            let Some(label) = FaultLabel::try_from((*receiver).fault) else {
+            let Some(label) = FaultLabel::try_from((*receiver).fault.label) else {
                 return;
             };
-            (*receiver).frame.user.pc = (*receiver).fault_pc;
+            (*receiver).frame.user.pc = (*receiver).fault.pc;
             if info.nr_mrs() != 0 {
                 Self::write_fault_reply(sender, receiver, label);
             }
             object::sanitize_context(receiver);
-            (*receiver).fault = 0;
+            (*receiver).fault.label = 0;
         }
     }
 
@@ -219,23 +240,6 @@ impl KernelState {
                 },
                 _ => {},
             }
-        }
-    }
-
-    pub(crate) unsafe fn cancel_ipc(&mut self, thread: *mut Tcb) {
-        // SAFETY: thread 及其队列、Reply 链由本核维护，取消不解引用已经释放的对象。
-        unsafe {
-            self.dequeue_ready(thread);
-            self.remove_release(thread);
-            self.cancel_yield(thread);
-            Self::remove_waiter(thread);
-            if !(*thread).reply.is_null() {
-                self.cancel_reply((*thread).reply, false);
-            }
-
-            (*thread).reply = ptr::null_mut();
-            (*thread).fault = 0;
-            (*thread).state = ThreadState::Inactive;
         }
     }
 }

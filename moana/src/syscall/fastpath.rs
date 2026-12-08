@@ -10,8 +10,7 @@ use crate::kernel::{CSpaceLookup, CapabilityKind, CapabilitySlot, KernelState};
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use crate::object::IrqHandlerCap;
 use crate::object::{
-    Endpoint, FrameCap, IpiSignalCap, Notification, Reply, SchedulingContext, Tcb, TcbSlot,
-    ThreadState,
+    Endpoint, FrameCap, IpiSignalCap, Notification, Reply, SchedContext, Tcb, TcbSlot, ThreadState,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -58,7 +57,7 @@ impl KernelState {
             let notification = &mut *cap.pointer::<Notification>();
             if !notification.waiters.head.is_null()
                 || (!notification.bound.is_null()
-                    && (*notification.bound).state == ThreadState::Receiving)
+                    && (*notification.bound).state == ThreadState::WaitRecv)
             {
                 return IpcPath::Invoke(slot);
             }
@@ -161,7 +160,7 @@ impl KernelState {
     ) -> IpcPath {
         // SAFETY: 入口契约保证所有可达对象有效且本核独占，提交前不修改对象。
         unsafe {
-            if (*sender).fault != 0 {
+            if (*sender).fault.label != 0 {
                 return IpcPath::Slow;
             }
             let cspace = CSpaceLookup::new((*sender).cap(TcbSlot::CSpace));
@@ -221,13 +220,13 @@ impl KernelState {
             (*endpoint).waiters.unlink(receiver, ptr::null_mut());
             (*receiver).wait_queue = ptr::null_mut();
             (*receiver).reply = ptr::null_mut();
-            (*sender).state = ThreadState::Calling;
+            (*sender).state = ThreadState::WaitReply;
             (*sender).reply = reply;
             (*reply).thread = sender;
 
             let sc = (*sender).sc;
             Reply::push(reply, sc);
-            SchedulingContext::handoff(sc, sender, receiver);
+            SchedContext::handoff(sc, sender, receiver);
             let (info, registers) =
                 Self::handoff_message(sender, receiver, MessageInfo::from(info));
             (*receiver).state = ThreadState::Runnable;
@@ -256,7 +255,7 @@ impl KernelState {
             if MessageInfo::from(info).extra_caps() != 0 {
                 return None;
             }
-            if (*server).fault != 0 {
+            if (*server).fault.label != 0 {
                 return None;
             }
             let sc = (*server).sc;
@@ -288,7 +287,7 @@ impl KernelState {
             if caller.is_null() || (*reply).sc != sc || !(*reply).next.is_null() {
                 return None;
             }
-            if (*caller).fault != 0
+            if (*caller).fault.label != 0
                 || !(*caller).sc.is_null()
                 || !self.valid_vspace((*caller).cap(TcbSlot::VSpace))
                 || !self.highest_priority((*caller).priority)
@@ -306,7 +305,7 @@ impl KernelState {
             // 所有回退条件已检查，开始提交回复和再次接收。
             (*caller).reply = ptr::null_mut();
             (*server).reply = reply;
-            (*server).state = ThreadState::Receiving;
+            (*server).state = ThreadState::WaitRecv;
             (*server).wait_queue = Endpoint::wait_queue(endpoint);
             (*endpoint).waiters.insert_between(
                 (*endpoint).waiters.tail,
@@ -318,7 +317,7 @@ impl KernelState {
 
             Reply::pop(reply, sc, true);
             *reply = Reply { thread: server, ..Reply::new() };
-            SchedulingContext::handoff(sc, server, caller);
+            SchedContext::handoff(sc, server, caller);
             let (info, registers) = Self::handoff_message(server, caller, MessageInfo::from(info));
             (*caller).state = ThreadState::Runnable;
             Some((caller, info, registers))

@@ -190,7 +190,7 @@ mod tests {
     use core::{array, ptr};
 
     use crate::kernel::KernelState;
-    use crate::object::{Refill, SchedulingContext, Tcb, ThreadState};
+    use crate::object::{Refill, SchedContext, Tcb, ThreadState};
 
     #[test]
     fn enqueue_front_preserves_active_and_inactive_domain_order() {
@@ -199,8 +199,7 @@ mod tests {
         let mut refills = [[Refill::EMPTY; 2]; 5];
         // SAFETY: 所有线程、SC 和补充数组在两个域的队列排空之前保持有效。
         unsafe {
-            let mut contexts =
-                refills.each_mut().map(|r| SchedulingContext::new(r.as_mut_ptr(), 2));
+            let mut contexts = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
             for (i, thread) in threads.iter_mut().enumerate() {
                 contexts[i].configure_refills(0, 10, 0, 2, false);
                 thread.domain = u8::from(i >= 3);

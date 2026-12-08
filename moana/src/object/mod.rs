@@ -26,7 +26,7 @@ pub(crate) use frame::FrameCap;
 pub(crate) use irq::{IpiSignalCap, IrqHandlerCap, IrqState};
 pub(crate) use notification::Notification;
 pub(crate) use reply::Reply;
-pub(crate) use sched_context::{Refill, SchedulingContext};
+pub(crate) use sched_context::{Refill, SchedContext};
 pub(crate) use tcb::{Tcb, TcbCap, TcbSlot, ThreadState, sanitize_context};
 pub(crate) use untyped::UntypedRegion;
 pub(crate) use vm::{Mapping, VmState};

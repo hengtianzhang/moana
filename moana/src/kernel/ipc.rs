@@ -10,7 +10,7 @@ use super::queue::WaitQueue;
 use super::{KernelState, RawCap};
 use crate::arch;
 use crate::object::{
-    Endpoint, FrameCap, Notification, Reply, SchedulingContext, Tcb, TcbSlot, ThreadState,
+    Endpoint, FrameCap, Notification, Reply, SchedContext, Tcb, TcbSlot, ThreadState,
 };
 use crate::syscall::InvocationError;
 
@@ -104,7 +104,7 @@ impl Tcb {
         {
             return ptr::null_mut();
         }
-        self.buffer_ptr
+        self.ipcbuf
     }
 
     /// 非空寄存器传输要求调用线程已绑定具备相应权限的缓冲区。
@@ -134,6 +134,21 @@ impl Tcb {
     }
 }
 
+/// 线程阻塞在 Endpoint 发送队列时保留的参数。
+#[repr(C)]
+#[derive(Debug)]
+pub(crate) struct PendingSend {
+    pub(crate) badge: u64,
+    rights: CapRights,
+    call: bool,
+    donate: bool,
+}
+
+impl PendingSend {
+    pub(crate) const EMPTY: Self =
+        Self { badge: 0, rights: CapRights::NONE, call: false, donate: false };
+}
+
 impl KernelState {
     /// 投递附带能力时可能更新发送能力所在槽的派生链，进入队列操作前保存能力。
     pub(crate) unsafe fn send_ipc(
@@ -156,11 +171,9 @@ impl KernelState {
                 (*receiver).state = ThreadState::Runnable;
                 self.enqueue_ready(receiver);
             } else if blocking {
-                (*sender).send_badge = cap.data();
-                (*sender).send_rights = cap.rights().value();
-                (*sender).send_call = call;
-                (*sender).send_donate = donate;
-                (*sender).state = ThreadState::Sending;
+                (*sender).pending_send =
+                    PendingSend { badge: cap.data(), rights: cap.rights(), call, donate };
+                (*sender).state = ThreadState::WaitSend;
                 self.append_waiter(Endpoint::wait_queue(endpoint), sender);
             }
         }
@@ -188,20 +201,20 @@ impl KernelState {
             }
             if (*endpoint).sending && !(*endpoint).waiters.head.is_null() {
                 let sender = (*endpoint).waiters.head;
-                let rights = CapRights::from((*sender).send_rights);
+                let rights = (*sender).pending_send.rights;
                 Self::remove_waiter(sender);
-                Self::deliver(sender, receiver, endpoint, (*sender).send_badge, rights);
+                Self::deliver(sender, receiver, endpoint, (*sender).pending_send.badge, rights);
                 self.establish_call(
                     sender,
                     receiver,
                     reply,
-                    (*sender).send_call,
-                    (*sender).send_donate,
+                    (*sender).pending_send.call,
+                    (*sender).pending_send.donate,
                     rights,
                 );
                 self.enqueue_ready(sender);
             } else if blocking {
-                (*receiver).state = ThreadState::Receiving;
+                (*receiver).state = ThreadState::WaitRecv;
                 (*receiver).reply = reply;
                 if !reply.is_null() {
                     (*reply).thread = receiver;
@@ -229,12 +242,12 @@ impl KernelState {
                 (*reply).thread = ptr::null_mut();
                 (*receiver).reply = ptr::null_mut();
             }
-            if call || (*sender).fault != 0 {
+            if call || (*sender).fault.label != 0 {
                 if reply.is_null() || !rights.allows_reply_chain() {
                     (*sender).state = ThreadState::Inactive;
                     return;
                 }
-                (*sender).state = ThreadState::Calling;
+                (*sender).state = ThreadState::WaitReply;
                 (*sender).reply = reply;
                 (*reply).thread = sender;
             } else {
@@ -244,10 +257,10 @@ impl KernelState {
             if donate && !sc.is_null() && (*receiver).sc.is_null() {
                 self.remove_release(sender);
                 self.dequeue_ready(sender);
-                if call || (*sender).fault != 0 {
+                if call || (*sender).fault.label != 0 {
                     Reply::push(reply, sc);
                 }
-                SchedulingContext::handoff(sc, sender, receiver);
+                SchedContext::handoff(sc, sender, receiver);
             }
         }
     }
@@ -261,16 +274,16 @@ impl KernelState {
         // SAFETY: cap 已被检查为有效 Reply 能力，其调用链由本核独占维护。
         unsafe {
             let receiver = (*reply).thread;
-            if receiver.is_null() || (*receiver).state != ThreadState::Calling {
+            if receiver.is_null() || (*receiver).state != ThreadState::WaitReply {
                 return;
             }
-            if (*receiver).fault == 0 {
+            if (*receiver).fault.label == 0 {
                 Self::deliver(sender, receiver, ptr::null_mut(), 0, rights);
             } else {
                 Self::reply_fault(sender, receiver);
             }
             self.cancel_reply(reply, true);
-            if (*receiver).fault == 0 {
+            if (*receiver).fault.label == 0 {
                 (*receiver).state = ThreadState::Runnable;
                 self.enqueue_ready(receiver);
             }
@@ -284,7 +297,7 @@ impl KernelState {
             if thread.is_null() {
                 return;
             }
-            if (*thread).state == ThreadState::Receiving {
+            if (*thread).state == ThreadState::WaitRecv {
                 Self::remove_waiter(thread);
             }
             let sc = (*reply).sc;
@@ -298,7 +311,7 @@ impl KernelState {
                         self.remove_release(owner);
                         self.dequeue_ready(owner);
                     }
-                    SchedulingContext::handoff(sc, owner, thread);
+                    SchedContext::handoff(sc, owner, thread);
                 }
             } else if !previous.is_null() {
                 (*previous).next = ptr::null_mut();
@@ -308,6 +321,23 @@ impl KernelState {
             }
             *reply = Reply::new();
             (*thread).reply = ptr::null_mut();
+            (*thread).state = ThreadState::Inactive;
+        }
+    }
+
+    pub(crate) unsafe fn cancel_ipc(&mut self, thread: *mut Tcb) {
+        // SAFETY: thread 及其队列、Reply 链由本核维护，取消不解引用已经释放的对象。
+        unsafe {
+            self.dequeue_ready(thread);
+            self.remove_release(thread);
+            self.cancel_yield(thread);
+            Self::remove_waiter(thread);
+            if !(*thread).reply.is_null() {
+                self.cancel_reply((*thread).reply, false);
+            }
+
+            (*thread).reply = ptr::null_mut();
+            (*thread).fault.label = 0;
             (*thread).state = ThreadState::Inactive;
         }
     }
@@ -322,7 +352,7 @@ impl KernelState {
             let mut receiver = (*notification).waiters.head;
             if receiver.is_null() {
                 let bound = (*notification).bound;
-                if !bound.is_null() && (*bound).state == ThreadState::Receiving {
+                if !bound.is_null() && (*bound).state == ThreadState::WaitRecv {
                     receiver = bound;
                 }
             }
@@ -356,7 +386,7 @@ impl KernelState {
                 self.take_signal(receiver, notification);
             } else if blocking {
                 self.return_notification_sc(receiver);
-                (*receiver).state = ThreadState::Waiting;
+                (*receiver).state = ThreadState::WaitNtfn;
                 self.append_waiter(&raw mut (*notification).waiters, receiver);
             } else {
                 (*receiver).frame.user.x[0] = 0;
@@ -414,8 +444,8 @@ impl KernelState {
         // SAFETY: 线程尚未排队，queue 和所有既有节点均为有效的本核对象。
         unsafe {
             self.dequeue_ready(thread);
-            let sending = (*thread).state == ThreadState::Sending;
-            let badge = (*thread).send_badge;
+            let sending = (*thread).state == ThreadState::WaitSend;
+            let badge = (*thread).pending_send.badge;
             let priority = (*thread).priority;
             let mut before_badge = ptr::null_mut();
             let mut previous = (*queue).tail;
@@ -427,7 +457,7 @@ impl KernelState {
                     next = head;
                 } else {
                     while (*previous).priority < priority {
-                        if sending && (*previous).send_badge == badge {
+                        if sending && (*previous).pending_send.badge == badge {
                             before_badge = previous;
                         }
                         next = previous;
@@ -456,10 +486,10 @@ impl KernelState {
                 return;
             }
             Self::unlink_waiter(queue, thread);
-            if (*thread).state == ThreadState::Sending {
+            if (*thread).state == ThreadState::WaitSend {
                 // SAFETY: 发送线程的队列指针来自 Endpoint::wait_queue。
                 let endpoint = queue.cast::<Endpoint>();
-                if (*thread).send_badge != 0 {
+                if (*thread).pending_send.badge != 0 {
                     (*endpoint).unindex_sender(thread);
                 }
                 if (*queue).head.is_null() {
@@ -486,7 +516,7 @@ mod tests {
 
     use super::{Notification, Reply, Tcb, ThreadState};
     use crate::kernel::KernelState;
-    use crate::object::{Refill, SchedulingContext};
+    use crate::object::{Refill, SchedContext};
 
     #[test]
     fn notification_reorders_cancels_and_delivers_to_waiters() {
@@ -526,7 +556,7 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         // SAFETY: 所有线程、Reply、SC 和数组在整个测试期间独占且地址稳定。
         unsafe {
-            let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
+            let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
             let sc_ptr = ptr::from_mut(&mut sc);
             let first_ptr = ptr::from_mut(&mut first);
             let middle_ptr = ptr::from_mut(&mut middle);

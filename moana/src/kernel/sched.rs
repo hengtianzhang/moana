@@ -8,7 +8,7 @@ use moa_uapi::MessageInfo;
 
 use super::KernelState;
 use crate::config::KernelConfig;
-use crate::object::{SchedulingContext, Tcb, TcbSlot, ThreadState};
+use crate::object::{SchedContext, Tcb, TcbSlot, ThreadState};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DomainEntry {
@@ -51,7 +51,7 @@ impl KernelState {
     unsafe fn budget_exhausted<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
-        sc: *mut SchedulingContext,
+        sc: *mut SchedContext,
         now: u64,
     ) {
         // SAFETY: 记账入口保活当前线程和 SC，并已结算本次用量。
@@ -163,7 +163,7 @@ impl KernelState {
         (deadline != u64::MAX).then_some(Tick::from(deadline))
     }
 
-    pub(crate) unsafe fn refresh_sc(&mut self, current: *mut Tcb, sc: *mut SchedulingContext) {
+    pub(crate) unsafe fn refresh_sc(&mut self, current: *mut Tcb, sc: *mut SchedContext) {
         // SAFETY: SC 及其 owner 属于同一内核，链接稳定。
         unsafe {
             let thread = (*sc).owner;
@@ -185,7 +185,7 @@ impl KernelState {
         }
     }
 
-    pub(super) unsafe fn queue_refill(&mut self, thread: *mut Tcb, sc: *mut SchedulingContext) {
+    pub(super) unsafe fn queue_refill(&mut self, thread: *mut Tcb, sc: *mut SchedContext) {
         unsafe {
             self.dequeue_ready(thread);
             let deadline = (*(*sc).refills.add((*sc).head)).ready;
@@ -226,7 +226,7 @@ impl KernelState {
         TimeNs::from(nanos)
     }
 
-    pub(crate) unsafe fn consumed_ns<C: KernelConfig>(sc: *mut SchedulingContext) -> TimeNs {
+    pub(crate) unsafe fn consumed_ns<C: KernelConfig>(sc: *mut SchedContext) -> TimeNs {
         // SAFETY: SC 有效并由本核独占；分段读取保留超出返回值的计数。
         unsafe {
             let ticks = (*sc).consumed.min(Self::max_reply_ticks::<C>());
@@ -265,7 +265,7 @@ impl KernelState {
         }
     }
 
-    pub(crate) unsafe fn forget_sc<C: KernelConfig>(&mut self, sc: *mut SchedulingContext) {
+    pub(crate) unsafe fn forget_sc<C: KernelConfig>(&mut self, sc: *mut SchedContext) {
         // SAFETY: 对象销毁前清除释放队列及所有延期引用。
         unsafe {
             self.unbind_sc_thread(sc);
@@ -295,7 +295,7 @@ mod tests {
     use config::TestBoard;
     use moa_time::{Tick, TimeNs};
 
-    use super::{DomainEntry, SchedulingContext, Tcb, ThreadState};
+    use super::{DomainEntry, SchedContext, Tcb, ThreadState};
     use crate::kernel::KernelState;
     use crate::object::{Notification, Refill, Reply};
 
@@ -307,7 +307,7 @@ mod tests {
         let maximum = u64::MAX / 16;
         // SAFETY: 本测试独占 SC 和其存储，连续两次读取同一累计值。
         unsafe {
-            let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
+            let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
             for ticks in [narrow, narrow + 1, maximum, maximum + 3] {
                 sc.consumed = u128::from(ticks);
                 assert_eq!(
@@ -329,7 +329,7 @@ mod tests {
         let mut refills = [Refill::EMPTY; 2];
         // SAFETY: 本测试独占 SC 和它的补给队列。
         unsafe {
-            let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
+            let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
             for ticks in [max + 1, 2 * max - 1, 2 * max, 2 * max + 1, u128::MAX] {
                 let expected = u64::try_from(ticks / 2).unwrap_or(u64::MAX);
                 sc.consumed = ticks;
@@ -351,8 +351,8 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         // SAFETY: 测试对象均在栈上稳定存活，调度器独占所有链接。
         unsafe {
-            let mut first_sc = SchedulingContext::new(first_refills.as_mut_ptr(), 2);
-            let mut second_sc = SchedulingContext::new(second_refills.as_mut_ptr(), 2);
+            let mut first_sc = SchedContext::new(first_refills.as_mut_ptr(), 2);
+            let mut second_sc = SchedContext::new(second_refills.as_mut_ptr(), 2);
             first_sc.configure_refills(0, 10, 0, 2, false);
             second_sc.configure_refills(0, 10, 0, 2, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut first_sc, &raw mut first);
@@ -373,8 +373,7 @@ mod tests {
         let mut refills = [[Refill::EMPTY; 2]; 5];
         // SAFETY: 线程、SC 与补充数组在队列排空前保持地址稳定。
         unsafe {
-            let mut contexts =
-                refills.each_mut().map(|r| SchedulingContext::new(r.as_mut_ptr(), 2));
+            let mut contexts = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
             for (i, deadline) in [30, 20, 10, 20, 30].into_iter().enumerate() {
                 contexts[i].configure_refills(deadline, 1, 100, 2, false);
                 threads[i].state = ThreadState::Runnable;
@@ -405,7 +404,7 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         // SAFETY: SC 数组和线程保持地址稳定，所有入口时间单调。
         unsafe {
-            let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
+            let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
             sc.configure_refills(0, 10, 100, 2, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut sc, &raw mut thread);
             thread.state = ThreadState::Runnable;
@@ -429,8 +428,8 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         // SAFETY: 两域线程与独立 SC 在测试期间有效。
         unsafe {
-            let mut first_sc = SchedulingContext::new(first_refills.as_mut_ptr(), 2);
-            let mut second_sc = SchedulingContext::new(second_refills.as_mut_ptr(), 2);
+            let mut first_sc = SchedContext::new(first_refills.as_mut_ptr(), 2);
+            let mut second_sc = SchedContext::new(second_refills.as_mut_ptr(), 2);
             first_sc.configure_refills(0, 100, 0, 2, false);
             second_sc.configure_refills(0, 100, 0, 2, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut first_sc, &raw mut first);
@@ -460,7 +459,7 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         // SAFETY: 构造一条有效的 SC 绑定和延期读取链，删除发生在对象销毁之前。
         unsafe {
-            let mut sc = SchedulingContext::new(refills.as_mut_ptr(), 2);
+            let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
             sc.configure_refills(0, 10, 100, 2, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut sc, &raw mut owner);
             sc.notification = &raw mut notification;

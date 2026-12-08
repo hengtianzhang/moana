@@ -3,7 +3,7 @@
 
 use core::ptr;
 
-use super::{SchedulingContext, Tcb};
+use super::{SchedContext, Tcb};
 use crate::kernel::WaitQueue;
 
 /// 通知对象，独立保存待处理状态，零 badge 也可以是有效信号。
@@ -14,7 +14,7 @@ pub(crate) struct Notification {
     pub(crate) pending: bool,
     pub(crate) badge: u64,
     pub(crate) bound: *mut Tcb,
-    pub(crate) sc: *mut SchedulingContext,
+    pub(crate) sc: *mut SchedContext,
 }
 
 impl Notification {

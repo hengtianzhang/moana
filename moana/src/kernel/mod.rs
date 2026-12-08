@@ -17,7 +17,8 @@ mod transfer;
 
 pub(crate) use capability::{Cap, CapabilityKind, RawCap};
 pub(crate) use cspace::{CSpaceLookup, CapabilitySlot, MdbNode, resolve_slot_at_depth};
-pub(crate) use ipc::{load_registers, load_word, store_registers, store_word};
+pub(crate) use fault::FaultState;
+pub(crate) use ipc::{PendingSend, load_registers, load_word, store_registers, store_word};
 pub(crate) use queue::{Badge, Ring, ThreadLinks, WaitQueue};
 pub(crate) use sched::DomainEntry;
 pub(crate) use state::{KERNEL, KernelState};

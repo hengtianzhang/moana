@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 固定容量的 MCS 补充环；合并只能推迟预算，不能提前释放。
 
-use super::{Refill, SchedulingContext};
+use super::{Refill, SchedContext};
 
-impl SchedulingContext {
+impl SchedContext {
     const fn next_refill(&self, index: usize) -> usize {
         if index + 1 == self.capacity() { 0 } else { index + 1 }
     }
@@ -196,9 +196,9 @@ impl SchedulingContext {
 
 #[cfg(test)]
 mod tests {
-    use super::{Refill, SchedulingContext};
+    use super::{Refill, SchedContext};
 
-    impl SchedulingContext {
+    impl SchedContext {
         pub(crate) unsafe fn budget(&self) -> u64 {
             let mut sum = 0;
             // SAFETY: 只读取环的有效项。
@@ -216,7 +216,7 @@ mod tests {
         let mut storage = [Refill::EMPTY; 2];
         // SAFETY: 存储地址在整个测试期间稳定且由一个 SC 独占。
         unsafe {
-            let mut sc = SchedulingContext::new(storage.as_mut_ptr(), storage.len());
+            let mut sc = SchedContext::new(storage.as_mut_ptr(), storage.len());
             sc.configure_refills(0, 10, 100, 2, false);
             assert!(!sc.charge(3));
             sc.unblock(50);
@@ -237,7 +237,7 @@ mod tests {
         let mut storage = [Refill::EMPTY; 4];
         // SAFETY: 数组覆盖两种配置的容量，SC 独占环。
         unsafe {
-            let mut sc = SchedulingContext::new(storage.as_mut_ptr(), storage.len());
+            let mut sc = SchedContext::new(storage.as_mut_ptr(), storage.len());
             sc.configure_refills(0, 10, 100, 4, false);
             sc.charge(8);
             sc.configure_refills(8, 20, 200, 2, true);
@@ -256,7 +256,7 @@ mod tests {
         let mut storage = [Refill::EMPTY; 2];
         // SAFETY: 与构造 SC 相同的独占存储保证。
         unsafe {
-            let mut sc = SchedulingContext::new(storage.as_mut_ptr(), storage.len());
+            let mut sc = SchedContext::new(storage.as_mut_ptr(), storage.len());
             sc.configure_refills(0, 10, 0, 2, false);
             assert!(!sc.charge(3));
             assert_eq!(storage[0].amount, 7);

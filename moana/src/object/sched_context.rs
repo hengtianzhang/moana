@@ -20,7 +20,7 @@ pub(crate) struct Refill {
 /// 补充数组来自 SC 对象自己的存储，不在 syscall 中申请堆内存。
 #[repr(C)]
 #[derive(Debug)]
-pub(crate) struct SchedulingContext {
+pub(crate) struct SchedContext {
     pub(crate) owner: *mut Tcb,
     pub(crate) notification: *mut Notification,
     pub(crate) reply: *mut Reply,
@@ -35,7 +35,7 @@ pub(crate) struct SchedulingContext {
     pub(crate) yield_from: *mut Tcb,
 }
 
-impl SchedulingContext {
+impl SchedContext {
     pub(super) const MIN_REFILLS: u64 = 2;
 
     /// 在调用方提供的补充数组上构造未配置的 SC。
@@ -111,7 +111,7 @@ mod tests {
 
     use moa_sizes::Sizes;
 
-    use super::{Refill, SchedulingContext};
+    use super::{Refill, SchedContext};
 
     impl Refill {
         /// 空补充项。
@@ -120,10 +120,10 @@ mod tests {
 
     #[test]
     fn minimum_sc_keeps_two_refills_and_preserves_the_sporadic_flag() {
-        assert!(size_of::<SchedulingContext>() + 2 * size_of::<Refill>() <= usize::SZ_128);
+        assert!(size_of::<SchedContext>() + 2 * size_of::<Refill>() <= usize::SZ_128);
         let mut storage = [Refill::EMPTY; 2];
         // SAFETY: 两个补充项在此 SC 的使用期间保持独占且地址稳定。
-        let mut sc = unsafe { SchedulingContext::new(storage.as_mut_ptr(), storage.len()) };
+        let mut sc = unsafe { SchedContext::new(storage.as_mut_ptr(), storage.len()) };
         sc.set_sporadic(true);
         sc.set_capacity(storage.len());
         assert!(sc.sporadic());

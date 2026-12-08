@@ -71,7 +71,7 @@ impl KernelState {
     ) {
         // SAFETY: 发送方与接收方是有效线程，后备 Frame 能力由内核保活。
         unsafe {
-            if (*sender).fault != 0 {
+            if (*sender).fault.label != 0 {
                 Self::deliver_fault(sender, receiver, badge);
                 return;
             }

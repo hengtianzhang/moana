@@ -8,7 +8,7 @@ use moa_uapi::{
     DomainControlOp, ErrorCode, SchedContextFlags, SchedContextOp, SchedControlOp, Syscall,
 };
 
-use super::{Notification, SchedulingContext, Tcb, ThreadState};
+use super::{Notification, SchedContext, Tcb, ThreadState};
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{CapabilityKind, DomainEntry, KernelState};
@@ -72,11 +72,11 @@ impl KernelState {
                 Self::nanos_to_ticks::<C>(period_ns, true)
                     .ok_or_else(|| InvocationError::range(budget_ns.value(), maximum.value()))?
             };
-            let max_extra = cap.data() - SchedulingContext::MIN_REFILLS;
+            let max_extra = cap.data() - SchedContext::MIN_REFILLS;
             if extra > max_extra {
                 return Err(InvocationError::range(0, max_extra));
             }
-            let sc = cap.pointer::<SchedulingContext>();
+            let sc = cap.pointer::<SchedContext>();
             let preserve = (*sc).length != 0
                 && (!(*sc).owner.is_null()
                     || !(*sc).notification.is_null()
@@ -87,7 +87,7 @@ impl KernelState {
                 self.sched.accounted_at,
                 budget,
                 period,
-                arch::word_to_usize(extra + SchedulingContext::MIN_REFILLS),
+                arch::word_to_usize(extra + SchedContext::MIN_REFILLS),
                 preserve,
             );
             (*sc).badge = badge;
@@ -105,7 +105,7 @@ impl KernelState {
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 目标种类由外层分发保证，附带能力在使用前检查。
         unsafe {
-            let sc = (*request.slot).cap.pointer::<SchedulingContext>();
+            let sc = (*request.slot).cap.pointer::<SchedContext>();
             match operation {
                 SchedContextOp::Bind => {
                     request.require(0, 1)?;
@@ -179,7 +179,7 @@ impl KernelState {
 
     unsafe fn check_sc_bind(
         &self,
-        sc: *mut SchedulingContext,
+        sc: *mut SchedContext,
         thread: *mut Tcb,
     ) -> Result<(), InvocationError> {
         // SAFETY: 验证阶段只读两个已解析的对象。
@@ -199,7 +199,7 @@ impl KernelState {
     pub(crate) unsafe fn bind_sc(
         &mut self,
         current: *mut Tcb,
-        sc: *mut SchedulingContext,
+        sc: *mut SchedContext,
         thread: *mut Tcb,
     ) {
         // SAFETY: 双方已验证无冲突，不改变显式挂起或 IPC 等待状态。
@@ -213,7 +213,7 @@ impl KernelState {
         }
     }
 
-    pub(crate) unsafe fn unbind_sc_thread(&mut self, sc: *mut SchedulingContext) {
+    pub(crate) unsafe fn unbind_sc_thread(&mut self, sc: *mut SchedContext) {
         // SAFETY: 删除队列节点在清除 SC 指针之前完成。
         unsafe {
             let thread = (*sc).owner;
@@ -229,7 +229,7 @@ impl KernelState {
     unsafe fn yield_to<C: KernelConfig>(
         &mut self,
         request: &Invocation,
-        sc: *mut SchedulingContext,
+        sc: *mut SchedContext,
     ) -> Result<(), InvocationError> {
         // SAFETY: 调用者与 SC 均保活，SC 与等待线程互相记录延期引用。
         unsafe {
@@ -344,7 +344,7 @@ mod tests {
     use moa_time::TimeNs;
     use moa_uapi::Syscall;
 
-    use super::{Invocation, SchedulingContext, Tcb, ThreadState};
+    use super::{Invocation, SchedContext, Tcb, ThreadState};
     use crate::kernel::KernelState;
     use crate::object::Refill;
 
@@ -355,8 +355,7 @@ mod tests {
         let mut refills = [[Refill::EMPTY; 2]; 2];
         // SAFETY: 两个 SC 和全部调用者在延期读取完成前保持地址稳定。
         unsafe {
-            let mut contexts =
-                refills.each_mut().map(|r| SchedulingContext::new(r.as_mut_ptr(), 2));
+            let mut contexts = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
             for i in 0..2 {
                 contexts[i].configure_refills(0, 10, 0, 2, false);
                 threads[i].state = ThreadState::Runnable;

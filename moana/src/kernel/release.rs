@@ -105,7 +105,7 @@ mod tests {
 
     use super::Tcb;
     use crate::kernel::KernelState;
-    use crate::object::{Refill, SchedulingContext, ThreadState};
+    use crate::object::{Refill, SchedContext, ThreadState};
 
     #[test]
     fn simultaneous_refills_append_fifo_and_dispatch_highest_active_priority() {
@@ -114,7 +114,7 @@ mod tests {
         let mut refills = [[Refill::EMPTY; 2]; 68];
         // SAFETY: 各线程独占自己的 SC，所有队列和预算数据在测试结束前地址稳定。
         unsafe {
-            let mut sc = refills.each_mut().map(|r| SchedulingContext::new(r.as_mut_ptr(), 2));
+            let mut sc = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
             for i in 0..68 {
                 let deadline = match i {
                     0 => 0,
