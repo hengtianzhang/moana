@@ -8,8 +8,8 @@ use super::VSpaceCap;
 use crate::arch::Descriptor;
 use crate::config::KernelConfig;
 use crate::kernel::{
-    Cap, CapabilityKind, KernelState, Mapping, RawCap, failed_lookup, install_entry, invalid_cap,
-    walk,
+    Cap, CapabilityKind, KernelState, Mapping, RawCap, Walk, failed_lookup, install_entry,
+    invalid_cap, walk,
 };
 use crate::syscall::{Invocation, InvocationError, Result};
 
@@ -60,6 +60,21 @@ impl FrameCap {
         // SAFETY: 调用者保证映射记录和页表一致。
         unsafe { self.as_raw().with_data(mapping.value()) }
     }
+
+    #[inline(always)]
+    unsafe fn find_mapping(&self, root: *mut u64, address: u64, bits: u32) -> Option<Walk> {
+        // SAFETY: 调用方持有已登记的根页表。旧映射可能已被替换，须核对叶描述符。
+        let found = unsafe {
+            match bits {
+                12 => walk(root, address, 12),
+                21 => walk(root, address, 21),
+                // 另外一种 Frame 是 1 GiB 的块。
+                _ => walk(root, address, 30),
+            }
+        };
+        (found.bits == bits && found.leaf() && found.entry.output() == self.physical())
+            .then_some(found)
+    }
 }
 
 impl KernelState {
@@ -73,10 +88,11 @@ impl KernelState {
         unsafe {
             let cap = FrameCap::unchecked_from(&(*request.slot).cap);
             match operation {
-                FrameOp::Map => self.map_frame(request),
+                FrameOp::Map => self.map_frame(request, cap),
                 FrameOp::Unmap => {
-                    self.unmap_frame(cap);
-                    (*request.slot).cap = cap.with_mapping(Mapping::NONE);
+                    if self.unmap_frame(cap) {
+                        (*request.slot).cap = cap.with_mapping(Mapping::NONE);
+                    }
                     Ok(())
                 },
                 FrameOp::GetAddress => {
@@ -86,44 +102,20 @@ impl KernelState {
                 },
                 _ => {
                     request.require(2, 0)?;
-                    let start = request.word(0);
-                    let end = request.word(1);
-                    if start >= end || end > 1 << cap.size_bits() {
-                        return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
-                    }
-                    if cap.mapping().asid() == 0 {
-                        return Err(InvocationError::new(ErrorCode::IllegalOperation));
-                    }
-                    let root = self.root_for_asid(cap.mapping().asid())?;
-                    let address = cap.mapping().vaddr();
-                    let found = walk(root, address, 12);
-                    if !found.leaf()
-                        || u64::from(found.bits) != cap.size_bits()
-                        || found.entry.output() != cap.physical()
-                    {
-                        return Err(invalid_cap(0));
-                    }
-                    self.maintain_cache::<C>(
-                        operation,
-                        &found,
-                        root,
-                        cap.mapping().asid(),
-                        address + start,
-                        address + end,
-                    )
+                    self.maintain_frame_cache::<C>(cap, operation, request.word(0), request.word(1))
                 },
             }
         }
     }
 
     #[inline]
-    unsafe fn map_frame(&mut self, request: &Invocation) -> Result<()> {
+    unsafe fn map_frame(&mut self, request: &Invocation, cap: &FrameCap) -> Result<()> {
         request.require(3, 1)?;
         // SAFETY: 长度已验证；页表根必须与 ASID 登记匹配才会执行遍历和修改。
         unsafe {
-            let cap = FrameCap::unchecked_from(&(*request.slot).cap);
             let vspace = VSpaceCap::checked_from(request.cap(0)).ok_or(invalid_cap(1))?;
             let root = self.validate_vspace(vspace, 1)?;
+            let asid = vspace.mapping().asid();
             let address = request.word(0);
             let bits = cap.size_bits().truncate::<u32>();
             let size = 1u64 << bits;
@@ -134,11 +126,12 @@ impl KernelState {
             if address >= USER_TOP {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
             }
-            if cap.mapping().asid() != 0 {
-                if cap.mapping().asid() != vspace.mapping().asid() {
+            let mapping = cap.mapping();
+            if mapping.asid() != 0 {
+                if mapping.asid() != asid {
                     return Err(invalid_cap(1));
                 }
-                if cap.mapping().vaddr() != address {
+                if mapping.vaddr() != address {
                     return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
                 }
             }
@@ -153,29 +146,70 @@ impl KernelState {
             if found.bits != bits || found.entry.is_table(found.bits) {
                 return Err(failed_lookup(found.bits));
             }
-            if found.entry.valid() {
-                found.clear(vspace.mapping().asid(), address);
+            if found.entry != descriptor {
+                if found.entry.valid() {
+                    found.clear(asid, address);
+                }
+                install_entry(found.slot, descriptor);
             }
-            install_entry(found.slot, descriptor);
-            (*request.slot).cap = cap.with_mapping(Mapping::new(vspace.mapping().asid(), address));
+            if mapping.asid() == 0 {
+                (*request.slot).cap = cap.with_mapping(Mapping::new(asid, address));
+            }
             Ok(())
         }
     }
 
+    /// 尝试移除页表项。返回是否有映射记录需要清除。
     #[inline]
-    pub(crate) unsafe fn unmap_frame(&mut self, cap: &FrameCap) {
-        let Ok(root) = self.root_for_asid(cap.mapping().asid()) else {
-            return;
-        };
+    pub(crate) unsafe fn unmap_frame(&self, cap: &FrameCap) -> bool {
+        let mapping = cap.mapping();
+        let asid = mapping.asid();
+        if asid == 0 {
+            return false;
+        }
         // SAFETY: ASID 根有效；仅移除大小、物理地址同时匹配的叶描述符。
         unsafe {
-            let found = walk(root, cap.mapping().vaddr(), 12);
-            if found.leaf()
-                && u64::from(found.bits) == cap.size_bits()
-                && found.entry.output() == cap.physical()
+            if let Ok(root) = self.root_for_asid(asid)
+                && let Some(found) =
+                    cap.find_mapping(root, mapping.vaddr(), cap.size_bits().truncate::<u32>())
             {
-                found.clear(cap.mapping().asid(), cap.mapping().vaddr());
+                found.clear(asid, mapping.vaddr());
             }
+        }
+        true
+    }
+
+    /// # Safety
+    /// 能力须保持有效，operation 须为 Frame 的缓存维护方法。
+    pub(crate) unsafe fn maintain_frame_cache<C: KernelConfig>(
+        &self,
+        cap: &FrameCap,
+        operation: FrameOp,
+        start: u64,
+        end: u64,
+    ) -> Result<()> {
+        let bits = cap.size_bits().truncate::<u32>();
+        if start >= end || end > 1 << bits {
+            return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
+        }
+        let mapping = cap.mapping();
+        let asid = mapping.asid();
+        if asid == 0 {
+            return Err(InvocationError::new(ErrorCode::IllegalOperation));
+        }
+        let root = self.root_for_asid(asid)?;
+        let address = mapping.vaddr();
+        // SAFETY: ASID 已登记，叶项匹配后整个缓存维护范围都在该映射内。
+        unsafe {
+            let found = cap.find_mapping(root, address, bits).ok_or(invalid_cap(0))?;
+            self.maintain_cache::<C>(
+                operation,
+                found.entry,
+                root,
+                asid,
+                address + start,
+                address + end,
+            )
         }
     }
 }

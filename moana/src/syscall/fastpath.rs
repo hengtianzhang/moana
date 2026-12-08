@@ -35,31 +35,24 @@ impl KernelState {
         use moa_sizes::Sizes;
 
         let label = info.label();
-        let is_frame = target.is_kind(CapabilityKind::Frame);
-        let cache = if is_frame {
-            matches!(
-                FrameOp::try_from(label),
-                Some(
-                    FrameOp::CleanData
-                        | FrameOp::InvalidateData
-                        | FrameOp::CleanInvalidateData
-                        | FrameOp::UnifyInstruction
-                )
-            )
-        } else if VSpaceCap::checked_from(target).is_some() {
-            matches!(
-                VSpaceOp::try_from(label),
-                Some(
-                    VSpaceOp::CleanData
-                        | VSpaceOp::InvalidateData
-                        | VSpaceOp::CleanInvalidateData
-                        | VSpaceOp::UnifyInstruction
-                )
-            )
+        let operation = if target.is_kind(CapabilityKind::Frame) {
+            let Some(
+                operation @ (FrameOp::CleanData
+                | FrameOp::InvalidateData
+                | FrameOp::CleanInvalidateData
+                | FrameOp::UnifyInstruction),
+            ) = FrameOp::try_from(label)
+            else {
+                return false;
+            };
+            Some(operation)
         } else {
-            false
+            if !target.is_kind(CapabilityKind::VSpace) || VSpaceOp::try_from(label).is_none() {
+                return false;
+            }
+            None
         };
-        if !cache || info.nr_mrs() != 2 {
+        if info.nr_mrs() != 2 {
             return false;
         }
         // SAFETY: cache 已验证目标类型。消息字来自已保存的现场，
@@ -73,10 +66,11 @@ impl KernelState {
             {
                 return false;
             }
-            let Ok(request) = Invocation::decode(thread, slot) else { return false };
-            if is_frame {
-                self.invoke_frame::<C>(&request).is_ok()
+            if let Some(operation) = operation {
+                let cap = FrameCap::unchecked_from(target);
+                self.maintain_frame_cache::<C>(cap, operation, start, end).is_ok()
             } else {
+                let Ok(request) = Invocation::decode(thread, slot) else { return false };
                 self.invoke_vspace::<C>(&request, VSpaceCap::unchecked_from(target)).is_ok()
             }
         }

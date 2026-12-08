@@ -121,15 +121,13 @@ impl KernelState {
     pub(crate) unsafe fn maintain_cache<C: KernelConfig>(
         &self,
         operation: FrameOp,
-        found: &Walk,
+        entry: Descriptor,
         root: *mut u64,
         asid: u16,
         start: u64,
         end: u64,
     ) -> Result<()> {
-        if found.entry.device()
-            || (operation == FrameOp::InvalidateData && !found.entry.user_writable())
-        {
+        if entry.device() || (operation == FrameOp::InvalidateData && !entry.user_writable()) {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
         // SAFETY: 调用前已安装目标地址空间并验证整段映射。

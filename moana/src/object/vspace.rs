@@ -90,7 +90,7 @@ impl KernelState {
             if end > base + size {
                 return Err(InvocationError::range(base, base + size - 1));
             }
-            self.maintain_cache::<C>(operation, &found, root, cap.mapping().asid(), start, end)
+            self.maintain_cache::<C>(operation, found.entry, root, cap.mapping().asid(), start, end)
         }
     }
 
