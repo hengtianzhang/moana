@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 线程控制、寄存器传输及线程内部能力槽的生命周期。
 
+use core::mem::offset_of;
 use core::ops::Range;
 use core::ptr;
 
@@ -10,12 +11,12 @@ use moa_uapi::{
     UserContext, WriteRegistersFlags,
 };
 
-use super::{DebugContext, FpContext, FrameCap, Notification, Reply, SchedContext, cnode};
+use super::{DebugContext, FpContext, FrameCap, Notification, Reply, SchedContext};
 use crate::arch::TrapFrame;
 use crate::config::KernelConfig;
 use crate::kernel::{
     Cap, CapabilityKind, CapabilitySlot, FaultState, KernelState, PendingSend, RawCap, ThreadLinks,
-    WaitQueue,
+    WaitQueue, update_data,
 };
 use crate::syscall::{Invocation, InvocationError};
 
@@ -207,6 +208,35 @@ impl TcbCap {
 }
 
 impl KernelState {
+    /// 解除线程绑定，交给能力槽删除流程逐步清空内部槽。
+    pub(crate) unsafe fn finalise_tcb(&mut self, current: *mut Tcb, cap: &RawCap) -> RawCap {
+        // SAFETY: 最后一份 TCB 能力仍保活线程及其内部能力槽。
+        unsafe {
+            let thread = cap.pointer::<Tcb>();
+            if !(*thread).fp.is_null() {
+                self.detach_fp_context(current, (*thread).fp);
+            }
+            if !(*thread).debug.is_null() {
+                self.detach_debug(current, (*thread).debug);
+            }
+            self.cancel_ipc(thread);
+            if !(*thread).sc.is_null() {
+                (*(*thread).sc).owner = ptr::null_mut();
+                (*thread).sc = ptr::null_mut();
+            }
+            if !(*thread).notification.is_null() {
+                (*(*thread).notification).bound = ptr::null_mut();
+                (*thread).notification = ptr::null_mut();
+            }
+            let slots = cap.physical_address().value() + offset_of!(Tcb, slots) as u64;
+            RawCap::new_with_phys_data(
+                CapabilityKind::Zombie,
+                PhysAddr::from(slots),
+                TcbSlot::ALL.len() as u64,
+            )
+        }
+    }
+
     pub(crate) unsafe fn invoke_tcb<C: KernelConfig>(
         &mut self,
         request: &Invocation,
@@ -367,8 +397,7 @@ impl KernelState {
             if !cap.is_kind(CapabilityKind::CNode) {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
-            let cap =
-                if cnode_data == 0 { cap } else { &cnode::update_data(cap, cnode_data, false)? };
+            let cap = if cnode_data == 0 { cap } else { &update_data(cap, cnode_data, false)? };
             Self::derive_cap(source, cap)
         }
     }

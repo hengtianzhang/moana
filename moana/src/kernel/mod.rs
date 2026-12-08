@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 每核运行状态、能力、调度、IPC 和故障投递。
 
+mod cap_lifecycle;
 mod capability;
 mod cpu;
 mod cspace;
@@ -13,7 +14,9 @@ mod release;
 mod sched;
 mod scheduler;
 mod state;
+mod vm;
 
+pub(crate) use cap_lifecycle::{mask_rights, update_data};
 pub(crate) use capability::{Cap, CapabilityKind, RawCap};
 pub(crate) use cspace::{CSpaceLookup, CapabilitySlot, MdbNode, resolve_slot_at_depth};
 pub(crate) use fault::FaultState;
@@ -21,3 +24,4 @@ pub(crate) use ipc::PendingSend;
 pub(crate) use queue::{Badge, Ring, ThreadLinks, WaitQueue};
 pub(crate) use sched::DomainEntry;
 pub(crate) use state::{KERNEL, KernelState};
+pub(crate) use vm::{Mapping, failed_lookup, install_entry, invalid_cap, walk};

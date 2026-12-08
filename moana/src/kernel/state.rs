@@ -8,8 +8,8 @@ use moa_sync::FakeLock;
 use super::cpu::{CpuContext, CpuTopology};
 use super::irq::Interrupts;
 use super::scheduler::Scheduler;
+use super::vm::VmState;
 use crate::arch::PowerState;
-use crate::object::VmState;
 use crate::syscall::SyscallState;
 
 /// 一个处理器核心的内核状态。对象链接只能在本实例独占访问期间修改。

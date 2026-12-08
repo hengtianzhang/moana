@@ -25,6 +25,15 @@ impl KernelState {
         const { TickRate::new(C::COUNTER_FREQUENCY_HZ).expect("COUNTER_FREQUENCY_HZ must be nonzero") }
     }
 
+    pub(crate) fn nanos_to_ticks<C: KernelConfig>(nanos: TimeNs, round_up: bool) -> Option<u64> {
+        let ticks = if round_up {
+            Self::tick_rate::<C>().nanos_to_ticks_ceil(nanos)
+        } else {
+            Self::tick_rate::<C>().nanos_to_ticks_floor(nanos)
+        }?;
+        (ticks.value() <= u64::MAX / 4).then_some(ticks.value())
+    }
+
     const fn max_reply_ticks<C: KernelConfig>() -> u128 {
         u64::MAX as u128 * C::COUNTER_FREQUENCY_HZ as u128 / NSEC_PER_SEC as u128
     }
@@ -160,6 +169,36 @@ impl KernelState {
             }
         }
         (deadline != u64::MAX).then_some(Tick::from(deadline))
+    }
+
+    pub(crate) unsafe fn bind_sc(
+        &mut self,
+        current: *mut Tcb,
+        sc: *mut SchedContext,
+        thread: *mut Tcb,
+    ) {
+        // SAFETY: 双方已验证无冲突，不改变显式挂起或 IPC 等待状态。
+        unsafe {
+            (*sc).owner = thread;
+            (*thread).sc = sc;
+            if (*sc).sporadic() && thread != current {
+                (*sc).unblock(self.sched.accounted_at);
+            }
+            self.refresh_sc(current, sc);
+        }
+    }
+
+    pub(crate) unsafe fn unbind_sc_thread(&mut self, sc: *mut SchedContext) {
+        // SAFETY: 删除队列节点在清除 SC 指针之前完成。
+        unsafe {
+            let thread = (*sc).owner;
+            if !thread.is_null() {
+                self.remove_release(thread);
+                self.dequeue_ready(thread);
+                (*thread).sc = ptr::null_mut();
+                (*sc).owner = ptr::null_mut();
+            }
+        }
     }
 
     pub(crate) unsafe fn refresh_sc(&mut self, current: *mut Tcb, sc: *mut SchedContext) {
@@ -478,5 +517,33 @@ mod tests {
             assert_eq!(kernel.sched.pending_yields, 0);
             assert_eq!(waiter.frame.user.x[2], 7);
         }
+    }
+
+    #[test]
+    fn sched_durations_round_to_ticks_and_respect_the_refill_limit() {
+        {
+            let narrow = u64::MAX / 62_500_000;
+            for nanos in [0, 1, 16, 17, narrow, narrow + 1, u64::MAX] {
+                assert_eq!(
+                    KernelState::nanos_to_ticks::<TestBoard<62_500_000>>(
+                        TimeNs::from(nanos),
+                        false
+                    ),
+                    Some(nanos / 16)
+                );
+                assert_eq!(
+                    KernelState::nanos_to_ticks::<TestBoard<62_500_000>>(TimeNs::from(nanos), true),
+                    Some(nanos.div_ceil(16))
+                );
+            }
+        }
+        assert_eq!(
+            KernelState::nanos_to_ticks::<TestBoard>(TimeNs::from(u64::MAX / 4), true),
+            Some(u64::MAX / 4)
+        );
+        assert_eq!(
+            KernelState::nanos_to_ticks::<TestBoard>(TimeNs::from(u64::MAX / 4 + 1), false),
+            None
+        );
     }
 }

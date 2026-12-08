@@ -3,14 +3,16 @@
 
 use core::ptr;
 
-use moa_uapi::{CapRights, FrameOp, MessageInfo, Syscall};
+use moa_uapi::{CapRights, FrameOp, MessageInfo, Syscall, VSpaceOp};
 
+use super::Invocation;
 use crate::config::KernelConfig;
-use crate::kernel::{CSpaceLookup, CapabilityKind, CapabilitySlot, KernelState};
+use crate::kernel::{CSpaceLookup, CapabilityKind, CapabilitySlot, KernelState, RawCap};
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use crate::object::IrqHandlerCap;
 use crate::object::{
     Endpoint, FrameCap, IpiSignalCap, Notification, Reply, SchedContext, Tcb, TcbSlot, ThreadState,
+    VSpaceCap,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -22,6 +24,64 @@ pub(crate) enum IpcPath {
 }
 
 impl KernelState {
+    /// 单条缓存行的操作沿用当前预算截止点及完整的页表权限检查。
+    unsafe fn fast_cache_line<C: KernelConfig>(
+        &mut self,
+        thread: *mut Tcb,
+        slot: *mut CapabilitySlot,
+        target: &RawCap,
+        info: MessageInfo,
+    ) -> bool {
+        use moa_sizes::Sizes;
+
+        let label = info.label();
+        let is_frame = target.is_kind(CapabilityKind::Frame);
+        let cache = if is_frame {
+            matches!(
+                FrameOp::try_from(label),
+                Some(
+                    FrameOp::CleanData
+                        | FrameOp::InvalidateData
+                        | FrameOp::CleanInvalidateData
+                        | FrameOp::UnifyInstruction
+                )
+            )
+        } else if VSpaceCap::checked_from(target).is_some() {
+            matches!(
+                VSpaceOp::try_from(label),
+                Some(
+                    VSpaceOp::CleanData
+                        | VSpaceOp::InvalidateData
+                        | VSpaceOp::CleanInvalidateData
+                        | VSpaceOp::UnifyInstruction
+                )
+            )
+        } else {
+            false
+        };
+        if !cache || info.nr_mrs() != 2 {
+            return false;
+        }
+        // SAFETY: cache 已验证目标类型。消息字来自已保存的现场，
+        // 小范围请求仍经过完整的映射校验。
+        unsafe {
+            let start = (*thread).frame.user.x[2];
+            let end = (*thread).frame.user.x[3];
+            if start >= end
+                || (start ^ (end - 1))
+                    >= u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES).min(u64::SZ_4K)
+            {
+                return false;
+            }
+            let Ok(request) = Invocation::decode(thread, slot) else { return false };
+            if is_frame {
+                self.invoke_frame::<C>(&request).is_ok()
+            } else {
+                self.invoke_vspace::<C>(&request, VSpaceCap::unchecked_from(target)).is_ok()
+            }
+        }
+    }
+
     /// 没有线程等待时直接累积通知位。唤醒涉及队列和预算，由慢路径完成。
     #[inline(always)]
     pub(crate) unsafe fn fast_signal<C: KernelConfig>(

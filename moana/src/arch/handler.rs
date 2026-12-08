@@ -12,7 +12,7 @@ use super::{TrapFrame, debug, fp, mmu, regs, timer, trap};
 use crate::arch;
 use crate::config::{IrqchipConfig, KernelConfig};
 use crate::kernel::{KERNEL, KernelState};
-use crate::object::{Tcb, TcbSlot, ThreadState};
+use crate::object::{Tcb, TcbSlot, ThreadState, VSpaceCap};
 use crate::syscall::IpcPath;
 
 pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(interrupted: *const TrapFrame) -> ! {
@@ -290,8 +290,8 @@ unsafe fn handoff(
 ) -> ! {
     // SAFETY: 快速 IPC 已完成所有权交接，目标不同于发起调用的线程且其 ASID 有效。
     unsafe {
-        let cap = (*next).cap(TcbSlot::VSpace);
-        let ttbr = mmu::ttbr0_value(cap.physical_address().value(), cap.mapping().asid());
+        let cap = VSpaceCap::unchecked_from((*next).cap(TcbSlot::VSpace));
+        let ttbr = mmu::ttbr0_value(cap.as_raw().physical_address().value(), cap.mapping().asid());
         let install = if kernel.context.active_mmu == ttbr { mmu::KEEP_VSPACE } else { ttbr };
         kernel.context.active_mmu = ttbr;
         Tcb::set_current(next);
@@ -303,7 +303,9 @@ unsafe fn selected_ttbr(kernel: &KernelState, thread: *mut Tcb) -> u64 {
     // SAFETY: 被选中线程在本核存活，页表须仍与其 ASID 关联。
     let cap = unsafe { (*thread).cap(TcbSlot::VSpace) };
     if kernel.valid_vspace(cap) {
-        mmu::ttbr0_value(cap.physical_address().value(), cap.mapping().asid())
+        // SAFETY: valid_vspace 已验证能力类型和根页表登记。
+        let vspace = unsafe { VSpaceCap::unchecked_from(cap) };
+        mmu::ttbr0_value(cap.physical_address().value(), vspace.mapping().asid())
     } else {
         kernel.vm.empty_mmu
     }

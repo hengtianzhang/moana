@@ -4,7 +4,7 @@
 use core::ptr;
 
 use super::{SchedContext, Tcb};
-use crate::kernel::WaitQueue;
+use crate::kernel::{KernelState, WaitQueue};
 
 /// 通知对象，独立保存待处理状态，零 badge 也可以是有效信号。
 #[repr(C)]
@@ -26,6 +26,24 @@ impl Notification {
             badge: 0,
             bound: ptr::null_mut(),
             sc: ptr::null_mut(),
+        }
+    }
+}
+
+impl KernelState {
+    /// 删除最后一份通知能力时，取消等待并解除线程和调度上下文的绑定。
+    pub(crate) unsafe fn finalise_notification(&mut self, notification: *mut Notification) {
+        // SAFETY: 槽的能力仍保活通知，关联队列和对象由本核独占。
+        unsafe {
+            self.cancel_waiters(&raw mut (*notification).waiters);
+            if !(*notification).bound.is_null() {
+                (*(*notification).bound).notification = ptr::null_mut();
+                (*notification).bound = ptr::null_mut();
+            }
+            if !(*notification).sc.is_null() {
+                (*(*notification).sc).notification = ptr::null_mut();
+                (*notification).sc = ptr::null_mut();
+            }
         }
     }
 }

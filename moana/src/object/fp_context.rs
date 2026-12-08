@@ -46,7 +46,7 @@ const _: () = {
 };
 
 impl KernelState {
-    pub(super) unsafe fn detach_fp_context(&mut self, current: *mut Tcb, context: *mut FpContext) {
+    pub(crate) unsafe fn detach_fp_context(&mut self, current: *mut Tcb, context: *mut FpContext) {
         // SAFETY: 调用方保活对象，先收回硬件所有权，再清除双向绑定。
         unsafe {
             let thread = (*context).bound;

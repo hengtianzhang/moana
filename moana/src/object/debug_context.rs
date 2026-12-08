@@ -173,7 +173,7 @@ impl DebugContext {
 }
 
 impl KernelState {
-    pub(super) unsafe fn detach_debug(&mut self, current: *mut Tcb, context: *mut DebugContext) {
+    pub(crate) unsafe fn detach_debug(&mut self, current: *mut Tcb, context: *mut DebugContext) {
         // SAFETY: 对象和已绑定的线程由本核保活，双方的链接在同一入口清除。
         unsafe {
             let thread = (*context).bound;

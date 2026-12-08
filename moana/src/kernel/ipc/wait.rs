@@ -7,6 +7,21 @@ use crate::kernel::{KernelState, WaitQueue};
 use crate::object::{Endpoint, Tcb, ThreadState};
 
 impl KernelState {
+    pub(crate) unsafe fn cancel_waiters(&mut self, queue: *mut WaitQueue) {
+        // SAFETY: 等待队列有效；取消时逐项移出后再加入就绪队列。
+        unsafe {
+            while !(*queue).head.is_null() {
+                let thread = (*queue).head;
+                let fault = (*thread).fault.label;
+                self.cancel_ipc(thread);
+                if fault.is_none() {
+                    (*thread).state = ThreadState::Runnable;
+                    self.enqueue_ready(thread);
+                }
+            }
+        }
+    }
+
     pub(crate) unsafe fn cancel_ipc(&mut self, thread: *mut Tcb) {
         // SAFETY: thread 及其队列、Reply 链由本核维护，取消不解引用已经释放的对象。
         unsafe {

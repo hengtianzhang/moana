@@ -13,7 +13,7 @@ use crate::config::KernelConfig;
 use crate::kernel::{
     CSpaceLookup, CapabilityKind, CapabilitySlot, KernelState, resolve_slot_at_depth,
 };
-use crate::object::{IpiSignalCap, Notification, Reply, Tcb, TcbSlot, ThreadState};
+use crate::object::{IpiSignalCap, Notification, Reply, Tcb, TcbSlot, ThreadState, VSpaceCap};
 
 /// 当前系统调用的抢占、返回方式和对象调用回复。
 #[derive(Debug)]
@@ -262,21 +262,18 @@ impl KernelState {
                 Some(CapabilityKind::DebugContext) => self.invoke_debug(&invocation),
                 Some(CapabilityKind::CNode) => self.invoke_cnode::<C>(&invocation),
                 Some(CapabilityKind::Tcb) => self.invoke_tcb::<C>(&invocation, call),
-                Some(
-                    CapabilityKind::SchedContext
-                    | CapabilityKind::SchedControl
-                    | CapabilityKind::DomainControl,
-                ) => self.invoke_sched::<C>(&invocation),
+                Some(CapabilityKind::SchedContext) => self.invoke_sched_context::<C>(&invocation),
+                Some(CapabilityKind::SchedControl) => self.invoke_sched_control::<C>(&invocation),
+                Some(CapabilityKind::DomainControl) => self.invoke_domain_control::<C>(&invocation),
                 Some(CapabilityKind::Frame) => self.invoke_frame::<C>(&invocation),
-                Some(
-                    CapabilityKind::VSpace
-                    | CapabilityKind::PageTable
-                    | CapabilityKind::AsidControl
-                    | CapabilityKind::AsidPool,
-                ) => self.invoke_vm::<C>(&invocation),
-                Some(CapabilityKind::IrqControl | CapabilityKind::IrqHandler) => {
-                    self.invoke_irq::<C>(&invocation)
+                Some(CapabilityKind::VSpace) => {
+                    self.invoke_vspace::<C>(&invocation, VSpaceCap::unchecked_from(cap))
                 },
+                Some(CapabilityKind::PageTable) => self.invoke_page_table(&invocation),
+                Some(CapabilityKind::AsidControl) => self.invoke_asid_control::<C>(&invocation),
+                Some(CapabilityKind::AsidPool) => self.invoke_asid_pool::<C>(&invocation),
+                Some(CapabilityKind::IrqControl) => self.invoke_irq_control::<C>(&invocation),
+                Some(CapabilityKind::IrqHandler) => self.invoke_irq_handler::<C>(&invocation),
                 Some(CapabilityKind::PowerControl) => self.invoke_power_control::<C>(&invocation),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             };

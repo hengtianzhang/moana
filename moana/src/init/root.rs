@@ -16,10 +16,10 @@ use crate::arch::{self, TrapFrame};
 use crate::config;
 use crate::config::KernelConfig;
 use crate::init::Memblock;
-use crate::kernel::{CapabilityKind, CapabilitySlot, KERNEL, KernelState, RawCap};
+use crate::kernel::{CapabilityKind, CapabilitySlot, KERNEL, KernelState, Mapping, RawCap};
 use crate::object::{
-    AsidPool, AsidPoolCap, AsidPoolEntry, FpContext, FrameCap, IrqState, Mapping, Refill,
-    SchedContext, Tcb, TcbCap, TcbSlot, ThreadState, UntypedRegion,
+    AsidPool, AsidPoolCap, FpContext, FrameCap, IrqState, PageTableCap, Refill, SchedContext, Tcb,
+    TcbCap, TcbSlot, ThreadState, UntypedRegion, VSpaceCap,
 };
 
 #[moa_sec_macros::init]
@@ -99,12 +99,7 @@ impl MappingSlots {
             pages.visit_mappings(|physical, address, table| {
                 let mapping = Mapping::new(ROOT_ASID, address);
                 let (slot, cap) = if table {
-                    let cap = RawCap::new_with_rights_phys_data(
-                        CapabilityKind::PageTable,
-                        CapRights::ALL,
-                        physical,
-                        mapping.value(),
-                    );
+                    let cap = PageTableCap::new_page_table(physical, mapping).into_raw();
                     (&mut tables, cap)
                 } else if address == pages.ipc_address {
                     // IPC buffer 页已经占用固定能力槽。
@@ -165,6 +160,7 @@ unsafe fn root_cnode(
             .write(CapabilitySlot::new(root_cap));
         for (slot, cap) in [
             (InitialCap::RootTcb, TcbCap::new_tcb(arch::virt_to_phys(tcb as u64)).into_raw()),
+            (InitialCap::RootVSpace, VSpaceCap::new_vspace(pages.pgd, ROOT_ASID).into_raw()),
             (
                 InitialCap::AsidPool,
                 AsidPoolCap::new_pool(arch::virt_to_phys(pool as u64), 0).into_raw(),
@@ -185,12 +181,6 @@ unsafe fn root_cnode(
         }
         for (slot, kind, address, data) in [
             (InitialCap::RootFpContext, CapabilityKind::FpContext, (*tcb).fp as u64, 0),
-            (
-                InitialCap::RootVSpace,
-                CapabilityKind::VSpace,
-                arch::phys_to_virt(pages.pgd),
-                Mapping::new(ROOT_ASID, 0).value(),
-            ),
             (
                 InitialCap::RootSchedContext,
                 CapabilityKind::SchedContext,
@@ -367,9 +357,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         }
 
         let pool = allocate::<AsidPool>(memblock, u64::SZ_4K, u64::SZ_4K);
-        let pgd = arch::phys_to_virt(pages.pgd) as *mut u64;
-        (*pool).roots[usize::from(ROOT_ASID)] = pgd;
-        k.vm.asid_pools[0] = AsidPoolEntry { pool, initialized: usize::from(ROOT_ASID) + 1 };
+        k.vm.asids.register_initial(pool, ROOT_ASID, arch::phys_to_virt_ptr(pages.pgd));
         let empty = allocate::<u8>(memblock, u64::SZ_4K, u64::SZ_4K);
         k.vm.empty_mmu = arch::virt_to_phys(empty as u64).value();
         let tcb = allocate::<Tcb>(memblock, size_of::<Tcb>() as u64, align_of::<Tcb>() as u64);

@@ -12,11 +12,14 @@ use moa_uapi::{
 
 use super::{
     AsidPool, AsidPoolCap, DebugContext, Endpoint, FpContext, FrameCap, IpiSignalCap,
-    IrqHandlerCap, IrqState, Mapping, Notification, Refill, Reply, SchedContext, Tcb, TcbCap,
+    IrqHandlerCap, IrqState, Notification, PageTableCap, Refill, Reply, SchedContext, Tcb, TcbCap,
+    VSpaceCap,
 };
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{CapabilityKind, CapabilitySlot, KernelState, RawCap, resolve_slot_at_depth};
+use crate::kernel::{
+    CapabilityKind, CapabilitySlot, KernelState, Mapping, RawCap, resolve_slot_at_depth,
+};
 use crate::syscall::{Invocation, InvocationError};
 
 /// 初始 Untyped 的常驻描述符，同一区间的能力副本共用首次清零进度。
@@ -97,7 +100,7 @@ impl RawCap {
     }
 
     /// Untyped 的物理起点和字节数。大小位为零表示初始区间描述符。
-    pub(super) fn untyped_bounds(&self) -> (u64, u64) {
+    pub(crate) fn untyped_bounds(&self) -> (u64, u64) {
         match self.untyped_size_bits() {
             0 => {
                 // SAFETY: 初始能力的区间边界在启动时写定，描述符由本核保活。
@@ -124,7 +127,7 @@ impl RawCap {
     /// # Safety
     /// 能力须为 Untyped，游标按 8 字节对齐且不超过其长度。
     #[must_use]
-    pub(super) unsafe fn with_untyped_cursor(&self, cursor: u64) -> Self {
+    pub(crate) unsafe fn with_untyped_cursor(&self, cursor: u64) -> Self {
         let data = if self.untyped_size_bits() == u64::from(Self::EXACT_UNTYPED) {
             (self.data() & !u64::from(u32::MAX)) | (cursor / u64::SZ_8)
         } else {
@@ -446,8 +449,10 @@ impl KernelState {
                 ObjectType::CNode => {
                     return RawCap::new_cnode(physical, 0, CapRights::ALL, layout.cap_bits);
                 },
-                ObjectType::VSpace => CapabilityKind::VSpace,
-                ObjectType::PageTable => CapabilityKind::PageTable,
+                ObjectType::VSpace => return VSpaceCap::new_vspace(physical, 0).into_raw(),
+                ObjectType::PageTable => {
+                    return PageTableCap::new_page_table(physical, Mapping::NONE).into_raw();
+                },
                 ObjectType::Page4K | ObjectType::Page2M | ObjectType::Page1G => {
                     return FrameCap::new_frame(
                         physical,
