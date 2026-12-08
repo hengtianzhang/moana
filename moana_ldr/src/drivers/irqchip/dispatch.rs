@@ -1,7 +1,7 @@
 //! 按板型配置初始化中断控制器。
 
 use moa_boot::MmioRanges;
-use moa_uapi::{PhysAddr, PhysRange};
+use moa_uapi::PhysRange;
 
 use super::gicv2::{self, GicV2};
 use super::gicv3::{self, GicV3};
@@ -23,12 +23,8 @@ pub(super) trait Irqchip: const MmioRanges<Self::Config> {
     ///
     /// # Safety
     /// 全局初始化须已发布，当前核须屏蔽 IRQ 并独占本地接口。
-    /// 配置须与全局初始化一致，`mpidr_affinity` 须属于当前核。
-    unsafe fn init_cpu<C: LoaderConfig>(
-        &self,
-        config: &Self::Config,
-        mpidr_affinity: u64,
-    ) -> PhysAddr;
+    /// 配置须与全局初始化一致，`cpuid` 须为本核的逻辑编号。
+    unsafe fn init_cpu<C: LoaderConfig>(&self, config: &Self::Config, cpuid: usize);
 
     /// 设置板级 SPI 的目标核和触发方式，保持中断禁用。
     ///
@@ -66,16 +62,16 @@ pub(crate) unsafe fn init_global<C: LoaderConfig>() -> u32 {
     }
 }
 
-/// 初始化本核中断接口，返回重分发器物理基址。`GICv2` 返回零。
+/// 初始化本核中断接口。
 ///
 /// # Safety
-/// 全局初始化须已发布，调用时须屏蔽本核 IRQ，参数须为本核 affinity。
-pub(crate) unsafe fn init_cpu<C: LoaderConfig>(mpidr_affinity: u64) -> PhysAddr {
+/// 全局初始化须已发布，调用时须屏蔽本核 IRQ，参数须为本核的逻辑编号。
+pub(crate) unsafe fn init_cpu<C: LoaderConfig>(cpuid: usize) {
     // SAFETY: 调用方保证全局配置可见且当前核独占本核中断接口。
     unsafe {
         match &C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => gicv2::GIC.init_cpu::<C>(config, mpidr_affinity),
-            IrqchipConfig::GicV3(config) => gicv3::GIC.init_cpu::<C>(config, mpidr_affinity),
+            IrqchipConfig::GicV2(config) => gicv2::GIC.init_cpu::<C>(config, cpuid),
+            IrqchipConfig::GicV3(config) => gicv3::GIC.init_cpu::<C>(config, cpuid),
         }
     }
 }

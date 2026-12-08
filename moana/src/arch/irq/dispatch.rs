@@ -85,7 +85,7 @@ pub(crate) unsafe fn end<C: KernelConfig>(ack: IrqAck) {
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         use moa_time::Tick;
-        use moa_uapi::{PhysAddr, PowerControlOp};
+        use moa_uapi::PowerControlOp;
 
         use super::gicv2::GicV2;
         use super::gicv3::GicV3;
@@ -143,10 +143,10 @@ cfg_select! {
             );
         }
 
-        pub(crate) fn local_base<C: KernelConfig>(gicr: PhysAddr) -> usize {
+        pub(crate) const fn local_base<C: KernelConfig>(cpuid: usize) -> usize {
             match &C::IRQCHIP {
                 IrqchipConfig::GicV2(_) => 0,
-                IrqchipConfig::GicV3(config) => GicV3::local_base(config, gicr),
+                IrqchipConfig::GicV3(config) => GicV3::local_base(config, cpuid),
             }
         }
 

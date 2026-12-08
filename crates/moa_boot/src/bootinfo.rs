@@ -136,9 +136,6 @@ pub struct BootInfo {
     pub domain_count: u32,
     /// 加载器从分发器读取的常规 INTID 数量。
     pub irq_count: u32,
-    /// 启动时逐核查找的中断控制器物理基址。
-    /// `GICv2` 填零。
-    pub irqchip_local_base: PhysAddr,
 
     /// 已经装载到本核私有 RAM 的首个用户任务。
     pub root_task: RootTaskImage,

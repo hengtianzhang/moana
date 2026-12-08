@@ -53,28 +53,28 @@ impl const MmioRanges<Self> for GicV2Config {
 pub struct GicV3Config {
     distributor: PhysAddr,
     redistributors: &'static [PhysRange],
-    redistributor_stride: usize,
 }
 
 impl GicV3Config {
-    /// 以 64 KiB 的 `GICD` 窗口基址和可不连续的 `GICR` 区间构造配置。
-    /// 重分发器间距以字节为单位，零表示由驱动根据 `GICR_TYPER` 推导。
+    /// 使用分发器基址和按逻辑 CPU 编号排列的重分发器区间构造配置。
     ///
     /// # Panics
-    /// 重分发器区间表为空，或非零间距小于 128 KiB 或未按 64 KiB 对齐时触发。
-    pub const fn new(
-        distributor: PhysAddr,
-        redistributors: &'static [PhysRange],
-        redistributor_stride: usize,
-    ) -> Self {
+    /// 区间表为空、区间起点未按 64 KiB 对齐，或区间不足 128 KiB 时触发。
+    pub const fn new(distributor: PhysAddr, redistributors: &'static [PhysRange]) -> Self {
         assert!(!redistributors.is_empty(), "GICv3 requires at least one redistributor range");
-        assert!(
-            redistributor_stride == 0
-                || (redistributor_stride >= usize::SZ_128K
-                    && moa_align::is_aligned(redistributor_stride, usize::SZ_64K)),
-            "invalid GICv3 redistributor stride"
-        );
-        Self { distributor, redistributors, redistributor_stride }
+        let mut remaining = redistributors;
+        while let Some((range, rest)) = remaining.split_first() {
+            let start = range.start.value();
+            let end = range.end.value();
+            assert!(
+                moa_align::is_aligned(start, u64::SZ_64K)
+                    && end >= start
+                    && end - start >= u64::SZ_128K,
+                "invalid GICv3 redistributor range"
+            );
+            remaining = rest;
+        }
+        Self { distributor, redistributors }
     }
 
     /// 分发器物理基址。
@@ -82,14 +82,9 @@ impl GicV3Config {
         self.distributor
     }
 
-    /// 重分发器物理窗口。
+    /// 重分发器物理区间，表项下标为逻辑 CPU 编号。
     pub const fn redistributors(&self) -> &'static [PhysRange] {
         self.redistributors
-    }
-
-    /// 板型指定的帧间距。零表示从硬件布局推导。
-    pub const fn redistributor_stride(&self) -> usize {
-        self.redistributor_stride
     }
 }
 
@@ -109,7 +104,6 @@ pub enum IrqchipConfig {
     /// `irqchip_data` 按逻辑核号存放每核一个字节的目标掩码。
     GicV2(GicV2Config),
     /// `GICv3` 使用系统寄存器访问 CPU 接口。
-    /// [`BootInfo::irqchip_local_base`](crate::BootInfo::irqchip_local_base) 记录本核重分发器基址。
     /// `irqchip_data` 为空。
     GicV3(GicV3Config),
 }

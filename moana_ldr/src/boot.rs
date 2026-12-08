@@ -9,7 +9,7 @@ use moa_uapi::{PhysAddr, PhysRange};
 
 use crate::arch::{enable_exceptions, enter_kernel, loader_range};
 use crate::config::LoaderConfig;
-use crate::cpus::{bringup, cpus_init_cpu, psci_init, publish_secondary_online, this_affinity};
+use crate::cpus::{bringup, cpus_init_cpu, psci_init, publish_secondary_online};
 use crate::drivers::{irqchip, serial};
 use crate::mmap::phys_ranges;
 use crate::packages::{BootPackages, KernelLaunch};
@@ -23,16 +23,11 @@ static TARGET: AtomicUsize = AtomicUsize::new(0);
 struct LaunchSlot {
     entry: AtomicU64,
     bootinfo: AtomicU64,
-    bootinfo_phys: AtomicU64,
     pgd: AtomicU64,
 }
 
-static LAUNCH: LaunchSlot = LaunchSlot {
-    entry: AtomicU64::new(0),
-    bootinfo: AtomicU64::new(0),
-    bootinfo_phys: AtomicU64::new(0),
-    pgd: AtomicU64::new(0),
-};
+static LAUNCH: LaunchSlot =
+    LaunchSlot { entry: AtomicU64::new(0), bootinfo: AtomicU64::new(0), pgd: AtomicU64::new(0) };
 
 /// 加载器主核的 Rust 入口。
 ///
@@ -53,11 +48,10 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     let irq_count = unsafe { irqchip::init_global::<C>() };
     bringup::<C>(cpuid);
     // SAFETY: 主核独占分发器，所有从核的本地初始化结果均已发布。
-    let local_base = unsafe {
-        let local_base = irqchip::init_cpu::<C>(this_affinity());
+    unsafe {
+        irqchip::init_cpu::<C>(cpuid);
         irqchip::init_spi_routes::<C>();
-        local_base
-    };
+    }
     enable_exceptions();
 
     println!("Shared memory layout:");
@@ -79,18 +73,17 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     let boot_timeout = const { C::COUNTER_FREQUENCY_HZ as u64 * KERNEL_BOOT_TIMEOUT_SECS };
     for secondary in (0..C::CPU_MAP.len()).filter(|&secondary| secondary != cpuid) {
         // SAFETY: 目标从核仍在加载器等待，装载布局已在任何放行前校验。
-        let launch = unsafe { packages.load_cpu::<C>(secondary, irq_count) };
+        let (launch, bootinfo_pa) = unsafe { packages.load_cpu::<C>(secondary, irq_count) };
         inner_store_complete();
         LAUNCH.entry.store(launch.entry, Ordering::Relaxed);
         LAUNCH.bootinfo.store(launch.bootinfo, Ordering::Relaxed);
-        LAUNCH.bootinfo_phys.store(launch.bootinfo_phys.value(), Ordering::Relaxed);
         LAUNCH.pgd.store(launch.pgd.value(), Ordering::Relaxed);
         print!("Releasing CPU{secondary} to kernel ...");
         let start = tick();
         TARGET.store(secondary + 1, Ordering::Release);
 
-        let status = (launch.bootinfo_phys.value() + offset_of!(BootInfo, kernel_status) as u64)
-            as *const AtomicU32;
+        let status =
+            (bootinfo_pa.value() + offset_of!(BootInfo, kernel_status) as u64) as *const AtomicU32;
         // SAFETY: 目标 BootInfo 已初始化，内核保持该页有效，双方只原子访问状态字段。
         let status = unsafe { &*status };
         loop {
@@ -110,12 +103,12 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     }
 
     // SAFETY: 全部从核均已脱离加载器，主核的装载布局已经校验。
-    let launch = unsafe { packages.load_cpu::<C>(cpuid, irq_count) };
+    let (launch, _) = unsafe { packages.load_cpu::<C>(cpuid, irq_count) };
 
     C::late_init();
     println!("Jumping to kernel on boot CPU{cpuid}");
     // SAFETY: 本核的内核映像、入口页表和 BootInfo 已装载完成。
-    unsafe { enter_kernel(&launch, local_base) }
+    unsafe { enter_kernel(&launch) }
 }
 
 /// 加载器从核的 Rust 入口。
@@ -127,7 +120,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
 pub(crate) unsafe extern "Rust" fn secondary<C: LoaderConfig>(cpuid: usize) -> ! {
     assert_eq!(cpus_init_cpu::<C>(), cpuid, "secondary CPU ID does not match its affinity");
     // SAFETY: 主核在 CPU_ON 前已发布全局配置，从核在 IRQ 屏蔽时初始化本地接口。
-    let local_base = unsafe { irqchip::init_cpu::<C>(this_affinity()) };
+    unsafe { irqchip::init_cpu::<C>(cpuid) };
     enable_exceptions();
     publish_secondary_online(cpuid);
 
@@ -139,9 +132,8 @@ pub(crate) unsafe extern "Rust" fn secondary<C: LoaderConfig>(cpuid: usize) -> !
     let launch = KernelLaunch {
         entry: LAUNCH.entry.load(Ordering::Relaxed),
         bootinfo: LAUNCH.bootinfo.load(Ordering::Relaxed),
-        bootinfo_phys: PhysAddr::from(LAUNCH.bootinfo_phys.load(Ordering::Relaxed)),
         pgd: PhysAddr::from(LAUNCH.pgd.load(Ordering::Relaxed)),
     };
-    // SAFETY: Acquire 保证启动信息可见，本核独占其中的中断控制器地址字段。
-    unsafe { enter_kernel(&launch, local_base) }
+    // SAFETY: Acquire 保证映像、页表和启动信息可见。
+    unsafe { enter_kernel(&launch) }
 }

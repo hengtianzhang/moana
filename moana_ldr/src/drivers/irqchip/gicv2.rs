@@ -10,10 +10,11 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use moa_boot::{FIRST_SPI, GicV2Config, MAX_GIC_IRQS, MmioRanges};
 use moa_mmio::{readl_relaxed, writel, writel_relaxed};
 use moa_sync::InitOnce;
-use moa_uapi::{PhysAddr, PhysRange};
+use moa_uapi::PhysRange;
 
 use super::dispatch::Irqchip;
 use crate::config::{IrqTrigger, LoaderConfig, spi_routes};
+use crate::cpus::this_affinity;
 use crate::mmap::phys_to_device_virt;
 
 const UNREGISTERED_AFFINITY: u64 = u64::MAX;
@@ -133,8 +134,9 @@ impl Irqchip for GicV2 {
     ///
     /// # Safety
     /// 全局初始化须已完成并对本核可见。须在本核 IRQ 屏蔽时调用，
-    /// `mpidr_affinity` 须是当前核的 affinity。
-    unsafe fn init_cpu<C: LoaderConfig>(&self, _: &Self::Config, mpidr_affinity: u64) -> PhysAddr {
+    /// `cpuid` 须是当前核的逻辑编号。
+    unsafe fn init_cpu<C: LoaderConfig>(&self, _: &Self::Config, _: usize) {
+        let mpidr_affinity = this_affinity();
         // SAFETY: 全局初始化已发布基址，本核访问银行化的分发器和 CPU 接口寄存器。
         unsafe {
             let &Registers { dist, cpu, .. } = self.regs.get_ref();
@@ -161,7 +163,6 @@ impl Irqchip for GicV2 {
             let bypass = readl_relaxed(cpu + GIC_CPU_CTRL) & GICC_DIS_BYPASS_MASK;
             writel(cpu + GIC_CPU_CTRL, bypass | GICC_ENABLE);
         }
-        PhysAddr::from(0)
     }
 
     /// 设置 SPI 的目标和触发方式，保持中断禁用。

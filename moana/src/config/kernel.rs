@@ -40,7 +40,8 @@ pub trait KernelConfig: BootConfig {
     const TIMER_INTID: u16;
 
     /// 由内核二进制程序按板型填写的中断控制器类型和寄存器布局。
-    /// 选择 `GICv3` 时须启用 `CPU_CAP.has_gicv3`。
+    /// 选择 `GICv3` 时须启用 `CPU_CAP.has_gicv3`，
+    /// 并使用与加载器相同的逐核重分发器区间表。
     const IRQCHIP: IrqchipConfig;
 }
 

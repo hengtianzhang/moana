@@ -33,8 +33,16 @@ pub(crate) fn spi_routes<C: LoaderConfig>() -> impl Iterator<Item = (usize, &'st
 
 /// 校验中断控制器配置和整个 CPU 表中的 SPI 编号。
 pub(super) const fn validate<C: LoaderConfig>() {
-    if let IrqchipConfig::GicV2(_) = C::IRQCHIP {
-        assert!(C::CPU_MAP.len() <= GicV2Config::MAX_CPUS, "GICv2 supports at most 8 CPUs");
+    match &C::IRQCHIP {
+        IrqchipConfig::GicV2(_) => {
+            assert!(C::CPU_MAP.len() <= GicV2Config::MAX_CPUS, "GICv2 supports at most 8 CPUs");
+        },
+        IrqchipConfig::GicV3(config) => {
+            assert!(
+                config.redistributors().len() == C::CPU_MAP.len(),
+                "GICv3 requires one redistributor per logical CPU"
+            );
+        },
     }
 
     let mut seen = [false; MAX_GIC_IRQS as usize];

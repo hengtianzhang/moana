@@ -21,7 +21,8 @@
 //! [`BootInfo::spi_intids`] 记录分配给本核的 SPI 硬件 INTID。
 //! 内核须以该表限制 `IrqControl` 的 SPI 领取范围。
 //! 首个用户任务通过内核提供的启动信息获知本核分配到的 SPI INTID。
-//! 加载器在交接前填写 [`BootInfo::irqchip_local_base`] 和 [`BootInfo::irqchip_data`]。
+//! [`BootInfo::irqchip_data`] 保存加载器交接的中断控制器私有数据。
+//! `GICv3` 的重分发器区间由加载器和内核共用的 [`GicV3Config`] 给出。
 //!
 //! ## 私有 RAM 布局
 //!

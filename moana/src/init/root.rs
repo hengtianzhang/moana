@@ -352,7 +352,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
         {
             use crate::arch::SpiBank;
-            k.irq.local_base = arch::local_base::<C>(boot.irqchip_local_base);
+            k.irq.local_base = arch::local_base::<C>(k.cpuid);
             if C::DEEP_SLEEP.is_some_and(|state| state.save_distributor) {
                 let count = banks - 1;
                 if count != 0 {

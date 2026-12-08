@@ -1,6 +1,6 @@
 //! `GICv3` 分发器、重分发器和系统寄存器 CPU 接口的启动初始化。
 //!
-//! 启动核配置常规 SPI。每个核按 MPIDR affinity 找到自己的重分发器，
+//! 启动核配置常规 SPI。每个核按逻辑编号取出重分发器并校验 affinity，
 //! 再配置本核的 SGI、PPI 和 Group 1 CPU 接口。
 
 use moa_barrier::cpu_relax;
@@ -8,10 +8,11 @@ use moa_boot::{FIRST_SPI, GicV3Config, MAX_GIC_IRQS, MmioRanges};
 use moa_mmio::{readl_relaxed, readq_relaxed, writel, writel_relaxed, writeq_relaxed};
 use moa_sizes::Sizes;
 use moa_sync::InitOnce;
-use moa_uapi::{PhysAddr, PhysRange};
+use moa_uapi::PhysRange;
 
 use super::dispatch::Irqchip;
 use crate::config::{IrqTrigger, LoaderConfig, spi_routes};
+use crate::cpus::this_affinity;
 use crate::mmap::{phys_ranges, phys_to_device_virt};
 
 const GICD_CTLR: usize = 0x0000;
@@ -39,6 +40,7 @@ const GIC_PIDR2_ARCH_GICV4: u32 = 0x40;
 const GICR_CTLR: usize = 0x0000;
 const GICR_TYPER: usize = 0x0008;
 const GICR_WAKER: usize = 0x0014;
+const GICR_PIDR2: usize = 0xffe8;
 const GICR_SGI_BASE: usize = usize::SZ_64K;
 
 const GICR_IGROUPR0: usize = 0x0080;
@@ -52,10 +54,6 @@ const GICR_ICFGR1: usize = 0x0c04;
 const GICR_CTLR_RWP: u32 = 1 << 3;
 const GICR_WAKER_PROCESSOR_SLEEP: u32 = 1 << 1;
 const GICR_WAKER_CHILDREN_ASLEEP: u32 = 1 << 2;
-const GICR_TYPER_VLPIS: u64 = 1 << 1;
-const GICR_TYPER_LAST: u64 = 1 << 4;
-const GICR_FRAME_SIZE: usize = usize::SZ_128K;
-const GICR_VLPI_FRAME_SIZE: usize = usize::SZ_128K;
 
 const GIC_INT_DEF_PRI_X4: u32 = 0xa0a0_a0a0;
 const GIC_INT_EN_SET_SGI: u32 = 0x0000_ffff;
@@ -63,44 +61,6 @@ const GIC_INT_EN_CLR_PPI: u32 = 0xffff_0000;
 
 const MPIDR_AFF0_RS_MASK: u64 = 0xf0;
 const REGISTER_WAIT_SPINS: usize = 1_000_000;
-
-/// 读取各重分发器的 `GICR_TYPER`，找到所属 affinity 的标准帧。
-///
-/// # Safety
-/// 所有板型提供的 GICR 窗口须为有效的 Device 映射，帧间距须与硬件一致。
-unsafe fn rdist_base(config: &GicV3Config, mpidr_affinity: u64) -> PhysAddr {
-    // GICR_TYPER.Affinity_Value 将 MPIDR 的 Aff3 放在连续编码的最高字节。
-    let affinity = (((mpidr_affinity >> 32) & 0xff) << 24) | (mpidr_affinity & 0x00ff_ffff);
-    for region in config.redistributors() {
-        // SAFETY: 调用方保证整个 GICR 窗口已映射，并按硬件帧布局遍历。
-        let base = unsafe { phys_to_device_virt(region.start) };
-        let size = usize::try_from(region.end.value() - region.start.value())
-            .expect("GICv3: redistributor window exceeds usize");
-        let mut offset = 0usize;
-        while size.saturating_sub(offset) >= GICR_FRAME_SIZE {
-            let frame = base + offset;
-            // SAFETY: 完整帧在窗口内，GICR_TYPER 是 64 位对齐的只读寄存器。
-            let typer = unsafe { readq_relaxed(frame + GICR_TYPER) };
-            if typer >> 32 == affinity {
-                return PhysAddr::from(region.start.value() + offset as u64);
-            }
-            if typer & GICR_TYPER_LAST != 0 {
-                break;
-            }
-
-            // RD 和 SGI 帧各占 64 KiB。VLPIS 置位时，再跨过 128 KiB 虚拟帧。
-            let stride = if config.redistributor_stride() != 0 {
-                config.redistributor_stride()
-            } else if typer & GICR_TYPER_VLPIS != 0 {
-                GICR_FRAME_SIZE + GICR_VLPI_FRAME_SIZE
-            } else {
-                GICR_FRAME_SIZE
-            };
-            offset = offset.saturating_add(stride);
-        }
-    }
-    panic!("GICv3: redistributor not found for affinity {mpidr_affinity:#010x}");
-}
 
 #[derive(Clone, Copy, Debug)]
 struct Distributor {
@@ -172,25 +132,35 @@ impl Irqchip for GicV3 {
         irq_count
     }
 
-    /// 唤醒本核重分发器，配置本地中断和系统寄存器接口。
+    /// 校验并唤醒本核重分发器，配置本地中断和系统寄存器接口。
     ///
     /// # Safety
     /// 全局初始化须已完成并对本核可见。GICR 窗口须已有有效的 Device 映射，
-    /// EL1 须可访问 GIC 系统寄存器。调用时本核 IRQ 须屏蔽，affinity 须属于本核。
+    /// EL1 须可访问 GIC 系统寄存器。调用时本核 IRQ 须屏蔽，`cpuid` 须属于本核。
     /// 若 `GICR_WAKER` 由固件管理，固件须已唤醒本核的重分发器。
-    unsafe fn init_cpu<C: LoaderConfig>(
-        &self,
-        config: &Self::Config,
-        mpidr_affinity: u64,
-    ) -> PhysAddr {
-        // SAFETY: 调用方保证 GICR 已映射，本核独占对应的重分发器和 CPU 接口。
+    unsafe fn init_cpu<C: LoaderConfig>(&self, config: &Self::Config, cpuid: usize) {
+        let physical = config.redistributors()[cpuid].start;
+        let mpidr = this_affinity();
+        // GICR_TYPER.Affinity_Value 将 MPIDR 的 Aff3 放在连续编码的最高字节。
+        let affinity = (((mpidr >> 32) & 0xff) << 24) | (mpidr & 0x00ff_ffff);
+        // SAFETY: 调用方保证 GICR 已映射。本核验证归属后才写寄存器。
         unsafe {
-            let physical = rdist_base(config, mpidr_affinity);
             let rdist = phys_to_device_virt(physical);
+            let arch = readl_relaxed(rdist + GICR_PIDR2) & GIC_PIDR2_ARCH_MASK;
+            assert!(
+                matches!(arch, GIC_PIDR2_ARCH_GICV3 | GIC_PIDR2_ARCH_GICV4),
+                "GICv3: invalid redistributor for CPU{cpuid} at {:#x}",
+                physical.value()
+            );
+            assert_eq!(
+                readq_relaxed(rdist + GICR_TYPER) >> 32,
+                affinity,
+                "GICv3: redistributor affinity mismatch for CPU{cpuid} at {:#x}",
+                physical.value()
+            );
             wake_rdist(rdist);
             rdist_init(rdist);
             cpu_interface_init(const { needs_rss::<C>() });
-            physical
         }
     }
 

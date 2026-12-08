@@ -44,6 +44,7 @@ pub trait LoaderConfig: BootConfig {
     const SERIAL: SerialConfig;
 
     /// 中断控制器的硬件配置。
+    /// `GICv3` 的重分发器区间按 [`Self::CPU_MAP`] 的顺序排列。
     /// 选择 `GICv3` 时须启用 `CPU_CAP.has_gicv3`。
     /// 从 `EL2` 启动该配置时，`ID_AA64PFR0_EL1.GIC` 须非零。
     const IRQCHIP: IrqchipConfig;

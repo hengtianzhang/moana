@@ -32,15 +32,9 @@ pub(super) struct LocalSnapshot {
 pub(super) struct GicV3;
 
 impl GicV3 {
-    pub(super) fn local_base(config: &GicV3Config, gicr: PhysAddr) -> usize {
-        let sgi = gicr.value() + u64::SZ_64K;
-        assert!(
-            config
-                .redistributors()
-                .iter()
-                .any(|range| { range.start <= gicr && sgi + u64::SZ_64K <= range.end.value() })
-        );
-        arch::phys_to_device(PhysAddr::from(sgi))
+    pub(super) const fn local_base(config: &GicV3Config, cpuid: usize) -> usize {
+        let gicr = config.redistributors()[cpuid].start;
+        arch::phys_to_device(PhysAddr::from(gicr.value() + u64::SZ_64K))
     }
 
     pub(super) unsafe fn send_ipi_groups(operands: &[u64]) {
