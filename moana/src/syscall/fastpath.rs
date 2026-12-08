@@ -11,8 +11,8 @@ use crate::kernel::{CSpaceLookup, CapabilityKind, CapabilitySlot, KernelState, R
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use crate::object::IrqHandlerCap;
 use crate::object::{
-    Endpoint, FrameCap, IpiSignalCap, Notification, Reply, SchedContext, Tcb, TcbSlot, ThreadState,
-    VSpaceCap,
+    Endpoint, EndpointCap, FrameCap, IpiSignalCap, NotificationCap, Reply, ReplyCap, SchedContext,
+    Tcb, TcbSlot, ThreadState, VSpaceCap,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -114,14 +114,15 @@ impl KernelState {
             {
                 return IpcPath::Invoke(slot);
             }
-            let notification = &mut *cap.pointer::<Notification>();
+            let cap = NotificationCap::unchecked_from(cap);
+            let notification = &mut *cap.notification();
             if !notification.waiters.head.is_null()
                 || (!notification.bound.is_null()
                     && (*notification.bound).state == ThreadState::WaitRecv)
             {
                 return IpcPath::Invoke(slot);
             }
-            notification.badge |= cap.data();
+            notification.badge |= cap.badge();
             notification.pending = true;
             IpcPath::Resume
         }
@@ -138,7 +139,7 @@ impl KernelState {
             if !cap.is_kind(CapabilityKind::Endpoint) || !cap.rights().contains(CapRights::WRITE) {
                 return false;
             }
-            let endpoint = cap.pointer::<Endpoint>();
+            let endpoint = EndpointCap::unchecked_from(cap).endpoint();
             (*endpoint).waiters.head.is_null() || (*endpoint).sending
         }
     }
@@ -163,7 +164,7 @@ impl KernelState {
             let poll = matches!(syscall, Syscall::TryRecv | Syscall::TryRecvCall);
             let notification = match cap.kind() {
                 Some(CapabilityKind::Notification) => {
-                    let n = cap.pointer::<Notification>();
+                    let n = NotificationCap::unchecked_from(cap).notification();
                     if !(*n).bound.is_null() && (*n).bound != thread {
                         return false;
                     }
@@ -175,15 +176,17 @@ impl KernelState {
                         else {
                             return false;
                         };
-                        let reply = &slot.cap;
-                        if !reply.is_kind(CapabilityKind::Reply)
-                            || !(*reply.pointer::<Reply>()).thread.is_null()
-                        {
+                        let Some(reply) = ReplyCap::checked_from(&slot.cap) else {
+                            return false;
+                        };
+                        if !(*reply.reply()).thread.is_null() {
                             return false;
                         }
                     }
                     let n = (*thread).notification;
-                    if (n.is_null() || !(*n).pending) && (*cap.pointer::<Endpoint>()).sending {
+                    if (n.is_null() || !(*n).pending)
+                        && (*EndpointCap::unchecked_from(cap).endpoint()).sending
+                    {
                         return false;
                     }
                     n
@@ -257,8 +260,9 @@ impl KernelState {
                 }
                 return IpcPath::Invoke(slot);
             }
-            let badge = target.data();
-            let endpoint = target.pointer::<Endpoint>();
+            let target = EndpointCap::unchecked_from(target);
+            let badge = target.badge();
+            let endpoint = target.endpoint();
             let receiver = (*endpoint).waiters.head;
             if (*endpoint).sending || receiver.is_null() {
                 return IpcPath::Invoke(slot);
@@ -332,14 +336,14 @@ impl KernelState {
             let reply_cap = &(*reply_slot).cap;
             if !endpoint_cap.permits(CapabilityKind::Endpoint, CapRights::READ)
                 || !reply_cap.is_kind(CapabilityKind::Reply)
-                || reply_cap.pointer::<Reply>() != reply
+                || ReplyCap::unchecked_from(reply_cap).reply() != reply
             {
                 return None;
             }
             if !(*server).notification.is_null() && (*(*server).notification).pending {
                 return None;
             }
-            let endpoint = endpoint_cap.pointer::<Endpoint>();
+            let endpoint = EndpointCap::unchecked_from(endpoint_cap).endpoint();
             if (*endpoint).sending && !(*endpoint).waiters.head.is_null() {
                 return None;
             }

@@ -6,8 +6,8 @@ use core::ptr;
 use moa_uapi::{Badge, CAP_ADDRESS_BITS, CapRights, IpcBuffer, MessageInfo};
 
 use crate::arch;
-use crate::kernel::{CapabilityKind, KernelState, resolve_slot_at_depth};
-use crate::object::{Endpoint, Tcb, TcbSlot};
+use crate::kernel::{KernelState, resolve_slot_at_depth};
+use crate::object::{Endpoint, EndpointCap, Tcb, TcbSlot};
 
 impl KernelState {
     /// 只覆盖接收方实际收到的寄存器消息字，保留剩余的寄存器现场。
@@ -109,10 +109,10 @@ impl KernelState {
                     };
                     let cap = &(*slot).cap;
                     if !endpoint.is_null()
-                        && cap.is_kind(CapabilityKind::Endpoint)
-                        && cap.pointer::<Endpoint>() == endpoint
+                        && let Some(cap) = EndpointCap::checked_from(cap)
+                        && cap.endpoint() == endpoint
                     {
-                        (*target).set_badge(index, Badge::from(cap.data()));
+                        (*target).set_badge(index, Badge::from(cap.badge()));
                         unwrapped |= 1 << index;
                     } else {
                         if installed {

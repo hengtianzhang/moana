@@ -5,10 +5,11 @@ use core::mem::{align_of, offset_of, size_of};
 use core::{ptr, result};
 
 use moa_sizes::Sizes;
-use moa_uapi::{CAP_ADDRESS_BITS, CapData, LookupError};
+use moa_uapi::{CAP_ADDRESS_BITS, LookupError};
 
 use super::{CapabilityKind, RawCap};
 use crate::arch;
+use crate::object::CNodeCap;
 use crate::syscall::{InvocationError, Result};
 
 /// 能力派生链节点。后继槽指针的低两位存放派生标志。
@@ -108,8 +109,8 @@ pub(crate) struct CSpaceLookup<'a> {
 impl<'a> CSpaceLookup<'a> {
     #[inline(always)]
     pub(crate) const fn new(root: &'a RawCap) -> Self {
-        let radix = root.cnode_radix();
-        let data = CapData::from(root.data());
+        let radix = CNodeCap::decode_radix(root);
+        let data = CNodeCap::decode_guard(root);
         let single_level =
             root.is_kind(CapabilityKind::CNode) && radix + data.guard_size() == CAP_ADDRESS_BITS;
         let guard = data.guard();
@@ -205,7 +206,7 @@ unsafe fn find_nested_slot(root: &RawCap, path: u64) -> *mut CapabilitySlot {
 ///
 /// # Safety
 ///
-/// root 及其可达 `CNode` 必须满足 [`RawCap::new_cnode`] 的槽表有效性要求。
+/// root 及其可达 `CNode` 必须满足 [`CNodeCap::new_cnode`] 的槽表有效性要求。
 #[inline(always)]
 pub(crate) unsafe fn resolve_slot_at_depth(
     root: &RawCap,
@@ -229,19 +230,19 @@ pub(crate) unsafe fn resolve_slot_at_depth(
 }
 
 unsafe fn walk_cspace(
-    mut root: &RawCap,
+    root: &RawCap,
     path: u64,
     depth: u64,
     exact: bool,
 ) -> result::Result<*mut CapabilitySlot, LookupError> {
-    if !root.is_kind(CapabilityKind::CNode) {
+    let Some(mut cnode) = CNodeCap::checked_from(root) else {
         return Err(LookupError::InvalidRoot);
-    }
+    };
     let mut remaining = depth;
     loop {
-        let data = CapData::from(root.data());
+        let data = cnode.guard_data();
         let guard_bits = data.guard_size();
-        let radix = root.cnode_radix();
+        let radix = cnode.radix();
         if guard_bits > remaining
             || (guard_bits != 0
                 && (path >> (remaining - guard_bits)) & mask(guard_bits) != data.guard())
@@ -261,13 +262,13 @@ unsafe fn walk_cspace(
         remaining -= guard_bits + radix;
         let index = arch::word_to_usize((path >> remaining) & mask(radix));
         // SAFETY: radix 限制槽下标，CNode 存储的有效性由调用方保证。
-        let slot = unsafe { root.pointer::<CapabilitySlot>().add(index) };
+        let slot = unsafe { cnode.slots().add(index) };
         if remaining == 0 {
             return Ok(slot);
         }
         // SAFETY: slot 指向上一行已经检查范围的有效能力槽。
-        root = unsafe { &(*slot).cap };
-        if !root.is_kind(CapabilityKind::CNode) {
+        let raw = unsafe { &(*slot).cap };
+        let Some(next) = CNodeCap::checked_from(raw) else {
             if exact {
                 return Err(LookupError::DepthMismatch {
                     bits_left: remaining.truncate(),
@@ -275,7 +276,8 @@ unsafe fn walk_cspace(
                 });
             }
             return Ok(slot);
-        }
+        };
+        cnode = next;
     }
 }
 

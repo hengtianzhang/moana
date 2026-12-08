@@ -3,56 +3,71 @@
 
 use moa_uapi::{CAP_ADDRESS_BITS, CNodeOp, CapData, CapRights, ErrorCode, LookupError, PhysAddr};
 
-use super::Endpoint;
+use super::EndpointCap;
 use crate::config::KernelConfig;
 use crate::kernel::{
-    CapabilityKind, CapabilitySlot, KernelState, RawCap, mask_rights, resolve_slot_at_depth,
+    Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap, mask_rights, resolve_slot_at_depth,
     update_data,
 };
 use crate::syscall::{Invocation, InvocationError, Result};
 
-impl RawCap {
-    const CNODE_RADIX_MASK: u8 = 0x3f;
+/// 指向能力槽表的能力。
+pub(crate) type CNodeCap = Cap<{ CapabilityKind::CNode }>;
+
+impl CNodeCap {
+    const RADIX_MASK: u8 = 0x3f;
 
     /// # Safety
     /// 地址须指向存活的槽表，radix 须与表大小一致。
     /// `guard_size` 与 radix 之和须在能力地址位宽内。
     pub(crate) const unsafe fn new_cnode(
         physical: PhysAddr,
-        guard: u64,
+        guard: CapData,
         rights: CapRights,
         radix: u8,
     ) -> Self {
         // SAFETY: 调用方保证槽表、位数及 guard 与权限有效。
-        unsafe {
-            Self::new(
-                CapabilityKind::CNode,
-                rights,
-                radix & Self::CNODE_RADIX_MASK,
-                physical,
-                guard,
-            )
-        }
+        unsafe { Self::new(rights, radix & Self::RADIX_MASK, physical, guard.value()) }
+    }
+
+    /// 提取槽索引位数，供一级查找与类型一起判断。
+    #[inline(always)]
+    pub(crate) const fn decode_radix(raw: &RawCap) -> u64 {
+        (raw.meta_private() & Self::RADIX_MASK) as u64
+    }
+
+    #[inline(always)]
+    pub(crate) const fn decode_guard(raw: &RawCap) -> CapData {
+        CapData::from(raw.data())
     }
 
     /// 读取 `CNode` 槽数的以 2 为底的对数。
     #[inline(always)]
-    pub(crate) const fn cnode_radix(&self) -> u64 {
-        (self.meta_private() & Self::CNODE_RADIX_MASK) as u64
+    pub(crate) const fn radix(&self) -> u64 {
+        Self::decode_radix(self.as_raw())
     }
-}
 
-pub(crate) const fn cnode_guard(cap: &RawCap, data: u64) -> Result<u64> {
-    let guard = CapData::from(data);
-    if guard.guard_size() + cap.cnode_radix() > CAP_ADDRESS_BITS {
-        return Err(InvocationError::new(ErrorCode::IllegalOperation));
+    #[inline(always)]
+    pub(crate) const fn guard_data(&self) -> CapData {
+        Self::decode_guard(self.as_raw())
     }
-    let mask = if guard.guard_size() == 0 {
-        0
-    } else {
-        u64::MAX >> (u64::BITS as u64 - guard.guard_size())
-    };
-    Ok(CapData::cnode(guard.guard() & mask, guard.guard_size()).value())
+
+    #[inline(always)]
+    pub(crate) const fn slots(&self) -> *mut CapabilitySlot {
+        self.as_raw().pointer()
+    }
+
+    /// 校验并设置该能力的 guard。
+    pub(crate) const fn with_guard(&self, guard: CapData) -> Result<RawCap> {
+        let guard_size = guard.guard_size();
+        if guard_size + self.radix() > CAP_ADDRESS_BITS {
+            return Err(InvocationError::new(ErrorCode::IllegalOperation));
+        }
+        let mask = if guard_size == 0 { 0 } else { u64::MAX >> (u64::BITS as u64 - guard_size) };
+        let data = CapData::cnode(guard.guard() & mask, guard_size);
+        // SAFETY: guard 已按本槽表的 radix 校验，对象地址和权限保持有效。
+        Ok(unsafe { self.as_raw().with_data(data.value()) })
+    }
 }
 
 impl KernelState {
@@ -72,7 +87,7 @@ impl KernelState {
                 true,
                 false,
             )?;
-            match op {
+            let words = match op {
                 CNodeOp::Delete => return self.delete_slot::<C>(invocation.thread, dest),
                 CNodeOp::Revoke => {
                     while !(*dest).cap.is_empty() && Self::has_children(dest) {
@@ -83,19 +98,20 @@ impl KernelState {
                 },
                 CNodeOp::CancelBadgedSends => {
                     let cap = &(*dest).cap;
-                    if !cap.is_kind(CapabilityKind::Endpoint) || cap.rights() != CapRights::ALL {
+                    if !cap.permits(CapabilityKind::Endpoint, CapRights::ALL) {
                         return Err(InvocationError::new(ErrorCode::IllegalOperation));
                     }
-                    let endpoint = cap.pointer::<Endpoint>();
-                    return self.cancel_badged_sends::<C>(invocation.thread, endpoint, cap.data());
+                    let cap = EndpointCap::unchecked_from(cap);
+                    return self.cancel_badged_sends::<C>(
+                        invocation.thread,
+                        cap.endpoint(),
+                        cap.badge(),
+                    );
                 },
                 CNodeOp::Rotate => return Self::rotate_invocation(invocation, dest),
-                _ => {},
-            }
-            let words = match op {
+                CNodeOp::Move => 4,
                 CNodeOp::Copy | CNodeOp::Mutate => 5,
                 CNodeOp::Mint => 6,
-                _ => 4,
             };
             invocation.require(words, 1)?;
             if !(*dest).cap.is_empty() {
@@ -108,19 +124,21 @@ impl KernelState {
                 true,
                 true,
             )?;
-            require_source(source)?;
-            let mut cap = (*source).cap;
+            let source_cap = &(*source).cap;
+            require_source(source_cap)?;
             if matches!(op, CNodeOp::Copy | CNodeOp::Mint) {
-                cap = mask_rights(&cap, CapRights::from(invocation.word(4)));
+                let mut cap = mask_rights(source_cap, CapRights::from(invocation.word(4)));
                 if op == CNodeOp::Mint {
                     cap = update_data(&cap, invocation.word(5), false)?;
                 }
-                cap = Self::derive_cap(source, &cap)?;
+                let cap = Self::derive_cap(source, &cap)?;
                 Self::insert_cap(source, dest, cap);
             } else {
-                if op == CNodeOp::Mutate {
-                    cap = update_data(&cap, invocation.word(4), true)?;
-                }
+                let cap = if op == CNodeOp::Mutate {
+                    update_data(source_cap, invocation.word(4), true)?
+                } else {
+                    *source_cap
+                };
                 Self::move_cap(source, dest, cap);
             }
             Ok(())
@@ -145,16 +163,18 @@ impl KernelState {
                 true,
                 true,
             )?;
-            require_source(pivot)?;
-            require_source(source)?;
+            let pivot_cap = &(*pivot).cap;
+            let source_cap = &(*source).cap;
+            require_source(pivot_cap)?;
+            require_source(source_cap)?;
             if pivot == source || pivot == dest {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             if dest != source && !(*dest).cap.is_empty() {
                 return Err(InvocationError::new(ErrorCode::DeleteFirst));
             }
-            let pivot_cap = update_data(&(*pivot).cap, invocation.word(2), true)?;
-            let source_cap = update_data(&(*source).cap, invocation.word(5), true)?;
+            let pivot_cap = update_data(pivot_cap, invocation.word(2), true)?;
+            let source_cap = update_data(source_cap, invocation.word(5), true)?;
             if source == dest {
                 Self::swap_caps(pivot, source);
                 (*dest).cap = pivot_cap;
@@ -168,9 +188,8 @@ impl KernelState {
     }
 }
 
-unsafe fn require_source(slot: *mut CapabilitySlot) -> Result<()> {
-    // SAFETY: 调用方已完成槽寻址，这里只读取能力类型。
-    if unsafe { (*slot).cap.is_empty() } {
+const fn require_source(cap: &RawCap) -> Result<()> {
+    if cap.is_empty() {
         Err(InvocationError::Lookup {
             source: true,
             reason: LookupError::MissingCapability { bits_left: 0 },

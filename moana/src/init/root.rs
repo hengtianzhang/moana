@@ -17,10 +17,12 @@ use crate::arch::{self, TrapFrame};
 use crate::config;
 use crate::config::KernelConfig;
 use crate::init::Memblock;
-use crate::kernel::{CapabilityKind, CapabilitySlot, KERNEL, KernelState, Mapping, RawCap};
+use crate::kernel::{CapabilitySlot, KERNEL, KernelState, Mapping};
 use crate::object::{
-    AsidPool, AsidPoolCap, FpContext, FrameCap, IrqState, PageTableCap, Refill, SchedContext, Tcb,
-    TcbCap, TcbSlot, ThreadState, UntypedRegion, VSpaceCap,
+    AsidControlCap, AsidPool, AsidPoolCap, AsidTable, CNodeCap, DomainControlCap, FpContext,
+    FpContextCap, FrameCap, IrqControlCap, IrqState, PageTableCap, PowerControlCap, Refill,
+    SchedContext, SchedContextCap, SchedControlCap, Tcb, TcbCap, TcbSlot, ThreadState, UntypedCap,
+    UntypedRegion, VSpaceCap,
 };
 
 #[moa_sec_macros::init]
@@ -150,21 +152,21 @@ unsafe fn root_cnode(
         let bytes = (slots * size_of::<CapabilitySlot>()) as u64;
         let cnode = allocate::<CapabilitySlot>(memblock, bytes, bytes);
         let radix = moa_align::floor_log2(slots).truncate();
-        let root_cap = RawCap::new_cnode(
+        let root_cap = CNodeCap::new_cnode(
             arch::virt_to_phys(cnode as u64),
-            CapData::cnode(0, CAP_ADDRESS_BITS - u64::from(radix)).value(),
+            CapData::cnode(0, CAP_ADDRESS_BITS - u64::from(radix)),
             CapRights::ALL,
             radix,
         );
         cnode
             .add(arch::word_to_usize(InitialCap::RootCNode.value()))
-            .write(CapabilitySlot::new(root_cap));
+            .write(CapabilitySlot::new(root_cap.into_raw()));
         for (slot, cap) in [
             (InitialCap::RootTcb, TcbCap::new_tcb(arch::virt_to_phys(tcb as u64)).into_raw()),
             (InitialCap::RootVSpace, VSpaceCap::new_vspace(pages.pgd, ROOT_ASID).into_raw()),
             (
                 InitialCap::AsidPool,
-                AsidPoolCap::new_pool(arch::virt_to_phys(pool as u64), 0).into_raw(),
+                AsidPoolCap::new_registered(arch::virt_to_phys(pool as u64), 0).into_raw(),
             ),
             (
                 InitialCap::IpcBufferFrame,
@@ -180,27 +182,29 @@ unsafe fn root_cnode(
         ] {
             cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(cap));
         }
-        for (slot, kind, address, data) in [
-            (InitialCap::RootFpContext, CapabilityKind::FpContext, (*tcb).fp as u64, 0),
+        for (slot, cap) in [
+            (
+                InitialCap::RootFpContext,
+                FpContextCap::new_with_rights_phys(
+                    CapRights::ALL,
+                    arch::virt_to_phys((*tcb).fp as u64),
+                )
+                .into_raw(),
+            ),
             (
                 InitialCap::RootSchedContext,
-                CapabilityKind::SchedContext,
-                sc as u64,
-                ROOT_SC_CAPACITY,
+                SchedContextCap::new_sched_context(arch::virt_to_phys(sc as u64), ROOT_SC_CAPACITY)
+                    .into_raw(),
             ),
+            (InitialCap::SchedControl, SchedControlCap::new_with_rights(CapRights::ALL).into_raw()),
+            (InitialCap::IrqControl, IrqControlCap::new_with_rights(CapRights::ALL).into_raw()),
+            (InitialCap::AsidControl, AsidControlCap::new_with_rights(CapRights::ALL).into_raw()),
+            (
+                InitialCap::DomainControl,
+                DomainControlCap::new_with_rights(CapRights::ALL).into_raw(),
+            ),
+            (InitialCap::PowerControl, PowerControlCap::new_with_rights(CapRights::ALL).into_raw()),
         ] {
-            cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(
-                RawCap::new_with_rights_virt_data(kind, CapRights::ALL, address, data),
-            ));
-        }
-        for (slot, kind) in [
-            (InitialCap::SchedControl, CapabilityKind::SchedControl),
-            (InitialCap::IrqControl, CapabilityKind::IrqControl),
-            (InitialCap::AsidControl, CapabilityKind::AsidControl),
-            (InitialCap::DomainControl, CapabilityKind::DomainControl),
-            (InitialCap::PowerControl, CapabilityKind::PowerControl),
-        ] {
-            let cap = RawCap::new_with_rights(kind, CapRights::ALL);
             cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(cap));
         }
         for (slot, dest) in [
@@ -259,7 +263,7 @@ unsafe fn publish_regions<C: KernelConfig>(
             records.add(index).write(BootMemory { range: *range, slot: next, kind });
             assert!(next < 1 << radix);
             cnode.add(arch::word_to_usize(next)).write(CapabilitySlot::new(
-                RawCap::initial_untyped(arch::virt_to_phys(descriptor as u64), kind),
+                UntypedCap::initial_untyped(arch::virt_to_phys(descriptor as u64), kind).into_raw(),
             ));
             next += 1;
         });
@@ -357,8 +361,11 @@ pub(super) unsafe fn start<C: KernelConfig>(
             }
         }
 
+        let (bytes, align) = const { AsidTable::storage_layout::<C>() };
+        let asids = allocate::<u8>(memblock, bytes, align);
+        k.vm.asids = AsidTable::from_storage::<C>(asids);
         let pool = allocate::<AsidPool>(memblock, u64::SZ_4K, u64::SZ_4K);
-        k.vm.asids.register_initial(pool, ROOT_ASID, arch::phys_to_virt_ptr(pages.pgd));
+        k.vm.asids.register_initial::<C>(pool, ROOT_ASID, arch::phys_to_virt_ptr(pages.pgd));
         let empty = allocate::<u8>(memblock, u64::SZ_4K, u64::SZ_4K);
         k.vm.empty_mmu = arch::virt_to_phys(empty as u64).value();
         let tcb = allocate::<Tcb>(memblock, size_of::<Tcb>() as u64, align_of::<Tcb>() as u64);

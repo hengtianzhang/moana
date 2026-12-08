@@ -4,5 +4,5 @@
 mod context;
 mod refill;
 
-pub(crate) use context::SchedContext;
+pub(crate) use context::{SchedContext, SchedContextCap};
 pub(crate) use refill::Refill;

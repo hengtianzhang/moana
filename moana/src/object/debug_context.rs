@@ -7,7 +7,7 @@ use moa_boot::USER_STACK_TOP;
 use moa_uapi::{BreakpointAccess, BreakpointType, DebugContextOp, ErrorCode};
 
 use super::Tcb;
-use crate::kernel::{CapabilityKind, KernelState};
+use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
 
 const STEP_SLOT: usize = 32;
@@ -168,6 +168,15 @@ impl DebugContext {
     }
 }
 
+pub(crate) type DebugContextCap = Cap<{ CapabilityKind::DebugContext }>;
+
+impl DebugContextCap {
+    #[inline(always)]
+    pub(crate) const fn context(&self) -> *mut DebugContext {
+        self.as_raw().pointer()
+    }
+}
+
 impl KernelState {
     pub(crate) unsafe fn detach_debug(&mut self, current: *mut Tcb, context: *mut DebugContext) {
         // SAFETY: 对象和已绑定的线程由本核保活，双方的链接在同一入口清除。
@@ -188,7 +197,7 @@ impl KernelState {
         let breaks = usize::from(self.context.debug.slot_counts.breakpoint_count);
         // SAFETY: 分发器和能力派生链保活调试对象，绑定期间目标线程由本核独占。
         unsafe {
-            let context = (*request.slot).cap.pointer::<DebugContext>();
+            let context = DebugContextCap::unchecked_from(&(*request.slot).cap).context();
             let state = &mut *context;
             match op {
                 DebugContextOp::Bind => {

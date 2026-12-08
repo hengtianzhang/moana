@@ -8,16 +8,18 @@ use core::ptr;
 use moa_time::Tick;
 use moa_types::repr_enum;
 use moa_uapi::{
-    CapRights, CopyRegistersFlags, ErrorCode, IpcBuffer, PhysAddr, ReadRegistersFlags, TcbOp,
-    UserContext, WriteRegistersFlags,
+    CapData, CapRights, CopyRegistersFlags, ErrorCode, IpcBuffer, PhysAddr, ReadRegistersFlags,
+    TcbOp, UserContext, WriteRegistersFlags,
 };
 
-use super::{DebugContext, FpContext, FrameCap, Notification, Reply, SchedContext};
-use crate::arch::TrapFrame;
+use super::{
+    CNodeCap, DebugContext, FpContext, FrameCap, Notification, NotificationCap, Reply, SchedContext,
+};
+use crate::arch::{self, TrapFrame};
 use crate::config::KernelConfig;
 use crate::kernel::{
     Cap, CapabilityKind, CapabilitySlot, FaultState, KernelState, PendingSend, RawCap, ThreadLinks,
-    WaitQueue, update_data,
+    WaitQueue,
 };
 use crate::syscall::{Invocation, InvocationError, Result};
 
@@ -202,6 +204,17 @@ impl TcbCap {
         unsafe { Self::new_with_rights_phys(CapRights::ALL, physical) }
     }
 
+    /// # Safety
+    /// 地址须指向对齐且由本核独占的 TCB 存储。
+    #[inline(never)]
+    pub(super) const unsafe fn retype(physical: PhysAddr) -> Self {
+        // SAFETY: Retype 已验证存储范围，初始化后才发布能力。
+        unsafe {
+            arch::phys_to_virt_ptr::<Tcb>(physical).write(Tcb::STOPPED);
+            Self::new_tcb(physical)
+        }
+    }
+
     #[inline(always)]
     const fn thread(&self) -> *mut Tcb {
         self.as_raw().pointer()
@@ -305,7 +318,7 @@ impl KernelState {
                     {
                         return Err(InvocationError::new(ErrorCode::IllegalOperation));
                     }
-                    let notification = cap.pointer::<Notification>();
+                    let notification = NotificationCap::unchecked_from(cap).notification();
                     if !(*notification).bound.is_null() || !(*notification).waiters.head.is_null() {
                         return Err(InvocationError::new(ErrorCode::IllegalOperation));
                     }
@@ -391,11 +404,13 @@ impl KernelState {
     unsafe fn cnode_cap(source: *mut CapabilitySlot, cnode_data: u64) -> Result<RawCap> {
         // SAFETY: 源槽已经过调用者的 CSpace 查找。
         unsafe {
-            let cap = &(*source).cap;
-            if !cap.is_kind(CapabilityKind::CNode) {
-                return Err(InvocationError::new(ErrorCode::IllegalOperation));
-            }
-            let cap = if cnode_data == 0 { cap } else { &update_data(cap, cnode_data, false)? };
+            let cnode = CNodeCap::checked_from(&(*source).cap)
+                .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
+            let cap = if cnode_data == 0 {
+                cnode.as_raw()
+            } else {
+                &cnode.with_guard(CapData::from(cnode_data))?
+            };
             Self::derive_cap(source, cap)
         }
     }

@@ -7,8 +7,10 @@ use moa_uapi::{DomainControlOp, ErrorCode};
 use super::Tcb;
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{CapabilityKind, DomainEntry, KernelState};
+use crate::kernel::{Cap, CapabilityKind, DomainEntry, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
+
+pub(crate) type DomainControlCap = Cap<{ CapabilityKind::DomainControl }>;
 
 impl KernelState {
     pub(crate) unsafe fn invoke_domain_control<C: KernelConfig>(

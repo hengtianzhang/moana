@@ -4,7 +4,7 @@
 use moa_uapi::CapRights;
 
 use crate::kernel::{KernelState, RawCap};
-use crate::object::{Endpoint, Reply, Tcb, ThreadState};
+use crate::object::{Endpoint, EndpointCap, Reply, Tcb, ThreadState};
 
 /// 线程阻塞在 Endpoint 发送队列时保留的参数。
 #[repr(C)]
@@ -33,18 +33,19 @@ impl KernelState {
     ) {
         // SAFETY: 调用方已验证 Endpoint 能力及写权限，队列和线程由本核独占。
         unsafe {
-            let endpoint = cap.pointer::<Endpoint>();
+            let cap = EndpointCap::unchecked_from(&cap);
+            let endpoint = cap.endpoint();
             if !(*endpoint).sending && !(*endpoint).waiters.head.is_null() {
                 let receiver = (*endpoint).waiters.head;
                 let reply = (*receiver).reply;
                 Self::remove_waiter(receiver);
-                Self::deliver(sender, receiver, endpoint, cap.data(), cap.rights());
+                Self::deliver(sender, receiver, endpoint, cap.badge(), cap.rights());
                 self.establish_call(sender, receiver, reply, call, donate, cap.rights());
                 (*receiver).state = ThreadState::Runnable;
                 self.enqueue_ready(receiver);
             } else if blocking {
                 (*sender).pending_send =
-                    PendingSend { badge: cap.data(), rights: cap.rights(), call, donate };
+                    PendingSend { badge: cap.badge(), rights: cap.rights(), call, donate };
                 (*sender).state = ThreadState::WaitSend;
                 self.append_waiter(Endpoint::wait_queue(endpoint), sender);
             }

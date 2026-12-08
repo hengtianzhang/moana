@@ -42,7 +42,7 @@ impl KernelState {
         let mapping = vspace.mapping();
         mapping.vaddr() == 0
             && mapping.asid() != 0
-            && self.vm.asids.root(mapping.asid()) == cap.pointer::<u64>()
+            && self.vm.asids.lookup_root(mapping.asid()) == cap.pointer::<u64>()
     }
 
     #[inline(always)]
@@ -99,7 +99,7 @@ impl KernelState {
         self.syscall.restore_registers = true;
         if final_cap {
             // SAFETY: 最后一份能力仍保活根页表，只删除与此根表一致的登记。
-            unsafe { self.vm.asids.delete_root(cap.mapping().asid(), cap.as_raw().pointer()) };
+            unsafe { self.vm.asids.remove_root(cap.mapping().asid(), cap.as_raw().pointer()) };
         }
     }
 }

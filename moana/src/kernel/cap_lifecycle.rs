@@ -3,14 +3,15 @@
 
 use core::ptr;
 
-use moa_uapi::{CapRights, ErrorCode};
+use moa_uapi::{CapData, CapRights, ErrorCode};
 
 use super::{CapabilityKind, CapabilitySlot, KernelState, Mapping, MdbNode, RawCap};
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::object::{
-    AsidPoolCap, Endpoint, FrameCap, IpiSignalCap, IrqHandlerCap, PageTableCap, Reply,
-    SchedContext, Tcb, VSpaceCap, cnode_guard,
+    AsidPoolCap, CNodeCap, DebugContextCap, Endpoint, EndpointCap, FpContextCap, FrameCap,
+    IpiSignalCap, IrqHandlerCap, NotificationCap, PageTableCap, ReplyCap, SchedContextCap, Tcb,
+    UntypedCap, VSpaceCap,
 };
 use crate::syscall::{InvocationError, Result};
 
@@ -32,7 +33,7 @@ impl KernelState {
                     Err(illegal)
                 },
                 Some(CapabilityKind::AsidPool)
-                    if AsidPoolCap::try_from_configured(cap).is_none() =>
+                    if AsidPoolCap::checked_from_registered(cap).is_none() =>
                 {
                     Err(illegal)
                 },
@@ -71,12 +72,15 @@ impl KernelState {
                     old.kind(),
                     Some(CapabilityKind::Endpoint | CapabilityKind::Notification)
                 ) && old.data() != cap.data());
-            let exhaust = untyped
+            if untyped
                 && cap.is_kind(CapabilityKind::Untyped)
                 && old.physical_address().value() == cap.physical_address().value()
-                && old.untyped_bounds().1 == cap.untyped_bounds().1;
-            if exhaust {
-                (*source).cap = old.with_untyped_cursor(old.untyped_bounds().1);
+            {
+                let old = UntypedCap::unchecked_from(old);
+                let length = old.bounds().1;
+                if length == UntypedCap::unchecked_from(&cap).bounds().1 {
+                    (*source).cap = old.with_cursor(length);
+                }
             }
             let next = (*source).mdb.next();
             (*dest).cap = cap;
@@ -165,7 +169,7 @@ impl KernelState {
                 return false;
             }
             if a.is_kind(CapabilityKind::Untyped) {
-                let (start, bytes) = a.untyped_bounds();
+                let (start, bytes) = UntypedCap::unchecked_from(a).bounds();
                 return Self::object_physical_address(b)
                     .is_some_and(|address| address >= start && address - start < bytes);
             }
@@ -215,7 +219,10 @@ impl KernelState {
 
     fn object_physical_address(cap: &RawCap) -> Option<u64> {
         match cap.kind() {
-            Some(CapabilityKind::Untyped) => Some(cap.untyped_bounds().0),
+            Some(CapabilityKind::Untyped) => {
+                // SAFETY: 已匹配 Untyped 类型。
+                Some(unsafe { UntypedCap::unchecked_from(cap) }.bounds().0)
+            },
             None
             | Some(
                 CapabilityKind::SchedControl
@@ -237,9 +244,9 @@ pub(crate) const fn update_data(cap: &RawCap, data: u64, preserve: bool) -> Resu
             }
             data
         },
-        Some(CapabilityKind::CNode) => match cnode_guard(cap, data) {
-            Ok(guard) => guard,
-            Err(error) => return Err(error),
+        Some(CapabilityKind::CNode) => {
+            // SAFETY: 已匹配 CNode 类型。
+            return unsafe { CNodeCap::unchecked_from(cap) }.with_guard(CapData::from(data));
         },
         _ => cap.data(),
     };
@@ -330,22 +337,24 @@ impl KernelState {
         unsafe {
             match cap.kind() {
                 Some(CapabilityKind::Endpoint) if final_cap => {
-                    self.cancel_waiters(Endpoint::wait_queue(cap.pointer()));
+                    self.cancel_waiters(Endpoint::wait_queue(
+                        EndpointCap::unchecked_from(cap).endpoint(),
+                    ));
                 },
                 Some(CapabilityKind::Notification) if final_cap => {
-                    self.finalise_notification(cap.pointer());
+                    self.finalise_notification(NotificationCap::unchecked_from(cap).notification());
                 },
                 Some(CapabilityKind::Reply) if final_cap => {
-                    self.cancel_reply(cap.pointer::<Reply>(), true);
+                    self.cancel_reply(ReplyCap::unchecked_from(cap).reply(), true);
                 },
                 Some(CapabilityKind::SchedContext) if final_cap => {
-                    self.forget_sc::<C>(cap.pointer::<SchedContext>());
+                    self.forget_sc::<C>(SchedContextCap::unchecked_from(cap).context());
                 },
                 Some(CapabilityKind::FpContext) if final_cap => {
-                    self.detach_fp_context(current, cap.pointer());
+                    self.detach_fp_context(current, FpContextCap::unchecked_from(cap).context());
                 },
                 Some(CapabilityKind::DebugContext) if final_cap => {
-                    self.detach_debug(current, cap.pointer());
+                    self.detach_debug(current, DebugContextCap::unchecked_from(cap).context());
                 },
                 Some(CapabilityKind::Tcb) if final_cap => {
                     return Ok(self.finalise_tcb(current, cap));
@@ -354,7 +363,7 @@ impl KernelState {
                     return Ok(RawCap::new_with_phys_data(
                         CapabilityKind::Zombie,
                         cap.physical_address(),
-                        1 << cap.cnode_radix(),
+                        1 << CNodeCap::unchecked_from(cap).radix(),
                     ));
                 },
                 Some(CapabilityKind::Frame) => {
@@ -367,8 +376,8 @@ impl KernelState {
                     self.finalise_vspace(VSpaceCap::unchecked_from(cap), final_cap);
                 },
                 Some(CapabilityKind::AsidPool) => {
-                    if let Some(pool) = AsidPoolCap::try_from_configured(cap) {
-                        self.finalise_asid_pool::<C>(pool, final_cap)?;
+                    if let Some(pool) = AsidPoolCap::checked_from_registered(cap) {
+                        self.finalise_asid_pool::<C>(pool, final_cap);
                     }
                 },
                 Some(CapabilityKind::IrqHandler) if final_cap => {

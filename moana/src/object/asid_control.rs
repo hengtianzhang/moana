@@ -4,8 +4,10 @@
 use moa_uapi::{AsidControlOp, ErrorCode};
 
 use crate::config::KernelConfig;
-use crate::kernel::KernelState;
+use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
+
+pub(crate) type AsidControlCap = Cap<{ CapabilityKind::AsidControl }>;
 
 impl KernelState {
     pub(crate) unsafe fn invoke_asid_control<C: KernelConfig>(

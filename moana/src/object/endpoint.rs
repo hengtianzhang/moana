@@ -5,7 +5,7 @@ use core::ptr;
 
 use super::{Tcb, ThreadState};
 use crate::config::KernelConfig;
-use crate::kernel::{Badge, KernelState, Ring, WaitQueue};
+use crate::kernel::{Badge, Cap, CapabilityKind, KernelState, Ring, WaitQueue};
 use crate::syscall::Result;
 
 /// 同步会合点，一条按优先级排列的双向等待队列。
@@ -134,6 +134,20 @@ impl Endpoint {
                 *slot = replacement;
             }
         }
+    }
+}
+
+pub(crate) type EndpointCap = Cap<{ CapabilityKind::Endpoint }>;
+
+impl EndpointCap {
+    #[inline(always)]
+    pub(crate) const fn endpoint(&self) -> *mut Endpoint {
+        self.as_raw().pointer()
+    }
+
+    #[inline(always)]
+    pub(crate) const fn badge(&self) -> u64 {
+        self.as_raw().data()
     }
 }
 

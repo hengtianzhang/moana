@@ -26,16 +26,6 @@ impl VmState {
     }
 }
 
-// VmState 自身按 8 字节对齐，登记表的 16 字节对齐取决于它在 KernelState 中的位置。
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-const _: () = {
-    use core::mem::offset_of;
-
-    use moa_sizes::Sizes;
-
-    assert!(moa_align::is_aligned(offset_of!(KernelState, vm.asids), usize::SZ_16));
-};
-
 newtype! {
     /// Frame、PageTable 和 VSpace 能力的映射记录。ASID 为零表示未映射。
     pub(crate) struct Mapping(u64);
@@ -74,16 +64,12 @@ impl Walk {
         // SAFETY: 调用方已确认此项仍属于待撤销映射，本核独占页表写入。
         unsafe {
             ptr::write_volatile(self.slot, 0);
-            #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-            {
-                if self.leaf() {
-                    arch::tlb_invalidate_asid_va(asid, address);
-                } else {
-                    arch::tlb_invalidate_asid(asid);
-                }
+            if self.leaf() {
+                arch::tlb_invalidate_asid_va(asid, address);
+            } else {
+                arch::tlb_invalidate_asid(asid);
             }
         }
-        let _ = (asid, address);
     }
 }
 
@@ -127,8 +113,8 @@ pub(crate) unsafe fn install_entry(slot: *mut u64, descriptor: Descriptor) {
 
 impl KernelState {
     #[inline(always)]
-    pub(crate) fn root_for_asid(&self, identifier: u16) -> Result<*mut u64> {
-        let root = self.vm.asids.root(identifier);
+    pub(crate) fn root_for_asid(&self, asid: u16) -> Result<*mut u64> {
+        let root = self.vm.asids.lookup_root(asid);
         if root.is_null() { Err(failed_lookup(0)) } else { Ok(root) }
     }
 

@@ -4,8 +4,10 @@
 use moa_uapi::{ErrorCode, IrqControlOp};
 
 use crate::config::KernelConfig;
-use crate::kernel::KernelState;
+use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
+
+pub(crate) type IrqControlCap = Cap<{ CapabilityKind::IrqControl }>;
 
 impl KernelState {
     pub(crate) unsafe fn invoke_irq_control<C: KernelConfig>(

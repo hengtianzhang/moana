@@ -3,11 +3,11 @@
 
 use moa_time::Tick;
 
-use super::{CapabilityKind, KernelState};
+use super::KernelState;
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use crate::arch::Gic;
 use crate::config::KernelConfig;
-use crate::object::{IrqState, Notification, Tcb};
+use crate::object::{IrqState, NotificationCap, Tcb};
 
 /// 本核中断控制器及各中断号的交付状态。
 #[derive(Debug)]
@@ -55,11 +55,8 @@ impl KernelState {
                 }
                 if !state.is_null() {
                     (*state).enabled_by_ack = false;
-                    let notification = &(*state).notification.cap;
-                    if notification.is_kind(CapabilityKind::Notification) {
-                        let target = notification.pointer::<Notification>();
-                        let badge = notification.data();
-                        self.send_signal(target, badge);
+                    if let Some(cap) = NotificationCap::checked_from(&(*state).notification.cap) {
+                        self.send_signal(cap.notification(), cap.badge());
                     }
                 }
             }

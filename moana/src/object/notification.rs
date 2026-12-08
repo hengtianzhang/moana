@@ -4,7 +4,7 @@
 use core::ptr;
 
 use super::{SchedContext, Tcb};
-use crate::kernel::{KernelState, WaitQueue};
+use crate::kernel::{Cap, CapabilityKind, KernelState, WaitQueue};
 
 /// 通知对象，独立保存待处理状态，零 badge 也可以是有效信号。
 #[repr(C)]
@@ -27,6 +27,20 @@ impl Notification {
             bound: ptr::null_mut(),
             sc: ptr::null_mut(),
         }
+    }
+}
+
+pub(crate) type NotificationCap = Cap<{ CapabilityKind::Notification }>;
+
+impl NotificationCap {
+    #[inline(always)]
+    pub(crate) const fn notification(&self) -> *mut Notification {
+        self.as_raw().pointer()
+    }
+
+    #[inline(always)]
+    pub(crate) const fn badge(&self) -> u64 {
+        self.as_raw().data()
     }
 }
 

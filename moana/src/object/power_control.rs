@@ -6,8 +6,10 @@ use moa_uapi::{CpuState, ErrorCode, PowerControlOp};
 
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::KernelState;
+use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
+
+pub(crate) type PowerControlCap = Cap<{ CapabilityKind::PowerControl }>;
 
 const fn denied() -> InvocationError {
     InvocationError::new(ErrorCode::IllegalOperation)
@@ -41,7 +43,8 @@ impl KernelState {
         request: &Invocation,
     ) -> Result<()> {
         let op = PowerControlOp::try_from(request.label).ok_or_else(denied)?;
-        let rights = unsafe { (*request.slot).cap.rights() };
+        // SAFETY: 分发已匹配 PowerControl 类型。
+        let rights = unsafe { PowerControlCap::unchecked_from(&(*request.slot).cap) }.rights();
         if !rights.contains(op.required_right()) {
             return Err(denied());
         }

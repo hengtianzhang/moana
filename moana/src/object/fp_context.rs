@@ -8,7 +8,7 @@ use moa_uapi::{ErrorCode, FpContextOp, UserFpContext};
 
 use super::Tcb;
 use crate::arch;
-use crate::kernel::{CapabilityKind, KernelState};
+use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
 
 /// `AArch64` 用户浮点现场和反向 TCB 绑定。全零表示初始的未绑定对象。
@@ -35,6 +35,15 @@ impl FpContext {
             (*thread).fp = context;
         }
         Ok(())
+    }
+}
+
+pub(crate) type FpContextCap = Cap<{ CapabilityKind::FpContext }>;
+
+impl FpContextCap {
+    #[inline(always)]
+    pub(crate) const fn context(&self) -> *mut FpContext {
+        self.as_raw().pointer()
     }
 }
 
@@ -69,7 +78,7 @@ impl KernelState {
         let illegal = InvocationError::new(ErrorCode::IllegalOperation);
         // SAFETY: 能力保活 FP 对象和目标 TCB，当前入口独占本核。
         unsafe {
-            let context = (*request.slot).cap.pointer::<FpContext>();
+            let context = FpContextCap::unchecked_from(&(*request.slot).cap).context();
             match FpContextOp::try_from(request.label).ok_or(illegal)? {
                 FpContextOp::Bind => {
                     request.require(0, 1)?;

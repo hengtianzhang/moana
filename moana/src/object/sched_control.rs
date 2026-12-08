@@ -4,11 +4,13 @@
 use moa_time::{NSEC_PER_SEC, Tick, TimeNs};
 use moa_uapi::{ErrorCode, SchedContextFlags, SchedControlOp};
 
-use super::SchedContext;
+use super::{SchedContext, SchedContextCap};
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{CapabilityKind, KernelState};
+use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
+
+pub(crate) type SchedControlCap = Cap<{ CapabilityKind::SchedControl }>;
 
 impl KernelState {
     pub(crate) unsafe fn invoke_sched_control<C: KernelConfig>(
@@ -21,10 +23,7 @@ impl KernelState {
         request.require(5, 1)?;
         // SAFETY: 消息长度和附带能力数已检查。
         unsafe {
-            let cap = request.cap(0);
-            if !cap.is_kind(CapabilityKind::SchedContext) {
-                return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
-            }
+            let cap: &SchedContextCap = request.typed_cap(0)?;
             let budget_ns = TimeNs::from(request.word(0));
             let period_ns = TimeNs::from(request.word(1));
             let extra = request.word(2);
@@ -44,11 +43,11 @@ impl KernelState {
                 Self::nanos_to_ticks::<C>(period_ns, true)
                     .ok_or_else(|| InvocationError::range(budget_ns.value(), maximum.value()))?
             };
-            let max_extra = cap.data() - SchedContext::MIN_REFILLS;
+            let max_extra = cap.capacity() - SchedContext::MIN_REFILLS;
             if extra > max_extra {
                 return Err(InvocationError::range(0, max_extra));
             }
-            let sc = cap.pointer::<SchedContext>();
+            let sc = cap.context();
             let preserve = (*sc).refills.is_configured()
                 && (!(*sc).owner.is_null()
                     || !(*sc).notification.is_null()

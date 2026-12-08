@@ -6,19 +6,20 @@ use core::ptr;
 
 use moa_sizes::Sizes;
 use moa_uapi::{
-    BootMemoryKind, CAP_ADDRESS_BITS, CapRights, ErrorCode, LookupError, ObjectType, PhysAddr,
-    PhysRange, UntypedOp,
+    BootMemoryKind, CAP_ADDRESS_BITS, CapData, CapRights, ErrorCode, LookupError, ObjectType,
+    PhysAddr, PhysRange, UntypedOp,
 };
 
 use super::{
-    AsidPool, AsidPoolCap, DebugContext, Endpoint, FpContext, FrameCap, IpiSignalCap,
-    IrqHandlerCap, IrqState, Notification, PageTableCap, Refill, Reply, SchedContext, Tcb, TcbCap,
-    VSpaceCap,
+    AsidPool, AsidPoolCap, CNodeCap, DebugContext, DebugContextCap, Endpoint, EndpointCap,
+    FpContext, FpContextCap, FrameCap, IpiSignalCap, IrqHandlerCap, IrqState, Notification,
+    NotificationCap, PageTableCap, Refill, Reply, ReplyCap, SchedContext, SchedContextCap, Tcb,
+    TcbCap, VSpaceCap,
 };
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{
-    CapabilityKind, CapabilitySlot, KernelState, Mapping, RawCap, resolve_slot_at_depth,
+    Cap, CapabilityKind, CapabilitySlot, KernelState, Mapping, RawCap, resolve_slot_at_depth,
 };
 use crate::syscall::{Invocation, InvocationError, Result};
 
@@ -35,7 +36,10 @@ impl UntypedRegion {
     }
 }
 
-impl RawCap {
+/// 尚未重类型化的物理内存能力。
+pub(crate) type UntypedCap = Cap<{ CapabilityKind::Untyped }>;
+
+impl UntypedCap {
     const UNTYPED_SIZE_MASK: u8 = 0x3f;
     const UNTYPED_DEVICE_BIT: u8 = 1 << 6;
 
@@ -59,29 +63,29 @@ impl RawCap {
         let private =
             (bits & Self::UNTYPED_SIZE_MASK) | if device { Self::UNTYPED_DEVICE_BIT } else { 0 };
         // SAFETY: 调用方保证 Untyped 私有编码与后备区间一致。
-        unsafe { Self::new(CapabilityKind::Untyped, CapRights::ALL, private, physical, data) }
+        unsafe { Self::new(CapRights::ALL, private, physical, data) }
     }
 
-    const fn untyped_encoded_size(&self) -> u64 {
+    const fn encoded_size(&self) -> u64 {
         (self.meta_private() & Self::UNTYPED_SIZE_MASK) as u64
     }
 
-    const fn untyped_size_bits(&self) -> u64 {
-        self.untyped_encoded_size() & !(Self::SHARED_UNTYPED_BIT as u64)
+    const fn size_bits(&self) -> u64 {
+        self.encoded_size() & !(Self::SHARED_UNTYPED_BIT as u64)
     }
 
-    const fn untyped_shared_bit(&self) -> u8 {
-        self.untyped_encoded_size().truncate::<u8>() & Self::SHARED_UNTYPED_BIT
+    const fn shared_bit(&self) -> u8 {
+        self.encoded_size().truncate::<u8>() & Self::SHARED_UNTYPED_BIT
     }
 
-    const fn untyped_is_device(&self) -> bool {
+    const fn is_device(&self) -> bool {
         self.meta_private() & Self::UNTYPED_DEVICE_BIT != 0
     }
 
     /// 创建子 Untyped。能装入 32 位的长度和游标均按 8 字节计，放在同一个数据字内。
     ///
     /// # Safety
-    /// 父能力须为 Untyped，物理范围须由 Retype 验证。超过精确编码上限的大小必须为 2 的幂。
+    /// 物理范围须由 Retype 验证。超过精确编码上限的大小必须为 2 的幂。
     unsafe fn child_untyped(&self, physical: PhysAddr, size: u64) -> Self {
         let (bits, data) = if size <= UntypedOp::MAX_EXACT_SIZE {
             (Self::EXACT_UNTYPED, (size / u64::SZ_8) << u32::BITS)
@@ -89,60 +93,54 @@ impl RawCap {
             (size.trailing_zeros().truncate(), 0)
         };
         // SAFETY: 范围已由 Retype 验证，内存类型沿用父能力。
-        unsafe {
-            Self::new_untyped(
-                physical,
-                data,
-                bits | self.untyped_shared_bit(),
-                self.untyped_is_device(),
-            )
-        }
+        unsafe { Self::new_untyped(physical, data, bits | self.shared_bit(), self.is_device()) }
     }
 
     /// Untyped 的物理起点和字节数。大小位为零表示初始区间描述符。
-    pub(crate) fn untyped_bounds(&self) -> (u64, u64) {
-        match self.untyped_size_bits() {
+    pub(crate) fn bounds(&self) -> (u64, u64) {
+        match self.size_bits() {
             0 => {
                 // SAFETY: 初始能力的区间边界在启动时写定，描述符由本核保活。
-                let range = unsafe { &(*self.pointer::<UntypedRegion>()).range };
+                let range = unsafe { &(*self.as_raw().pointer::<UntypedRegion>()).range };
                 (range.start.value(), range.end.value() - range.start.value())
             },
-            bits if bits == u64::from(Self::EXACT_UNTYPED) => {
-                (self.physical_address().value(), (self.data() >> u32::BITS) * u64::SZ_8)
-            },
-            bits => (self.physical_address().value(), 1 << bits),
+            bits if bits == u64::from(Self::EXACT_UNTYPED) => (
+                self.as_raw().physical_address().value(),
+                (self.as_raw().data() >> u32::BITS) * u64::SZ_8,
+            ),
+            bits => (self.as_raw().physical_address().value(), 1 << bits),
         }
     }
 
-    fn untyped_cursor(&self) -> u64 {
-        if self.untyped_size_bits() == u64::from(Self::EXACT_UNTYPED) {
-            (self.data() & u64::from(u32::MAX)) * u64::SZ_8
+    fn cursor(&self) -> u64 {
+        if self.size_bits() == u64::from(Self::EXACT_UNTYPED) {
+            (self.as_raw().data() & u64::from(u32::MAX)) * u64::SZ_8
         } else {
-            self.data()
+            self.as_raw().data()
         }
     }
 
     /// 更新字节游标。
     ///
     /// # Safety
-    /// 能力须为 Untyped，游标按 8 字节对齐且不超过其长度。
+    /// 游标须按 8 字节对齐且不超过其长度。
     #[must_use]
-    pub(crate) unsafe fn with_untyped_cursor(&self, cursor: u64) -> Self {
-        let data = if self.untyped_size_bits() == u64::from(Self::EXACT_UNTYPED) {
-            (self.data() & !u64::from(u32::MAX)) | (cursor / u64::SZ_8)
+    pub(crate) unsafe fn with_cursor(&self, cursor: u64) -> RawCap {
+        let data = if self.size_bits() == u64::from(Self::EXACT_UNTYPED) {
+            (self.as_raw().data() & !u64::from(u32::MAX)) | (cursor / u64::SZ_8)
         } else {
             cursor
         };
         // SAFETY: 保留能力的长度编码，游标由调用方校验。
-        unsafe { self.with_data(data) }
+        unsafe { self.as_raw().with_data(data) }
     }
 }
 
 const _: () = {
-    assert!(RawCap::EXACT_UNTYPED & RawCap::SHARED_UNTYPED_BIT == 0);
+    assert!(UntypedCap::EXACT_UNTYPED & UntypedCap::SHARED_UNTYPED_BIT == 0);
     let mut bits = UntypedOp::MAX_EXACT_SIZE.ilog2() + 1;
     while bits <= ObjectType::MAX_SIZE_BITS {
-        assert!(bits & RawCap::SHARED_UNTYPED_BIT as u32 == 0);
+        assert!(bits & UntypedCap::SHARED_UNTYPED_BIT as u32 == 0);
         bits += 1;
     }
 };
@@ -253,8 +251,9 @@ impl KernelState {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 6));
             }
             // 清零和派生均可推进源槽游标，整批对象使用进入调用时的父能力。
-            let cap = (*invocation.slot).cap;
-            let private = !cap.untyped_is_device() && cap.untyped_shared_bit() == 0;
+            let raw = (*invocation.slot).cap;
+            let cap = UntypedCap::unchecked_from(&raw);
+            let private = !cap.is_device() && cap.shared_bit() == 0;
             if !private
                 && !matches!(
                     ty,
@@ -275,15 +274,15 @@ impl KernelState {
                 let index = invocation.word(2);
                 root = &(*resolve_slot_at_depth(root, index, depth, true, false)?).cap;
             }
-            if !root.is_kind(CapabilityKind::CNode) {
+            let Some(root) = CNodeCap::checked_from(root) else {
                 return Err(InvocationError::Lookup {
                     source: false,
                     reason: LookupError::InvalidRoot,
                 });
-            }
+            };
             let offset = invocation.word(4);
             let count = invocation.word(5);
-            let slots = 1u64 << root.cnode_radix();
+            let slots = 1u64 << root.radix();
             if offset >= slots {
                 return Err(InvocationError::range(0, slots - 1));
             }
@@ -294,14 +293,14 @@ impl KernelState {
                 return Err(InvocationError::range(1, slots - offset));
             }
             for index in offset..offset + count {
-                let slot = root.pointer::<CapabilitySlot>().add(arch::word_to_usize(index));
+                let slot = root.slots().add(arch::word_to_usize(index));
                 if !(*slot).cap.is_empty() {
                     return Err(InvocationError::new(ErrorCode::DeleteFirst));
                 }
             }
             let reset = !Self::has_children(invocation.slot);
-            let cursor = if reset { 0 } else { cap.untyped_cursor() };
-            let (base, total) = cap.untyped_bounds();
+            let cursor = if reset { 0 } else { cap.cursor() };
+            let (base, total) = cap.bounds();
             let align = layout.align.max(alignment);
             let start = moa_align::align_up(base + cursor, align) - base;
             let stride = moa_align::align_up(layout.size, align);
@@ -314,7 +313,7 @@ impl KernelState {
                 self.clear_untyped::<C>(
                     invocation.thread,
                     invocation.slot,
-                    &cap,
+                    cap,
                     base,
                     reset,
                     next,
@@ -322,12 +321,11 @@ impl KernelState {
             }
             for index in 0..count {
                 let physical = base + start + index * stride;
-                let created = Self::create_object(ty, physical, &layout, &cap);
-                let dest =
-                    root.pointer::<CapabilitySlot>().add(arch::word_to_usize(offset + index));
+                let created = Self::create_object(ty, physical, &layout, cap);
+                let dest = root.slots().add(arch::word_to_usize(offset + index));
                 Self::insert_cap(invocation.slot, dest, created);
             }
-            (*invocation.slot).cap = cap.with_untyped_cursor(next);
+            (*invocation.slot).cap = cap.with_cursor(next);
             self.syscall.result[0] = next;
             self.syscall.result_len = 1;
             Ok(())
@@ -338,7 +336,7 @@ impl KernelState {
         &mut self,
         current: *mut Tcb,
         slot: *mut CapabilitySlot,
-        cap: &RawCap,
+        cap: &UntypedCap,
         base: u64,
         reset: bool,
         next: u64,
@@ -348,9 +346,9 @@ impl KernelState {
         // 每次抢占前保存清零进度，返回后由系统调用重新校验能力与目标槽。
         unsafe {
             let region =
-                (cap.untyped_encoded_size() == 0).then(|| &mut *cap.pointer::<UntypedRegion>());
+                (cap.encoded_size() == 0).then(|| &mut *cap.as_raw().pointer::<UntypedRegion>());
             if reset {
-                let cursor = cap.untyped_cursor();
+                let cursor = cap.cursor();
                 let mut remaining = region.as_ref().map_or(cursor, |r| r.initialized.min(cursor));
                 while remaining != 0 {
                     let chunk = remaining.min(u64::SZ_4K);
@@ -360,7 +358,7 @@ impl KernelState {
                         0,
                         chunk as usize,
                     );
-                    (*slot).cap = cap.with_untyped_cursor(remaining);
+                    (*slot).cap = cap.with_cursor(remaining);
                     self.preemption_point::<C>(current)?;
                 }
             }
@@ -384,31 +382,27 @@ impl KernelState {
         ty: ObjectType,
         physical: u64,
         layout: &ObjectLayout,
-        parent: &RawCap,
+        parent: &UntypedCap,
     ) -> RawCap {
         // SAFETY: 范围已对齐并通过内存类型检查，需要清零的私有范围已清零。
         unsafe {
             let physical = PhysAddr::from(physical);
-            let device = parent.untyped_is_device();
-            let kind = match ty {
-                ObjectType::Untyped => {
-                    return parent.child_untyped(physical, layout.size);
-                },
-                ObjectType::Tcb => {
-                    ptr::write(arch::phys_to_virt_ptr(physical), Tcb::STOPPED);
-                    return TcbCap::new_tcb(physical).into_raw();
-                },
+            let device = parent.is_device();
+            match ty {
+                ObjectType::Untyped => parent.child_untyped(physical, layout.size).into_raw(),
+                // TCB 初始化包含整块拷贝，单独调用可避免其他分支保存寄存器。
+                ObjectType::Tcb => TcbCap::retype(physical).into_raw(),
                 ObjectType::Endpoint => {
                     ptr::write(arch::phys_to_virt_ptr(physical), Endpoint::new());
-                    CapabilityKind::Endpoint
+                    EndpointCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
                 ObjectType::Notification => {
                     ptr::write(arch::phys_to_virt_ptr(physical), Notification::new());
-                    CapabilityKind::Notification
+                    NotificationCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
                 ObjectType::Reply => {
                     ptr::write(arch::phys_to_virt_ptr(physical), Reply::new());
-                    CapabilityKind::Reply
+                    ReplyCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
                 ObjectType::SchedContext => {
                     let context = arch::phys_to_virt_ptr::<SchedContext>(physical);
@@ -416,50 +410,41 @@ impl KernelState {
                     let capacity = (arch::word_to_usize(layout.size) - size_of::<SchedContext>())
                         / size_of::<Refill>();
                     ptr::write(context, SchedContext::new(refills, capacity));
-                    return RawCap::new_with_rights_phys_data(
-                        CapabilityKind::SchedContext,
-                        CapRights::ALL,
-                        physical,
-                        capacity as u64,
-                    );
+                    SchedContextCap::new_sched_context(physical, capacity as u64).into_raw()
                 },
                 ObjectType::DebugContext => {
                     DebugContext::init(
                         arch::phys_to_virt_ptr(physical),
                         arch::word_to_usize(layout.size),
                     );
-                    CapabilityKind::DebugContext
+                    DebugContextCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
                 // 私有 Untyped 已清零，初始寄存器为零且没有绑定线程。
-                ObjectType::FpContext => CapabilityKind::FpContext,
-                ObjectType::IrqHandler => {
-                    return IrqHandlerCap::new_unconfigured(physical).into_raw();
+                ObjectType::FpContext => {
+                    FpContextCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
-                ObjectType::IpiSignal => {
-                    return IpiSignalCap::new_unconfigured(physical).into_raw();
-                },
-                ObjectType::AsidPool => {
-                    return AsidPoolCap::new_unconfigured(physical).into_raw();
-                },
+                ObjectType::IrqHandler => IrqHandlerCap::new_unconfigured(physical).into_raw(),
+                ObjectType::IpiSignal => IpiSignalCap::new_unconfigured(physical).into_raw(),
+                ObjectType::AsidPool => AsidPoolCap::new_unregistered(physical).into_raw(),
                 ObjectType::CNode => {
-                    return RawCap::new_cnode(physical, 0, CapRights::ALL, layout.cap_bits);
+                    CNodeCap::new_cnode(physical, CapData::from(0), CapRights::ALL, layout.cap_bits)
+                        .into_raw()
                 },
-                ObjectType::VSpace => return VSpaceCap::new_vspace(physical, 0).into_raw(),
+                ObjectType::VSpace => VSpaceCap::new_vspace(physical, 0).into_raw(),
                 ObjectType::PageTable => {
-                    return PageTableCap::new_page_table(physical, Mapping::NONE).into_raw();
+                    PageTableCap::new_page_table(physical, Mapping::NONE).into_raw()
                 },
                 ObjectType::Page4K | ObjectType::Page2M | ObjectType::Page1G => {
-                    return FrameCap::new_frame(
+                    FrameCap::new_frame(
                         physical,
                         Mapping::NONE,
                         CapRights::ALL,
                         layout.cap_bits,
                         device,
                     )
-                    .into_raw();
+                    .into_raw()
                 },
-            };
-            RawCap::new_with_rights_phys(kind, CapRights::ALL, physical)
+            }
         }
     }
 }

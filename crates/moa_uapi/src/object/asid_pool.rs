@@ -22,7 +22,7 @@ repr_enum! {
         /// VSpace 类型错误或已分配 ASID、池能力与登记不符时返回 `InvalidCapability`；
         /// 池已经失效返回 `FailedLookup`，池中没有可用 ASID 返回 `DeleteFirst`。
         /// 池与根页表的最终删除负责撤销相关 ASID 登记。
-        /// 分配需要扫描池中的空闲项，耗时随占用情况变化。
+        /// 内核用两级位图定位编号最小的空闲 ASID，分配所需的位图操作次数有固定上界。
         Assign = 1,
     }
 }

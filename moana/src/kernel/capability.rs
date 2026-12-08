@@ -159,24 +159,6 @@ impl RawCap {
         unsafe { Self::new(kind, rights, 0, physical, data) }
     }
 
-    /// 转换 RAM 直映虚拟地址，再编码类型、权限、物理地址和 `data`，私有字段填零。
-    ///
-    /// # Safety
-    /// kind 须允许 7 位私有字段为零，数据和权限须符合类型不变量。
-    /// 虚拟地址须指向 RAM 直映区内的存活对象。
-    #[inline(always)]
-    pub(crate) const unsafe fn new_with_rights_virt_data(
-        kind: CapabilityKind,
-        rights: CapRights,
-        virtual_address: u64,
-        data: u64,
-    ) -> Self {
-        // SAFETY: 调用方保证类型私有字段和对象生命周期有效。
-        unsafe {
-            Self::new_with_rights_phys_data(kind, rights, arch::virt_to_phys(virtual_address), data)
-        }
-    }
-
     /// 更新类型专用的 `data` 字。
     ///
     /// # Safety
@@ -280,6 +262,16 @@ impl RawCap {
 pub(crate) struct Cap<const KIND: CapabilityKind>(RawCap);
 
 impl<const KIND: CapabilityKind> Cap<KIND> {
+    /// 编码类型和权限，其余字段填零。
+    ///
+    /// # Safety
+    /// 此类型须允许省略私有字段，权限须满足该类型的授权约束。
+    #[inline(always)]
+    pub(crate) const unsafe fn new_with_rights(rights: CapRights) -> Self {
+        // SAFETY: 调用方保证此类型允许零字段，并提供有效权限。
+        Self(unsafe { RawCap::new_with_rights(KIND, rights) })
+    }
+
     /// 编码已按该类型校验的私有字段和公共权限。
     ///
     /// # Safety

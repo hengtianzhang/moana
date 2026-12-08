@@ -4,12 +4,12 @@
 use core::ptr;
 
 use moa_time::Tick;
-use moa_uapi::{ErrorCode, SchedContextOp, Syscall};
+use moa_uapi::{CapRights, ErrorCode, PhysAddr, SchedContextOp, Syscall};
 
 use super::refill::{Refill, RefillQueue};
 use crate::config::KernelConfig;
-use crate::kernel::{CapabilityKind, KernelState};
-use crate::object::{Notification, Reply, Tcb, ThreadState};
+use crate::kernel::{Cap, CapabilityKind, KernelState};
+use crate::object::{Notification, NotificationCap, Reply, Tcb, ThreadState};
 use crate::syscall::{Invocation, InvocationError, Result};
 
 /// 单核心 MCS 调度上下文。
@@ -84,6 +84,27 @@ impl SchedContext {
     }
 }
 
+pub(crate) type SchedContextCap = Cap<{ CapabilityKind::SchedContext }>;
+
+impl SchedContextCap {
+    /// # Safety
+    /// 地址须指向存活的 SC，capacity 须等于其补充环容量。
+    pub(crate) const unsafe fn new_sched_context(physical: PhysAddr, capacity: u64) -> Self {
+        // SAFETY: 调用方保证对象和容量有效。
+        unsafe { Self::new(CapRights::ALL, 0, physical, capacity) }
+    }
+
+    #[inline(always)]
+    pub(crate) const fn context(&self) -> *mut SchedContext {
+        self.as_raw().pointer()
+    }
+
+    #[inline(always)]
+    pub(crate) const fn capacity(&self) -> u64 {
+        self.as_raw().data()
+    }
+}
+
 impl KernelState {
     pub(crate) unsafe fn invoke_sched_context<C: KernelConfig>(
         &mut self,
@@ -93,7 +114,7 @@ impl KernelState {
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 目标种类由外层分发保证，附带能力在使用前检查。
         unsafe {
-            let sc = (*request.slot).cap.pointer::<SchedContext>();
+            let sc = SchedContextCap::unchecked_from(&(*request.slot).cap).context();
             match operation {
                 SchedContextOp::Bind => {
                     request.require(0, 1)?;
@@ -105,7 +126,7 @@ impl KernelState {
                             self.bind_sc(request.thread, sc, thread);
                         },
                         Some(CapabilityKind::Notification) => {
-                            let notification = cap.pointer::<Notification>();
+                            let notification = NotificationCap::unchecked_from(cap).notification();
                             if !(*sc).notification.is_null() || !(*notification).sc.is_null() {
                                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
                             }
@@ -143,7 +164,7 @@ impl KernelState {
                             self.unbind_sc_thread(sc);
                         },
                         Some(CapabilityKind::Notification) => {
-                            let notification = cap.pointer::<Notification>();
+                            let notification = NotificationCap::unchecked_from(cap).notification();
                             if (*sc).notification != notification {
                                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
                             }

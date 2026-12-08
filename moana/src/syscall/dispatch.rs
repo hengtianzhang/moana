@@ -14,7 +14,9 @@ use crate::config::KernelConfig;
 use crate::kernel::{
     CSpaceLookup, CapabilityKind, CapabilitySlot, KernelState, resolve_slot_at_depth,
 };
-use crate::object::{IpiSignalCap, Notification, Reply, Tcb, TcbSlot, ThreadState, VSpaceCap};
+use crate::object::{
+    EndpointCap, IpiSignalCap, NotificationCap, ReplyCap, Tcb, TcbSlot, ThreadState, VSpaceCap,
+};
 
 /// 当前系统调用的抢占、返回方式和对象调用回复。
 #[derive(Debug)]
@@ -71,10 +73,9 @@ impl KernelState {
                         CAP_ADDRESS_BITS,
                         false,
                         true,
-                    ) && (*slot).cap.is_kind(CapabilityKind::Reply)
+                    ) && let Some(cap) = ReplyCap::checked_from(&(*slot).cap)
                     {
-                        let cap = &(*slot).cap;
-                        self.send_reply(thread, cap.pointer(), cap.rights());
+                        self.send_reply(thread, cap.reply(), cap.rights());
                     }
                     self.invoke_receive(thread, source, true, true);
                 },
@@ -208,7 +209,8 @@ impl KernelState {
             let kind = cap.kind();
             if kind == Some(CapabilityKind::Notification) && cap.rights().contains(CapRights::WRITE)
             {
-                self.send_signal(cap.pointer::<Notification>(), cap.data());
+                let cap = NotificationCap::unchecked_from(cap);
+                self.send_signal(cap.notification(), cap.badge());
                 return;
             }
             if kind == Some(CapabilityKind::IpiSignal) {
@@ -255,7 +257,8 @@ impl KernelState {
                     return;
                 },
                 Some(CapabilityKind::Reply) => {
-                    self.send_reply(thread, cap.pointer(), cap.rights());
+                    let cap = ReplyCap::unchecked_from(cap);
+                    self.send_reply(thread, cap.reply(), cap.rights());
                     return;
                 },
                 Some(CapabilityKind::Untyped) => self.invoke_untyped::<C>(&invocation),
@@ -401,18 +404,23 @@ impl KernelState {
                         let Some(slot) = self.receive_slot(thread, address) else {
                             return;
                         };
-                        if !(*slot).cap.is_kind(CapabilityKind::Reply) {
+                        let Some(cap) = ReplyCap::checked_from(&(*slot).cap) else {
                             self.receive_invalid(thread, address);
                             return;
-                        }
-                        (*slot).cap.pointer::<Reply>()
+                        };
+                        cap.reply()
                     } else {
                         ptr::null_mut()
                     };
-                    self.receive_ipc(thread, cap.pointer(), blocking, reply);
+                    self.receive_ipc(
+                        thread,
+                        EndpointCap::unchecked_from(cap).endpoint(),
+                        blocking,
+                        reply,
+                    );
                 },
                 Some(CapabilityKind::Notification) => {
-                    let notification = cap.pointer::<Notification>();
+                    let notification = NotificationCap::unchecked_from(cap).notification();
                     if !(*notification).bound.is_null() && (*notification).bound != thread {
                         self.receive_invalid(thread, address);
                         return;
