@@ -238,9 +238,7 @@ impl KernelState {
         }
     }
 
-    pub(crate) const fn switch_domain(&mut self, index: usize) {
-        let domain = self.sched.domains.entries[index].domain;
-        let duration = self.sched.domains.entries[index].duration;
+    pub(crate) const fn switch_domain(&mut self, index: usize, domain: u8, duration: Tick) {
         self.sched.domains.current = domain;
         self.sched.domains.index = index;
         self.sched.domains.deadline = self.sched.accounted_at.saturating_add(duration);
@@ -256,7 +254,8 @@ impl KernelState {
         } else {
             next
         };
-        self.switch_domain(index);
+        let entry = &self.sched.domains.entries[index];
+        self.switch_domain(index, entry.domain, entry.duration);
     }
 
     /// 将一次回复可表示的 tick 数换算成纳秒。
@@ -482,7 +481,7 @@ mod tests {
             kernel.bind_sc(ptr::null_mut(), &raw mut second_sc, &raw mut second);
             kernel.sched.domains.entries[0] = DomainEntry { domain: 0, duration: Tick::from(10) };
             kernel.sched.domains.entries[1] = DomainEntry { domain: 1, duration: Tick::from(20) };
-            kernel.switch_domain(0);
+            kernel.switch_domain(0, 0, Tick::from(10));
             kernel.make_ready(&raw mut first);
             kernel.make_ready(&raw mut second);
             assert_eq!(kernel.sched.ready.queues[0][0].head, &raw mut first);

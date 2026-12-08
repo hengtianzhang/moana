@@ -171,6 +171,14 @@ impl KernelState {
             if !(*thread).queued || (*thread).release_at > self.sched.release.released_through {
                 return;
             }
+            self.unlink_ready(thread);
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn unlink_ready(&mut self, thread: *mut Tcb) {
+        // SAFETY: 线程已在就绪队列中，双向链接有效且由本核独占。
+        unsafe {
             let domain = usize::from((*thread).domain);
             let priority = usize::from((*thread).priority);
             let queue = &mut self.sched.ready.queues[domain][priority];
@@ -182,6 +190,29 @@ impl KernelState {
                 if self.sched.ready.bitmap[domain][priority / 64] == 0 {
                     self.sched.ready.groups[domain] &= !(1 << (priority / 64));
                 }
+            }
+        }
+    }
+
+    /// 变更线程所属域，并按原来的排队状态重新调度。
+    #[inline(always)]
+    pub(crate) unsafe fn set_thread_domain(
+        &mut self,
+        current: *mut Tcb,
+        thread: *mut Tcb,
+        domain: u8,
+    ) {
+        // SAFETY: 调用方保证线程和域有效。先从旧域队列摘除，再改域。
+        unsafe {
+            let pending = (*thread).release_at > self.sched.release.released_through;
+            if pending {
+                self.unlink_release(thread);
+            } else if (*thread).queued {
+                self.unlink_ready(thread);
+            }
+            (*thread).domain = domain;
+            if (pending || thread != current) && (*thread).state == ThreadState::Runnable {
+                self.enqueue_runnable::<false>(thread);
             }
         }
     }

@@ -21,7 +21,9 @@ mod trap;
 mod word;
 
 pub(crate) use cache::{clean_data, clean_invalidate_data, invalidate_data, unify_instruction};
-pub(crate) use debug::{DebugRegisterState, reset_debug};
+pub(crate) use debug::{
+    DebugControl, DebugRegisterState, INSTRUCTION_BYTES, reset_debug, watchpoint_base,
+};
 pub(crate) use descriptor::Descriptor;
 pub use entry::__entry;
 pub(crate) use fp::FpRegisterState;

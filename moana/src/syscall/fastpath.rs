@@ -344,7 +344,7 @@ impl KernelState {
                 return None;
             }
             let endpoint = EndpointCap::unchecked_from(endpoint_cap).endpoint();
-            if (*endpoint).sending && !(*endpoint).waiters.head.is_null() {
+            if (*endpoint).sending {
                 return None;
             }
             let caller = (*reply).thread;
@@ -377,8 +377,6 @@ impl KernelState {
                 server,
                 server,
             );
-            (*endpoint).sending = false;
-
             Reply::pop(reply, sc, true);
             *reply = Reply { thread: server, ..Reply::new() };
             SchedContext::handoff(sc, server, caller);

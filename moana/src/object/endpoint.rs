@@ -13,6 +13,7 @@ use crate::syscall::Result;
 #[derive(Debug)]
 pub(crate) struct Endpoint {
     pub(crate) waiters: WaitQueue,
+    /// 有发送者排队时为 true，空队列时为 false。
     pub(crate) sending: bool,
     pub(super) badges: *mut Tcb,
 }
@@ -44,7 +45,7 @@ impl Endpoint {
             let endpoint = queue.cast::<Self>();
             (*endpoint).sending = true;
             if badge != 0 {
-                (*endpoint).index_sender(thread, before);
+                (*endpoint).index_sender(thread, badge, before);
             }
         }
     }
@@ -55,8 +56,9 @@ impl Endpoint {
         // SAFETY: queue 来自 Endpoint::wait_queue，thread 已从主队列摘下。
         unsafe {
             let endpoint = queue.cast::<Self>();
-            if (*thread).pending_send.badge != 0 {
-                (*endpoint).unindex_sender(thread);
+            let badge = (*thread).pending_send.badge;
+            if badge != 0 {
+                (*endpoint).unindex_sender(thread, badge);
             }
             if (*queue).head.is_null() {
                 (*endpoint).sending = false;
@@ -78,13 +80,14 @@ impl Endpoint {
         slot
     }
 
-    unsafe fn index_sender(&mut self, thread: *mut Tcb, before: *mut Tcb) {
+    unsafe fn index_sender(&mut self, thread: *mut Tcb, badge: u64, before: *mut Tcb) {
         // SAFETY: 主队列中间插入时，before 指向其后首个同 badge 发送者或为空。
         unsafe {
-            let slot = self.badge_slot((*thread).pending_send.badge);
+            let slot = self.badge_slot(badge);
             let head = *slot;
             if head.is_null() {
                 (*thread).badge_children = [ptr::null_mut(); 2];
+                (*thread).pending_send.badge_leader = true;
                 Badge::singleton(thread);
                 *slot = thread;
                 return;
@@ -93,30 +96,42 @@ impl Endpoint {
             Badge::insert_before(next, thread);
             // 插到端点队首时，thread 也位于同 badge 的所有发送者之前。
             if before == head || (*thread).wait_links.previous.is_null() {
-                (*thread).badge_children = (*head).badge_children;
-                *slot = thread;
+                Self::replace_badge_leader(slot, head, thread);
             }
         }
     }
 
-    unsafe fn unindex_sender(&mut self, thread: *mut Tcb) {
+    unsafe fn unindex_sender(&mut self, thread: *mut Tcb, badge: u64) {
         // SAFETY: thread 正在此端点等待，树和同 badge 的环均由本核独占。
         unsafe {
-            let slot = self.badge_slot((*thread).pending_send.badge);
             let next = Badge::remove(thread);
+            if !(*thread).pending_send.badge_leader {
+                return;
+            }
+            let slot = self.badge_slot(badge);
             if next == thread {
-                Self::remove_badge(slot);
-            } else if *slot == thread {
-                (*next).badge_children = (*thread).badge_children;
-                *slot = next;
+                Self::remove_badge(slot, thread);
+            } else {
+                Self::replace_badge_leader(slot, thread, next);
             }
         }
     }
 
-    unsafe fn remove_badge(slot: *mut *mut Tcb) {
-        // SAFETY: 从目标子树摘一个叶节点替代组首，子树的公共位前缀仍然有效。
+    #[inline(always)]
+    unsafe fn replace_badge_leader(slot: *mut *mut Tcb, previous: *mut Tcb, next: *mut Tcb) {
+        // SAFETY: slot 指向 previous，next 是同 badge 的新环首。
         unsafe {
-            let head = *slot;
+            (*previous).pending_send.badge_leader = false;
+            (*next).pending_send.badge_leader = true;
+            (*next).badge_children = (*previous).badge_children;
+            *slot = next;
+        }
+    }
+
+    unsafe fn remove_badge(slot: *mut *mut Tcb, head: *mut Tcb) {
+        // SAFETY: slot 指向 head。从该子树摘叶节点替代组首，公共位前缀仍然有效。
+        unsafe {
+            (*head).pending_send.badge_leader = false;
             let mut leaf = slot;
             loop {
                 let children = &raw mut (**leaf).badge_children;
@@ -180,7 +195,7 @@ impl KernelState {
                         (*thread).state = ThreadState::Inactive;
                     }
                     if thread == tail {
-                        Endpoint::remove_badge(slot);
+                        Endpoint::remove_badge(slot, first);
                         (*endpoint).sending = !(*endpoint).waiters.head.is_null();
                         return Ok(());
                     }
@@ -188,8 +203,7 @@ impl KernelState {
                 }
                 (*tail).badge_links.next = thread;
                 (*thread).badge_links.previous = tail;
-                (*thread).badge_children = (*first).badge_children;
-                *slot = thread;
+                Endpoint::replace_badge_leader(slot, first, thread);
                 self.check_preemption::<C>(current)?;
                 first = thread;
             }
@@ -264,8 +278,14 @@ mod tests {
             for (i, thread) in threads.iter().enumerate() {
                 assert_eq!(thread.state == ThreadState::Runnable, i % 2 == 0 && i >= 16);
             }
+            assert!(threads[14].pending_send.badge_leader);
+            assert!(!threads[16].pending_send.badge_leader);
             kernel.suspend_thread(&raw mut threads[14]);
+            assert!(threads[12].pending_send.badge_leader);
+            assert!(!threads[0].pending_send.badge_leader);
             kernel.set_priority(ptr::null_mut(), &raw mut threads[0], 100);
+            assert!(threads[0].pending_send.badge_leader);
+            assert!(!threads[12].pending_send.badge_leader);
             threads[2].fault.label = Some(FaultLabel::Capability);
             kernel.cancel_badged_sends::<TestBoard>(ptr::null_mut(), &raw mut endpoint, 1).unwrap();
             assert_eq!(threads[2].state, ThreadState::Inactive);

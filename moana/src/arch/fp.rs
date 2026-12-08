@@ -3,6 +3,8 @@
 
 use core::ptr;
 
+use moa_uapi::UserFpContext;
+
 use crate::kernel::KERNEL;
 use crate::object::{FpContext, Tcb};
 
@@ -42,20 +44,27 @@ impl FpRegisterState {
         }
     }
 
-    pub(crate) unsafe fn detach(&mut self, context: *mut FpContext) {
-        // SAFETY: 调用者保活上下文，写回后调用者可以修改或解除绑定。
-        unsafe {
-            if self.owner == context {
-                self.save_owner();
-                self.set_access(FPEN_EL1_ONLY);
-            }
+    /// 释放此上下文的硬件所有权。整份现场即将被覆盖时可省略写回。
+    /// 本次释放了所有权时返回 true。
+    pub(crate) unsafe fn detach(&mut self, context: *mut FpContext, writeback: bool) -> bool {
+        if self.owner != context {
+            return false;
         }
+        // SAFETY: 调用者保活上下文，省略写回时会完整覆盖现场。
+        unsafe {
+            if writeback {
+                save(&raw mut (*context).user);
+            }
+            self.owner = ptr::null_mut();
+            self.set_access(FPEN_EL1_ONLY);
+        }
+        true
     }
 
     pub(crate) unsafe fn snapshot(&self, context: *mut FpContext) {
         if self.owner == context {
             // SAFETY: 调用者保活上下文，内核独占本核，保存现场不改变硬件所有权。
-            unsafe { save(context) };
+            unsafe { save(&raw mut (*context).user) };
         }
     }
 
@@ -75,7 +84,7 @@ impl FpRegisterState {
         // SAFETY: 内核使用 softfloat，保存旧现场后才覆盖硬件寄存器。
         unsafe {
             self.save_owner();
-            load(context);
+            load(&raw const (*context).user);
             self.owner = context;
         }
     }
@@ -84,7 +93,7 @@ impl FpRegisterState {
     pub(super) unsafe fn save_owner(&mut self) {
         if !self.owner.is_null() {
             // SAFETY: 硬件所有者非空且仍存活，内核以 softfloat 运行。
-            unsafe { save(self.owner) };
+            unsafe { save(&raw mut (*self.owner).user) };
         }
         self.owner = ptr::null_mut();
     }
@@ -134,7 +143,7 @@ unsafe fn write_access(access: u64) {
 }
 
 #[inline(always)]
-unsafe fn load(context: *mut FpContext) {
+unsafe fn load(context: *const UserFpContext) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 调用者已保存旧所有者，目标上下文在恢复期间可读。
@@ -162,8 +171,8 @@ unsafe fn load(context: *mut FpContext) {
                     "ldr {scratch:w}, [{base}, #{fpcr}]",
                     "msr fpcr, {scratch}",
                     base = in(reg) context, scratch = out(reg) _,
-                    fpsr = const FpContext::FPSR,
-                    fpcr = const FpContext::FPCR,
+                    fpsr = const core::mem::offset_of!(UserFpContext, fpsr),
+                    fpcr = const core::mem::offset_of!(UserFpContext, fpcr),
                     options(nostack),
                 );
             }
@@ -173,7 +182,7 @@ unsafe fn load(context: *mut FpContext) {
 }
 
 #[inline(always)]
-unsafe fn save(context: *mut FpContext) {
+unsafe fn save(context: *mut UserFpContext) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 调用者保活当前硬件所有者的上下文并保证独占写入。
@@ -201,8 +210,8 @@ unsafe fn save(context: *mut FpContext) {
                     "mrs {scratch}, fpcr",
                     "str {scratch:w}, [{base}, #{fpcr}]",
                     base = in(reg) context, scratch = out(reg) _,
-                    fpsr = const FpContext::FPSR,
-                    fpcr = const FpContext::FPCR,
+                    fpsr = const core::mem::offset_of!(UserFpContext, fpsr),
+                    fpcr = const core::mem::offset_of!(UserFpContext, fpcr),
                     options(nostack),
                 );
             }

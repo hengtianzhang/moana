@@ -56,9 +56,10 @@ impl KernelState {
                     previous = ptr::null_mut();
                     next = head;
                 } else {
+                    let indexed = sending && badge != 0;
                     // 顺便记录同 badge 的后继，供端点更新发送者索引。
                     while (*previous).priority < priority {
-                        if sending && (*previous).pending_send.badge == badge {
+                        if indexed && (*previous).pending_send.badge == badge {
                             before_badge = previous;
                         }
                         next = previous;

@@ -42,6 +42,16 @@ impl BreakpointSize {
     /// 监视 8 字节。
     pub const BYTES_8: Self = Self(8);
 
+    /// 解析数据观察点支持的字节数。
+    #[inline(always)]
+    pub const fn from_bytes(bytes: u64) -> Option<Self> {
+        let size = Self(bytes);
+        match size {
+            Self::BYTES_1 | Self::BYTES_2 | Self::BYTES_4 | Self::BYTES_8 => Some(size),
+            _ => None,
+        }
+    }
+
     /// 返回消息中的字节数。
     #[inline(always)]
     pub const fn value(self) -> u64 {

@@ -1,11 +1,89 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 调试寄存器属于线程；未启用调试时不反复写硬件寄存器。
 
-use moa_uapi::{BreakpointId, BreakpointType};
+use moa_types::newtype;
+use moa_uapi::{BreakpointAccess, BreakpointId, BreakpointSize, BreakpointType};
 
 use super::regs::{self, DebugSlots};
 use crate::kernel::KERNEL;
 use crate::object::{DebugContext, Tcb};
+
+/// `AArch64` 指令占用的字节数。
+pub(crate) const INSTRUCTION_BYTES: u64 = 4;
+
+// DBGWVRn_EL1 保存 8 字节对齐的基址，BAS 选择块内的字节。
+const WATCHPOINT_BYTES: u64 = 8;
+const WATCHPOINT_ESR_WRITE: u64 = 1 << 6;
+
+#[inline(always)]
+pub(crate) const fn watchpoint_base(address: u64) -> u64 {
+    moa_align::align_down(address, WATCHPOINT_BYTES)
+}
+
+newtype! {
+    /// `DBGBCRn_EL1` 或 `DBGWCRn_EL1` 中的控制字。
+    #[derive(Default)]
+    pub(crate) struct DebugControl(u64);
+}
+
+impl DebugControl {
+    const ENABLE: u64 = 1;
+    // DBGBCRn_EL1.PMC 和 DBGWCRn_EL1.PAC 的 EL0 匹配编码相同。
+    const MATCH_EL0: u64 = 0b10 << 1;
+    const BYTE_SELECT_SHIFT: u32 = 5;
+    const INSTRUCTION_BYTE_MASK: u64 = (1 << INSTRUCTION_BYTES) - 1;
+    const WATCHPOINT_BYTE_MASK: u64 = (1 << WATCHPOINT_BYTES) - 1;
+    const WATCHPOINT_ACCESS_SHIFT: u32 = 3;
+    const WATCHPOINT_LOAD: u64 = 0b01 << Self::WATCHPOINT_ACCESS_SHIFT;
+    const WATCHPOINT_STORE: u64 = 0b10 << Self::WATCHPOINT_ACCESS_SHIFT;
+    const WATCHPOINT_ACCESS_MASK: u64 = Self::WATCHPOINT_LOAD | Self::WATCHPOINT_STORE;
+
+    /// 匹配 EL0 执行的指令断点。
+    pub(crate) const INSTRUCTION_BREAKPOINT: Self = Self::from(
+        Self::ENABLE | Self::MATCH_EL0 | (Self::INSTRUCTION_BYTE_MASK << Self::BYTE_SELECT_SHIFT),
+    );
+
+    /// 匹配 EL0 内存访问的观察点。
+    #[inline(always)]
+    pub(crate) const fn watchpoint(
+        address: u64,
+        size: BreakpointSize,
+        access: BreakpointAccess,
+    ) -> Self {
+        let access = match access {
+            BreakpointAccess::Read => Self::WATCHPOINT_LOAD,
+            BreakpointAccess::Write => Self::WATCHPOINT_STORE,
+            BreakpointAccess::ReadWrite => Self::WATCHPOINT_ACCESS_MASK,
+        };
+        let byte_mask = ((1 << size.value()) - 1) << (address % WATCHPOINT_BYTES);
+        Self::from(Self::ENABLE | Self::MATCH_EL0 | access | (byte_mask << Self::BYTE_SELECT_SHIFT))
+    }
+
+    #[inline(always)]
+    const fn enabled(self) -> bool {
+        self.value() & Self::ENABLE != 0
+    }
+
+    #[inline(always)]
+    pub(crate) const fn watchpoint_byte_mask(self) -> u64 {
+        (self.value() >> Self::BYTE_SELECT_SHIFT) & Self::WATCHPOINT_BYTE_MASK
+    }
+
+    /// 读取已配置观察点的访问类型。硬件 LSC 从读访问的编码开始。
+    #[inline(always)]
+    pub(crate) const fn watchpoint_access_value(self) -> u64 {
+        ((self.value() & Self::WATCHPOINT_ACCESS_MASK) - Self::WATCHPOINT_LOAD)
+            >> Self::WATCHPOINT_ACCESS_SHIFT
+    }
+
+    #[inline(always)]
+    const fn matches_watchpoint(self, address: u64, write: bool) -> bool {
+        let access = if write { Self::WATCHPOINT_STORE } else { Self::WATCHPOINT_LOAD };
+        self.enabled()
+            && self.value() & access != 0
+            && self.watchpoint_byte_mask() & (1 << (address % WATCHPOINT_BYTES)) != 0
+    }
+}
 
 /// 本核实现的硬件调试槽，以及当前已启用的槽和单步状态。
 #[derive(Debug)]
@@ -26,8 +104,8 @@ pub(super) unsafe fn restore() {
     // SAFETY: 当前线程有效，硬件槽数量来自本处理器；EL0 不能修改这些寄存器。
     unsafe {
         let state = (*Tcb::current()).debug.as_ref();
-        let active = state.map_or(0, |s| s.active);
-        let step = state.is_some_and(|s| s.single_step != 0);
+        let active = state.map_or(0, |s| s.enabled_slots);
+        let step = state.is_some_and(|s| s.step.remaining != 0);
         let mut kernel = KERNEL.fake_lock();
         let debug = &mut kernel.context.debug;
         if active == 0 && !step && debug.slots == 0 && !debug.step {
@@ -90,14 +168,14 @@ unsafe fn load(state: Option<&DebugContext>, slots: u32, breaks: usize, step: bo
 
             // SAFETY: 恢复当前线程的硬件槽，空现场会清除前一线程启用的调试状态。
             unsafe {
-                let active = state.map_or(0, |s| s.active);
+                let active = state.map_or(0, |s| s.enabled_slots);
                 let mut slots = slots;
                 while slots != 0 {
                     let index = slots.trailing_zeros() as usize;
                     slots &= slots - 1;
                     let register = state.filter(|_| active & (1 << index) != 0).map(|s| {
-                        let slot = &s.slots[index];
-                        (slot.value, slot.control)
+                        let slot = &s.hardware_slots[index];
+                        (slot.address, slot.control.value())
                     });
                     if index < breaks {
                         breakpoint(index, register);
@@ -125,28 +203,28 @@ pub(super) unsafe fn exception(class: u64, esr: u64) -> Option<[u64; 3]> {
         let (kind, address, id) = match class {
             0x30 => {
                 let slot = state.and_then(|s| {
-                    s.slots[..breaks].iter().find(|slot| slot.control & 1 != 0 && slot.value == pc)
+                    s.hardware_slots[..breaks]
+                        .iter()
+                        .find(|slot| slot.control.enabled() && slot.address == pc)
                 });
                 (BreakpointType::Instruction, pc, slot.map_or(0, |slot| slot.id))
             },
             0x34 => {
                 let far = regs::far_el1();
                 let slot = state.and_then(|s| {
-                    let access = if esr & (1 << 6) == 0 { 1 << 3 } else { 1 << 4 };
-                    s.slots[breaks..].iter().find(|slot| {
-                        slot.control & 1 != 0
-                            && slot.control & access != 0
-                            && slot.value == far & !7
-                            && slot.control & (1 << (5 + (far & 7))) != 0
+                    let write = esr & WATCHPOINT_ESR_WRITE != 0;
+                    s.hardware_slots[breaks..].iter().find(|slot| {
+                        slot.address == watchpoint_base(far)
+                            && slot.control.matches_watchpoint(far, write)
                     })
                 });
                 (BreakpointType::Data, far, slot.map_or(0, |slot| slot.id))
             },
             0x32 => {
-                let id = state.as_ref().map_or(0, |state| state.step_id);
+                let id = state.as_ref().map_or(0, |state| state.step.id);
                 if let Some(state) = state {
-                    state.single_step = state.single_step.saturating_sub(1);
-                    if state.single_step != 0 {
+                    state.step.remaining = state.step.remaining.saturating_sub(1);
+                    if state.step.remaining != 0 {
                         (*tcb).frame.set_single_step(true);
                         return None;
                     }

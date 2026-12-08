@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 可独立创建、绑定和转交的 FP/SIMD 寄存器现场。
 
-use core::mem::offset_of;
 use core::ptr;
 
 use moa_uapi::{ErrorCode, FpContextOp, UserFpContext};
@@ -20,9 +19,6 @@ pub(crate) struct FpContext {
 }
 
 impl FpContext {
-    pub(crate) const FPSR: usize = offset_of!(Self, user.fpsr);
-    pub(crate) const FPCR: usize = offset_of!(Self, user.fpcr);
-
     /// # Safety
     /// 本核独占两个存活对象，任一方销毁前须解除绑定。
     pub(crate) unsafe fn bind(context: *mut Self, thread: *mut Tcb) -> Result<()> {
@@ -47,27 +43,26 @@ impl FpContextCap {
     }
 }
 
-const _: () = {
-    assert!(offset_of!(FpContext, user) == 0);
-    assert!(FpContext::FPCR == FpContext::FPSR + size_of::<u32>());
-    assert!(offset_of!(FpContext, bound) == 528);
-    assert!(size_of::<FpContext>() == 544);
-};
-
 impl KernelState {
-    pub(crate) unsafe fn detach_fp_context(&mut self, current: *mut Tcb, context: *mut FpContext) {
+    /// 解除绑定。上下文原本未绑定时返回 false。
+    pub(crate) unsafe fn detach_fp_context(
+        &mut self,
+        current: *mut Tcb,
+        context: *mut FpContext,
+    ) -> bool {
         // SAFETY: 调用方保活对象，先收回硬件所有权，再清除双向绑定。
         unsafe {
             let thread = (*context).bound;
             if thread.is_null() {
-                return;
+                return false;
             }
-            self.context.fp.detach(context);
+            self.context.fp.detach(context, true);
             (*thread).fp = ptr::null_mut();
             (*thread).fp_used = false;
             (*context).bound = ptr::null_mut();
             self.syscall.restore_registers |= thread == current;
         }
+        true
     }
 
     pub(crate) unsafe fn invoke_fp_context(
@@ -89,43 +84,63 @@ impl KernelState {
                     FpContext::bind(context, cap.pointer())?;
                 },
                 FpContextOp::Unbind => {
-                    if (*context).bound.is_null() {
+                    if !self.detach_fp_context(request.thread, context) {
                         return Err(illegal);
                     }
-                    self.detach_fp_context(request.thread, context);
                 },
-                operation @ (FpContextOp::ReadRegisters | FpContextOp::WriteRegisters) => {
-                    request.require(2, 0)?;
-                    let start = request.word(0);
-                    let count = request.word(1);
-                    if start >= UserFpContext::WORDS {
-                        return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
-                    }
-                    if count == 0 || count > UserFpContext::WORDS - start {
-                        return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
-                    }
-                    let start = arch::word_to_usize(start);
-                    let count = arch::word_to_usize(count);
-                    if operation == FpContextOp::ReadRegisters {
-                        if !call {
-                            return Ok(());
-                        }
-                        let buffer = request.register_buffer(true)?;
-                        self.context.fp.snapshot(context);
-                        let words = (&raw const (*context).user).cast::<u64>();
-                        let message = (&raw mut (*buffer).msg).cast::<u64>();
-                        ptr::copy_nonoverlapping(words.add(start), message.add(start), count);
+                FpContextOp::ReadRegisters => {
+                    if !call {
                         return Ok(());
                     }
+                    let (start, count) = register_range(request)?;
+                    let buffer = request.register_buffer(true)?;
+                    self.context.fp.snapshot(context);
+                    let words = (&raw const (*context).user).cast::<u64>();
+                    let message = (&raw mut (*buffer).msg).cast::<u64>();
+                    copy_words(words.add(start), message.add(start), count);
+                },
+                FpContextOp::WriteRegisters => {
+                    let (start, count) = register_range(request)?;
                     let buffer = request.register_buffer(false)?;
-                    self.context.fp.detach(context);
-                    self.syscall.restore_registers |= (*context).bound == request.thread;
+                    // 已校验范围。写满现场时起点必为零。
+                    let writeback = count != arch::word_to_usize(UserFpContext::WORDS);
+                    if self.context.fp.detach(context, writeback)
+                        && (*context).bound == request.thread
+                    {
+                        self.syscall.restore_registers = true;
+                    }
                     let message = (&raw const (*buffer).msg).cast::<u64>();
                     let words = (&raw mut (*context).user).cast::<u64>();
-                    ptr::copy_nonoverlapping(message.add(start), words.add(start), count);
+                    copy_words(message.add(start), words.add(start), count);
                 },
             }
             Ok(())
+        }
+    }
+}
+
+#[inline(always)]
+unsafe fn register_range(request: &Invocation) -> Result<(usize, usize)> {
+    request.require(2, 0)?;
+    // SAFETY: 请求长度涵盖起点和数量。
+    let (start, count) = unsafe { (request.word(0), request.word(1)) };
+    if start >= UserFpContext::WORDS {
+        return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
+    }
+    if count == 0 || count > UserFpContext::WORDS - start {
+        return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
+    }
+    Ok((arch::word_to_usize(start), arch::word_to_usize(count)))
+}
+
+#[inline(always)]
+const unsafe fn copy_words(source: *const u64, dest: *mut u64, count: usize) {
+    // SAFETY: 调用方确认两端范围有效、对齐且不重叠。
+    unsafe {
+        if count == 1 {
+            ptr::copy_nonoverlapping(source, dest, 1);
+        } else {
+            ptr::copy_nonoverlapping(source, dest, count);
         }
     }
 }
@@ -158,11 +173,12 @@ mod tests {
             assert!(second.fp.is_null() && contexts[1].bound.is_null());
             kernel.syscall.restore_registers = false;
             first.fp_used = true;
-            kernel.detach_fp_context(&raw mut first, fp);
+            assert!(kernel.detach_fp_context(&raw mut first, fp));
             assert!(first.fp.is_null() && !first.fp_used && kernel.syscall.restore_registers);
+            assert!(!kernel.detach_fp_context(&raw mut first, fp));
             FpContext::bind(fp, &raw mut second).unwrap();
             assert_eq!(second.fp, fp);
-            kernel.detach_fp_context(&raw mut first, fp);
+            assert!(kernel.detach_fp_context(&raw mut first, fp));
         }
     }
 }

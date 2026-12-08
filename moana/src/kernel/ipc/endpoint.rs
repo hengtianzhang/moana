@@ -14,11 +14,13 @@ pub(crate) struct PendingSend {
     rights: CapRights,
     call: bool,
     donate: bool,
+    /// 此发送者是非零 badge 环在索引树中的代表。
+    pub(crate) badge_leader: bool,
 }
 
 impl PendingSend {
     pub(crate) const EMPTY: Self =
-        Self { badge: 0, rights: CapRights::NONE, call: false, donate: false };
+        Self { badge: 0, rights: CapRights::NONE, call: false, donate: false, badge_leader: false };
 }
 
 impl KernelState {
@@ -44,8 +46,13 @@ impl KernelState {
                 (*receiver).state = ThreadState::Runnable;
                 self.enqueue_ready(receiver);
             } else if blocking {
-                (*sender).pending_send =
-                    PendingSend { badge: cap.badge(), rights: cap.rights(), call, donate };
+                (*sender).pending_send = PendingSend {
+                    badge: cap.badge(),
+                    rights: cap.rights(),
+                    call,
+                    donate,
+                    badge_leader: false,
+                };
                 (*sender).state = ThreadState::WaitSend;
                 self.append_waiter(Endpoint::wait_queue(endpoint), sender);
             }
@@ -72,7 +79,7 @@ impl KernelState {
             if blocking {
                 self.return_notification_sc(receiver);
             }
-            if (*endpoint).sending && !(*endpoint).waiters.head.is_null() {
+            if (*endpoint).sending {
                 let sender = (*endpoint).waiters.head;
                 let rights = (*sender).pending_send.rights;
                 Self::remove_waiter(sender);
@@ -92,7 +99,6 @@ impl KernelState {
                 if !reply.is_null() {
                     (*reply).thread = receiver;
                 }
-                (*endpoint).sending = false;
                 self.append_waiter(Endpoint::wait_queue(endpoint), receiver);
             } else {
                 (*receiver).frame.user.x[0] = 0;

@@ -37,11 +37,19 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn remove_release(&mut self, thread: *mut Tcb) {
-        // SAFETY: 组内使用就绪链接成环，摘除组首时由下一成员接替。
+        // SAFETY: 调用方保活线程，比较确认后才摘除预算等待队列成员。
         unsafe {
             if (*thread).release_at <= self.sched.release.released_through {
                 return;
             }
+            self.unlink_release(thread);
+        }
+    }
+
+    #[inline(always)]
+    pub(super) unsafe fn unlink_release(&mut self, thread: *mut Tcb) {
+        // SAFETY: 线程已在预算等待队列中，组内链接有效且由本核独占。
+        unsafe {
             let next = Ready::remove(thread);
             if (*thread).release_leader {
                 let previous = (*thread).release_links.previous;

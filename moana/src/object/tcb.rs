@@ -725,6 +725,6 @@ pub(crate) unsafe fn sanitize_context(thread: *mut Tcb) {
         (*thread).frame.user.spsr &= 0xf0000000;
         (*thread)
             .frame
-            .set_single_step((*thread).debug.as_ref().is_some_and(|d| d.single_step != 0));
+            .set_single_step((*thread).debug.as_ref().is_some_and(|d| d.step.remaining != 0));
     }
 }

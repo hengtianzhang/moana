@@ -149,13 +149,7 @@ fn breakpoint_result(
         BreakpointType::Instruction => BreakpointState::Instruction { addr: argument },
         BreakpointType::Data => BreakpointState::Data {
             addr: argument,
-            size: match size {
-                1 => BreakpointSize::BYTES_1,
-                2 => BreakpointSize::BYTES_2,
-                4 => BreakpointSize::BYTES_4,
-                8 => BreakpointSize::BYTES_8,
-                _ => return Err(Error::InvalidReply),
-            },
+            size: BreakpointSize::from_bytes(size).ok_or(Error::InvalidReply)?,
             access: BreakpointAccess::try_from(access).ok_or(Error::InvalidReply)?,
         },
         BreakpointType::SingleStep => BreakpointState::SingleStep { remaining: argument },
