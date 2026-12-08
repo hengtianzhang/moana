@@ -9,7 +9,7 @@ use crate::kernel::{
     CapabilityKind, CapabilitySlot, KernelState, RawCap, mask_rights, resolve_slot_at_depth,
     update_data,
 };
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 impl RawCap {
     const CNODE_RADIX_MASK: u8 = 0x3f;
@@ -42,7 +42,7 @@ impl RawCap {
     }
 }
 
-pub(crate) const fn cnode_guard(cap: &RawCap, data: u64) -> Result<u64, InvocationError> {
+pub(crate) const fn cnode_guard(cap: &RawCap, data: u64) -> Result<u64> {
     let guard = CapData::from(data);
     if guard.guard_size() + cap.cnode_radix() > CAP_ADDRESS_BITS {
         return Err(InvocationError::new(ErrorCode::IllegalOperation));
@@ -59,7 +59,7 @@ impl KernelState {
     pub(crate) unsafe fn invoke_cnode<C: KernelConfig>(
         &mut self,
         invocation: &Invocation,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         // SAFETY: 所有槽均经精确深度查找；固定槽操作在全部检查完成后提交。
         unsafe {
             let op = CNodeOp::try_from(invocation.label)
@@ -127,10 +127,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn rotate_invocation(
-        invocation: &Invocation,
-        dest: *mut CapabilitySlot,
-    ) -> Result<(), InvocationError> {
+    unsafe fn rotate_invocation(invocation: &Invocation, dest: *mut CapabilitySlot) -> Result<()> {
         // SAFETY: dest 已验证，另外两个槽在更新数据和 MDB 之前完成查找及别名检查。
         unsafe {
             invocation.require(8, 2)?;
@@ -171,7 +168,7 @@ impl KernelState {
     }
 }
 
-unsafe fn require_source(slot: *mut CapabilitySlot) -> Result<(), InvocationError> {
+unsafe fn require_source(slot: *mut CapabilitySlot) -> Result<()> {
     // SAFETY: 调用方已完成槽寻址，这里只读取能力类型。
     if unsafe { (*slot).cap.is_empty() } {
         Err(InvocationError::Lookup {

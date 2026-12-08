@@ -6,7 +6,7 @@ use moa_uapi::{CapRights, ErrorCode, FrameOp, PhysAddr, VSpaceOp};
 
 use crate::config::KernelConfig;
 use crate::kernel::{Cap, CapabilityKind, KernelState, Mapping, RawCap, invalid_cap, walk};
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 /// 指向用户地址空间根页表的能力。
 pub(crate) type VSpaceCap = Cap<{ CapabilityKind::VSpace }>;
@@ -46,11 +46,7 @@ impl KernelState {
     }
 
     #[inline(always)]
-    pub(super) fn validate_vspace(
-        &self,
-        cap: &VSpaceCap,
-        index: u64,
-    ) -> Result<*mut u64, InvocationError> {
+    pub(super) fn validate_vspace(&self, cap: &VSpaceCap, index: u64) -> Result<*mut u64> {
         if cap.mapping().asid() == 0 {
             return Err(invalid_cap(index));
         }
@@ -65,7 +61,7 @@ impl KernelState {
         &mut self,
         request: &Invocation,
         cap: &VSpaceCap,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         let operation = match VSpaceOp::try_from(request.label) {
             Some(VSpaceOp::CleanData) => FrameOp::CleanData,
             Some(VSpaceOp::InvalidateData) => FrameOp::InvalidateData,

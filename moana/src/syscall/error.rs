@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 对象调用的错误消息。
 
+use core::result;
+
 use moa_uapi::{ErrorCode, LookupError};
 
 /// 只保存本次错误所需的详情，回复时直接编码到接收现场。
@@ -48,6 +50,9 @@ impl InvocationError {
         }
     }
 }
+
+/// 对象调用的返回值。
+pub(crate) type Result<T> = result::Result<T, InvocationError>;
 
 pub(crate) fn write_lookup_error(reason: &LookupError, mut write: impl FnMut(u64)) {
     match *reason {

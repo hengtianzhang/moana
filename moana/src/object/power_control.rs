@@ -7,13 +7,13 @@ use moa_uapi::{CpuState, ErrorCode, PowerControlOp};
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::KernelState;
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 const fn denied() -> InvocationError {
     InvocationError::new(ErrorCode::IllegalOperation)
 }
 
-const fn finish_cpu_on(status: i32) -> Result<(), InvocationError> {
+const fn finish_cpu_on(status: i32) -> Result<()> {
     const PSCI_ALREADY_ON: i32 = -4;
     const PSCI_ON_PENDING: i32 = -5;
 
@@ -25,7 +25,7 @@ const fn finish_cpu_on(status: i32) -> Result<(), InvocationError> {
 }
 
 impl KernelState {
-    fn cpu_state<C: KernelConfig>(&self, cpu: usize) -> Result<CpuState, InvocationError> {
+    fn cpu_state<C: KernelConfig>(&self, cpu: usize) -> Result<CpuState> {
         if cpu == self.cpuid {
             return Ok(CpuState::Online);
         }
@@ -39,7 +39,7 @@ impl KernelState {
     pub(crate) unsafe fn invoke_power_control<C: KernelConfig>(
         &mut self,
         request: &Invocation,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         let op = PowerControlOp::try_from(request.label).ok_or_else(denied)?;
         let rights = unsafe { (*request.slot).cap.rights() };
         if !rights.contains(op.required_right()) {

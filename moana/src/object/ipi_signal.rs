@@ -5,7 +5,7 @@ use moa_uapi::{CapRights, ErrorCode, IpiNumber, PhysAddr};
 
 use crate::config::KernelConfig;
 use crate::kernel::{Cap, CapabilityKind, KernelState, RawCap};
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 /// 向已校验的 CPU 集合发送指定 SGI 的能力。
 pub(crate) type IpiSignalCap = Cap<{ CapabilityKind::IpiSignal }>;
@@ -50,10 +50,7 @@ impl IpiSignalCap {
 }
 
 impl KernelState {
-    pub(super) unsafe fn configure_ipi_signal(
-        &mut self,
-        request: &Invocation,
-    ) -> Result<(), InvocationError> {
+    pub(super) unsafe fn configure_ipi_signal(&mut self, request: &Invocation) -> Result<()> {
         let words = self.topology.cpus.len().div_ceil(64);
         let length = 1 + words;
         request.require(length, 1)?;

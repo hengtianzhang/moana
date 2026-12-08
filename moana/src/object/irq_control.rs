@@ -5,13 +5,13 @@ use moa_uapi::{ErrorCode, IrqControlOp};
 
 use crate::config::KernelConfig;
 use crate::kernel::KernelState;
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 impl KernelState {
     pub(crate) unsafe fn invoke_irq_control<C: KernelConfig>(
         &mut self,
         request: &Invocation,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         // SAFETY: 分发已验证目标槽，配置方法各自检查参数和附带能力。
         unsafe {
             match IrqControlOp::try_from(request.label) {

@@ -9,7 +9,7 @@ use super::Tcb;
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap};
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 #[derive(Debug)]
 pub(crate) struct IrqState {
@@ -63,7 +63,7 @@ impl KernelState {
     pub(super) unsafe fn configure_irq_handler<C: KernelConfig>(
         &mut self,
         request: &Invocation,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         request.require(1, 1)?;
         // SAFETY: 发布 IRQ 状态前验证硬件范围、归属和后备对象。
         unsafe {
@@ -93,7 +93,7 @@ impl KernelState {
     pub(crate) unsafe fn invoke_irq_handler<C: KernelConfig>(
         &mut self,
         request: &Invocation,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         // SAFETY: syscall 分发已验证目标槽。
         let raw = unsafe { &(*request.slot).cap };
         let handler = IrqHandlerCap::try_from_configured(raw)
@@ -157,7 +157,7 @@ impl KernelState {
         &mut self,
         current: *mut Tcb,
         handler: &IrqHandlerCap,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         let irq = handler.intid();
         // SAFETY: 最后一份 handler 删除时，本核独占归属表和对应的通知槽。
         unsafe {

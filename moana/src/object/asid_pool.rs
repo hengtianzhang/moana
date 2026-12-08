@@ -10,7 +10,7 @@ use super::VSpaceCap;
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{Cap, CapabilityKind, KernelState, RawCap, failed_lookup, invalid_cap};
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 const ROOTS_PER_POOL: usize = 512;
 const MAX_ASID_POOLS: usize = (1 << u16::BITS) / ROOTS_PER_POOL;
@@ -121,7 +121,7 @@ impl AsidTable {
         self.0[index / ROOTS_PER_POOL] = AsidPoolEntry { pool, initialized: offset + 1 };
     }
 
-    fn register<C: KernelConfig>(&mut self, cap: &AsidPoolCap) -> Result<u64, InvocationError> {
+    fn register<C: KernelConfig>(&mut self, cap: &AsidPoolCap) -> Result<u64> {
         if cap.is_configured() {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
@@ -160,11 +160,7 @@ impl AsidTable {
         }
     }
 
-    unsafe fn assign<C: KernelConfig>(
-        &mut self,
-        cap: &AsidPoolCap,
-        root: *mut u64,
-    ) -> Result<u16, InvocationError> {
+    unsafe fn assign<C: KernelConfig>(&mut self, cap: &AsidPoolCap, root: *mut u64) -> Result<u16> {
         let base = arch::word_to_usize(cap.base());
         if base >= 1usize << C::ASID_BITS || !base.is_multiple_of(ROOTS_PER_POOL) {
             return Err(invalid_cap(0));
@@ -184,10 +180,7 @@ impl AsidTable {
         Ok((base + available).truncate())
     }
 
-    unsafe fn unregister<C: KernelConfig>(
-        &mut self,
-        cap: &AsidPoolCap,
-    ) -> Result<(), InvocationError> {
+    unsafe fn unregister<C: KernelConfig>(&mut self, cap: &AsidPoolCap) -> Result<()> {
         let base = arch::word_to_usize(cap.base());
         if base >= 1usize << C::ASID_BITS || !base.is_multiple_of(ROOTS_PER_POOL) {
             return Err(invalid_cap(0));
@@ -216,7 +209,7 @@ impl KernelState {
     pub(super) unsafe fn configure_asid_pool<C: KernelConfig>(
         &mut self,
         request: &Invocation,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         request.require(0, 1)?;
         // SAFETY: Retype 已分配对齐的池。未配置时能力没有副本，可原地启用。
         unsafe {
@@ -231,7 +224,7 @@ impl KernelState {
     pub(crate) unsafe fn invoke_asid_pool<C: KernelConfig>(
         &mut self,
         request: &Invocation,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         // SAFETY: dispatch 保证调用槽有效。
         let raw = unsafe { &(*request.slot).cap };
         let cap = AsidPoolCap::try_from_configured(raw)
@@ -256,7 +249,7 @@ impl KernelState {
         &mut self,
         cap: &AsidPoolCap,
         final_cap: bool,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         // 删除 ASID 池可使根表登记失效，返回用户态时须重新选择 TTBR0。
         self.syscall.restore_registers = true;
         if final_cap {

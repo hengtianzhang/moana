@@ -9,7 +9,7 @@ use crate::arch::{self, Descriptor};
 use crate::kernel::{
     Cap, CapabilityKind, KernelState, Mapping, RawCap, install_entry, invalid_cap, walk,
 };
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 /// 指向一个非根级页表的能力。
 pub(crate) type PageTableCap = Cap<{ CapabilityKind::PageTable }>;
@@ -35,10 +35,7 @@ impl PageTableCap {
 }
 
 impl KernelState {
-    pub(crate) unsafe fn invoke_page_table(
-        &mut self,
-        request: &Invocation,
-    ) -> Result<(), InvocationError> {
+    pub(crate) unsafe fn invoke_page_table(&mut self, request: &Invocation) -> Result<()> {
         let operation = PageTableOp::try_from(request.label)
             .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 参数长度校验先于读取，提交前验证 ASID、页表路径和最终能力状态。

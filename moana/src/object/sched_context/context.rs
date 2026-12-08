@@ -10,7 +10,7 @@ use super::refill::{Refill, RefillQueue};
 use crate::config::KernelConfig;
 use crate::kernel::{CapabilityKind, KernelState};
 use crate::object::{Notification, Reply, Tcb, ThreadState};
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 /// 单核心 MCS 调度上下文。
 ///
@@ -70,13 +70,16 @@ impl SchedContext {
     }
 
     /// 累计实际运行时间，并从补充环扣除本次用量。
+    ///
+    /// # Safety
+    /// `usage` 须大于零。调用方须保证 SC 和补充数组有效且独占。
     #[inline(always)]
     pub(crate) unsafe fn charge(&mut self, usage: Tick) -> bool {
-        if !self.refills.is_configured() || usage == Tick::ZERO {
+        if !self.refills.is_configured() {
             return false;
         }
         self.consumed += usage;
-        // SAFETY: 补充环已配置，调用方保证 SC 及补充数组有效且独占。
+        // SAFETY: 补充环已配置，调用方保证用量非零和存储有效且独占。
         unsafe { self.refills.charge(usage) }
     }
 }
@@ -85,7 +88,7 @@ impl KernelState {
     pub(crate) unsafe fn invoke_sched_context<C: KernelConfig>(
         &mut self,
         request: &Invocation,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         let operation = SchedContextOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 目标种类由外层分发保证，附带能力在使用前检查。
@@ -162,11 +165,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn check_sc_bind(
-        &self,
-        sc: *mut SchedContext,
-        thread: *mut Tcb,
-    ) -> Result<(), InvocationError> {
+    unsafe fn check_sc_bind(&self, sc: *mut SchedContext, thread: *mut Tcb) -> Result<()> {
         // SAFETY: 验证阶段只读两个已解析的对象。
         unsafe {
             if !(*sc).owner.is_null()
@@ -185,7 +184,7 @@ impl KernelState {
         &mut self,
         request: &Invocation,
         sc: *mut SchedContext,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         // SAFETY: 调用者与 SC 均保活，SC 与等待线程互相记录延期引用。
         unsafe {
             let target = (*sc).owner;

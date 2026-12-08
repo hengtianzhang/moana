@@ -2,14 +2,14 @@
 //! 能力槽布局和 `CSpace` 查找。
 
 use core::mem::{align_of, offset_of, size_of};
-use core::ptr;
+use core::{ptr, result};
 
 use moa_sizes::Sizes;
 use moa_uapi::{CAP_ADDRESS_BITS, CapData, LookupError};
 
 use super::{CapabilityKind, RawCap};
 use crate::arch;
-use crate::syscall::InvocationError;
+use crate::syscall::{InvocationError, Result};
 
 /// 能力派生链节点。后继槽指针的低两位存放派生标志。
 #[repr(C)]
@@ -179,7 +179,7 @@ impl<'a> CSpaceLookup<'a> {
         &self,
         path: u64,
         exact: bool,
-    ) -> Result<*mut CapabilitySlot, LookupError> {
+    ) -> result::Result<*mut CapabilitySlot, LookupError> {
         // SAFETY: 一级查找和逐层查找使用同一个有效根。
         unsafe {
             let slot = self.find_in_root(path);
@@ -213,7 +213,7 @@ pub(crate) unsafe fn resolve_slot_at_depth(
     depth: u64,
     exact: bool,
     source: bool,
-) -> Result<*mut CapabilitySlot, InvocationError> {
+) -> Result<*mut CapabilitySlot> {
     if !(1..=CAP_ADDRESS_BITS).contains(&depth) {
         return Err(InvocationError::range(1, CAP_ADDRESS_BITS));
     }
@@ -233,7 +233,7 @@ unsafe fn walk_cspace(
     path: u64,
     depth: u64,
     exact: bool,
-) -> Result<*mut CapabilitySlot, LookupError> {
+) -> result::Result<*mut CapabilitySlot, LookupError> {
     if !root.is_kind(CapabilityKind::CNode) {
         return Err(LookupError::InvalidRoot);
     }

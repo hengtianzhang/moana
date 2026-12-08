@@ -136,7 +136,7 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn yield_budget(&mut self, thread: *mut Tcb) {
-        // SAFETY: syscall 已完成时间结算，thread 属于本实例。
+        // SAFETY: syscall 已完成时间结算，当前线程持有的 SC 已配置。
         unsafe {
             let sc = (*thread).sc;
             if !sc.is_null() {

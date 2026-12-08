@@ -20,7 +20,7 @@ use crate::config::KernelConfig;
 use crate::kernel::{
     CapabilityKind, CapabilitySlot, KernelState, Mapping, RawCap, resolve_slot_at_depth,
 };
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 /// 初始 Untyped 的常驻描述符，同一区间的能力副本共用首次清零进度。
 pub(crate) struct UntypedRegion {
@@ -158,12 +158,7 @@ impl ObjectLayout {
         Self { size: size_of::<T>() as u64, align: align_of::<T>() as u64, cap_bits: 0 }
     }
 
-    fn new(
-        ty: ObjectType,
-        object_arg: u64,
-        debug_slots: usize,
-        cpu_count: u64,
-    ) -> Result<Self, InvocationError> {
+    fn new(ty: ObjectType, object_arg: u64, debug_slots: usize, cpu_count: u64) -> Result<Self> {
         if !matches!(ty, ObjectType::Untyped | ObjectType::SchedContext) && object_arg >= 64 {
             return Err(InvocationError::range(0, 63));
         }
@@ -235,7 +230,7 @@ impl KernelState {
     pub(crate) unsafe fn invoke_untyped<C: KernelConfig>(
         &mut self,
         invocation: &Invocation,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         // SAFETY: 调用描述已验证目标和附带能力，所有内存均由 Untyped 独占持有。
         unsafe {
             if invocation.label != UntypedOp::Retype.value() {
@@ -347,7 +342,7 @@ impl KernelState {
         base: u64,
         reset: bool,
         next: u64,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         let address = arch::phys_to_virt_ptr::<u8>(PhysAddr::from(base));
         // SAFETY: 只有私有 Untyped 进入此处，重置前已确认没有子对象。
         // 每次抢占前保存清零进度，返回后由系统调用重新校验能力与目标槽。

@@ -8,7 +8,7 @@ use moa_uapi::{
     CAP_ADDRESS_BITS, CapRights, ErrorCode, FaultLabel, LookupError, MessageInfo, Syscall,
 };
 
-use super::{Invocation, InvocationError};
+use super::{Invocation, InvocationError, Result};
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{
@@ -289,7 +289,7 @@ impl KernelState {
     }
 
     #[inline]
-    unsafe fn invocation_reply(&self, thread: *mut Tcb, result: &Result<(), InvocationError>) {
+    unsafe fn invocation_reply(&self, thread: *mut Tcb, result: &Result<()>) {
         // 空回复和单字回复只涉及调用者寄存器。
         if result.is_ok() && self.syscall.result_len <= 1 {
             // SAFETY: 分发入口保活调用线程，只有有效消息字才覆盖相应寄存器。
@@ -308,7 +308,7 @@ impl KernelState {
     }
 
     #[inline(never)]
-    unsafe fn reply_with_payload(&self, thread: *mut Tcb, result: &Result<(), InvocationError>) {
+    unsafe fn reply_with_payload(&self, thread: *mut Tcb, result: &Result<()>) {
         // SAFETY: 已确认调用者可接收回复，读取的目标现场由本次调用持有的能力保活。
         unsafe {
             match result {
@@ -452,17 +452,11 @@ impl KernelState {
     }
 
     /// 每 100 个工作单元检查一次真正的抢占条件，避免无事件重启长操作。
-    pub(crate) fn preemption_point<C: KernelConfig>(
-        &mut self,
-        current: *mut Tcb,
-    ) -> Result<(), InvocationError> {
+    pub(crate) fn preemption_point<C: KernelConfig>(&mut self, current: *mut Tcb) -> Result<()> {
         self.preemption_point_with(|kernel| kernel.check_preemption::<C>(current))
     }
 
-    fn preemption_point_with(
-        &mut self,
-        check: impl FnOnce(&mut Self) -> Result<(), InvocationError>,
-    ) -> Result<(), InvocationError> {
+    fn preemption_point_with(&mut self, check: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         const WORK_UNITS_PER_PREEMPTION: usize = 100;
 
         self.syscall.operation_steps += 1;
@@ -474,10 +468,7 @@ impl KernelState {
     }
 
     /// 已完成一个可独立提交的工作段，检查硬件中断和预算是否需要立即交回调度器。
-    pub(crate) fn check_preemption<C: KernelConfig>(
-        &mut self,
-        current: *mut Tcb,
-    ) -> Result<(), InvocationError> {
+    pub(crate) fn check_preemption<C: KernelConfig>(&mut self, current: *mut Tcb) -> Result<()> {
         if !self.sched.reschedule && !arch::preemption_pending::<C>(self, current) {
             return Ok(());
         }

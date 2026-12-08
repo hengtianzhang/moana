@@ -9,7 +9,7 @@ use moa_uapi::{ErrorCode, FpContextOp, UserFpContext};
 use super::Tcb;
 use crate::arch;
 use crate::kernel::{CapabilityKind, KernelState};
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 /// `AArch64` 用户浮点现场和反向 TCB 绑定。全零表示初始的未绑定对象。
 #[derive(Debug)]
@@ -25,7 +25,7 @@ impl FpContext {
 
     /// # Safety
     /// 本核独占两个存活对象，任一方销毁前须解除绑定。
-    pub(crate) unsafe fn bind(context: *mut Self, thread: *mut Tcb) -> Result<(), InvocationError> {
+    pub(crate) unsafe fn bind(context: *mut Self, thread: *mut Tcb) -> Result<()> {
         // SAFETY: 调用者保活目标 TCB，在建立反向链接前检查双方。
         unsafe {
             if !(*context).bound.is_null() || !(*thread).fp.is_null() {
@@ -65,7 +65,7 @@ impl KernelState {
         &mut self,
         request: &Invocation,
         call: bool,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         let illegal = InvocationError::new(ErrorCode::IllegalOperation);
         // SAFETY: 能力保活 FP 对象和目标 TCB，当前入口独占本核。
         unsafe {

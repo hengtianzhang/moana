@@ -11,7 +11,7 @@ use crate::kernel::{
     Cap, CapabilityKind, KernelState, Mapping, RawCap, failed_lookup, install_entry, invalid_cap,
     walk,
 };
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 /// 指向一个物理页或块的能力。
 pub(crate) type FrameCap = Cap<{ CapabilityKind::Frame }>;
@@ -66,7 +66,7 @@ impl KernelState {
     pub(crate) unsafe fn invoke_frame<C: KernelConfig>(
         &mut self,
         request: &Invocation,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         let operation = FrameOp::try_from(request.label)
             .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 分发已确认目标为 Frame，各分支独立校验参数。
@@ -117,7 +117,7 @@ impl KernelState {
     }
 
     #[inline]
-    unsafe fn map_frame(&mut self, request: &Invocation) -> Result<(), InvocationError> {
+    unsafe fn map_frame(&mut self, request: &Invocation) -> Result<()> {
         request.require(3, 1)?;
         // SAFETY: 长度已验证；页表根必须与 ASID 登记匹配才会执行遍历和修改。
         unsafe {

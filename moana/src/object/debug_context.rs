@@ -8,7 +8,7 @@ use moa_uapi::{BreakpointAccess, BreakpointType, DebugContextOp, ErrorCode};
 
 use super::Tcb;
 use crate::kernel::{CapabilityKind, KernelState};
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 const STEP_SLOT: usize = 32;
 const ID_SLOTS: u64 = 128;
@@ -54,7 +54,7 @@ impl DebugContext {
         }
     }
 
-    fn allocate_id(&mut self, index: usize) -> Result<u64, InvocationError> {
+    fn allocate_id(&mut self, index: usize) -> Result<u64> {
         self.id_base = self
             .id_base
             .checked_add(ID_SLOTS)
@@ -62,7 +62,7 @@ impl DebugContext {
         Ok(self.id_base | index as u64)
     }
 
-    fn breakpoint_index(&self, id: u64) -> Result<usize, InvocationError> {
+    fn breakpoint_index(&self, id: u64) -> Result<usize> {
         let index = (id % ID_SLOTS) as usize;
         let live_id = match index {
             STEP_SLOT => self.step_id,
@@ -81,7 +81,7 @@ impl DebugContext {
         address: u64,
         size: u64,
         access: u64,
-    ) -> Result<u64, InvocationError> {
+    ) -> Result<u64> {
         if address >= USER_STACK_TOP {
             return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
         }
@@ -114,11 +114,7 @@ impl DebugContext {
         Ok(id)
     }
 
-    unsafe fn set_breakpoint(
-        &mut self,
-        request: &Invocation,
-        breaks: usize,
-    ) -> Result<u64, InvocationError> {
+    unsafe fn set_breakpoint(&mut self, request: &Invocation, breaks: usize) -> Result<u64> {
         // SAFETY: 分发器保活调用线程，读取前已检查消息字数。
         unsafe {
             request.require(2, 0)?;
@@ -186,10 +182,7 @@ impl KernelState {
         }
     }
 
-    pub(crate) unsafe fn invoke_debug(
-        &mut self,
-        request: &Invocation,
-    ) -> Result<(), InvocationError> {
+    pub(crate) unsafe fn invoke_debug(&mut self, request: &Invocation) -> Result<()> {
         let illegal = InvocationError::new(ErrorCode::IllegalOperation);
         let op = DebugContextOp::try_from(request.label).ok_or(illegal)?;
         let breaks = usize::from(self.context.debug.slot_counts.breakpoint_count);

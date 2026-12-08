@@ -10,7 +10,7 @@ use super::KernelState;
 use crate::arch::{self, Descriptor};
 use crate::config::KernelConfig;
 use crate::object::AsidTable;
-use crate::syscall::InvocationError;
+use crate::syscall::{InvocationError, Result};
 
 /// 本核的用户地址空间登记表和空映射。
 #[derive(Debug)]
@@ -127,7 +127,7 @@ pub(crate) unsafe fn install_entry(slot: *mut u64, descriptor: Descriptor) {
 
 impl KernelState {
     #[inline(always)]
-    pub(crate) fn root_for_asid(&self, identifier: u16) -> Result<*mut u64, InvocationError> {
+    pub(crate) fn root_for_asid(&self, identifier: u16) -> Result<*mut u64> {
         let root = self.vm.asids.root(identifier);
         if root.is_null() { Err(failed_lookup(0)) } else { Ok(root) }
     }
@@ -140,7 +140,7 @@ impl KernelState {
         asid: u16,
         start: u64,
         end: u64,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         if found.entry.device()
             || (operation == FrameOp::InvalidateData && !found.entry.user_writable())
         {

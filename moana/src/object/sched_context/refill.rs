@@ -14,6 +14,8 @@ pub(crate) struct Refill {
 }
 
 /// 固定容量的预算补充环。补充项存放在调度上下文头部之后。
+///
+/// 已配置的环首始终有正预算。轮转模式的第二项记录已用部分，允许为零。
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct RefillQueue {
@@ -77,8 +79,7 @@ impl RefillQueue {
             return false;
         }
         // SAFETY: 补充环已配置，调用方保证数组有效。
-        let head = unsafe { self.front() };
-        head.ready <= now && head.amount != Tick::ZERO
+        unsafe { self.front() }.ready <= now
     }
 
     const fn next_refill(&self, index: usize) -> usize {
@@ -133,6 +134,9 @@ impl RefillQueue {
         }
     }
 
+    /// # Safety
+    /// `budget` 须大于零，`capacity` 须在已分配的槽数内且至少为二。
+    /// `preserve` 为真时，环须已配置并已结算旧预算。
     pub(crate) unsafe fn configure(
         &mut self,
         now: Tick,
@@ -143,8 +147,8 @@ impl RefillQueue {
     ) {
         // SAFETY: 调用方已校验预算与容量，并已结算旧 SC。
         unsafe {
-            let initial = if preserve && self.length != 0 {
-                let head = &*self.entries.add(self.head);
+            let initial = if preserve {
+                let head = self.front();
                 Refill { ready: head.ready.max(now), amount: head.amount.min(budget) }
             } else {
                 Refill { ready: now, amount: budget }
@@ -154,16 +158,12 @@ impl RefillQueue {
             self.set_capacity(capacity);
             self.period = period;
             *self.entries = initial;
-            if period == Tick::ZERO {
-                self.append_refill(Refill {
-                    ready: initial.ready,
-                    amount: budget - initial.amount,
-                });
-            } else if initial.amount < budget {
-                self.append_refill(Refill {
+            if period == Tick::ZERO || initial.amount < budget {
+                self.entries.add(1).write(Refill {
                     ready: initial.ready.saturating_add(period),
                     amount: budget - initial.amount,
                 });
+                self.length = 2;
             }
         }
     }
@@ -195,7 +195,7 @@ impl RefillQueue {
         // SAFETY: 周期 SC 拥有非空且独占的补充环。
         unsafe {
             let exhausted = usage >= (*self.entries.add(self.head)).amount;
-            while usage != Tick::ZERO {
+            loop {
                 let head = &*self.entries.add(self.head);
                 // 单项环可整批推进，避免迟到的中断产生逐周期循环。
                 if self.length == 1 && usage >= head.amount {
@@ -204,32 +204,34 @@ impl RefillQueue {
                     (*self.entries.add(self.head)).ready =
                         head.ready.saturating_add(self.period.saturating_mul(periods));
                     usage = Tick::from(usage.value() % amount.value());
-                    continue;
-                }
-                let used = usage.min(head.amount);
-                let replenishment =
-                    Refill { ready: head.ready.saturating_add(self.period), amount: used };
-                if used == head.amount {
-                    self.pop_refill();
                 } else {
-                    let current = &mut *self.entries.add(self.head);
-                    current.amount -= used;
-                    current.ready = current.ready.saturating_add(used);
+                    let used = usage.min(head.amount);
+                    let replenishment =
+                        Refill { ready: head.ready.saturating_add(self.period), amount: used };
+                    if used == head.amount {
+                        self.pop_refill();
+                    } else {
+                        let current = &mut *self.entries.add(self.head);
+                        current.amount -= used;
+                        current.ready = current.ready.saturating_add(used);
+                    }
+                    self.schedule_used(replenishment);
+                    usage -= used;
                 }
-                self.schedule_used(replenishment);
-                usage -= used;
+                if usage == Tick::ZERO {
+                    return exhausted;
+                }
             }
-            exhausted
         }
     }
 
     pub(crate) unsafe fn unblock(&mut self, now: Tick) {
-        if self.period == Tick::ZERO || self.length == 0 {
+        if !self.is_periodic() {
             return;
         }
-        // SAFETY: 调用者保持独占，合并只针对当前已可运行的连续预算。
+        // SAFETY: 非零周期只存在于已配置的环中，调用方独占补充数组。
         unsafe {
-            if !self.ready(now) {
+            if self.front().ready > now {
                 return;
             }
             (*self.entries.add(self.head)).ready = now;
@@ -247,17 +249,16 @@ impl RefillQueue {
         }
     }
 
+    /// # Safety
+    /// 补充环须已配置，调用方须独占有效的补充数组。
     pub(crate) unsafe fn surrender(&mut self) {
-        if self.length == 0 {
-            return;
-        }
         // SAFETY: 调用方独占补充环，且环非空。
         unsafe {
             if self.period == Tick::ZERO {
                 // 轮转 SC 始终由当前时间片和已用部分两个补充项组成。
-                let tail = self.tail_refill();
-                (*self.entries.add(self.head)).amount += (*tail).amount;
-                (*tail).amount = Tick::ZERO;
+                let used = &mut *self.entries.add(1);
+                (*self.entries).amount += used.amount;
+                used.amount = Tick::ZERO;
             } else {
                 let mut refill = self.pop_refill();
                 refill.ready = refill.ready.saturating_add(self.period);

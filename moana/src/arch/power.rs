@@ -8,7 +8,7 @@ use super::resume::Resume;
 use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
 use crate::object::Tcb;
-use crate::syscall::InvocationError;
+use crate::syscall::{InvocationError, Result};
 
 /// 一组 SPI 的分发器快照。深睡会丢失分发器状态的核按 SPI 数量预分配。
 #[derive(Debug)]
@@ -47,7 +47,7 @@ cfg_select! {
         unsafe fn wake_deadline(
             k: &KernelState,
             state: &SuspendState,
-        ) -> Result<Option<Tick>, InvocationError> {
+        ) -> Result<Option<Tick>> {
             unsafe {
                 // 执行预算只在运行时消耗。释放队列和域窗口须由能唤醒本核的计时器保证。
                 let mut wall = k.sched.domains.deadline;
@@ -72,7 +72,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
     k: &mut KernelState,
     current: *mut Tcb,
     op: PowerControlOp,
-) -> Result<(), InvocationError> {
+) -> Result<()> {
     let denied = InvocationError::new(ErrorCode::IllegalOperation);
     let state = match op {
         PowerControlOp::SuspendLight => C::LIGHT_SLEEP.as_ref().ok_or(denied)?,

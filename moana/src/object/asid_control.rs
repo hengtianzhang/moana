@@ -5,13 +5,13 @@ use moa_uapi::{AsidControlOp, ErrorCode};
 
 use crate::config::KernelConfig;
 use crate::kernel::KernelState;
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 impl KernelState {
     pub(crate) unsafe fn invoke_asid_control<C: KernelConfig>(
         &mut self,
         request: &Invocation,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         if AsidControlOp::try_from(request.label) != Some(AsidControlOp::ConfigurePool) {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }

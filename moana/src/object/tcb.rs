@@ -19,7 +19,7 @@ use crate::kernel::{
     Cap, CapabilityKind, CapabilitySlot, FaultState, KernelState, PendingSend, RawCap, ThreadLinks,
     WaitQueue, update_data,
 };
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 repr_enum! {
     /// 线程的内核执行状态。
@@ -242,7 +242,7 @@ impl KernelState {
         &mut self,
         request: &Invocation,
         call: bool,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         let operation = TcbOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 分发保证目标为存活 TCB，方法在写入前验证输入。
@@ -329,7 +329,7 @@ impl KernelState {
         &mut self,
         request: &Invocation,
         thread: *mut Tcb,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         request.require(5, 3)?;
         // SAFETY: 先读取全部参数并验证源能力，再替换挂起线程的内部能力和入口现场。
         unsafe {
@@ -373,7 +373,7 @@ impl KernelState {
         &mut self,
         request: &Invocation,
         thread: *mut Tcb,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         request.require(1, 1)?;
         // SAFETY: 分发已解析源槽，内部 CSpace 槽使用单独派生的能力。
         unsafe {
@@ -388,10 +388,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn cnode_cap(
-        source: *mut CapabilitySlot,
-        cnode_data: u64,
-    ) -> Result<RawCap, InvocationError> {
+    unsafe fn cnode_cap(source: *mut CapabilitySlot, cnode_data: u64) -> Result<RawCap> {
         // SAFETY: 源槽已经过调用者的 CSpace 查找。
         unsafe {
             let cap = &(*source).cap;
@@ -407,7 +404,7 @@ impl KernelState {
         &mut self,
         request: &Invocation,
         thread: *mut Tcb,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         request.require(0, 1)?;
         // SAFETY: 分发已解析源槽，派生阶段校验 VSpace 已分配 ASID。
         unsafe {
@@ -417,7 +414,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn vspace_cap(source: *mut CapabilitySlot) -> Result<RawCap, InvocationError> {
+    unsafe fn vspace_cap(source: *mut CapabilitySlot) -> Result<RawCap> {
         // SAFETY: 源槽已经过调用者的 CSpace 查找。
         unsafe {
             let cap = &(*source).cap;
@@ -434,7 +431,7 @@ impl KernelState {
         thread: *mut Tcb,
         source: *mut CapabilitySlot,
         cap: &RawCap,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         // SAFETY: 目标 TCB 有效，源槽和派生能力已经校验。
         unsafe {
             self.replace_thread_cap::<C>(
@@ -453,7 +450,7 @@ impl KernelState {
         source: *mut CapabilitySlot,
         cap: &RawCap,
         address: u64,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         // SAFETY: 目标 TCB 有效，源槽、派生能力和地址已经校验。
         unsafe {
             self.replace_thread_cap::<C>(
@@ -467,10 +464,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn buffer_cap(
-        source: *mut CapabilitySlot,
-        address: u64,
-    ) -> Result<RawCap, InvocationError> {
+    unsafe fn buffer_cap(source: *mut CapabilitySlot, address: u64) -> Result<RawCap> {
         if address == 0 {
             return Ok(RawCap::EMPTY);
         }
@@ -490,7 +484,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn fault_endpoint_cap(source: *mut CapabilitySlot) -> Result<RawCap, InvocationError> {
+    unsafe fn fault_endpoint_cap(source: *mut CapabilitySlot) -> Result<RawCap> {
         // SAFETY: 验证能力类型、权限并派生后才允许进入线程内部槽。
         unsafe {
             let cap = &(*source).cap;
@@ -510,7 +504,7 @@ impl KernelState {
         destination: *mut CapabilitySlot,
         source: *mut CapabilitySlot,
         cap: &RawCap,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         // SAFETY: 目标为内部槽；删除旧引用后重新核对源，避免级联删除造成悬空能力。
         unsafe {
             self.delete_slot::<C>(current, destination)?;
@@ -526,7 +520,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn authorized_priority(authority: &RawCap, value: u64) -> Result<u8, InvocationError> {
+    unsafe fn authorized_priority(authority: &RawCap, value: u64) -> Result<u8> {
         if !authority.is_kind(CapabilityKind::Tcb) {
             return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
         }
@@ -563,10 +557,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn register_range(
-        request: &Invocation,
-        caps: usize,
-    ) -> Result<Range<u8>, InvocationError> {
+    unsafe fn register_range(request: &Invocation, caps: usize) -> Result<Range<u8>> {
         request.require(3, caps)?;
         // SAFETY: 消息长度涵盖起点和数量。
         let (start, count) = unsafe { (request.word(1), request.word(2)) };
@@ -584,7 +575,7 @@ impl KernelState {
         request: &Invocation,
         thread: *mut Tcb,
         call: bool,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         // SAFETY: 请求和目标线程由分发入口保活，校验范围时同时验证消息头长度。
         unsafe {
             let range = Self::register_range(request, 0)?;
@@ -610,11 +601,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn write_registers(
-        &mut self,
-        request: &Invocation,
-        thread: *mut Tcb,
-    ) -> Result<(), InvocationError> {
+    unsafe fn write_registers(&mut self, request: &Invocation, thread: *mut Tcb) -> Result<()> {
         // SAFETY: 先验证范围、消息长度和线程身份，再访问目标现场及请求数据。
         unsafe {
             let range = Self::register_range(request, 0)?;
@@ -638,11 +625,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn copy_registers(
-        &mut self,
-        request: &Invocation,
-        thread: *mut Tcb,
-    ) -> Result<(), InvocationError> {
+    unsafe fn copy_registers(&mut self, request: &Invocation, thread: *mut Tcb) -> Result<()> {
         // SAFETY: 两个 TCB 均被能力保活。范围经过校验，只在现场不重叠时复制。
         unsafe {
             let range = Self::register_range(request, 1)?;

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 对象调用的慢路径描述；消息字仍保留在线程现场中。
 
-use core::ptr;
+use core::{ptr, result};
 
 use moa_uapi::{ErrorCode, IpcBuffer, LookupError, MessageInfo};
 
-use super::InvocationError;
+use super::{InvocationError, Result};
 use crate::arch;
 use crate::kernel::{CSpaceLookup, Cap, CapabilityKind, CapabilitySlot, RawCap};
 use crate::object::{Tcb, TcbSlot};
@@ -25,7 +25,7 @@ impl Invocation {
     pub(crate) unsafe fn decode(
         thread: *mut Tcb,
         slot: *mut CapabilitySlot,
-    ) -> Result<Self, (u64, LookupError)> {
+    ) -> result::Result<Self, (u64, LookupError)> {
         // SAFETY: 分发入口保活调用线程及服务槽，用户消息经可读 Frame 能力访问。
         unsafe {
             let info = MessageInfo::from((*thread).frame.user.x[1]);
@@ -57,7 +57,7 @@ impl Invocation {
         }
     }
 
-    pub(crate) const fn require(&self, words: usize, caps: usize) -> Result<(), InvocationError> {
+    pub(crate) const fn require(&self, words: usize, caps: usize) -> Result<()> {
         if self.length < words || self.extra_count < caps {
             Err(InvocationError::new(ErrorCode::TruncatedMessage))
         } else {
@@ -66,10 +66,7 @@ impl Invocation {
     }
 
     /// 非空寄存器传输要求调用线程已绑定具备相应权限的缓冲区。
-    pub(crate) unsafe fn register_buffer(
-        &self,
-        write: bool,
-    ) -> Result<*mut IpcBuffer, InvocationError> {
+    pub(crate) unsafe fn register_buffer(&self, write: bool) -> Result<*mut IpcBuffer> {
         // SAFETY: 调用方保活发起对象调用的线程。
         let buffer = unsafe { (*self.thread).ipc_buffer(write) };
         if buffer.is_null() {
@@ -93,7 +90,7 @@ impl Invocation {
     pub(crate) unsafe fn typed_cap<const KIND: CapabilityKind>(
         &self,
         index: usize,
-    ) -> Result<&Cap<KIND>, InvocationError> {
+    ) -> Result<&Cap<KIND>> {
         // SAFETY: 调用方已验证附带能力数量。
         let cap = unsafe { self.cap(index) };
         Cap::checked_from(cap)

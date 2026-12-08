@@ -6,7 +6,7 @@ use core::ptr;
 use super::{Tcb, ThreadState};
 use crate::config::KernelConfig;
 use crate::kernel::{Badge, KernelState, Ring, WaitQueue};
-use crate::syscall::InvocationError;
+use crate::syscall::Result;
 
 /// 同步会合点，一条按优先级排列的双向等待队列。
 #[repr(C)]
@@ -143,7 +143,7 @@ impl KernelState {
         current: *mut Tcb,
         endpoint: *mut Endpoint,
         badge: u64,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         if badge == 0 {
             return Ok(());
         }

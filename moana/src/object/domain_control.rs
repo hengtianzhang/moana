@@ -8,13 +8,13 @@ use super::Tcb;
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{CapabilityKind, DomainEntry, KernelState};
-use crate::syscall::{Invocation, InvocationError};
+use crate::syscall::{Invocation, InvocationError, Result};
 
 impl KernelState {
     pub(crate) unsafe fn invoke_domain_control<C: KernelConfig>(
         &mut self,
         request: &Invocation,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         let operation = DomainControlOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         let domain_count = u64::from(self.sched.domains.count);

@@ -12,13 +12,10 @@ use crate::object::{
     AsidPoolCap, Endpoint, FrameCap, IpiSignalCap, IrqHandlerCap, PageTableCap, Reply,
     SchedContext, Tcb, VSpaceCap, cnode_guard,
 };
-use crate::syscall::InvocationError;
+use crate::syscall::{InvocationError, Result};
 
 impl KernelState {
-    pub(crate) unsafe fn derive_cap(
-        slot: *mut CapabilitySlot,
-        cap: &RawCap,
-    ) -> Result<RawCap, InvocationError> {
+    pub(crate) unsafe fn derive_cap(slot: *mut CapabilitySlot, cap: &RawCap) -> Result<RawCap> {
         // SAFETY: slot 及其 MDB 链接由本核维护，cap 是 slot 的能力或其减权结果。
         unsafe {
             let illegal = InvocationError::new(ErrorCode::IllegalOperation);
@@ -232,11 +229,7 @@ impl KernelState {
     }
 }
 
-pub(crate) const fn update_data(
-    cap: &RawCap,
-    data: u64,
-    preserve: bool,
-) -> Result<RawCap, InvocationError> {
+pub(crate) const fn update_data(cap: &RawCap, data: u64, preserve: bool) -> Result<RawCap> {
     let value = match cap.kind() {
         Some(CapabilityKind::Endpoint | CapabilityKind::Notification) => {
             if preserve || cap.data() != 0 {
@@ -271,7 +264,7 @@ impl KernelState {
         &mut self,
         current: *mut Tcb,
         slot: *mut CapabilitySlot,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         // SAFETY: slot 与 MDB 有效，渐进清理把剩余工作保存在 zombie 能力中。
         unsafe { self.delete_slot_inner::<C>(current, slot, true) }
     }
@@ -281,7 +274,7 @@ impl KernelState {
         current: *mut Tcb,
         slot: *mut CapabilitySlot,
         immediate: bool,
-    ) -> Result<(), InvocationError> {
+    ) -> Result<()> {
         // SAFETY: 每次降阶后保持 MDB 与 zombie 引用有效；非立即模式不会向下递归。
         unsafe {
             loop {
@@ -332,7 +325,7 @@ impl KernelState {
         current: *mut Tcb,
         cap: &RawCap,
         final_cap: bool,
-    ) -> Result<RawCap, InvocationError> {
+    ) -> Result<RawCap> {
         // SAFETY: slot 的能力有效，仅最后一份能力销毁对象和它持有的链接。
         unsafe {
             match cap.kind() {
