@@ -16,7 +16,9 @@ use super::{boot, paging};
 use crate::arch::{self, TrapFrame};
 use crate::config;
 use crate::config::KernelConfig;
-use crate::kernel::{CapabilitySlot, KERNEL, KernelState, Mapping};
+use crate::kernel::{
+    CapabilitySlot, DomainEntry, KERNEL, KernelState, Mapping, ReadyDomain, ReadyQueues,
+};
 use crate::object::{
     AsidControlCap, AsidPool, AsidPoolCap, AsidTable, CNodeCap, DomainControlCap, FpContext,
     FpContextCap, FrameCap, IrqControlCap, IrqState, PageTableCap, PageTableMapping,
@@ -328,6 +330,20 @@ pub(super) unsafe fn start<C: KernelConfig>(
         k.power.resume.idmap = resume_idmap.value();
 
         k.topology.cpus = copy_boot_table(memblock, cpus);
+
+        let domains = boot.domain_count as usize;
+        let ready = allocate::<ReadyDomain>(
+            memblock,
+            (domains * size_of::<ReadyDomain>()) as u64,
+            align_of::<ReadyDomain>() as u64,
+        );
+        k.sched.ready = ReadyQueues::from_storage(ready, domains);
+        let entries = allocate::<DomainEntry>(
+            memblock,
+            (domains * size_of::<DomainEntry>()) as u64,
+            align_of::<DomainEntry>() as u64,
+        );
+        k.sched.domains.init_entries(slice::from_raw_parts_mut(entries, domains));
 
         let irq_count = boot.irq_count as usize;
         assert!(

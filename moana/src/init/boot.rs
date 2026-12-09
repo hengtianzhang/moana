@@ -24,7 +24,6 @@ pub(crate) extern "Rust" fn start_kernel<C: KernelConfig>(bootinfo: &BootInfo) -
         let mut kernel = unsafe { KERNEL.fake_lock() };
         kernel.kimage_voffset = KERNEL_LINK_BASE - bootinfo.kernel_phys_base.value();
         kernel.cpuid = bootinfo.cpuid as usize;
-        kernel.sched.domains.count = bootinfo.domain_count;
         kernel.context.debug.slot_counts = arch::read_debug_slots();
         // SAFETY: 本核仍在 EL1 启动阶段，异常已屏蔽。
         unsafe { arch::reset_debug(kernel.context.debug.slot_counts) };

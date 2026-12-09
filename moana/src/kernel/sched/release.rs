@@ -162,19 +162,19 @@ mod tests {
                 &raw mut threads[66]
             );
             assert_eq!(kernel.next_deadline(&raw mut threads[66]), Some(Tick::from(51)));
-            assert_eq!(kernel.sched.ready.queues[1][4].head, &raw mut threads[65]);
-            assert_eq!(kernel.sched.ready.queues[0][5].head, &raw mut threads[2]);
+            assert_eq!(kernel.sched.ready.domains[1].queues[4].head, &raw mut threads[65]);
+            assert_eq!(kernel.sched.ready.domains[0].queues[5].head, &raw mut threads[2]);
             for i in (0..65).filter(|i| ![1, 2, 32].contains(i)) {
-                assert_eq!(kernel.sched.ready.queues[0][4].head, &raw mut threads[i]);
+                assert_eq!(kernel.sched.ready.domains[0].queues[4].head, &raw mut threads[i]);
                 kernel.dequeue_ready(&raw mut threads[i]);
             }
-            assert!(kernel.sched.ready.queues[0][4].tail.is_null());
+            assert!(kernel.sched.ready.domains[0].queues[4].tail.is_null());
             assert_eq!(
                 kernel.tick::<TestBoard>(&raw mut threads[66], Tick::from(51)),
                 &raw mut threads[66]
             );
             assert_eq!(kernel.sched.release.waiting.head, ptr::null_mut());
-            assert_eq!(kernel.sched.ready.queues[0][4].head, &raw mut threads[67]);
+            assert_eq!(kernel.sched.ready.domains[0].queues[4].head, &raw mut threads[67]);
         }
     }
 

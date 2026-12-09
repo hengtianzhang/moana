@@ -92,7 +92,7 @@ impl KernelState {
                 if !(*sc).refills.is_periodic()
                     && (*sc).refills.ready(self.sched.accounted_at)
                     && !(*thread).queued
-                    && self.sched.ready.groups[usize::from(self.sched.domains.current)] == 0
+                    && self.sched.ready.is_empty(self.sched.domains.current)
                 {
                     // 本核没有其他就绪线程，轮转后当前 SC 已取得完整的新时间片。
                     return;

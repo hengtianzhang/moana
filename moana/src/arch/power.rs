@@ -73,7 +73,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
     let busy = InvocationError::new(ErrorCode::ResourceBusy);
     let offline = op == PowerControlOp::Offline;
     let light = op == PowerControlOp::SuspendLight;
-    if k.sched.reschedule || k.sched.ready.groups[usize::from(k.sched.domains.current)] != 0 {
+    if k.sched.reschedule || !k.sched.ready.is_empty(k.sched.domains.current) {
         return Err(busy);
     }
     unsafe {

@@ -90,11 +90,29 @@ pub(crate) static KERNEL: KernelGlobal = KernelGlobal(FakeLock::new(KernelState:
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
+    use core::mem;
+    use std::boxed::Box;
+
     use super::KernelState;
+    use crate::kernel::{DomainEntry, ReadyDomain, ReadyQueues};
 
     impl KernelState {
-        pub(crate) const fn test_storage() -> Self {
-            Self::new()
+        pub(crate) fn test_storage() -> Self {
+            const DOMAINS: usize = 2;
+            const EMPTY_READY: ReadyDomain = {
+                // SAFETY: 就绪域里的空位图和空指针均以零表示。
+                unsafe { mem::zeroed() }
+            };
+            let storage = Box::leak(Box::new([const { EMPTY_READY }; DOMAINS]));
+            let entries = Box::leak(Box::new([DomainEntry::EMPTY; DOMAINS]));
+            let mut kernel = Self::new();
+            // SAFETY: 本测试独占常驻的就绪域，数组已清零且对齐。
+            kernel.sched.ready =
+                unsafe { ReadyQueues::from_storage(storage.as_mut_ptr(), DOMAINS) };
+            kernel.sched.domains.init_entries(entries);
+            kernel
         }
     }
 }

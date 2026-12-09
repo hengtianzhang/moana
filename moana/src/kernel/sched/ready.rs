@@ -1,41 +1,58 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 按域和优先级索引的就绪队列。
 
-use core::{mem, ptr};
+use core::{ptr, slice};
 
-use moa_boot::BootInfo;
-use moa_sizes::Sizes;
 use moa_time::Tick;
 
 use crate::kernel::queue::ReadyQueue;
 use crate::object::Tcb;
 
-/// 本核调度队列的域容量。
-const MAX_DOMAINS: usize = BootInfo::MAX_DOMAINS as usize;
+#[derive(Debug)]
+#[repr(C, align(16))]
+pub(super) struct ReadyBitmap {
+    /// 每一位代表同组中的一个优先级。
+    pub(super) bits: [u64; 4],
+    /// 每一位代表一组是否有非空队列。
+    pub(super) groups: u8,
+}
 
-/// 每个域的优先级位图和 FIFO。空域的快速查询只访问调度器中的摘要。
+/// 一个调度域的优先级位图和 FIFO。
 #[derive(Debug)]
 #[repr(C, align(32))]
+pub(crate) struct ReadyDomain {
+    pub(super) bitmap: ReadyBitmap,
+    pub(super) queues: [ReadyQueue; 256],
+}
+
+#[derive(Debug)]
 pub(crate) struct ReadyQueues {
-    /// 每组 64 个优先级，一位对应一个就绪队列。
-    pub(crate) bitmap: [[u64; 4]; MAX_DOMAINS],
-    /// 一位对应一组优先级，置位表示该组至少有一个非空队列。
-    pub(crate) groups: [u8; MAX_DOMAINS],
-    pub(crate) queues: [[ReadyQueue; 256]; MAX_DOMAINS],
+    pub(super) domains: &'static mut [ReadyDomain],
 }
 
 impl ReadyQueues {
     pub(super) const fn new() -> Self {
-        // SAFETY: 两层位图的零值都表示空。队列只含两个可空指针与零大小的标记。
-        unsafe { mem::zeroed() }
+        Self { domains: &mut [] }
+    }
+
+    /// # Safety
+    /// `storage` 须对齐、已按域数分配并清零，且在内核运行期间保持有效和独占。
+    pub(crate) const unsafe fn from_storage(storage: *mut ReadyDomain, domains: usize) -> Self {
+        // SAFETY: 清零表示空队列和清除的位图，分配满足切片的范围及对齐要求。
+        Self { domains: unsafe { slice::from_raw_parts_mut(storage, domains) } }
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_empty(&self, domain: u8) -> bool {
+        self.domains[usize::from(domain)].bitmap.groups == 0
     }
 
     /// 指定域所有就绪线程的优先级是否不高于指定值。
     #[inline(always)]
     pub(super) fn no_higher_priority(&self, domain: u8, priority: u8) -> bool {
-        let domain = usize::from(domain);
+        let ready = &self.domains[usize::from(domain)];
         let group = usize::from(priority) / 64;
-        let groups = self.groups[domain];
+        let groups = ready.bitmap.groups;
         if groups == 0 {
             return true;
         }
@@ -43,26 +60,26 @@ impl ReadyQueues {
             return false;
         }
         let above = u64::MAX.checked_shl(u32::from(priority % 64) + 1).unwrap_or(0);
-        self.bitmap[domain][group] & above == 0
+        ready.bitmap.bits[group] & above == 0
     }
 
     /// 取出指定域中优先级最高且最早入队的线程。
     #[inline]
     pub(super) unsafe fn take_highest(&mut self, domain: u8) -> *mut Tcb {
-        let domain = usize::from(domain);
-        let groups = self.groups[domain];
+        let ready = &mut self.domains[usize::from(domain)];
+        let groups = ready.bitmap.groups;
         if groups == 0 {
             return ptr::null_mut();
         }
         let group = moa_align::floor_log2(groups) as usize;
-        let priority = group * 64 + moa_align::floor_log2(self.bitmap[domain][group]) as usize;
-        let queue = &mut self.queues[domain][priority];
+        let priority = group * 64 + moa_align::floor_log2(ready.bitmap.bits[group]) as usize;
+        let queue = &mut ready.queues[priority];
         let thread = queue.head;
         // SAFETY: 位图只标记非空队列，调用方独占链接。
         unsafe {
             queue.unlink(thread, ptr::null_mut());
             let empty = queue.head.is_null();
-            self.finish_unlink(thread, domain, priority, empty);
+            Self::finish_unlink(ready, thread, priority, empty);
         }
         thread
     }
@@ -72,9 +89,9 @@ impl ReadyQueues {
     pub(super) unsafe fn move_to_front(&mut self, thread: *mut Tcb) {
         // SAFETY: 线程及其所在就绪队列由调用方独占。
         unsafe {
-            let domain = usize::from((*thread).domain);
+            let ready = &mut self.domains[usize::from((*thread).domain)];
             let priority = usize::from((*thread).priority);
-            let queue = &mut self.queues[domain][priority];
+            let queue = &mut ready.queues[priority];
             if queue.head != thread {
                 queue.unlink(thread, (*thread).ready_links.previous);
                 queue.insert_between(ptr::null_mut(), queue.head, thread, thread);
@@ -87,16 +104,16 @@ impl ReadyQueues {
     pub(super) unsafe fn insert(&mut self, head: *mut Tcb, tail: *mut Tcb, front: bool) {
         // SAFETY: 调用者持有整段链，所有节点均已标记排队，段内的双向链接有效。
         unsafe {
-            let domain = usize::from((*head).domain);
+            let ready = &mut self.domains[usize::from((*head).domain)];
             let priority = usize::from((*head).priority);
-            let queue = &mut self.queues[domain][priority];
+            let queue = &mut ready.queues[priority];
             if front {
                 queue.insert_between(ptr::null_mut(), queue.head, head, tail);
             } else {
                 queue.insert_between(queue.tail, ptr::null_mut(), head, tail);
             }
-            self.bitmap[domain][priority / 64] |= 1 << (priority % 64);
-            self.groups[domain] |= 1 << (priority / 64);
+            ready.bitmap.bits[priority / 64] |= 1 << (priority % 64);
+            ready.bitmap.groups |= 1 << (priority / 64);
         }
     }
 
@@ -104,20 +121,19 @@ impl ReadyQueues {
     pub(super) unsafe fn unlink(&mut self, thread: *mut Tcb) {
         // SAFETY: 线程已在就绪队列中，双向链接有效且由本核独占。
         unsafe {
-            let domain = usize::from((*thread).domain);
+            let ready = &mut self.domains[usize::from((*thread).domain)];
             let priority = usize::from((*thread).priority);
-            let queue = &mut self.queues[domain][priority];
+            let queue = &mut ready.queues[priority];
             queue.unlink(thread, (*thread).ready_links.previous);
             let empty = queue.head.is_null();
-            self.finish_unlink(thread, domain, priority, empty);
+            Self::finish_unlink(ready, thread, priority, empty);
         }
     }
 
     #[inline(always)]
     unsafe fn finish_unlink(
-        &mut self,
+        ready: &mut ReadyDomain,
         thread: *mut Tcb,
-        domain: usize,
         priority: usize,
         empty: bool,
     ) {
@@ -128,20 +144,14 @@ impl ReadyQueues {
         }
         if empty {
             let group = priority / 64;
-            let bitmap = &mut self.bitmap[domain][group];
+            let bitmap = &mut ready.bitmap.bits[group];
             *bitmap &= !(1 << (priority % 64));
             if *bitmap == 0 {
-                self.groups[domain] &= !(1 << group);
+                ready.bitmap.groups &= !(1 << group);
             }
         }
     }
 }
-
-const _: () = {
-    assert!(align_of::<ReadyQueues>() >= usize::SZ_32);
-    assert!(moa_align::is_aligned(mem::offset_of!(ReadyQueues, bitmap), usize::SZ_32));
-    assert!(moa_align::is_aligned(mem::offset_of!(ReadyQueues, queues), usize::SZ_16));
-};
 
 #[cfg(test)]
 mod tests {
@@ -181,13 +191,13 @@ mod tests {
             for (domain, order) in [(0, &[1, 2, 0][..]), (1, &[3, 4][..])] {
                 for &i in order {
                     let thread = &raw mut threads[i];
-                    assert_eq!(kernel.sched.ready.queues[domain][0].head, thread);
+                    assert_eq!(kernel.sched.ready.domains[domain].queues[0].head, thread);
                     assert!(threads[i].ready_links.previous.is_null());
                     kernel.dequeue_ready(thread);
                 }
-                assert!(kernel.sched.ready.queues[domain][0].tail.is_null());
-                assert_eq!(kernel.sched.ready.bitmap[domain][0], 0);
-                assert_eq!(kernel.sched.ready.groups[domain], 0);
+                assert!(kernel.sched.ready.domains[domain].queues[0].tail.is_null());
+                assert_eq!(kernel.sched.ready.domains[domain].bitmap.bits[0], 0);
+                assert_eq!(kernel.sched.ready.domains[domain].bitmap.groups, 0);
             }
         }
     }

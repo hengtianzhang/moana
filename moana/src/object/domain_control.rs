@@ -19,7 +19,7 @@ impl KernelState {
     ) -> Result<()> {
         let operation = DomainControlOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
-        let domain_count = u64::from(self.sched.domains.count);
+        let domain_count = self.sched.domains.entries.len() as u64;
         // SAFETY: 方法参数和对象种类在状态提交前完整验证。
         unsafe {
             match operation {
@@ -38,11 +38,8 @@ impl KernelState {
                     let index = arch::word_to_usize(request.word(0));
                     let domain = request.word(1);
                     let nanos = TimeNs::from(request.word(2));
-                    if index >= self.sched.domains.entries.len() - 1 {
-                        return Err(InvocationError::range(
-                            0,
-                            (self.sched.domains.entries.len() - 2) as u64,
-                        ));
+                    if index >= self.sched.domains.entries.len() {
+                        return Err(InvocationError::range(0, domain_count - 1));
                     }
                     if domain >= domain_count {
                         return Err(InvocationError::range(0, domain_count - 1));
@@ -63,10 +60,7 @@ impl KernelState {
                     request.require(1, 0)?;
                     let index = arch::word_to_usize(request.word(0));
                     let Some(entry) = self.sched.domains.entries.get(index) else {
-                        return Err(InvocationError::range(
-                            0,
-                            (self.sched.domains.entries.len() - 1) as u64,
-                        ));
+                        return Err(InvocationError::range(0, domain_count - 1));
                     };
                     let domain = entry.domain;
                     let duration = entry.duration;

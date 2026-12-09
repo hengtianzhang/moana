@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 调度域的时间表和窗口轮转。
 
-use moa_boot::BootInfo;
 use moa_time::Tick;
 
 use crate::kernel::KernelState;
@@ -19,13 +18,11 @@ impl DomainEntry {
 /// 有效域数量、当前运行窗口和域轮转表。
 #[derive(Debug)]
 pub(crate) struct DomainSchedule {
-    /// 启动配置允许的调度域数量。
-    pub(crate) count: u32,
     /// 当前运行窗口对应的域编号。
     pub(crate) current: u8,
     /// 当前运行窗口的绝对截止时刻。
     pub(crate) deadline: Tick,
-    pub(crate) entries: [DomainEntry; 16],
+    pub(crate) entries: &'static mut [DomainEntry],
     /// 时间表循环时返回的下标。
     pub(crate) start: usize,
     /// 当前运行窗口在时间表中的下标。
@@ -34,16 +31,12 @@ pub(crate) struct DomainSchedule {
 
 impl DomainSchedule {
     pub(super) const fn new() -> Self {
-        let mut entries = [DomainEntry::EMPTY; 16];
+        Self { current: 0, deadline: Tick::MAX, entries: &mut [], start: 0, index: 0 }
+    }
+
+    pub(crate) fn init_entries(&mut self, entries: &'static mut [DomainEntry]) {
         entries[0] = DomainEntry { domain: 0, duration: Tick::MAX };
-        Self {
-            count: BootInfo::MAX_DOMAINS,
-            current: 0,
-            deadline: Tick::MAX,
-            entries,
-            start: 0,
-            index: 0,
-        }
+        self.entries = entries;
     }
 }
 
@@ -105,8 +98,8 @@ mod tests {
             kernel.switch_domain(0, 0, Tick::from(10));
             kernel.make_ready(&raw mut first);
             kernel.make_ready(&raw mut second);
-            assert_eq!(kernel.sched.ready.queues[0][0].head, &raw mut first);
-            assert_eq!(kernel.sched.ready.queues[1][0].head, &raw mut second);
+            assert_eq!(kernel.sched.ready.domains[0].queues[0].head, &raw mut first);
+            assert_eq!(kernel.sched.ready.domains[1].queues[0].head, &raw mut second);
             assert_eq!(
                 kernel.finish_schedule::<TestBoard>(ptr::null_mut(), Tick::ZERO),
                 &raw mut first
