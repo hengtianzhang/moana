@@ -56,10 +56,14 @@ impl ReadyQueues {
         if groups == 0 {
             return true;
         }
-        if groups >> (group + 1) != 0 {
+        let candidates = groups >> group;
+        if candidates == 0 {
+            return true;
+        }
+        if candidates > 1 {
             return false;
         }
-        let above = u64::MAX.checked_shl(u32::from(priority % 64) + 1).unwrap_or(0);
+        let above = (u64::MAX << (priority % 64)) << 1;
         ready.bitmap.bits[group] & above == 0
     }
 
@@ -161,6 +165,23 @@ mod tests {
 
     use crate::kernel::KernelState;
     use crate::object::{Refill, SchedContext, Tcb, ThreadState};
+
+    #[test]
+    fn priority_comparison_respects_group_boundaries() {
+        let mut kernel = KernelState::test_storage();
+        let ready = &mut kernel.sched.ready;
+        for candidate in [0, 63, 64, 127, 128, 191, 192, 255] {
+            ready.domains[0].bitmap.bits = [0; 4];
+            ready.domains[0].bitmap.groups = 1 << (candidate / 64);
+            ready.domains[0].bitmap.bits[candidate / 64] = 1 << (candidate % 64);
+            for priority in 0..=u8::MAX {
+                assert_eq!(
+                    ready.no_higher_priority(0, priority),
+                    usize::from(priority) >= candidate
+                );
+            }
+        }
+    }
 
     #[test]
     fn enqueue_front_preserves_active_and_inactive_domain_order() {

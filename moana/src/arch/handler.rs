@@ -7,7 +7,7 @@ use moa_boot::MAX_GIC_IRQS;
 use moa_time::Tick;
 use moa_uapi::{AnyObject, Cap, FaultLabel, MessageInfo, Reply, Syscall, Waitable};
 
-use super::{TrapFrame, debug, fp, irq, mmu, regs, timer, trap};
+use super::{TrapFrame, debug, fp, irq, mmu, regs, trap};
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{KERNEL, KernelState};
@@ -163,21 +163,11 @@ pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
         kernel.make_ready(thread);
         let thread = kernel.schedule(ptr::null_mut());
         kernel.context.fp.init_fp();
+        kernel.context.timer.reset();
         arch::irqchip_set_masked::<C>(kernel.cpuid, u32::from(C::TIMER_INTID), false);
-        update_timer(kernel.next_deadline(thread).as_ref());
+        let deadline = kernel.next_deadline(thread).unwrap_or(Tick::MAX);
+        kernel.context.timer.update(deadline);
         dispatch::<C>(&mut kernel, thread)
-    }
-}
-
-/// # Safety
-/// 调用方须屏蔽异常并独占本核虚拟定时器。
-pub(super) unsafe fn update_timer(deadline: Option<&Tick>) {
-    // SAFETY: 两种操作均只访问调用方独占的本核定时器。
-    unsafe {
-        match deadline {
-            Some(deadline) => timer::program_timer(*deadline),
-            None => timer::disable_timer(),
-        }
     }
 }
 
@@ -201,13 +191,13 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
             return current;
         }
         let next = if ack.intid == u32::from(C::TIMER_INTID) {
-            timer::disable_timer();
-            kernel.tick::<C>(current, regs::counter())
+            kernel.finish_schedule::<C>(current, regs::counter())
         } else {
             kernel.handle_irq::<C>(current, ack.intid, regs::counter())
         };
+        // 定时器中断是电平触发。在 EOI 前移走已到期的比较值或关闭定时器。
+        kernel.context.timer.update(kernel.next_deadline(next).unwrap_or(Tick::MAX));
         irq::irqchip_end::<C>(ack);
-        update_timer(kernel.next_deadline(next).as_ref());
         next
     }
 }
@@ -224,16 +214,19 @@ unsafe fn finish_syscall<C: KernelConfig>(kernel: &mut KernelState, thread: *mut
             && kernel.sched.pending_yields == 0
             && (*thread).domain == kernel.sched.domains.current
             && kernel.highest_priority((*thread).priority)
-            && !(*thread).sc.is_null()
-            && (*(*thread).sc).refills.ready(kernel.sched.accounted_at)
+            && let Some(sc) = (*thread).sc.as_ref()
+            && sc.refills.is_configured()
         {
-            let deadline = kernel.next_deadline(thread);
-            if deadline.is_none_or(|d| d > kernel.sched.accounted_at) {
-                update_timer(deadline.as_ref());
-                if !kernel.syscall.restore_registers {
-                    trap::return_to_current(thread)
+            let head = sc.refills.front();
+            if head.ready <= kernel.sched.accounted_at {
+                let deadline = kernel.sched.deadline_with_budget(head.amount);
+                if deadline == Tick::MAX || deadline > kernel.sched.accounted_at {
+                    kernel.context.timer.update(deadline);
+                    if !kernel.syscall.restore_registers {
+                        trap::return_to_current(thread)
+                    }
+                    dispatch::<C>(kernel, thread);
                 }
-                dispatch::<C>(kernel, thread);
             }
         }
         finish::<C>(kernel, thread)
@@ -243,7 +236,7 @@ unsafe fn finish_syscall<C: KernelConfig>(kernel: &mut KernelState, thread: *mut
 unsafe fn finish<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb) -> ! {
     unsafe {
         let next = kernel.finish_schedule::<C>(current, regs::counter());
-        update_timer(kernel.next_deadline(next).as_ref());
+        kernel.context.timer.update(kernel.next_deadline(next).unwrap_or(Tick::MAX));
         dispatch::<C>(kernel, next)
     }
 }

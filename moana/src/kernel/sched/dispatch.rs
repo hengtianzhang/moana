@@ -39,23 +39,25 @@ impl Scheduler {
             domains: DomainSchedule::new(),
         }
     }
+
+    /// 释放队列和域时间表中最近的截止点。
+    #[inline(always)]
+    pub(crate) fn wall_deadline(&self) -> Tick {
+        self.domains.deadline.min(self.release.deadline())
+    }
+
+    #[inline(always)]
+    pub(crate) fn deadline_with_budget(&self, amount: Tick) -> Tick {
+        self.wall_deadline().min(self.accounted_at.saturating_add(amount))
+    }
 }
 
 impl KernelState {
-    /// 处理定时器到期，结算实际运行量并选择下一线程。
+    /// 结算实际运行量并选择下一线程。
     ///
     /// # Safety
     ///
     /// 异常入口须保存当前线程，所有调度对象须地址稳定并由本核独占。
-    pub(crate) unsafe fn tick<C: KernelConfig>(
-        &mut self,
-        current: *mut Tcb,
-        now: Tick,
-    ) -> *mut Tcb {
-        // SAFETY: 调用者提供与普通异常入口相同的对象有效性保证。
-        unsafe { self.finish_schedule::<C>(current, now) }
-    }
-
     pub(crate) unsafe fn finish_schedule<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
@@ -79,9 +81,7 @@ impl KernelState {
             if self.sched.domains.deadline != Tick::MAX && now >= self.sched.domains.deadline {
                 self.advance_domain();
             }
-            if !self.sched.release.waiting.head.is_null()
-                && (*self.sched.release.waiting.head).release_at <= now
-            {
+            if self.sched.release.is_due(now) {
                 self.sched.release.release_due(&mut self.sched.ready, now);
             }
             let selected = self.schedule(current);
@@ -102,20 +102,18 @@ impl KernelState {
     ///
     /// 当前线程及释放队列须由本核独占且链接有效。
     pub(crate) unsafe fn next_deadline(&self, current: *mut Tcb) -> Option<Tick> {
-        let mut deadline = self.sched.domains.deadline;
         // SAFETY: 调用者保证所有队列和 SC 有效。
-        unsafe {
+        let deadline = unsafe {
             if !current.is_null() {
                 let sc = (*current).sc;
                 if !sc.is_null() && (*sc).refills.is_configured() {
                     let head = (*sc).refills.front();
-                    deadline = deadline.min(self.sched.accounted_at.saturating_add(head.amount));
+                    let deadline = self.sched.deadline_with_budget(head.amount);
+                    return (deadline != Tick::MAX).then_some(deadline);
                 }
             }
-            if !self.sched.release.waiting.head.is_null() {
-                deadline = deadline.min((*self.sched.release.waiting.head).release_at);
-            }
-        }
+            self.sched.wall_deadline()
+        };
         (deadline != Tick::MAX).then_some(deadline)
     }
 
@@ -217,7 +215,7 @@ impl KernelState {
             }
             let deadline = (*sc).refills.front().ready;
             if deadline > self.sched.accounted_at {
-                self.queue_refill(thread, deadline);
+                self.sched.release.insert(thread, deadline);
                 return;
             }
             (*thread).queued = true;
@@ -249,13 +247,6 @@ impl KernelState {
                 self.sched.ready.unlink(thread);
             }
             pending
-        }
-    }
-
-    pub(super) unsafe fn queue_refill(&mut self, thread: *mut Tcb, deadline: Tick) {
-        unsafe {
-            self.dequeue_ready(thread);
-            self.sched.release.insert(thread, deadline);
         }
     }
 

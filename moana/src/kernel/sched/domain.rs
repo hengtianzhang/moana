@@ -104,8 +104,14 @@ mod tests {
                 kernel.finish_schedule::<TestBoard>(ptr::null_mut(), Tick::ZERO),
                 &raw mut first
             );
-            assert_eq!(kernel.tick::<TestBoard>(&raw mut first, Tick::from(10)), &raw mut second);
-            assert_eq!(kernel.tick::<TestBoard>(&raw mut second, Tick::from(30)), &raw mut first);
+            assert_eq!(
+                kernel.finish_schedule::<TestBoard>(&raw mut first, Tick::from(10)),
+                &raw mut second
+            );
+            assert_eq!(
+                kernel.finish_schedule::<TestBoard>(&raw mut second, Tick::from(30)),
+                &raw mut first
+            );
             assert_eq!(first_sc.consumed, Tick::from(10));
             assert_eq!(second_sc.consumed, Tick::from(20));
         }

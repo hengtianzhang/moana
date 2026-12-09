@@ -38,7 +38,6 @@ macro_rules! thread_link {
 
 thread_link!(Wait, wait_links);
 thread_link!(Ready, ready_links);
-thread_link!(Release, release_links);
 thread_link!(Badge, badge_links);
 
 /// 调用方独占环中节点，并在成员被摘除前保持其地址稳定。

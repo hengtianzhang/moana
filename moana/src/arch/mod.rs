@@ -45,5 +45,6 @@ pub(crate) use mmu::{
 pub(crate) use power::{PowerState, sleep};
 pub(crate) use regs::{Ctr, Isar0, Pfr0, asid_bits, counter, read_debug_slots};
 pub use resume::__resume;
+pub(crate) use timer::Timer;
 pub(crate) use tlb::{tlb_invalidate_asid, tlb_invalidate_asid_va};
 pub(crate) use word::word_to_usize;

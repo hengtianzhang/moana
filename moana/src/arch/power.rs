@@ -6,7 +6,7 @@ use moa_time::Tick;
 use moa_uapi::{ErrorCode, PowerControlOp};
 
 use super::resume::Resume;
-use super::{handler, irq, regs, resume};
+use super::{Timer, irq, regs, resume};
 use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
 use crate::object::Tcb;
@@ -27,22 +27,17 @@ impl PowerState {
 }
 
 /// 在进入固件前按板级退出时延为释放队列和域切换预留时间。
-unsafe fn wake_deadline(k: &KernelState, state: &SuspendState) -> Result<Option<Tick>> {
-    unsafe {
-        // 执行预算只在运行时消耗。释放队列和域窗口须由能唤醒本核的计时器保证。
-        let mut wall = k.sched.domains.deadline;
-        if !k.sched.release.waiting.head.is_null() {
-            wall = wall.min((*k.sched.release.waiting.head).release_at);
-        }
-        if wall != Tick::MAX && !state.timer_wakes {
-            return Err(InvocationError::new(ErrorCode::ResourceBusy));
-        }
-        let alarm = (wall != Tick::MAX).then(|| wall.saturating_sub(state.exit_ticks));
-        if alarm.is_some_and(|d| d <= regs::counter()) {
-            return Err(InvocationError::new(ErrorCode::ResourceBusy));
-        }
-        Ok(alarm)
+fn wake_deadline(k: &KernelState, state: &SuspendState) -> Result<Option<Tick>> {
+    // 执行预算只在运行时消耗。释放队列和域窗口须由能唤醒本核的计时器保证。
+    let wall = k.sched.wall_deadline();
+    if wall != Tick::MAX && !state.timer_wakes {
+        return Err(InvocationError::new(ErrorCode::ResourceBusy));
     }
+    let alarm = (wall != Tick::MAX).then(|| wall.saturating_sub(state.exit_ticks));
+    if alarm.is_some_and(|d| d <= regs::counter()) {
+        return Err(InvocationError::new(ErrorCode::ResourceBusy));
+    }
+    Ok(alarm)
 }
 
 pub(crate) unsafe fn sleep<C: KernelConfig>(
@@ -82,7 +77,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
         if (!wake.is_null() && (*wake).pending) || irq::irqchip_pending::<C>() {
             return if offline { Err(busy) } else { Ok(()) };
         }
-        handler::update_timer(alarm.as_ref());
+        k.context.timer.update(alarm.unwrap_or(Tick::MAX));
         let mut paused = Tick::ZERO;
         let mut enter = |k: &mut KernelState| {
             if !light {
@@ -101,9 +96,13 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
             }
             paused = regs::counter().saturating_sub(before);
             if status == 1 {
+                // 恢复入口已关闭 CNTV，与软件记录同步。
+                k.context.timer = Timer::new();
                 super::reset_debug(k.context.debug.slot_counts);
                 k.context.debug.slots = 0;
                 k.context.debug.step = false;
+            } else {
+                k.context.timer.reset();
             }
             Ok(status)
         };

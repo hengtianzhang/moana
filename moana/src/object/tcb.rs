@@ -74,10 +74,11 @@ pub(crate) struct Tcb {
     pub(crate) domain: u8,
     /// 线程已链接到就绪队列或等待补充的同组线程环。
     pub(crate) queued: bool,
-    pub(crate) release_leader: bool,
+    /// 预算释放树的节点高度。零表示本线程不是组首。
+    pub(crate) release_height: u8,
     pub(crate) yield_reply: bool,
     pub(crate) ready_links: ThreadLinks,
-    pub(crate) release_links: ThreadLinks,
+    pub(crate) release_children: [*mut Self; 2],
     /// 零表示直接就绪。大于本核已释放时刻表示仍在等待补充。
     pub(crate) release_at: Tick,
     pub(crate) yield_to: *mut SchedContext,
@@ -121,10 +122,10 @@ impl Tcb {
             mcp: 0,
             domain: 0,
             queued: false,
-            release_leader: false,
+            release_height: 0,
             yield_reply: false,
             ready_links: ThreadLinks::EMPTY,
-            release_links: ThreadLinks::EMPTY,
+            release_children: [ptr::null_mut(); 2],
             release_at: Tick::ZERO,
             yield_to: ptr::null_mut(),
 

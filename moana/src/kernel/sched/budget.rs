@@ -59,27 +59,23 @@ impl KernelState {
         // SAFETY: 记账入口保活当前线程和 SC，并已结算本次用量。
         unsafe {
             self.sched.reschedule = true;
-            self.refresh_sc(current, sc);
-            if (*sc).refills.is_periodic() {
-                let thread = current;
-                let sc = (*thread).sc;
-                if (*thread).state == ThreadState::Runnable
-                    && !sc.is_null()
-                    && (*sc).refills.is_periodic()
-                    && (*sc).refills.is_configured()
-                    && !(*sc).refills.ready(now)
-                    && let Some(endpoint) = (*thread).fault_endpoint(FaultLabel::Timeout)
-                {
-                    let ticks = (*sc).consumed;
-                    let nanos = if ticks > const { Self::max_reply_ticks::<C>() } {
-                        TimeNs::from(u64::MAX)
-                    } else {
-                        Self::reply_nanos::<C>(ticks)
-                    };
-                    self.remove_release(thread);
-                    self.raise_timeout(thread, endpoint, (*sc).badge, nanos);
-                }
+            let deadline = (*sc).refills.front().ready;
+            if deadline > now
+                && (*current).state == ThreadState::Runnable
+                && (*sc).refills.is_periodic()
+                && let Some(endpoint) = (*current).fault_endpoint(FaultLabel::Timeout)
+            {
+                let ticks = (*sc).consumed;
+                let nanos = if ticks > const { Self::max_reply_ticks::<C>() } {
+                    TimeNs::from(u64::MAX)
+                } else {
+                    Self::reply_nanos::<C>(ticks)
+                };
+                self.dequeue_scheduled(current);
+                self.raise_timeout(current, endpoint, (*sc).badge, nanos);
+                return;
             }
+            self.refresh_sc_owner(current, current, deadline);
         }
     }
 
@@ -125,8 +121,7 @@ impl KernelState {
         unsafe {
             let thread = (*sc).owner;
             if !thread.is_null() {
-                self.remove_release(thread);
-                self.dequeue_ready(thread);
+                self.dequeue_scheduled(thread);
                 (*thread).sc = ptr::null_mut();
                 (*sc).owner = ptr::null_mut();
             }
@@ -156,14 +151,17 @@ impl KernelState {
     ) {
         // SAFETY: 调用方保证线程、SC 和队列由本核独占。
         unsafe {
-            self.remove_release(thread);
             if (*thread).state != ThreadState::Runnable {
-                self.dequeue_ready(thread);
+                self.dequeue_scheduled(thread);
             } else if deadline > self.sched.accounted_at {
-                self.queue_refill(thread, deadline);
-            } else if thread != current && !(*thread).queued {
-                (*thread).queued = true;
-                self.sched.ready.insert(thread, thread, false);
+                self.dequeue_scheduled(thread);
+                self.sched.release.insert(thread, deadline);
+            } else {
+                self.remove_release(thread);
+                if thread != current && !(*thread).queued {
+                    (*thread).queued = true;
+                    self.sched.ready.insert(thread, thread, false);
+                }
             }
         }
     }
@@ -297,8 +295,11 @@ mod tests {
             assert!(kernel.finish_schedule::<TestBoard>(&raw mut thread, Tick::from(3)).is_null());
             assert_eq!(sc.consumed, Tick::from(3));
             assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(100)));
-            assert!(kernel.tick::<TestBoard>(ptr::null_mut(), Tick::from(99)).is_null());
-            assert_eq!(kernel.tick::<TestBoard>(ptr::null_mut(), Tick::from(100)), &raw mut thread);
+            assert!(kernel.finish_schedule::<TestBoard>(ptr::null_mut(), Tick::from(99)).is_null());
+            assert_eq!(
+                kernel.finish_schedule::<TestBoard>(ptr::null_mut(), Tick::from(100)),
+                &raw mut thread
+            );
         }
     }
 
