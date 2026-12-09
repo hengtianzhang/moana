@@ -48,7 +48,7 @@ impl Descriptor {
         if device && uncached {
             return None;
         }
-        let kind = if bits == 12 { DESC_TABLE } else { DESC_BLOCK };
+        let kind = Self::leaf_kind(bits);
         let memory = if device {
             DESC_DEVICE_NGNRE
         } else if uncached {
@@ -67,6 +67,14 @@ impl Descriptor {
             flags |= DESC_UXN;
         }
         Some(Self::from(physical | flags))
+    }
+
+    const fn leaf_kind(bits: u32) -> u64 {
+        if bits == PAGE_SIZE.ilog2() { DESC_TABLE } else { DESC_BLOCK }
+    }
+
+    pub(crate) const fn matches_leaf(self, bits: u32, physical: u64) -> bool {
+        self.value() & (Self::OUTPUT_MASK | DESC_TABLE) == physical | Self::leaf_kind(bits)
     }
 
     pub(crate) const fn output(self) -> u64 {

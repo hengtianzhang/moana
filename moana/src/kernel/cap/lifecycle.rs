@@ -11,8 +11,8 @@ use crate::config::KernelConfig;
 use crate::kernel::{KernelState, Mapping};
 use crate::object::{
     AsidPoolCap, CNodeCap, DebugContextCap, EndpointCap, FpContextCap, FrameCap, IpiSignalCap,
-    IrqHandlerCap, NotificationCap, PageTableCap, ReplyCap, RetypeProgress, SchedContextCap, Tcb,
-    UntypedCap, VSpaceCap,
+    IrqHandlerCap, NotificationCap, PageTableCap, PageTableMapping, ReplyCap, RetypeProgress,
+    SchedContextCap, Tcb, UntypedCap, VSpaceCap,
 };
 use crate::syscall::{InvocationError, Result};
 
@@ -47,7 +47,7 @@ impl KernelState {
                     Err(InvocationError::new(ErrorCode::RevokeFirst))
                 },
                 Some(CapabilityKind::PageTable)
-                    if PageTableCap::unchecked_from(cap).mapping().asid() == 0 =>
+                    if PageTableCap::unchecked_from(cap).mapping() == PageTableMapping::NONE =>
                 {
                     Err(illegal)
                 },
@@ -395,7 +395,7 @@ impl KernelState {
                 Some(CapabilityKind::PageTable) if final_cap => {
                     let table = PageTableCap::unchecked_from(cap);
                     let mapping = table.mapping();
-                    if mapping != Mapping::NONE {
+                    if mapping != PageTableMapping::NONE {
                         self.unmap_page_table(table, mapping);
                     }
                 },

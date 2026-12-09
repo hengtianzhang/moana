@@ -2,7 +2,7 @@
 //! 从本核 memblock 建立首个线程、调度上下文和初始能力。
 use core::{ptr, slice};
 
-use moa_boot::{BootCpu, BootInfo, FIRST_SPI, MAX_GIC_IRQS};
+use moa_boot::{BootCpu, BootInfo, FIRST_SPI, MAX_GIC_IRQS, PAGE_SIZE};
 use moa_sizes::Sizes;
 use moa_time::Tick;
 use moa_uapi::{
@@ -19,9 +19,9 @@ use crate::config::KernelConfig;
 use crate::kernel::{CapabilitySlot, KERNEL, KernelState, Mapping};
 use crate::object::{
     AsidControlCap, AsidPool, AsidPoolCap, AsidTable, CNodeCap, DomainControlCap, FpContext,
-    FpContextCap, FrameCap, IrqControlCap, IrqState, PageTableCap, PowerControlCap, Refill,
-    SchedContext, SchedContextCap, SchedControlCap, Tcb, TcbCap, TcbSlot, ThreadState, UntypedCap,
-    VSpaceCap,
+    FpContextCap, FrameCap, IrqControlCap, IrqState, PageTableCap, PageTableMapping,
+    PowerControlCap, Refill, SchedContext, SchedContextCap, SchedControlCap, Tcb, TcbCap, TcbSlot,
+    ThreadState, UntypedCap, VSpaceCap,
 };
 
 #[moa_sec_macros::init]
@@ -80,8 +80,8 @@ impl MappingSlots {
         let mut table_pages = 0;
         // SAFETY: 内核 RAM 窗口已安装，根任务页表尚未启用。
         unsafe {
-            pages.visit_mappings(|_, address, table| {
-                if table {
+            pages.visit_mappings(|_, address, bits| {
+                if bits > PAGE_SIZE.ilog2() {
                     table_pages += 1;
                 } else if address >= stack_base {
                     stack_pages += 1;
@@ -105,9 +105,9 @@ impl MappingSlots {
         let mut tables = self.page_tables.start;
         // SAFETY: 根任务页表未改变，各目标槽均由同一次遍历计数预留。
         unsafe {
-            pages.visit_mappings(|physical, address, table| {
-                let mapping = Mapping::new(ROOT_ASID, address);
-                let (slot, cap) = if table {
+            pages.visit_mappings(|physical, address, bits| {
+                let (slot, cap) = if bits > PAGE_SIZE.ilog2() {
+                    let mapping = PageTableMapping::new(ROOT_ASID, address, bits);
                     let cap = PageTableCap::new_page_table(physical, mapping).into_raw();
                     (&mut tables, cap)
                 } else if address == pages.ipc_address {
@@ -115,6 +115,7 @@ impl MappingSlots {
                     return;
                 } else {
                     let slot = if address >= stack_base { &mut stack } else { &mut image };
+                    let mapping = Mapping::new(ROOT_ASID, address);
                     let cap = FrameCap::new_frame(physical, mapping, CapRights::ALL, 12, false);
                     (slot, cap.into_raw())
                 };

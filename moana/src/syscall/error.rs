@@ -59,6 +59,15 @@ impl InvocationError {
 /// 对象调用的返回值。
 pub(crate) type Result<T> = result::Result<T, InvocationError>;
 
+pub(crate) const fn invalid_cap(index: u64) -> InvocationError {
+    InvocationError::argument(ErrorCode::InvalidCapability, index)
+}
+
+pub(crate) fn failed_lookup(bits: u32) -> InvocationError {
+    let bits_left = bits.truncate();
+    InvocationError::Lookup { source: false, reason: LookupError::MissingCapability { bits_left } }
+}
+
 pub(crate) fn write_lookup_error(reason: &LookupError, write: impl FnOnce(u64, &[u64])) {
     match *reason {
         LookupError::InvalidRoot => write(1, &[]),

@@ -9,8 +9,8 @@ use moa_uapi::{CapRights, ErrorCode, FrameOp, PhysAddr, VSpaceOp};
 use super::{Tcb, TcbSlot};
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap, invalid_cap, walk};
-use crate::syscall::{Invocation, InvocationError, Result};
+use crate::kernel::{Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap, walk};
+use crate::syscall::{Invocation, InvocationError, Result, invalid_cap};
 
 /// 指向用户地址空间根页表的能力。
 pub(crate) type VSpaceCap = Cap<{ CapabilityKind::VSpace }>;
@@ -79,12 +79,14 @@ impl KernelState {
             .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
         request.require(2, 0)?;
         // SAFETY: 调用能力和两个消息字由分发保活。
-        unsafe { self.maintain_vspace_cache::<C>(cap, operation, request.word(0), request.word(1)) }
+        unsafe {
+            self.maintain_vspace_cache::<C, false>(cap, operation, request.word(0), request.word(1))
+        }
     }
 
     /// # Safety
     /// 调用期间由本核独占并保活能力及其登记的页表。
-    pub(crate) unsafe fn maintain_vspace_cache<C: KernelConfig>(
+    pub(crate) unsafe fn maintain_vspace_cache<C: KernelConfig, const SINGLE_LINE: bool>(
         &self,
         cap: &VSpaceCap,
         operation: VSpaceOp,
@@ -112,7 +114,13 @@ impl KernelState {
                 VSpaceOp::CleanInvalidateData => FrameOp::CleanInvalidateData,
                 VSpaceOp::UnifyInstruction => FrameOp::UnifyInstruction,
             };
-            self.maintain_cache::<C>(operation, found.entry, root, cap.asid(), start, end)
+            self.maintain_cache::<C, SINGLE_LINE>(
+                operation,
+                found.entry,
+                || cap.mmu_value(),
+                start,
+                end,
+            )
         }
     }
 

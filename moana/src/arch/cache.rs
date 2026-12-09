@@ -15,8 +15,8 @@ pub(crate) const fn cache_uses_va<C: KernelConfig>(operation: FrameOp) -> bool {
 }
 
 /// 将数据写回到一致性点，返回前等待设备可观察到结果。
-pub(crate) unsafe fn clean_data<C: KernelConfig>(start: u64, end: u64) {
-    for_each_line(start, end, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
+pub(crate) unsafe fn clean_data<C: KernelConfig, const SINGLE_LINE: bool>(start: u64, end: u64) {
+    for_each_line::<SINGLE_LINE>(start, end, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 // SAFETY: 调用方已验证当前 TTBR0 中的整段映射，指令只使用段内 VA。
@@ -29,20 +29,36 @@ pub(crate) unsafe fn clean_data<C: KernelConfig>(start: u64, end: u64) {
 }
 
 /// 使数据到一致性点的缓存副本失效，保留首尾行内请求范围之外的脏数据。
-pub(crate) unsafe fn invalidate_data<C: KernelConfig>(start: u64, end: u64) {
+pub(crate) unsafe fn invalidate_data<C: KernelConfig, const SINGLE_LINE: bool>(
+    start: u64,
+    end: u64,
+) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::arch::asm;
             use moa_align::align_up;
 
-            let first = align_up(start, u64::from(C::DCACHE_LINE_BYTES));
-            let tail = align_down(end, u64::from(C::DCACHE_LINE_BYTES));
+            let line = u64::from(C::DCACHE_LINE_BYTES);
+            if SINGLE_LINE {
+                // SAFETY: 范围已验证，且最多触及一条硬件缓存行。
+                unsafe {
+                    if end - start == line {
+                        asm!("dc ivac, {}", in(reg) start, options(nostack, preserves_flags));
+                    } else {
+                        asm!("dc civac, {}", in(reg) start, options(nostack, preserves_flags));
+                    }
+                }
+                moa_barrier::system_complete();
+                return;
+            }
+            let first = align_up(start, line);
+            let tail = align_down(end, line);
             // SAFETY: 调用方已验证映射可写。边界按硬件行判断，完整行按板型步长遍历。
             unsafe {
                 if start < first {
                     asm!("dc civac, {}", in(reg) start, options(nostack, preserves_flags));
                 }
-                for_each_line(first, tail, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
+                for_each_line::<false>(first, tail, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
                     asm!("dc ivac, {}", in(reg) va, options(nostack, preserves_flags));
                 });
                 if tail < end && first <= tail {
@@ -56,8 +72,11 @@ pub(crate) unsafe fn invalidate_data<C: KernelConfig>(start: u64, end: u64) {
 }
 
 /// 将数据写回到一致性点，并使缓存副本失效。
-pub(crate) unsafe fn clean_invalidate_data<C: KernelConfig>(start: u64, end: u64) {
-    for_each_line(start, end, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
+pub(crate) unsafe fn clean_invalidate_data<C: KernelConfig, const SINGLE_LINE: bool>(
+    start: u64,
+    end: u64,
+) {
+    for_each_line::<SINGLE_LINE>(start, end, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 // SAFETY: 调用方已验证当前 TTBR0 中的整段映射，指令只使用段内 VA。
@@ -70,7 +89,10 @@ pub(crate) unsafe fn clean_invalidate_data<C: KernelConfig>(start: u64, end: u64
 }
 
 /// 同步代码到统一点，使本核随后通过目标用户 VA 取到修改后的指令。
-pub(crate) unsafe fn unify_instruction<C: KernelConfig>(start: u64, end: u64) {
+pub(crate) unsafe fn unify_instruction<C: KernelConfig, const SINGLE_LINE: bool>(
+    start: u64,
+    end: u64,
+) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::arch::asm;
@@ -80,15 +102,24 @@ pub(crate) unsafe fn unify_instruction<C: KernelConfig>(start: u64, end: u64) {
                 if C::CPU_CAP.has_cache_idc {
                     moa_barrier::inner_store_complete();
                 } else {
-                    for_each_line(start, end, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
+                    for_each_line::<SINGLE_LINE>(start, end, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
                         asm!("dc cvau, {}", in(reg) va, options(nostack, preserves_flags));
                     });
                     asm!("dsb ish", options(nostack, preserves_flags));
                 }
                 if !C::CPU_CAP.has_cache_dic {
-                    for_each_line(start, end, u64::from(C::ICACHE_MAINTENANCE_STEP_BYTES), |va| {
+                    let step = u64::from(C::ICACHE_MAINTENANCE_STEP_BYTES);
+                    let invalidate = |va: u64| {
                         asm!("ic ivau, {}", in(reg) va, options(nostack, preserves_flags));
-                    });
+                    };
+                    if SINGLE_LINE
+                        && (C::DCACHE_MAINTENANCE_STEP_BYTES <= C::ICACHE_MAINTENANCE_STEP_BYTES
+                            || (start ^ (end - 1)) < step)
+                    {
+                        invalidate(start);
+                    } else {
+                        for_each_line::<false>(start, end, step, invalidate);
+                    }
                     asm!("dsb ish", options(nostack, preserves_flags));
                 }
             }
@@ -100,8 +131,15 @@ pub(crate) unsafe fn unify_instruction<C: KernelConfig>(start: u64, end: u64) {
 
 /// 每个步长区间只访问一个段内地址，起点可位于首行中间。
 #[inline(always)]
-fn for_each_line(start: u64, end: u64, step: u64, mut operation: impl FnMut(u64)) {
-    if start < end {
+fn for_each_line<const SINGLE_LINE: bool>(
+    start: u64,
+    end: u64,
+    step: u64,
+    mut operation: impl FnMut(u64),
+) {
+    if SINGLE_LINE {
+        operation(start);
+    } else if start < end {
         operation(start);
         let mut va = align_down(start, step) + step;
         while va < end {

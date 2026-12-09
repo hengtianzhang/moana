@@ -7,6 +7,6 @@ mod fastpath;
 mod invocation;
 
 pub(crate) use dispatch::SyscallState;
-pub(crate) use error::{InvocationError, Result, write_lookup_error};
+pub(crate) use error::{InvocationError, Result, failed_lookup, invalid_cap, write_lookup_error};
 pub(crate) use fastpath::IpcPath;
 pub(crate) use invocation::Invocation;

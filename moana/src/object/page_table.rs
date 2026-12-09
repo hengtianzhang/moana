@@ -1,36 +1,65 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 非根级页表的能力与挂接、清除操作。
 
-use moa_boot::USER_STACK_TOP as USER_TOP;
+use moa_boot::{PAGE_SIZE, USER_STACK_TOP as USER_TOP};
+use moa_types::newtype;
 use moa_uapi::{CapRights, ErrorCode, PageTableOp, PhysAddr};
 
 use super::VSpaceCap;
 use crate::arch::{self, Descriptor};
 use crate::kernel::{
-    Cap, CapabilityKind, KernelState, Mapping, RawCap, find_table_slot, install_entry, invalid_cap,
-    walk,
+    Cap, CapabilityKind, KernelState, Mapping, RawCap, find_table_slot, install_entry, walk,
 };
-use crate::syscall::{Invocation, InvocationError, Result};
+use crate::syscall::{Invocation, InvocationError, Result, invalid_cap};
+
+newtype! {
+    /// 页表的 ASID、对齐的虚拟地址以及挂接它的父项覆盖位数。
+    pub(crate) struct PageTableMapping(u64);
+}
+
+impl PageTableMapping {
+    pub(crate) const NONE: Self = Self::from(0);
+
+    pub(crate) const fn new(asid: u16, address: u64, parent_bits: u32) -> Self {
+        let address = moa_align::align_down(address, PAGE_SIZE);
+        Self::from(Mapping::new(asid, address | parent_bits as u64).value())
+    }
+
+    const fn asid(self) -> u16 {
+        Mapping::from(self.value()).asid()
+    }
+
+    const fn address(self) -> u64 {
+        moa_align::align_down(Mapping::from(self.value()).vaddr(), PAGE_SIZE)
+    }
+
+    const fn parent_bits(self) -> u32 {
+        (Mapping::from(self.value()).vaddr() & (PAGE_SIZE - 1)).truncate()
+    }
+}
 
 /// 指向一个非根级页表的能力。
 pub(crate) type PageTableCap = Cap<{ CapabilityKind::PageTable }>;
 
 impl PageTableCap {
     /// # Safety
-    /// 物理地址须指向存活的页表，映射记录须与其在地址空间中的位置一致。
+    /// 物理地址须指向存活的页表，mapping 须与实际挂接位置一致。
     /// 未映射的页表须已清零。
-    pub(crate) const unsafe fn new_page_table(physical: PhysAddr, mapping: Mapping) -> Self {
+    pub(crate) const unsafe fn new_page_table(
+        physical: PhysAddr,
+        mapping: PageTableMapping,
+    ) -> Self {
         // SAFETY: 调用方保证页表及其映射记录有效。
         unsafe { Self::new(CapRights::ALL, 0, physical, mapping.value()) }
     }
 
-    pub(crate) const fn mapping(&self) -> Mapping {
-        Mapping::from(self.as_raw().data())
+    pub(crate) const fn mapping(&self) -> PageTableMapping {
+        PageTableMapping::from(self.as_raw().data())
     }
 
     /// # Safety
     /// 映射记录须和页表操作保持一致。
-    const unsafe fn with_mapping(&self, mapping: Mapping) -> RawCap {
+    const unsafe fn with_mapping(&self, mapping: PageTableMapping) -> RawCap {
         // SAFETY: 调用方负责维护页表与映射记录的一致性。
         unsafe { self.as_raw().with_data(mapping.value()) }
     }
@@ -44,21 +73,21 @@ impl KernelState {
             if request.label == PageTableOp::Unmap.value() {
                 let mapping = cap.mapping();
                 // 未映射页表已清零，且不能派生副本。
-                if mapping == Mapping::NONE {
+                if mapping == PageTableMapping::NONE {
                     return Ok(());
                 }
                 if !Self::final_cap(request.slot) {
                     return Err(InvocationError::new(ErrorCode::RevokeFirst));
                 }
                 self.unmap_page_table(cap, mapping);
-                (*request.slot).cap = cap.with_mapping(Mapping::NONE);
+                (*request.slot).cap = cap.with_mapping(PageTableMapping::NONE);
                 return Ok(());
             }
             if request.label != PageTableOp::Map.value() {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             request.require(1, 1)?;
-            if cap.mapping().asid() != 0 {
+            if cap.mapping() != PageTableMapping::NONE {
                 return Err(invalid_cap(0));
             }
             let vspace = VSpaceCap::checked_from(request.cap(0)).ok_or(invalid_cap(1))?;
@@ -67,28 +96,29 @@ impl KernelState {
             if address >= USER_TOP {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
             }
-            let found = walk(root, address, 12);
-            if found.bits == 12 || found.entry.valid() {
+            let found = walk(root, address, PAGE_SIZE.ilog2());
+            if found.bits == PAGE_SIZE.ilog2() || found.entry.valid() {
                 return Err(InvocationError::new(ErrorCode::DeleteFirst));
             }
             let physical = cap.as_raw().physical_address().value();
             install_entry(found.slot, Descriptor::table(physical));
-            let base = moa_align::align_down(address, 1u64 << found.bits);
-            (*request.slot).cap = cap.with_mapping(Mapping::new(vspace.asid(), base));
+            (*request.slot).cap =
+                cap.with_mapping(PageTableMapping::new(vspace.asid(), address, found.bits));
             Ok(())
         }
     }
 
     /// # Safety
     /// 调用方持有页表的最后一份能力。mapping 是该能力中记录的非零 ASID 映射。
-    pub(crate) unsafe fn unmap_page_table(&self, cap: &PageTableCap, mapping: Mapping) {
+    pub(crate) unsafe fn unmap_page_table(&self, cap: &PageTableCap, mapping: PageTableMapping) {
         let asid = mapping.asid();
         let physical = cap.as_raw().physical_address();
         // SAFETY: cap 保活表存储，只有匹配物理地址的表描述符才会断开。
         unsafe {
             let root = self.vm.asids.lookup_root(asid);
             if !root.is_null() {
-                let slot = find_table_slot(root, mapping.vaddr(), physical);
+                let slot =
+                    find_table_slot(root, mapping.address(), mapping.parent_bits(), physical);
                 if !slot.is_null() {
                     slot.write_volatile(0);
                     arch::tlb_invalidate_asid(asid);

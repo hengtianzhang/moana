@@ -13,8 +13,8 @@ use moa_uapi::{
 use super::{
     AsidPool, AsidPoolCap, CNodeCap, DebugContext, DebugContextCap, Endpoint, EndpointCap,
     FpContext, FpContextCap, FrameCap, IpiSignalCap, IrqHandlerCap, IrqState, Notification,
-    NotificationCap, PageTableCap, Refill, Reply, ReplyCap, SchedContext, SchedContextCap, Tcb,
-    TcbCap, VSpaceCap,
+    NotificationCap, PageTableCap, PageTableMapping, Refill, Reply, ReplyCap, SchedContext,
+    SchedContextCap, Tcb, TcbCap, VSpaceCap,
 };
 use crate::arch;
 use crate::config::KernelConfig;
@@ -604,7 +604,7 @@ impl KernelState {
                 },
                 ObjectType::VSpace => VSpaceCap::new_vspace(physical, 0).into_raw(),
                 ObjectType::PageTable => {
-                    PageTableCap::new_page_table(physical, Mapping::NONE).into_raw()
+                    PageTableCap::new_page_table(physical, PageTableMapping::NONE).into_raw()
                 },
                 ObjectType::Page4K | ObjectType::Page2M | ObjectType::Page1G => {
                     FrameCap::new_frame(

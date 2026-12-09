@@ -8,8 +8,8 @@ use moa_uapi::{AsidControlOp, AsidPoolOp, CapRights, ErrorCode, PhysAddr};
 use super::VSpaceCap;
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{Cap, CapabilityKind, KernelState, RawCap, failed_lookup, invalid_cap};
-use crate::syscall::{Invocation, InvocationError, Result};
+use crate::kernel::{Cap, CapabilityKind, KernelState, RawCap};
+use crate::syscall::{Invocation, InvocationError, Result, failed_lookup, invalid_cap};
 
 const ROOTS_PER_POOL: usize = arch::word_to_usize(AsidControlOp::POOL_SIZE) / size_of::<*mut u64>();
 const WORD_BITS: usize = u64::BITS as usize;

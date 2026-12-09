@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 物理页能力、映射和缓存维护。
 
-use moa_boot::USER_STACK_TOP as USER_TOP;
+use moa_boot::{PAGE_SIZE, PMD_SIZE, PUD_SIZE, USER_STACK_TOP as USER_TOP};
 use moa_uapi::{CapRights, ErrorCode, FrameOp, PhysAddr, VmAttributes};
 
 use super::VSpaceCap;
-use crate::arch::Descriptor;
+use crate::arch::{self, Descriptor};
 use crate::config::KernelConfig;
 use crate::kernel::{
-    Cap, CapabilityKind, KernelState, Mapping, RawCap, Walk, failed_lookup, install_entry,
-    invalid_cap, walk,
+    Cap, CapabilityKind, KernelState, Mapping, RawCap, Walk, clear_leaf, install_entry, walk,
+    walk_to_level,
 };
-use crate::syscall::{Invocation, InvocationError, Result};
+use crate::syscall::{Invocation, InvocationError, Result, failed_lookup, invalid_cap};
+
+const PAGE_BITS: u32 = PAGE_SIZE.ilog2();
+const PMD_BITS: u32 = PMD_SIZE.ilog2();
+const PUD_BITS: u32 = PUD_SIZE.ilog2();
 
 /// 指向一个物理页或块的能力。
 pub(crate) type FrameCap = Cap<{ CapabilityKind::Frame }>;
@@ -63,17 +67,21 @@ impl FrameCap {
 
     #[inline(always)]
     unsafe fn find_mapping(&self, root: *mut u64, address: u64, bits: u32) -> Option<Walk> {
-        // SAFETY: 调用方持有已登记的根页表。旧映射可能已被替换，须核对叶描述符。
-        let found = unsafe {
+        // SAFETY: 根表已登记。目标层的叶类型和物理地址必须同时匹配。
+        unsafe {
             match bits {
-                12 => walk(root, address, 12),
-                21 => walk(root, address, 21),
-                // 另外一种 Frame 是 1 GiB 的块。
-                _ => walk(root, address, 30),
+                PAGE_BITS => self.find_leaf::<PAGE_BITS>(root, address),
+                PMD_BITS => self.find_leaf::<PMD_BITS>(root, address),
+                _ => self.find_leaf::<PUD_BITS>(root, address),
             }
-        };
-        (found.bits == bits && found.leaf() && found.entry.output() == self.physical())
-            .then_some(found)
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn find_leaf<const BITS: u32>(&self, root: *mut u64, address: u64) -> Option<Walk> {
+        // SAFETY: 根表已登记并由调用方保活。
+        let found = unsafe { walk_to_level(root, address, BITS) }?;
+        found.entry.matches_leaf(BITS, self.physical()).then_some(found)
     }
 }
 
@@ -102,7 +110,12 @@ impl KernelState {
                 },
                 _ => {
                     request.require(2, 0)?;
-                    self.maintain_frame_cache::<C>(cap, operation, request.word(0), request.word(1))
+                    self.maintain_frame_cache::<C, false>(
+                        cap,
+                        operation,
+                        request.word(0),
+                        request.word(1),
+                    )
                 },
             }
         }
@@ -148,7 +161,7 @@ impl KernelState {
             }
             if found.entry != descriptor {
                 if found.entry.valid() {
-                    found.clear(asid, address);
+                    clear_leaf(found.slot, asid, address);
                 }
                 install_entry(found.slot, descriptor);
             }
@@ -173,7 +186,7 @@ impl KernelState {
                 && let Some(found) =
                     cap.find_mapping(root, mapping.vaddr(), cap.size_bits().truncate::<u32>())
             {
-                found.clear(asid, mapping.vaddr());
+                clear_leaf(found.slot, asid, mapping.vaddr());
             }
         }
         true
@@ -181,7 +194,7 @@ impl KernelState {
 
     /// # Safety
     /// 能力须保持有效，operation 须为 Frame 的缓存维护方法。
-    pub(crate) unsafe fn maintain_frame_cache<C: KernelConfig>(
+    pub(crate) unsafe fn maintain_frame_cache<C: KernelConfig, const SINGLE_LINE: bool>(
         &self,
         cap: &FrameCap,
         operation: FrameOp,
@@ -202,11 +215,10 @@ impl KernelState {
         // SAFETY: ASID 已登记，叶项匹配后整个缓存维护范围都在该映射内。
         unsafe {
             let found = cap.find_mapping(root, address, bits).ok_or(invalid_cap(0))?;
-            self.maintain_cache::<C>(
+            self.maintain_cache::<C, SINGLE_LINE>(
                 operation,
                 found.entry,
-                root,
-                asid,
+                || arch::mmu_value(arch::virt_to_phys(root as u64), asid),
                 address + start,
                 address + end,
             )

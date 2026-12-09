@@ -5,15 +5,15 @@ use core::ptr;
 
 use moa_boot::{PAGE_SIZE, PGD_SIZE, PMD_SIZE, PT_ENTRIES, PUD_SIZE};
 use moa_types::newtype;
-use moa_uapi::{ErrorCode, FrameOp, LookupError, PhysAddr};
+use moa_uapi::{ErrorCode, FrameOp, PhysAddr};
 
 use super::KernelState;
 use crate::arch::{self, Descriptor};
 use crate::config::KernelConfig;
 use crate::object::AsidTable;
-use crate::syscall::{InvocationError, Result};
+use crate::syscall::{InvocationError, Result, failed_lookup};
 
-const TABLE_LEVELS: [u32; 3] = [PGD_SIZE.ilog2(), PUD_SIZE.ilog2(), PMD_SIZE.ilog2()];
+const LEVELS: [u32; 4] = [PGD_SIZE.ilog2(), PUD_SIZE.ilog2(), PMD_SIZE.ilog2(), PAGE_SIZE.ilog2()];
 
 /// 本核的用户地址空间登记表和空映射。
 #[derive(Debug)]
@@ -68,39 +68,12 @@ impl Walk {
             Self { slot, bits, entry }
         }
     }
-
-    pub(crate) const fn leaf(&self) -> bool {
-        self.entry.valid() && !self.entry.is_table(self.bits)
-    }
-
-    /// 先断开旧描述符，再完成本核相应范围的 TLB 失效。
-    pub(crate) unsafe fn clear(&self, asid: u16, address: u64) {
-        // SAFETY: 调用方已确认此项仍属于待撤销映射，本核独占页表写入。
-        unsafe {
-            ptr::write_volatile(self.slot, 0);
-            if self.leaf() {
-                arch::tlb_invalidate_asid_va(asid, address);
-            } else {
-                arch::tlb_invalidate_asid(asid);
-            }
-        }
-    }
-}
-
-pub(crate) const fn invalid_cap(index: u64) -> InvocationError {
-    InvocationError::argument(ErrorCode::InvalidCapability, index)
-}
-
-pub(crate) fn failed_lookup(bits: u32) -> InvocationError {
-    let bits_left = bits.truncate();
-    InvocationError::Lookup { source: false, reason: LookupError::MissingCapability { bits_left } }
 }
 
 #[inline(always)]
 pub(crate) unsafe fn walk(root: *mut u64, address: u64, stop: u32) -> Walk {
     let mut table = root;
-    let [pgd, pud, pmd] = TABLE_LEVELS;
-    for bits in [pgd, pud, pmd, PAGE_SIZE.ilog2()] {
+    for bits in LEVELS {
         // SAFETY: 根表由 ASID 登记保证有效，表描述符仅由内核建立且指向完整页表。
         let found = unsafe { Walk::read(table, address, bits) };
         if bits <= stop || !found.entry.is_table(bits) {
@@ -111,24 +84,63 @@ pub(crate) unsafe fn walk(root: *mut u64, address: u64, stop: u32) -> Walk {
     unreachable!()
 }
 
-/// 沿地址路径查找指向指定页表的槽。
+/// 查找到指定层级的槽。祖先缺失或被叶映射占用时返回空。
 #[inline(always)]
-pub(crate) unsafe fn find_table_slot(root: *mut u64, address: u64, physical: PhysAddr) -> *mut u64 {
-    // 用户页表的非叶描述符由 Descriptor::table 构造。
-    let target = Descriptor::table(physical.value());
+pub(crate) unsafe fn walk_to_level(root: *mut u64, address: u64, stop: u32) -> Option<Walk> {
     let mut table = root;
-    for bits in TABLE_LEVELS {
+    for bits in LEVELS {
         // SAFETY: 调用方保证根表有效，后续只沿有效的表描述符下探。
         let found = unsafe { Walk::read(table, address, bits) };
-        if found.entry == target {
-            return found.slot;
+        if bits == stop {
+            return Some(found);
         }
         if !found.entry.is_table(bits) {
-            break;
+            return None;
         }
         table = arch::phys_to_virt_ptr(PhysAddr::from(found.entry.output()));
     }
-    ptr::null_mut()
+    None
+}
+
+/// 查找记录层级上的父项，只有它仍指向同一张页表时才返回槽。
+#[inline(always)]
+pub(crate) unsafe fn find_table_slot(
+    root: *mut u64,
+    address: u64,
+    parent_bits: u32,
+    physical: PhysAddr,
+) -> *mut u64 {
+    let [pgd, pud, ..] = LEVELS;
+    let mut table = root;
+    // SAFETY: 调用方保活根表，记录的父项位于 PGD、PUD 或 PMD。
+    unsafe {
+        for bits in [pgd, pud] {
+            if bits == parent_bits {
+                break;
+            }
+            let found = Walk::read(table, address, bits);
+            if !found.entry.is_table(bits) {
+                return ptr::null_mut();
+            }
+            table = arch::phys_to_virt_ptr(PhysAddr::from(found.entry.output()));
+        }
+        let found = Walk::read(table, address, parent_bits);
+        if found.entry == Descriptor::table(physical.value()) {
+            found.slot
+        } else {
+            ptr::null_mut()
+        }
+    }
+}
+
+/// 断开已验证的叶描述符，再使本核对应虚拟地址的翻译失效。
+#[inline(always)]
+pub(crate) unsafe fn clear_leaf(slot: *mut u64, asid: u16, address: u64) {
+    // SAFETY: 调用方已核对叶项，本核独占写入，地址按叶项粒度对齐。
+    unsafe {
+        ptr::write_volatile(slot, 0);
+        arch::tlb_invalidate_asid_va(asid, address);
+    }
 }
 
 pub(crate) unsafe fn install_entry(slot: *mut u64, descriptor: Descriptor) {
@@ -146,31 +158,39 @@ impl KernelState {
         if root.is_null() { Err(failed_lookup(0)) } else { Ok(root) }
     }
 
-    pub(crate) unsafe fn maintain_cache<C: KernelConfig>(
+    /// # Safety
+    /// 调用方须验证非空区间位于已登记的叶映射内，并屏蔽本核异常。
+    /// `SINGLE_LINE` 要求整个区间位于同一个数据缓存维护步长内。
+    pub(crate) unsafe fn maintain_cache<C: KernelConfig, const SINGLE_LINE: bool>(
         &self,
         operation: FrameOp,
         entry: Descriptor,
-        root: *mut u64,
-        asid: u16,
+        target_mmu: impl FnOnce() -> u64,
         start: u64,
         end: u64,
     ) -> Result<()> {
         if entry.device() || (operation == FrameOp::InvalidateData && !entry.user_writable()) {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
-        let active_mmu = self.context.active_mmu;
-        let target_mmu = arch::mmu_value(arch::virt_to_phys(root as u64), asid);
-        let switch = target_mmu != active_mmu && arch::cache_uses_va::<C>(operation);
         // SAFETY: 调用方已验证根表和整段映射，并保持本核异常屏蔽。
         unsafe {
+            if !arch::cache_uses_va::<C>(operation) {
+                arch::unify_instruction::<C, SINGLE_LINE>(start, end);
+                return Ok(());
+            }
+            let active_mmu = self.context.active_mmu;
+            let target_mmu = target_mmu();
+            let switch = target_mmu != active_mmu;
             if switch {
                 arch::switch_mmu(target_mmu);
             }
             match operation {
-                FrameOp::CleanData => arch::clean_data::<C>(start, end),
-                FrameOp::InvalidateData => arch::invalidate_data::<C>(start, end),
-                FrameOp::CleanInvalidateData => arch::clean_invalidate_data::<C>(start, end),
-                FrameOp::UnifyInstruction => arch::unify_instruction::<C>(start, end),
+                FrameOp::CleanData => arch::clean_data::<C, SINGLE_LINE>(start, end),
+                FrameOp::InvalidateData => arch::invalidate_data::<C, SINGLE_LINE>(start, end),
+                FrameOp::CleanInvalidateData => {
+                    arch::clean_invalidate_data::<C, SINGLE_LINE>(start, end);
+                },
+                FrameOp::UnifyInstruction => arch::unify_instruction::<C, SINGLE_LINE>(start, end),
                 _ => unreachable!(),
             }
             if switch {

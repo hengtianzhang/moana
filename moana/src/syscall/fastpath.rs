@@ -51,12 +51,12 @@ impl KernelState {
                     | FrameOp::UnifyInstruction),
                 ) = FrameOp::try_from(label)
             {
-                return self.maintain_frame_cache::<C>(cap, operation, start, end).is_ok();
+                return self.maintain_frame_cache::<C, true>(cap, operation, start, end).is_ok();
             }
             if let Some(cap) = VSpaceCap::checked_from(target)
                 && let Some(operation) = VSpaceOp::try_from(label)
             {
-                return self.maintain_vspace_cache::<C>(cap, operation, start, end).is_ok();
+                return self.maintain_vspace_cache::<C, true>(cap, operation, start, end).is_ok();
             }
             false
         }

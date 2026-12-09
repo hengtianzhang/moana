@@ -118,9 +118,9 @@ impl RootPages {
     /// # Safety
     /// 内核 RAM 窗口须覆盖所有页表页，遍历期间根任务页表须保持有效且不变。
     #[moa_sec_macros::init]
-    pub(crate) unsafe fn visit_mappings(&self, mut visit: impl FnMut(PhysAddr, u64, bool)) {
+    pub(crate) unsafe fn visit_mappings(&self, mut visit: impl FnMut(PhysAddr, u64, u32)) {
         // SAFETY: 根表来自已完成的建表，调用者保证其页表可经 RAM 窗口读取。
-        unsafe { visit_user_table(self.pgd, 0, 39, &mut visit) }
+        unsafe { visit_user_table(self.pgd, 0, PGD_SIZE.ilog2(), &mut visit) }
     }
 }
 
@@ -129,7 +129,7 @@ unsafe fn visit_user_table(
     table: PhysAddr,
     base: u64,
     bits: u32,
-    visit: &mut impl FnMut(PhysAddr, u64, bool),
+    visit: &mut impl FnMut(PhysAddr, u64, u32),
 ) {
     // SAFETY: 表页已初始化并由启动代码独占，下一级地址来自建表时写入的描述符。
     unsafe {
@@ -142,12 +142,12 @@ unsafe fn visit_user_table(
             let address = base + ((index as u64) << bits);
             let physical = PhysAddr::from(entry.output());
             let is_table = entry.is_table(bits);
+            if !is_table {
+                assert_eq!(bits, PAGE_SIZE.ilog2());
+            }
+            visit(physical, address, bits);
             if is_table {
-                visit(physical, address, true);
-                visit_user_table(physical, address, bits - 9, visit);
-            } else {
-                assert_eq!(bits, 12);
-                visit(physical, address, false);
+                visit_user_table(physical, address, bits - PT_ENTRIES.ilog2(), visit);
             }
         }
     }
