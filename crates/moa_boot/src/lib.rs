@@ -138,6 +138,7 @@
 mod bootinfo;
 mod config;
 mod descriptor;
+mod entry;
 mod irqchip;
 mod layout;
 mod mmio;
@@ -152,6 +153,7 @@ pub use descriptor::{
     DESC_AF, DESC_BLOCK, DESC_CONT, DESC_DEVICE_NGNRE, DESC_INNER_SHAREABLE, DESC_NORMAL,
     DESC_NORMAL_NC, DESC_PXN, DESC_TABLE, DESC_TYPE_MASK, DESC_UXN, DESC_VALID, MAIR_ATTR,
 };
+pub use entry::{CURRENT_EL_EL2, PSR_EL1H_MASKED, SCTLR_EL2_INITIAL};
 pub use irqchip::{FIRST_SPI, GicV2Config, GicV3Config, IrqchipConfig, MAX_GIC_IRQS};
 pub use layout::{
     KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_RESUME_FIELD, KERNEL_STACK_SIZE, KERNEL_WINDOW_BASE,

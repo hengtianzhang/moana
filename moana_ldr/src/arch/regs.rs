@@ -2,20 +2,6 @@
 
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-        // 启动状态：CurrentEL
-        pub(super) const CURRENT_EL_EL2: u64 = 2 << 2;
-
-        // PSTATE：异常屏蔽位与执行模式
-        const PSR_F_BIT: u64 = 1 << 6;
-        const PSR_I_BIT: u64 = 1 << 7;
-        const PSR_A_BIT: u64 = 1 << 8;
-        const PSR_D_BIT: u64 = 1 << 9;
-        const PSR_MODE_EL1H: u64 = 0b0101;
-
-        /// 从 `EL2` 返回到 `EL1h` 时屏蔽调试异常、`SError`、`IRQ` 和 `FIQ`。
-        pub(super) const PSR_EL1H_MASKED: u64 =
-            PSR_F_BIT | PSR_I_BIT | PSR_A_BIT | PSR_D_BIT | PSR_MODE_EL1H;
-
         pub(super) const MDSCR_EL1_TDCC: u64 = 1 << 12;
 
         pub(super) const ID_AA64DFR0_PMUVER_SHIFT: u64 = 8;
@@ -27,12 +13,9 @@ cfg_select! {
         // 位 28、29 分别为 nTLSMD、LSMAOE，不能无条件视为保留位。
         // 此处均置 1，保持现有启动配置。
         const SCTLR_EL1_RES1: usize = 1 << 11 | 1 << 20 | 1 << 22 | 1 << 28 | 1 << 29;
-        const SCTLR_EL2_RES1: usize =
-            1 << 4 | 1 << 5 | 1 << 11 | 1 << 16 | 1 << 18 | 1 << 22 | 1 << 23 | 1 << 28 | 1 << 29;
 
         /// 开 MMU 前的 SCTLR 初始配置；EE / E0E 清零，使用小端。
         pub(super) const SCTLR_EL1_INITIAL: usize = SCTLR_EL1_RES1;
-        pub(super) const SCTLR_EL2_INITIAL: usize = SCTLR_EL2_RES1;
 
         const SCTLR_ELX_M: usize = 1 << 0;
         const SCTLR_ELX_C: usize = 1 << 2;

@@ -54,7 +54,7 @@ cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         use core::mem::offset_of;
 
-        use moa_boot::MAIR_ATTR;
+        use moa_boot::{CURRENT_EL_EL2, MAIR_ATTR, PSR_EL1H_MASKED, SCTLR_EL2_INITIAL};
 
         use crate::config::IrqchipConfig;
         use crate::kernel::{KERNEL, KernelState};
@@ -129,30 +129,17 @@ cfg_select! {
                     adrp x0, {context} + {RESUME_OFFSET}
                     add x0, x0, :lo12:({context} + {RESUME_OFFSET})
                     mrs x9, CurrentEL
-                    cmp x9, #8
+                    cmp x9, #{CURRENT_EL_EL2}
                     b.ne 3f
-                    mov x9, #(1 << 31)
-                    msr hcr_el2, x9
-                    mov x9, #0x33ff
-                    msr cptr_el2, x9
-                    mrs x9, cnthctl_el2
-                    orr x9, x9, #3
-                    msr cnthctl_el2, x9
-                    msr cntvoff_el2, xzr
-                    msr vttbr_el2, xzr
+                    ",
+                    moa_boot::entry_setup_asm!(),
+                    r"
                     ldr x9, [x0, #{SCTLR}]
                     bic x9, x9, #1
                     bic x9, x9, #4
                     bic x9, x9, #(1 << 12)
                     msr sctlr_el1, x9
-                    .if {GICV3}
-                    mrs x9, icc_sre_el2
-                    orr x9, x9, #1
-                    orr x9, x9, #8
-                    msr icc_sre_el2, x9
-                    isb
-                    .endif
-                    mov x9, #0x3c5
+                    mov x9, #{PSR_EL1H_MASKED}
                     msr spsr_el2, x9
                     adr x9, 3f
                     msr elr_el2, x9
@@ -219,7 +206,10 @@ cfg_select! {
                 ",
                     context = sym KERNEL,
                     RESUME_OFFSET = const offset_of!(KernelState, power.resume),
-                    GICV3 = const matches!(<$config>::IRQCHIP, IrqchipConfig::GicV3(_)) as u8,
+                    CURRENT_EL_EL2 = const CURRENT_EL_EL2,
+                    PSR_EL1H_MASKED = const PSR_EL1H_MASKED,
+                    EL2_SCTLR = const SCTLR_EL2_INITIAL,
+                    EL2_GICV3 = const matches!(<$config>::IRQCHIP, IrqchipConfig::GicV3(_)) as u8,
                     MAIR_ATTR = const MAIR_ATTR,
                     TTBR1 = const offset_of!(Resume, ttbr1),
                     SCTLR = const offset_of!(Resume, sctlr),
@@ -234,7 +224,8 @@ cfg_select! {
 /// 固件在最高可用的非安全异常级进入，通过 PC 相对寻址取得本核恢复现场。
 ///
 /// # Safety
-/// 固件须在本核进入物理入口，内核映像、恒等页表和挂起时保存的现场须仍然有效。
+/// 固件须在本核以小端模式进入物理入口，当前异常级的 MMU 和数据缓存已关闭。
+/// 内核映像、恒等页表和挂起时保存的现场须仍然有效。
 #[doc(hidden)]
 #[moa_sec_macros::naked]
 pub unsafe extern "C" fn __resume<C: KernelConfig>() -> ! {

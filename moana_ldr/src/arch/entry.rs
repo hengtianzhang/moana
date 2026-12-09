@@ -128,8 +128,9 @@ pub(crate) unsafe extern "C" fn __secondary_entry<C: LoaderConfig>() -> ! {
 unsafe extern "C" fn entry_setup<C: LoaderConfig>() {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            use moa_boot::{CURRENT_EL_EL2, PSR_EL1H_MASKED, SCTLR_EL2_INITIAL};
+
             use super::regs;
-            use super::trap::__boot_panic;
             use crate::config::IrqchipConfig;
 
             core::arch::naked_asm!(
@@ -146,41 +147,7 @@ unsafe extern "C" fn entry_setup<C: LoaderConfig>() {
                 "ret",
 
                 "1:",
-                // HCR_EL2.RW（位 31）置 1，使 EL1 运行于 AArch64。
-                // 其余位清零，其中 VM=0 关闭阶段 2 地址翻译。
-                "mov x0, #(1 << 31)",
-                "msr hcr_el2, x0",
-
-                // CPTR_EL2.TFP=0，关闭 EL2 对 FP 和 SIMD 的陷入控制。
-                // CPTR_EL2.TZ=1，在支持 SVE 的 CPU 上仍会捕获 SVE 访问。
-                "mov x0, #0x33FF",
-                "msr cptr_el2, x0",
-
-                // CNTHCTL_EL2 的 EL1PCTEN 和 EL1PCEN 置 1，允许 EL1 访问物理计数器和定时器。
-                "mrs x0, cnthctl_el2",
-                "orr x0, x0, #3",
-                "msr cnthctl_el2, x0",
-                // 清零虚拟计数器偏移和阶段 2 页表基址。
-                "msr cntvoff_el2, xzr",
-                "msr vttbr_el2, xzr",
-
-                // 板型启用 GICv3 时，读取 ID_AA64PFR0_EL1.GIC（位 27:24）检查接口支持。
-                ".if {HAS_GICV3}",
-                "mrs x0, id_aa64pfr0_el1",
-                "ubfx x0, x0, #24, #4",
-                "cbz x0, {boot_panic}",
-
-                // ICC_SRE_EL2 的 SRE 和 Enable 置 1，允许 EL1 使用系统寄存器接口。
-                "mrs x0, icc_sre_el2",
-                "orr x0, x0, #1",
-                "orr x0, x0, #8",
-                "msr icc_sre_el2, x0",
-                "isb",
-                ".endif",
-
-                // 将两个异常级的 SCTLR 初始化为小端、MMU 和缓存关闭的状态。
-                "ldr x0, ={SCTLR_EL2_RES1_OR_ENDIAN}",
-                "msr sctlr_el2, x0",
+                moa_boot::entry_setup_asm!(),
                 "ldr x0, ={SCTLR_EL1_RES1_OR_ENDIAN}",
                 "msr sctlr_el1, x0",
 
@@ -190,12 +157,11 @@ unsafe extern "C" fn entry_setup<C: LoaderConfig>() {
                 "msr elr_el2, lr",
                 "eret",
 
-                CurrentEL_EL2 = const regs::CURRENT_EL_EL2,
+                CurrentEL_EL2 = const CURRENT_EL_EL2,
                 SCTLR_EL1_RES1_OR_ENDIAN = const regs::SCTLR_EL1_INITIAL,
-                SCTLR_EL2_RES1_OR_ENDIAN = const regs::SCTLR_EL2_INITIAL,
-                SPSR_VAL = const regs::PSR_EL1H_MASKED,
-                HAS_GICV3 = const matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)) as u8,
-                boot_panic = sym __boot_panic,
+                SPSR_VAL = const PSR_EL1H_MASKED,
+                EL2_SCTLR = const SCTLR_EL2_INITIAL,
+                EL2_GICV3 = const matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)) as u8,
             )
         }
         _ => {
