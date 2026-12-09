@@ -3,14 +3,41 @@
 
 use core::ops::Deref;
 
+use moa_boot::BootCpu;
 use moa_sync::FakeLock;
 
-use super::cpu::{CpuContext, CpuTopology};
 use super::irq::Interrupts;
-use super::scheduler::Scheduler;
+use super::sched::Scheduler;
 use super::vm::VmState;
-use crate::arch::PowerState;
+use crate::arch::{DebugRegisterState, FpRegisterState, PowerState};
 use crate::syscall::SyscallState;
+
+/// 切换用户线程时要核对的硬件状态。
+#[derive(Debug)]
+#[repr(C)]
+pub(crate) struct CpuContext {
+    pub(crate) active_mmu: u64,
+    pub(crate) fp: FpRegisterState,
+    pub(crate) debug: DebugRegisterState,
+}
+
+impl CpuContext {
+    const fn new() -> Self {
+        Self { active_mmu: 0, fp: FpRegisterState::new(), debug: DebugRegisterState::new() }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct CpuTopology {
+    /// 按逻辑核号索引的常驻 CPU 启动记录。
+    pub(crate) cpus: &'static [BootCpu],
+}
+
+impl CpuTopology {
+    const fn new() -> Self {
+        Self { cpus: &[] }
+    }
+}
 
 /// 一个处理器核心的内核状态。对象链接只能在本实例独占访问期间修改。
 #[derive(Debug)]

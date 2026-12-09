@@ -5,9 +5,10 @@ use core::ptr;
 
 use moa_uapi::{CapData, CapRights, ErrorCode};
 
-use super::{CapabilityKind, CapabilitySlot, KernelState, Mapping, MdbNode, RawCap};
+use super::{CapabilityKind, CapabilitySlot, MdbNode, RawCap};
 use crate::arch;
 use crate::config::KernelConfig;
+use crate::kernel::{KernelState, Mapping};
 use crate::object::{
     AsidPoolCap, CNodeCap, DebugContextCap, EndpointCap, FpContextCap, FrameCap, IpiSignalCap,
     IrqHandlerCap, NotificationCap, PageTableCap, ReplyCap, RetypeProgress, SchedContextCap, Tcb,

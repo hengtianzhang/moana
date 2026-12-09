@@ -1,24 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 单核心调度、按到期时间排列的释放队列及域窗口。
+//! 调度上下文的计时、绑定、预算耗尽与延期结算。
 
 use core::ptr;
 
 use moa_time::{Tick, TickRate, TimeNs};
 use moa_uapi::{FaultLabel, MessageInfo};
 
-use super::KernelState;
 use crate::config::KernelConfig;
+use crate::kernel::KernelState;
 use crate::object::{Reply, SchedContext, Tcb, ThreadState};
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DomainEntry {
-    pub(crate) domain: u8,
-    pub(crate) duration: Tick,
-}
-
-impl DomainEntry {
-    pub(crate) const EMPTY: Self = Self { domain: 0, duration: Tick::ZERO };
-}
 
 impl KernelState {
     pub(crate) const fn tick_rate<C: KernelConfig>() -> TickRate {
@@ -93,48 +83,6 @@ impl KernelState {
         }
     }
 
-    /// 处理定时器到期，结算实际运行量并选择下一线程。
-    ///
-    /// # Safety
-    ///
-    /// 异常入口须保存当前线程，所有调度对象须地址稳定并由本核独占。
-    pub(crate) unsafe fn tick<C: KernelConfig>(
-        &mut self,
-        current: *mut Tcb,
-        now: Tick,
-    ) -> *mut Tcb {
-        // SAFETY: 调用者提供与普通异常入口相同的对象有效性保证。
-        unsafe { self.finish_schedule::<C>(current, now) }
-    }
-
-    pub(crate) unsafe fn finish_schedule<C: KernelConfig>(
-        &mut self,
-        current: *mut Tcb,
-        now: Tick,
-    ) -> *mut Tcb {
-        // SAFETY: 统一调度出口串行维护运行、释放和域队列。
-        unsafe {
-            self.account::<C>(current, now);
-            if self.sched.domains.deadline != Tick::MAX && now >= self.sched.domains.deadline {
-                self.advance_domain();
-            }
-            if !self.sched.release.waiting.head.is_null()
-                && (*self.sched.release.waiting.head).release_at <= now
-            {
-                self.release_due(now);
-            }
-            let selected = self.schedule(current);
-            if !selected.is_null() {
-                let sc = (*selected).sc;
-                if selected != current && !(*sc).refills.sporadic() {
-                    (*sc).refills.unblock(now);
-                }
-                self.complete_yield::<C>(selected);
-            }
-            selected
-        }
-    }
-
     pub(crate) unsafe fn yield_budget(&mut self, thread: *mut Tcb) {
         // SAFETY: syscall 已完成时间结算，当前线程持有的 SC 已配置。
         unsafe {
@@ -153,29 +101,6 @@ impl KernelState {
             }
             self.sched.reschedule = true;
         }
-    }
-
-    /// 下一个预算、释放或域窗口截止时刻。
-    ///
-    /// # Safety
-    ///
-    /// 当前线程及释放队列须由本核独占且链接有效。
-    pub(crate) unsafe fn next_deadline(&self, current: *mut Tcb) -> Option<Tick> {
-        let mut deadline = self.sched.domains.deadline;
-        // SAFETY: 调用者保证所有队列和 SC 有效。
-        unsafe {
-            if !current.is_null() {
-                let sc = (*current).sc;
-                if !sc.is_null() && (*sc).refills.is_configured() {
-                    let head = (*sc).refills.front();
-                    deadline = deadline.min(self.sched.accounted_at.saturating_add(head.amount));
-                }
-            }
-            if !self.sched.release.waiting.head.is_null() {
-                deadline = deadline.min((*self.sched.release.waiting.head).release_at);
-            }
-        }
-        (deadline != Tick::MAX).then_some(deadline)
     }
 
     pub(crate) unsafe fn bind_sc(
@@ -238,36 +163,9 @@ impl KernelState {
                 self.queue_refill(thread, deadline);
             } else if thread != current && !(*thread).queued {
                 (*thread).queued = true;
-                self.append_ready(thread, thread);
+                self.sched.ready.insert(thread, thread, false);
             }
         }
-    }
-
-    pub(super) unsafe fn queue_refill(&mut self, thread: *mut Tcb, deadline: Tick) {
-        unsafe {
-            self.dequeue_ready(thread);
-            self.insert_release(thread, deadline);
-        }
-    }
-
-    pub(crate) const fn switch_domain(&mut self, index: usize, domain: u8, duration: Tick) {
-        self.sched.domains.current = domain;
-        self.sched.domains.index = index;
-        self.sched.domains.deadline = self.sched.accounted_at.saturating_add(duration);
-        self.sched.reschedule = true;
-    }
-
-    const fn advance_domain(&mut self) {
-        let next = self.sched.domains.index + 1;
-        let index = if next >= self.sched.domains.entries.len()
-            || self.sched.domains.entries[next].duration.value() == 0
-        {
-            self.sched.domains.start
-        } else {
-            next
-        };
-        let entry = &self.sched.domains.entries[index];
-        self.switch_domain(index, entry.domain, entry.duration);
     }
 
     /// 将一次回复可表示的 tick 数换算成纳秒。
@@ -336,14 +234,13 @@ mod tests {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/board.rs"));
     }
 
-    use core::{array, ptr};
+    use core::ptr;
 
     use config::TestBoard;
     use moa_time::{Tick, TimeNs};
 
-    use super::{DomainEntry, SchedContext, Tcb, ThreadState};
     use crate::kernel::KernelState;
-    use crate::object::{Notification, Refill, Reply};
+    use crate::object::{Notification, Refill, Reply, SchedContext, Tcb, ThreadState};
 
     #[test]
     fn consumed_time_preserves_ticks_beyond_one_reply() {
@@ -385,81 +282,6 @@ mod tests {
     }
 
     #[test]
-    fn current_keeps_equal_priority_cpu_until_slice_expiry() {
-        let mut first = Tcb::new();
-        let mut second = Tcb::new();
-        let mut first_refills = [Refill::EMPTY; 2];
-        let mut second_refills = [Refill::EMPTY; 2];
-        let mut kernel = KernelState::test_storage();
-        // SAFETY: 测试对象均在栈上稳定存活，调度器独占所有链接。
-        unsafe {
-            let mut first_sc = SchedContext::new(first_refills.as_mut_ptr(), 2);
-            let mut second_sc = SchedContext::new(second_refills.as_mut_ptr(), 2);
-            first_sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false, false);
-            second_sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false, false);
-            kernel.bind_sc(ptr::null_mut(), &raw mut first_sc, &raw mut first);
-            kernel.bind_sc(ptr::null_mut(), &raw mut second_sc, &raw mut second);
-            first.state = ThreadState::Runnable;
-            kernel.make_ready(&raw mut second);
-            assert_eq!(
-                kernel.finish_schedule::<TestBoard>(&raw mut first, Tick::from(3)),
-                &raw mut first
-            );
-            assert_eq!(
-                kernel.finish_schedule::<TestBoard>(&raw mut first, Tick::from(10)),
-                &raw mut second
-            );
-            assert_eq!(first_sc.consumed, Tick::from(10));
-            assert_eq!(second_sc.consumed, Tick::ZERO);
-        }
-    }
-
-    #[test]
-    fn release_queue_preserves_equal_deadlines_when_reordered_or_cancelled() {
-        let mut kernel = KernelState::test_storage();
-        let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::new());
-        let mut refills = [[Refill::EMPTY; 2]; 5];
-        // SAFETY: 线程、SC 与补充数组在队列排空前保持地址稳定。
-        unsafe {
-            let mut contexts = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
-            for (i, deadline) in [30, 20, 10, 20, 30].into_iter().enumerate() {
-                contexts[i].refills.configure(
-                    Tick::from(deadline),
-                    Tick::from(1),
-                    Tick::from(100),
-                    2,
-                    false,
-                    false,
-                );
-                threads[i].state = ThreadState::Runnable;
-                kernel.bind_sc(ptr::null_mut(), &raw mut contexts[i], &raw mut threads[i]);
-            }
-            assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(10)));
-            kernel.unbind_sc_thread(&raw mut contexts[4]);
-            assert_eq!(kernel.sched.release.waiting.tail, &raw mut threads[0]);
-            let ready = contexts[0].refills.configure(
-                Tick::from(20),
-                Tick::from(1),
-                Tick::from(100),
-                2,
-                false,
-                false,
-            );
-            kernel.refresh_sc_owner(ptr::null_mut(), &raw mut threads[0], ready);
-            for (index, deadline) in [(2, 10), (1, 20), (3, 20), (0, 20)] {
-                let first = kernel.sched.release.waiting.head;
-                assert_eq!(first, &raw mut threads[index]);
-                assert!((*first).release_links.previous.is_null());
-                assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(deadline)));
-                kernel.remove_release(first);
-            }
-            assert_eq!(kernel.sched.release.waiting.head, ptr::null_mut());
-            assert_eq!(kernel.sched.release.waiting.tail, ptr::null_mut());
-            assert_eq!(kernel.next_deadline(ptr::null_mut()), None);
-        }
-    }
-
-    #[test]
     fn exhausted_budget_releases_and_yield_does_not_count_as_execution() {
         let mut thread = Tcb::new();
         let mut refills = [Refill::EMPTY; 2];
@@ -477,40 +299,6 @@ mod tests {
             assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(100)));
             assert!(kernel.tick::<TestBoard>(ptr::null_mut(), Tick::from(99)).is_null());
             assert_eq!(kernel.tick::<TestBoard>(ptr::null_mut(), Tick::from(100)), &raw mut thread);
-        }
-    }
-
-    #[test]
-    fn domain_windows_keep_independent_ready_queues() {
-        let mut first = Tcb::new();
-        let mut second = Tcb::new();
-        second.domain = 1;
-        let mut first_refills = [Refill::EMPTY; 2];
-        let mut second_refills = [Refill::EMPTY; 2];
-        let mut kernel = KernelState::test_storage();
-        // SAFETY: 两域线程与独立 SC 在测试期间有效。
-        unsafe {
-            let mut first_sc = SchedContext::new(first_refills.as_mut_ptr(), 2);
-            let mut second_sc = SchedContext::new(second_refills.as_mut_ptr(), 2);
-            first_sc.refills.configure(Tick::ZERO, Tick::from(100), Tick::ZERO, 2, false, false);
-            second_sc.refills.configure(Tick::ZERO, Tick::from(100), Tick::ZERO, 2, false, false);
-            kernel.bind_sc(ptr::null_mut(), &raw mut first_sc, &raw mut first);
-            kernel.bind_sc(ptr::null_mut(), &raw mut second_sc, &raw mut second);
-            kernel.sched.domains.entries[0] = DomainEntry { domain: 0, duration: Tick::from(10) };
-            kernel.sched.domains.entries[1] = DomainEntry { domain: 1, duration: Tick::from(20) };
-            kernel.switch_domain(0, 0, Tick::from(10));
-            kernel.make_ready(&raw mut first);
-            kernel.make_ready(&raw mut second);
-            assert_eq!(kernel.sched.ready.queues[0][0].head, &raw mut first);
-            assert_eq!(kernel.sched.ready.queues[1][0].head, &raw mut second);
-            assert_eq!(
-                kernel.finish_schedule::<TestBoard>(ptr::null_mut(), Tick::ZERO),
-                &raw mut first
-            );
-            assert_eq!(kernel.tick::<TestBoard>(&raw mut first, Tick::from(10)), &raw mut second);
-            assert_eq!(kernel.tick::<TestBoard>(&raw mut second, Tick::from(30)), &raw mut first);
-            assert_eq!(first_sc.consumed, Tick::from(10));
-            assert_eq!(second_sc.consumed, Tick::from(20));
         }
     }
 
