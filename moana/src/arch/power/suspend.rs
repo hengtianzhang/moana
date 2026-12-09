@@ -5,8 +5,8 @@ use moa_boot::PsciFunction;
 use moa_time::Tick;
 use moa_uapi::{ErrorCode, PowerControlOp};
 
-use super::resume::Resume;
-use super::{Timer, irq, regs, resume};
+use super::resume::{self, Resume};
+use crate::arch::{Timer, irq, regs, reset_debug};
 use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
 use crate::object::Tcb;
@@ -98,7 +98,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
             if status == 1 {
                 // 恢复入口已关闭 CNTV，与软件记录同步。
                 k.context.timer = Timer::new();
-                super::reset_debug(k.context.debug.slot_counts);
+                reset_debug(k.context.debug.slot_counts);
                 k.context.debug.slots = 0;
                 k.context.debug.step = false;
             } else {

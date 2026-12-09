@@ -4,7 +4,7 @@ use core::{mem, ptr};
 
 use moa_uapi::UserContext;
 
-use super::regs::{SPSR_NZCV, SPSR_SS};
+use super::status::{SPSR_NZCV, SPSR_SS};
 
 /// EL0 的整数寄存器现场。ELR 保留硬件返回地址，SVC 的指令地址为 ELR 减 4。
 #[repr(C, align(16))]

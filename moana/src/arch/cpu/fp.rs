@@ -90,7 +90,7 @@ impl FpRegisterState {
     }
 
     /// 将硬件寄存器写回其所属的 FP 上下文，释放本核硬件所有权。
-    pub(super) unsafe fn save_owner(&mut self) {
+    pub(crate) unsafe fn save_owner(&mut self) {
         if !self.owner.is_null() {
             // SAFETY: 硬件所有者非空且仍存活，内核以 softfloat 运行。
             unsafe { save(&raw mut (*self.owner).user) };
@@ -99,7 +99,7 @@ impl FpRegisterState {
     }
 
     #[inline(always)]
-    pub(super) unsafe fn restore(&mut self, thread: *mut Tcb) {
+    pub(crate) unsafe fn restore(&mut self, thread: *mut Tcb) {
         // SAFETY: IRQ 关闭，线程地址稳定。仅硬件所有者可直接使用 FP。
         unsafe {
             if (*thread).fp_used {
@@ -112,7 +112,7 @@ impl FpRegisterState {
 }
 
 #[inline(always)]
-pub(super) unsafe fn exception() -> bool {
+pub(crate) unsafe fn fp_exception() -> bool {
     // SAFETY: FP 异常来自当前 EL0 线程，绑定只在本核修改。
     unsafe {
         let thread = Tcb::current();

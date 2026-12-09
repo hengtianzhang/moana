@@ -1,50 +1,33 @@
 //! 内核使用的架构接口。
 
-mod cache;
-mod debug;
-mod descriptor;
-mod entry;
-mod fp;
-mod frame;
-mod halt;
-mod handler;
+mod boot;
+mod cpu;
 mod irq;
-mod layout;
 mod mmu;
 mod power;
 mod regs;
-mod resume;
 mod timer;
-mod tlb;
 mod trap;
-mod word;
 
-pub(crate) use cache::{
-    cache_uses_va, clean_data, clean_invalidate_data, invalidate_data, unify_instruction,
+pub use boot::__entry;
+pub use cpu::__halt;
+pub(crate) use cpu::{
+    Ctr, DebugControl, DebugRegisterState, FpRegisterState, INSTRUCTION_BYTES, Isar0, Pfr0,
+    asid_bits, cache_uses_va, clean_data, clean_invalidate_data, invalidate_data, read_debug_slots,
+    reset_debug, unify_instruction, watchpoint_base, word_to_usize,
 };
-pub(crate) use debug::{
-    DebugControl, DebugRegisterState, INSTRUCTION_BYTES, reset_debug, watchpoint_base,
-};
-pub(crate) use descriptor::Descriptor;
-pub use entry::__entry;
-pub(crate) use fp::FpRegisterState;
-pub(crate) use frame::TrapFrame;
-pub use halt::__halt;
-pub(crate) use handler::{begin, preemption_pending};
 pub(crate) use irq::{
     irqchip_encode_ipi, irqchip_init_ipi, irqchip_mmio_ranges, irqchip_send_ipi,
     irqchip_set_masked, irqchip_spi_snapshot_layout,
 };
-pub(crate) use layout::{
-    DEVICE_VIRT_BASE, RAM_VIRT_BASE, device_to_phys, kernel_to_phys, phys_to_device,
-    phys_to_kernel, phys_to_virt, phys_to_virt_ptr, virt_to_phys,
-};
 pub(crate) use mmu::{
-    clear_page, install_kernel_mmu, install_root_mmu, mmu_value, pte_sync, switch_mmu,
+    DEVICE_VIRT_BASE, Descriptor, RAM_VIRT_BASE, clear_page, device_to_phys, install_kernel_mmu,
+    install_root_mmu, kernel_to_phys, mmu_value, phys_to_device, phys_to_kernel, phys_to_virt,
+    phys_to_virt_ptr, pte_sync, switch_mmu, tlb_invalidate_asid, tlb_invalidate_asid_va,
+    virt_to_phys,
 };
+pub use power::__resume;
 pub(crate) use power::{PowerState, sleep};
-pub(crate) use regs::{Ctr, Isar0, Pfr0, asid_bits, counter, read_debug_slots};
-pub use resume::__resume;
+pub(crate) use regs::counter;
 pub(crate) use timer::Timer;
-pub(crate) use tlb::{tlb_invalidate_asid, tlb_invalidate_asid_va};
-pub(crate) use word::word_to_usize;
+pub(crate) use trap::{TrapFrame, begin, preemption_pending};

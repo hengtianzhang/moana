@@ -3,7 +3,7 @@
 
 use moa_boot::{KernelBootStatus, PsciFunction};
 
-use super::KernelConfig;
+use crate::config::KernelConfig;
 
 /// 通过板型指定的通道查询固件版本，内核要求 PSCI 版本至少为 0.2。
 #[moa_sec_macros::init]

@@ -1,13 +1,7 @@
-//! 内核镜像的配置及其静态和逐核校验。
+//! 内核镜像的编译期配置。
 
-use moa_boot::{
-    BootConfig, BootInfo, IrqchipConfig, KernelBootStatus, validate_boot_config,
-    validate_counter_frequency,
-};
+use moa_boot::{BootConfig, IrqchipConfig};
 use moa_time::Tick;
-
-use super::{cpucap, psci};
-use crate::arch;
 
 /// 由板型固件描述的 PSCI 空闲状态。退出时延使用系统计数器 tick。
 #[derive(Clone, Copy, Debug)]
@@ -43,30 +37,4 @@ pub trait KernelConfig: BootConfig {
     /// 选择 `GICv3` 时须启用 `CPU_CAP.has_gicv3`，
     /// 并使用与加载器相同的逐核重分发器区间表。
     const IRQCHIP: IrqchipConfig;
-}
-
-/// 由 `#[moana::runtime]` 在绑定板型时校验内核静态配置。
-#[doc(hidden)]
-pub const fn __validate<C: KernelConfig>() {
-    if let Some(state) = C::LIGHT_SLEEP {
-        assert!(!state.quiesce_gic && !state.save_distributor);
-    }
-    validate_boot_config::<C>(matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)));
-    assert!(matches!(C::TIMER_INTID, 16..=31), "TIMER_INTID must be a GIC PPI (16..=31)");
-}
-
-/// 核对本核的硬件和固件配置，向加载器报告首个错误并停机。
-#[moa_sec_macros::init]
-pub(crate) fn check_kernel_config<C: KernelConfig>(bootinfo: &BootInfo) {
-    let status = if validate_counter_frequency::<C>().is_err() {
-        KernelBootStatus::COUNTER_FREQUENCY_MISMATCH
-    } else if let Err(status) = psci::check::<C>() {
-        status
-    } else if !cpucap::check::<C>() {
-        KernelBootStatus::CPU_CAP_MISMATCH
-    } else {
-        return;
-    };
-    bootinfo.report_kernel_status(status);
-    arch::__halt();
 }

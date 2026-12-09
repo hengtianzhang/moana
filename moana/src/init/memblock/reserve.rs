@@ -7,17 +7,17 @@ use moa_boot::BootInfo;
 use moa_sizes::Sizes;
 use moa_uapi::PhysRange;
 
-use super::boot;
-use super::memblock::{MemBlockError, MemBlockType, Memblock, Result};
+use super::{MemBlockError, MemBlockType, Memblock, Result};
 use crate::arch;
 use crate::config::KernelConfig;
+use crate::init::boot;
 
 /// 登记本核内存和启动占用区间，返回从 `BootInfo` 到内核镜像末尾的物理区间。
 ///
 /// # Safety
 /// 加载器须按交接协议映射启动信息块及内核入口窗口，各尾随表在调用期间须有效且只读。
 #[moa_sec_macros::init]
-pub(super) unsafe fn init_memblock<C: KernelConfig>(
+pub(crate) unsafe fn init_memblock<C: KernelConfig>(
     memblock: &mut Memblock,
     info: &BootInfo,
 ) -> Result<PhysRange> {

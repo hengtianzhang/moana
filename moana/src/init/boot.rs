@@ -3,8 +3,8 @@ use core::{ptr, slice};
 use moa_boot::{BootInfo, KERNEL_LINK_BASE, KernelBootStatus};
 use moa_uapi::BootTable;
 
-use super::memblock::Memblock;
-use super::{memory, root};
+use super::memblock::{self, Memblock};
+use super::{paging, root, state};
 use crate::config::KernelConfig;
 use crate::kernel::KERNEL;
 use crate::{arch, config};
@@ -31,14 +31,25 @@ pub(crate) extern "Rust" fn start_kernel<C: KernelConfig>(bootinfo: &BootInfo) -
 
     let mut memblock = Memblock::new();
     // SAFETY: 汇编入口传入加载器的启动信息，尾随表在初始化期间保持有效。
-    let Ok(image) = (unsafe { memory::init_memblock::<C>(&mut memblock, bootinfo) }) else {
+    let Ok(image) = (unsafe { memblock::init_memblock::<C>(&mut memblock, bootinfo) }) else {
         bootinfo.report_kernel_status(KernelBootStatus::MEMBLOCK_FAILED);
         arch::__halt();
     };
     bootinfo.report_kernel_status(KernelBootStatus::ACK);
 
-    // SAFETY: 启动 RAM 中所有在用区间已经登记，当前核独占页表和根任务对象。
-    unsafe { root::start::<C>(&mut memblock, bootinfo, &image) }
+    // SAFETY: 启动 RAM 中所有在用区间已经登记，本核独占内存、页表和运行状态。
+    let thread = unsafe {
+        let spis = boot_table::<u16>(bootinfo, bootinfo.spi_intids);
+        let pages = paging::init_root_vspace(&mut memblock, bootinfo).unwrap();
+        let resume_idmap = paging::init_resume_idmap(&mut memblock).unwrap();
+        paging::init_paging::<C>(&mut memblock, &image).unwrap();
+        let mut kernel = KERNEL.fake_lock();
+        kernel.power.resume.idmap = resume_idmap.value();
+        state::init_runtime::<C>(&mut kernel, &mut memblock, bootinfo, spis);
+        root::create::<C>(&mut kernel, &mut memblock, bootinfo, &pages, spis)
+    };
+    // SAFETY: 已结束对内核状态的独占借用，根线程和返回现场均已就绪。
+    unsafe { arch::begin::<C>(thread) }
 }
 
 /// 调用方须保证描述符属于该启动块，且表项在借用期间可按 T 读取。

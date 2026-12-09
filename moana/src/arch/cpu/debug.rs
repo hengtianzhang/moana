@@ -4,7 +4,7 @@
 use moa_types::newtype;
 use moa_uapi::{BreakpointAccess, BreakpointId, BreakpointSize, BreakpointType};
 
-use super::regs::{self, DebugSlots};
+use crate::arch::regs;
 use crate::kernel::KERNEL;
 use crate::object::{DebugContext, Tcb};
 
@@ -85,6 +85,38 @@ impl DebugControl {
     }
 }
 
+/// 本核的硬件断点槽和观察点槽数量。
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub(crate) struct DebugSlots {
+    pub(crate) breakpoint_count: u8,
+    pub(crate) watchpoint_count: u8,
+}
+
+impl DebugSlots {
+    pub(crate) const NONE: Self = Self { breakpoint_count: 0, watchpoint_count: 0 };
+
+    #[inline]
+    pub(crate) const fn slot_count(self) -> usize {
+        self.breakpoint_count as usize + self.watchpoint_count as usize
+    }
+}
+
+/// 读取 `ID_AA64DFR0_EL1` 报告的本核硬件调试槽数。
+#[moa_sec_macros::init]
+pub(crate) fn read_debug_slots() -> DebugSlots {
+    let dfr0 = regs::id_aa64dfr0_el1();
+    let debug_ver = dfr0 & 0xf;
+    if debug_ver == 0 {
+        return DebugSlots::NONE;
+    }
+    // BRPs 和 WRPs 分别编码为断点槽数减一和观察点槽数减一。
+    DebugSlots {
+        breakpoint_count: ((dfr0 >> 12) & 0xf) as u8 + 1,
+        watchpoint_count: ((dfr0 >> 20) & 0xf) as u8 + 1,
+    }
+}
+
 /// 本核实现的硬件调试槽，以及当前已启用的槽和单步状态。
 #[derive(Debug)]
 pub(crate) struct DebugRegisterState {
@@ -99,7 +131,7 @@ impl DebugRegisterState {
     }
 
     #[inline(always)]
-    pub(super) unsafe fn restore(&mut self, thread: *mut Tcb) {
+    pub(crate) unsafe fn restore(&mut self, thread: *mut Tcb) {
         // SAFETY: 目标线程有效，硬件槽数量来自本处理器。
         unsafe {
             let state = (*thread).debug.as_ref();
@@ -190,7 +222,7 @@ unsafe fn load(state: Option<&DebugContext>, slots: u32, breaks: usize, step: bo
 }
 
 /// 识别触发异常的调试槽；多步执行未结束时直接恢复用户现场。
-pub(super) unsafe fn exception(class: u64, esr: u64) -> Option<[u64; 3]> {
+pub(crate) unsafe fn debug_exception(class: u64, esr: u64) -> Option<[u64; 3]> {
     // SAFETY: 入口已经保存当前线程的用户现场，调试状态只在本核修改。
     unsafe {
         let tcb = Tcb::current();

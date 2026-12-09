@@ -3,19 +3,14 @@
 //! 进入 EL0 前，`SP_EL1` 须指向当前线程独占且 16 字节对齐的 `TrapFrame`。
 //! `EL1h` 同步异常和 `SError` 使本核停机，`EL1h` IRQ 仅从 idle 进入。
 
-use moa_uapi::MessageInfo;
-
-use super::handler;
+use super::{dispatch, fault, syscall};
 use crate::config::KernelConfig;
-use crate::kernel::KERNEL;
-use crate::object::Tcb;
 
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         use moa_uapi::Syscall;
 
-        use super::frame::TrapFrame;
-        use super::{mmu, regs};
+        use super::{frame::TrapFrame, status};
         use crate::arch;
 
         macro_rules! kernel_stack {
@@ -59,29 +54,9 @@ cfg_select! {
             };
         }
 
-        // x0 至 x5 由各返回入口准备，此处恢复其余通用寄存器。
-        macro_rules! restore_x6_to_x29 {
-            () => {
-                r"
-                ldp x6,  x7,  [sp, #16 * 3]
-                ldp x8,  x9,  [sp, #16 * 4]
-                ldp x10, x11, [sp, #16 * 5]
-                ldp x12, x13, [sp, #16 * 6]
-                ldp x14, x15, [sp, #16 * 7]
-                ldp x16, x17, [sp, #16 * 8]
-                ldp x18, x19, [sp, #16 * 9]
-                ldp x20, x21, [sp, #16 * 10]
-                ldp x22, x23, [sp, #16 * 11]
-                ldp x24, x25, [sp, #16 * 12]
-                ldp x26, x27, [sp, #16 * 13]
-                ldp x28, x29, [sp, #16 * 14]
-                "
-            };
-        }
-
         #[moa_sec_macros::naked]
         #[moa_sec_macros::trap_head]
-        pub(super) unsafe extern "C" fn vector<C: KernelConfig>() -> ! {
+        pub(crate) unsafe extern "C" fn vector<C: KernelConfig>() -> ! {
             core::arch::naked_asm!(
             // 异常向量表
             //
@@ -145,7 +120,7 @@ cfg_select! {
                 "mov x0, xzr",
                 kernel_stack!(),
                 "b   {handle_interrupt}",
-                handle_interrupt = sym handler::handle_interrupt::<C>,
+                handle_interrupt = sym dispatch::handle_interrupt::<C>,
             );
         }
 
@@ -175,19 +150,19 @@ cfg_select! {
                 "csel x2, x6, x8, eq",
                 "b.eq {handle_reply_recv_call}",
                 "b    {handle_other_syscall}",
-                ESR_EC_SHIFT = const regs::ESR_EC_SHIFT,
-                ESR_EC_LEL_SVC64 = const regs::ESR_EC_LEL_SVC64,
+                ESR_EC_SHIFT = const status::ESR_EC_SHIFT,
+                ESR_EC_LEL_SVC64 = const status::ESR_EC_LEL_SVC64,
                 SYSCALL_CALL = const Syscall::Call.value(),
                 SYSCALL_SEND = const Syscall::Send.value(),
                 SYSCALL_REPLY_RECV_CALL = const Syscall::ReplyRecvCall.value(),
                 FAULT_IP = const TrapFrame::FAULT_IP,
                 LR = const TrapFrame::LR,
                 ELR_EL1 = const TrapFrame::PC,
-                handle_user_exception = sym handler::handle_user_exception::<C>,
-                handle_call = sym handler::handle_call::<C>,
-                handle_send = sym handler::handle_send::<C>,
-                handle_reply_recv_call = sym handler::handle_reply_recv_call::<C>,
-                handle_other_syscall = sym handler::handle_other_syscall::<C>,
+                handle_user_exception = sym fault::handle_user_exception::<C>,
+                handle_call = sym syscall::handle_call::<C>,
+                handle_send = sym syscall::handle_send::<C>,
+                handle_reply_recv_call = sym syscall::handle_reply_recv_call::<C>,
+                handle_other_syscall = sym syscall::handle_other_syscall::<C>,
             );
         }
 
@@ -203,7 +178,7 @@ cfg_select! {
                 FAULT_IP = const TrapFrame::FAULT_IP,
                 LR = const TrapFrame::LR,
                 ELR_EL1 = const TrapFrame::PC,
-                handle_interrupt = sym handler::handle_interrupt::<C>,
+                handle_interrupt = sym dispatch::handle_interrupt::<C>,
             );
         }
 
@@ -218,163 +193,24 @@ cfg_select! {
                 FAULT_IP = const TrapFrame::FAULT_IP,
                 LR = const TrapFrame::LR,
                 ELR_EL1 = const TrapFrame::PC,
-                handle_user_serror = sym handler::handle_user_serror,
+                handle_user_serror = sym fault::handle_user_serror,
             );
         }
 
-        unsafe extern "C" {
-            fn __return_to_user(frame: *mut TrapFrame, ttbr: u64) -> !;
-
-            fn __return_to_ipc(
-                badge: u64,
-                info: MessageInfo,
-                registers: *const TrapFrame,
-                ttbr: u64,
-                frame: *mut TrapFrame,
-            ) -> !;
-        }
-
-        core::arch::global_asm!(r#"
-        .pushsection ".trap.text", "ax"
-        .global __return_to_user
-        .hidden __return_to_user
-        .type __return_to_user, @function
-        __return_to_user:
-            mov x3, x1
-            mov x2, x0
-            mov x4, x0
-            ldp x0, x1, [x2]
-
-        .global __return_to_ipc
-        .hidden __return_to_ipc
-        .type __return_to_ipc, @function
-        __return_to_ipc:
-            // 从 x2 指向的现场恢复 x2 至 x5，x3 为 TTBR0 参数，x4 指向目标线程现场。
-            mov sp, x4
-            ldp x30, x9, [sp, #{LR}]
-            ldp x10, x11, [sp, #{ELR_EL1}]
-            ldp x12, x13, [sp, #{TPIDR_EL0}]
-            msr sp_el0, x9
-            msr elr_el1, x10
-            msr spsr_el1, x11
-            msr tpidr_el0, x12
-            msr tpidrro_el0, x13
-            ldp x4, x5, [x2, #16 * 2]
-            "#,
-            restore_x6_to_x29!(),
-            r#"
-            // 最后一对消息字通过 TTBR1 读取。ERET 同步新 ASID。
-            tbnz x3, #{KEEP_VSPACE_BIT}, 2f
-            msr ttbr0_el1, x3
-        2:
-            ldp x2, x3, [x2, #16 * 1]
-            eret
-        .size __return_to_ipc, . - __return_to_ipc
-        .size __return_to_user, . - __return_to_user
-
-            .popsection
-            "#,
-
-            LR = const TrapFrame::LR,
-            ELR_EL1 = const TrapFrame::PC,
-            TPIDR_EL0 = const TrapFrame::TPIDR_EL0,
-            KEEP_VSPACE_BIT = const mmu::KEEP_VSPACE.trailing_zeros(),
-        );
     }
     _ => {
         // 这些目标仅在编译期引用向量表的 Rust 处理函数。
-        pub(super) unsafe extern "C" fn vector<C: KernelConfig>() -> ! {
+        pub(crate) unsafe extern "C" fn vector<C: KernelConfig>() -> ! {
             let _ = (
-                handler::handle_interrupt::<C>,
-                handler::handle_user_exception::<C>,
-                handler::handle_call::<C>,
-                handler::handle_send::<C>,
-                handler::handle_reply_recv_call::<C>,
-                handler::handle_other_syscall::<C>,
-                handler::handle_user_serror,
+                dispatch::handle_interrupt::<C>,
+                fault::handle_user_exception::<C>,
+                syscall::handle_call::<C>,
+                syscall::handle_send::<C>,
+                syscall::handle_reply_recv_call::<C>,
+                syscall::handle_other_syscall::<C>,
+                fault::handle_user_serror,
             );
             unreachable!()
         }
-    }
-}
-
-#[inline(always)]
-unsafe fn prepare_fp_and_debug(thread: *mut Tcb) {
-    // SAFETY: 被选中线程独占寄存器现场，返回前恢复本核扩展状态。
-    unsafe {
-        let mut kernel = KERNEL.fake_lock();
-        kernel.context.fp.restore(thread);
-        kernel.context.debug.restore(thread);
-    }
-}
-
-/// 从已选中线程的完整现场返回 EL0。
-/// 传入目标 TTBR0 值，或用 [`super::mmu::KEEP_VSPACE`] 沿用当前地址空间。
-#[inline(always)]
-pub(super) unsafe fn return_to_user(thread: *mut Tcb, ttbr: u64) -> ! {
-    // SAFETY: 调用者已选中线程，本核屏蔽异常直至 ERET。
-    unsafe { prepare_fp_and_debug(thread) };
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 被选中线程的返回现场已就绪，本核屏蔽异常直至 ERET。
-            unsafe {
-                __return_to_user(&raw mut (*thread).frame, ttbr)
-            }
-        }
-        _ => { let _ = (thread, ttbr); unreachable!() }
-    }
-}
-
-/// 快速 IPC 交接后返回目标线程。x0、x1 取 badge 和消息头，
-/// x2 至 x5 取自 `registers`，其余现场取自已选中的目标线程。
-#[inline(always)]
-pub(super) unsafe fn return_to_ipc(
-    thread: *mut Tcb,
-    badge: u64,
-    info: MessageInfo,
-    ttbr: u64,
-    registers: *const Tcb,
-) -> ! {
-    // SAFETY: 调用者已选中线程，本核屏蔽异常直至 ERET。
-    unsafe { prepare_fp_and_debug(thread) };
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 本核已提交 IPC 并选中接收线程，直至 ERET 都屏蔽异常。
-            unsafe {
-                __return_to_ipc(
-                    badge,
-                    info,
-                    &raw const (*registers).frame,
-                    ttbr,
-                    &raw mut (*thread).frame,
-                )
-            }
-        }
-        _ => { let _ = (thread, badge, info, ttbr, registers); unreachable!() }
-    }
-}
-
-/// 返回被打断的同一 EL0 线程，其栈、TLS、异常返回寄存器、调试及 FP 状态仍在硬件中。
-#[inline(always)]
-pub(super) unsafe fn return_to_current(current: *mut Tcb) -> ! {
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 调用方保证返回原线程，现场中的通用寄存器包含本次入口的修改。
-            unsafe {
-                core::arch::asm!(
-                    "mov sp, {frame}",
-                    "ldr x30, [sp, #{LR}]",
-                    "ldp x0, x1, [sp]",
-                    "ldp x4, x5, [sp, #16 * 2]",
-                    restore_x6_to_x29!(),
-                    "ldp x2, x3, [sp, #16 * 1]",
-                    "eret",
-                    frame = in(reg) &raw mut (*current).frame,
-                    LR = const TrapFrame::LR,
-                    options(noreturn),
-                )
-            }
-        }
-        _ => { let _ = current; unreachable!() }
     }
 }

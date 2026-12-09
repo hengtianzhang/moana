@@ -3,8 +3,12 @@
 mod alloc;
 mod error;
 mod region;
+mod reserve;
+mod storage;
 
 pub(super) use alloc::Memblock;
 
 pub(super) use error::{MemBlockError, Result};
 pub(super) use region::MemBlockType;
+pub(super) use reserve::init_memblock;
+pub(super) use storage::{allocate, copy_boot_table};

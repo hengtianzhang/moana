@@ -2,8 +2,8 @@
 
 mod boot;
 mod memblock;
-mod memory;
 mod paging;
 mod root;
+mod state;
 
 pub(crate) use boot::start_kernel;
