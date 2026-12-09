@@ -12,6 +12,14 @@ const FPEN_DISABLED: u64 = 0b00;
 const FPEN_EL1_ONLY: u64 = 0b01;
 const FPEN_EL0_AND_EL1: u64 = 0b11;
 
+cfg_select! {
+    all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+        const Q_PAIR_BYTES: usize = size_of::<[u128; 2]>();
+        const LAST_Q_PAIR: usize = core::mem::offset_of!(UserFpContext, fpsr) - Q_PAIR_BYTES;
+    }
+    _ => {}
+}
+
 #[derive(Debug)]
 pub(crate) struct FpRegisterState {
     owner: *mut FpContext,
@@ -81,11 +89,11 @@ impl FpRegisterState {
 
     #[inline(never)]
     unsafe fn switch_owner(&mut self, context: *mut FpContext) {
-        // SAFETY: 内核使用 softfloat，保存旧现场后才覆盖硬件寄存器。
+        // SAFETY: 本核屏蔽异常，保存旧现场后才登记并装载新所有者。
         unsafe {
             self.save_owner();
-            load(&raw const (*context).user);
             self.owner = context;
+            load(&raw const (*context).user);
         }
     }
 
@@ -112,10 +120,9 @@ impl FpRegisterState {
 }
 
 #[inline(always)]
-pub(crate) unsafe fn fp_exception() -> bool {
+pub(crate) unsafe fn fp_exception(thread: *mut Tcb) -> bool {
     // SAFETY: FP 异常来自当前 EL0 线程，绑定只在本核修改。
     unsafe {
-        let thread = Tcb::current();
         let context = (*thread).fp;
         if context.is_null() {
             return false;
@@ -162,15 +169,16 @@ unsafe fn load(context: *const UserFpContext) {
                     "ldp q24, q25, [{base}, #384]",
                     "ldp q26, q27, [{base}, #416]",
                     "ldp q28, q29, [{base}, #448]",
-                    "ldp q30, q31, [{base}, #480]",
-                    "ldr {scratch:w}, [{base}, #{fpsr}]",
-                    "msr fpsr, {scratch}",
-                    "ldr {scratch:w}, [{base}, #{fpcr}]",
-                    "msr fpcr, {scratch}",
-                    base = in(reg) context, scratch = out(reg) _,
-                    fpsr = const core::mem::offset_of!(UserFpContext, fpsr),
-                    fpcr = const core::mem::offset_of!(UserFpContext, fpcr),
-                    options(nostack),
+                    "ldp q30, q31, [{base}, #{last_pair}]!",
+                    "ldp {fpsr:w}, {fpcr:w}, [{base}, #{pair_bytes}]",
+                    "msr fpsr, {fpsr}",
+                    "msr fpcr, {fpcr}",
+                    base = inout(reg) context => _,
+                    fpsr = out(reg) _,
+                    fpcr = out(reg) _,
+                    last_pair = const LAST_Q_PAIR,
+                    pair_bytes = const Q_PAIR_BYTES,
+                    options(nostack, preserves_flags),
                 );
             }
         }
@@ -201,15 +209,16 @@ unsafe fn save(context: *mut UserFpContext) {
                     "stp q24, q25, [{base}, #384]",
                     "stp q26, q27, [{base}, #416]",
                     "stp q28, q29, [{base}, #448]",
-                    "stp q30, q31, [{base}, #480]",
-                    "mrs {scratch}, fpsr",
-                    "str {scratch:w}, [{base}, #{fpsr}]",
-                    "mrs {scratch}, fpcr",
-                    "str {scratch:w}, [{base}, #{fpcr}]",
-                    base = in(reg) context, scratch = out(reg) _,
-                    fpsr = const core::mem::offset_of!(UserFpContext, fpsr),
-                    fpcr = const core::mem::offset_of!(UserFpContext, fpcr),
-                    options(nostack),
+                    "stp q30, q31, [{base}, #{last_pair}]!",
+                    "mrs {fpsr}, fpsr",
+                    "mrs {fpcr}, fpcr",
+                    "stp {fpsr:w}, {fpcr:w}, [{base}, #{pair_bytes}]",
+                    base = inout(reg) context => _,
+                    fpsr = out(reg) _,
+                    fpcr = out(reg) _,
+                    last_pair = const LAST_Q_PAIR,
+                    pair_bytes = const Q_PAIR_BYTES,
+                    options(nostack, preserves_flags),
                 );
             }
         }

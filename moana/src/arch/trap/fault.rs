@@ -26,15 +26,17 @@ pub(super) extern "C" fn handle_user_exception<C: KernelConfig>(class: u64, esr:
 fn handle_non_vm_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
     // SAFETY: 用户异常入口已保存整数现场，当前 TCB 始终由本核独占。
     unsafe {
-        if class != status::ESR_EC_FP_ASIMD || !cpu::fp_exception() {
-            let Some(class) = DebugException::try_from(class) else {
-                fault::<C>(FaultLabel::UserException, &[esr, 0, 0])
-            };
-            if let Some(details) = cpu::debug_exception(class, esr) {
-                fault::<C>(FaultLabel::Debug, &details);
-            }
+        let current = Tcb::current();
+        if class == status::ESR_EC_FP_ASIMD && cpu::fp_exception(current) {
+            exit::return_to_current(current);
         }
-        exit::return_to_user(Tcb::current(), mmu::KEEP_VSPACE)
+        let Some(class) = DebugException::try_from(class) else {
+            fault::<C>(FaultLabel::UserException, &[esr, 0, 0])
+        };
+        if let Some(details) = cpu::debug_exception(current, class, esr) {
+            fault::<C>(FaultLabel::Debug, &details);
+        }
+        exit::return_to_stepping_thread(current)
     }
 }
 

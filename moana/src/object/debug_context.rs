@@ -40,9 +40,9 @@ impl SingleStepState {
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct DebugContext {
-    pub(crate) hardware_slots: &'static mut [HardwareDebugSlot],
+    hardware_slots: &'static mut [HardwareDebugSlot],
     /// 第 i 位对应硬件槽表中的第 i 项。
-    pub(crate) enabled_slots: u32,
+    enabled_slots: u32,
     /// 自上次装载后写过的槽，包含删除后在同一位置重新设置的槽。
     pub(crate) dirty_slots: u32,
     bound_thread: *mut Tcb,
@@ -53,6 +53,36 @@ pub(crate) struct DebugContext {
 impl DebugContext {
     pub(crate) const fn bytes(count: usize) -> usize {
         size_of::<Self>() + count * size_of::<HardwareDebugSlot>()
+    }
+
+    #[inline(always)]
+    pub(crate) const fn enabled_slots(&self) -> u32 {
+        self.enabled_slots
+    }
+
+    #[inline(always)]
+    pub(crate) fn hardware_slot(&self, index: usize) -> &HardwareDebugSlot {
+        &self.hardware_slots[index]
+    }
+
+    /// 按槽号查找符合条件的第一个启用槽，找不到时返回零。
+    #[inline(always)]
+    pub(crate) fn matching_id(
+        &self,
+        mask: u32,
+        mut matches: impl FnMut(&HardwareDebugSlot) -> bool,
+    ) -> u64 {
+        let mut slots = self.enabled_slots & mask;
+        while slots != 0 {
+            let index = slots.trailing_zeros() as usize;
+            slots &= slots - 1;
+            // SAFETY: set_hardware 只为本对象尾部实际分配的槽置位。
+            let slot = unsafe { self.hardware_slots.get_unchecked(index) };
+            if matches(slot) {
+                return slot.id;
+            }
+        }
+        0
     }
 
     pub(super) const unsafe fn init(address: *mut Self, bytes: usize) {
@@ -161,10 +191,10 @@ impl DebugContext {
                 u64::from(self.step.remaining != 0),
             ],
             _ if index < breaks => {
-                [BreakpointType::Instruction.value(), self.hardware_slots[index].address, 0, 0, 1]
+                [BreakpointType::Instruction.value(), self.hardware_slot(index).address, 0, 0, 1]
             },
             _ => {
-                let slot = &self.hardware_slots[index];
+                let slot = self.hardware_slot(index);
                 let control = slot.control;
                 let mask = control.watchpoint_byte_mask();
                 [

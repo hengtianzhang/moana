@@ -173,3 +173,19 @@ pub(super) unsafe fn return_to_current(current: *mut Tcb) -> ! {
         _ => { let _ = current; unreachable!() }
     }
 }
+
+/// 写回更新过的 SPSR 后，继续当前线程的单步执行。
+#[inline(always)]
+pub(super) unsafe fn return_to_stepping_thread(current: *mut Tcb) -> ! {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            // SAFETY: 此次异常仅更新了单步状态，其余用户状态仍保留在硬件中。
+            unsafe {
+                let spsr = (*current).frame.user.spsr;
+                core::arch::asm!("msr spsr_el1, {}", in(reg) spsr, options(nostack, preserves_flags));
+                return_to_current(current);
+            }
+        }
+        _ => { let _ = current; unreachable!() }
+    }
+}
