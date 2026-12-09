@@ -12,10 +12,11 @@ pub(super) fn check<C: KernelConfig>() -> bool {
         return false;
     }
 
-    if C::CPU_CAP.has_crc32 || C::CPU_CAP.has_atomics {
+    if C::CPU_CAP.has_crc32 || C::CPU_CAP.has_atomics || C::CPU_CAP.has_tlb_range {
         let isar0 = Isar0::read();
         if (C::CPU_CAP.has_crc32 && !isar0.has_crc32)
             || (C::CPU_CAP.has_atomics && !isar0.has_atomics)
+            || (C::CPU_CAP.has_tlb_range && !isar0.has_tlb_range)
         {
             return false;
         }

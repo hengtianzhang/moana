@@ -388,6 +388,7 @@ fn boot_constants(
         has_cache_idc: has(Capability::CacheIdc),
         has_crc32: has(Capability::Crc32),
         has_gicv3: has(Capability::Gicv3),
+        has_tlb_range: has(Capability::TlbRange),
         ..CpuCap::NONE
     };
     vec![
@@ -583,7 +584,12 @@ mod tests {
                 dcache_maintenance_step_bytes: u32::SZ_128,
                 ..A72.parameters
             },
-            enable: &[Capability::Crc32, Capability::Atomics, Capability::CacheDic],
+            enable: &[
+                Capability::Crc32,
+                Capability::Atomics,
+                Capability::CacheDic,
+                Capability::TlbRange,
+            ],
             kernel_codegen: &[Codegen::Crc, Codegen::Lse],
             user_codegen: &[Codegen::Crc],
         }];
@@ -603,6 +609,7 @@ mod tests {
         assert!(first_cap.has_crc32 && second_cap.has_crc32);
         assert!(!first_cap.has_atomics && second_cap.has_atomics);
         assert!(!first_cap.has_cache_dic && second_cap.has_cache_dic);
+        assert!(!first_cap.has_tlb_range && second_cap.has_tlb_range);
         // ASID 位宽按组生成。
         assert_eq!(value(first, "ASID_BITS"), ConstValue::U8(16));
         assert_eq!(value(second, "ASID_BITS"), ConstValue::U8(8));

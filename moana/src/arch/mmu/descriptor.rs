@@ -3,7 +3,7 @@
 
 use moa_boot::{
     DESC_AF, DESC_BLOCK, DESC_DEVICE_NGNRE, DESC_INNER_SHAREABLE, DESC_NORMAL, DESC_NORMAL_NC,
-    DESC_PXN, DESC_TABLE, DESC_UXN, PAGE_SIZE,
+    DESC_PXN, DESC_TABLE, DESC_TYPE_MASK, DESC_UXN, DESC_VALID, PAGE_SIZE,
 };
 use moa_types::newtype;
 use moa_uapi::{CapRights, VmAttributes};
@@ -74,7 +74,7 @@ impl Descriptor {
     }
 
     pub(crate) const fn matches_leaf(self, bits: u32, physical: u64) -> bool {
-        self.value() & (Self::OUTPUT_MASK | DESC_TABLE) == physical | Self::leaf_kind(bits)
+        self.value() & (Self::OUTPUT_MASK | DESC_TYPE_MASK) == physical | Self::leaf_kind(bits)
     }
 
     pub(crate) const fn output(self) -> u64 {
@@ -82,11 +82,11 @@ impl Descriptor {
     }
 
     pub(crate) const fn valid(self) -> bool {
-        self.value() & 1 != 0
+        self.value() & DESC_VALID != 0
     }
 
     pub(crate) const fn is_table(self, bits: u32) -> bool {
-        bits > 12 && self.value() & 3 == DESC_TABLE
+        bits > PAGE_SIZE.ilog2() && self.value() & DESC_TYPE_MASK == DESC_TABLE
     }
 
     pub(crate) const fn user_writable(self) -> bool {

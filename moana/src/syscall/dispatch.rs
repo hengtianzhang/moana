@@ -342,7 +342,7 @@ impl KernelState {
                 Some(CapabilityKind::VSpace) => {
                     self.invoke_vspace::<C>(&invocation, VSpaceCap::unchecked_from(&(*slot).cap))
                 },
-                Some(CapabilityKind::PageTable) => self.invoke_page_table(&invocation),
+                Some(CapabilityKind::PageTable) => self.invoke_page_table::<C>(&invocation),
                 Some(CapabilityKind::AsidControl) => self.invoke_asid_control::<C>(&invocation),
                 Some(CapabilityKind::AsidPool) => self.invoke_asid_pool::<C>(&invocation),
                 Some(CapabilityKind::IrqControl) => self.invoke_irq_control::<C>(&invocation),

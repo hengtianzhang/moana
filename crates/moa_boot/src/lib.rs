@@ -150,7 +150,7 @@ pub use bootinfo::{
 pub use config::{BootConfig, pa_range, validate_boot_config, validate_counter_frequency};
 pub use descriptor::{
     DESC_AF, DESC_BLOCK, DESC_CONT, DESC_DEVICE_NGNRE, DESC_INNER_SHAREABLE, DESC_NORMAL,
-    DESC_NORMAL_NC, DESC_PXN, DESC_TABLE, DESC_UXN, MAIR_ATTR,
+    DESC_NORMAL_NC, DESC_PXN, DESC_TABLE, DESC_TYPE_MASK, DESC_UXN, DESC_VALID, MAIR_ATTR,
 };
 pub use irqchip::{FIRST_SPI, GicV2Config, GicV3Config, IrqchipConfig, MAX_GIC_IRQS};
 pub use layout::{

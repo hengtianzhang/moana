@@ -262,6 +262,7 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::Gicv3
                     | Capability::CacheDic
                     | Capability::CacheIdc
+                    | Capability::TlbRange
                     | Capability::CacheGeometry
             )
         );

@@ -121,12 +121,12 @@ pub(crate) unsafe fn clear_leaf(slot: *mut u64, asid: u16, address: u64) {
     // SAFETY: 调用方已核对叶项，本核独占写入，地址按叶项粒度对齐。
     unsafe {
         ptr::write_volatile(slot, 0);
-        arch::tlb_invalidate_asid_va(asid, address);
+        arch::tlb_invalidate_leaf(asid, address);
     }
 }
 
 pub(crate) unsafe fn install_entry(slot: *mut u64, descriptor: Descriptor) {
-    // SAFETY: 此项为空，旧翻译的失效已完成；新描述符必须对页表遍历可见。
+    // SAFETY: 此项为空，旧翻译的失效已完成。新翻译由返回 EL0 同步后使用。
     unsafe {
         ptr::write_volatile(slot, descriptor.value());
     }

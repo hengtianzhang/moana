@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 本核的地址翻译控制。
 
-use core::ptr;
-
-use moa_sizes::Sizes;
 use moa_uapi::PhysAddr;
 
 use crate::config::KernelConfig;
@@ -134,41 +131,62 @@ pub(crate) unsafe fn switch_mmu(mmu: u64) {
     }
 }
 
-/// 同步本核刚写入的页表描述符。
+/// 将本核刚写入的用户页表项发布给遍历器，执行上下文由返回 EL0 同步。
 pub(crate) fn pte_sync() {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             moa_barrier::inner_store_complete();
-            moa_barrier::context_sync();
         }
         _ => unreachable!(),
     }
 }
 
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 /// 清零一张由本核独占的 4 KiB 对齐普通内存页。
 pub(crate) unsafe fn clear_page(page: *mut u8) {
-    use core::arch::asm;
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            use core::{arch::asm, ptr};
 
-    let dczid: u64;
-    // SAFETY: DCZID 报告本核允许的清零块大小，DZP 为一时改用普通写入。
-    unsafe { asm!("mrs {}, dczid_el0", out(reg) dczid, options(nomem, nostack, preserves_flags)) };
-    let step = 4usize << (dczid & 15);
-    if dczid & 16 == 0 && step <= usize::SZ_4K {
-        for offset in (0..usize::SZ_4K).step_by(step) {
-            // SAFETY: 页首按 4 KiB 对齐，每个清零块均完全落在此页内。
+            use moa_sizes::Sizes;
+
+            const DCZID_DZP: u64 = 1 << 4;
+            const DCZID_BS_MASK: u64 = 0xf;
+
+            let dczid: u64;
+            // SAFETY: DCZID 报告本核允许的清零块大小，DZP 为一时改用普通写入。
             unsafe {
-                asm!("dc zva, {}", in(reg) page.add(offset), options(nostack, preserves_flags));
-            };
+                asm!("mrs {}, dczid_el0", out(reg) dczid, options(nomem, nostack, preserves_flags));
+            }
+            let step = 4usize << (dczid & DCZID_BS_MASK);
+            if dczid & DCZID_DZP == 0 && step <= usize::SZ_4K {
+                // SAFETY: 页首按 4 KiB 对齐。步长整除页大小，每轮清两块，整页块只清一次。
+                unsafe {
+                    asm!(
+                        "cmp {step}, #{PAGE_BYTES}",
+                        "b.eq 3f",
+                        "2:",
+                        "dc zva, {page}",
+                        "add {page}, {page}, {step}",
+                        "3:",
+                        "dc zva, {page}",
+                        "add {page}, {page}, {step}",
+                        "tst {page}, #{PAGE_MASK}",
+                        "b.ne 2b",
+                        page = inout(reg) page => _,
+                        step = in(reg) step,
+                        PAGE_BYTES = const usize::SZ_4K,
+                        PAGE_MASK = const (usize::SZ_4K - 1),
+                        options(nostack),
+                    );
+                }
+            } else {
+                // SAFETY: 调用方保证整页均可写。
+                unsafe { ptr::write_bytes(page, 0, usize::SZ_4K) };
+            }
         }
-    } else {
-        // SAFETY: 调用方保证整页均可写。
-        unsafe { ptr::write_bytes(page, 0, usize::SZ_4K) };
+        _ => {
+            let _ = page;
+            unreachable!()
+        }
     }
-}
-
-#[cfg(not(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat")))]
-pub(crate) const unsafe fn clear_page(page: *mut u8) {
-    // SAFETY: 调用方保证整页均可写。
-    unsafe { ptr::write_bytes(page, 0, usize::SZ_4K) };
 }

@@ -26,15 +26,19 @@ impl Pfr0 {
 pub(crate) struct Isar0 {
     pub(crate) has_crc32: bool,
     pub(crate) has_atomics: bool,
+    pub(crate) has_tlb_range: bool,
 }
 
 impl Isar0 {
     #[inline]
     pub(crate) fn read() -> Self {
+        const TLB_SHIFT: u32 = 56;
+        const TLB_RANGE: u64 = 2;
         let isar0 = regs::id_aa64isar0_el1();
         Self {
             has_crc32: (isar0 >> 16) & 0xf == 1,
             has_atomics: matches!((isar0 >> 20) & 0xf, 2 | 3),
+            has_tlb_range: (isar0 >> TLB_SHIFT) & 0xf == TLB_RANGE,
         }
     }
 }

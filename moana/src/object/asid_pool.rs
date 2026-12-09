@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ASID 池及其登记项。
 
-use core::{ptr, slice};
+use core::{iter, ptr, slice};
 
 use moa_uapi::{AsidControlOp, AsidPoolOp, CapRights, ErrorCode, PhysAddr};
 
@@ -189,29 +189,36 @@ impl AsidTable {
     ///
     /// # Safety
     /// `cap` 必须是由本表登记过的能力，仍保活池的存储。
-    unsafe fn unregister<C: KernelConfig>(&mut self, cap: &AsidPoolCap) {
+    unsafe fn unregister<C: KernelConfig>(&mut self, cap: &AsidPoolCap) -> bool {
         let base = cap.asid_base::<C>();
         let pool_index = base / ROOTS_PER_POOL;
         // SAFETY: 能力的 base 由本表登记时写入，对应的表项下标始终有效。
         let entry = unsafe { self.0.get_unchecked_mut(pool_index) };
-        if entry.pool == cap.pool() {
-            for (group, &free) in
-                entry.free_slots[..const { asid_pool_words::<C>() }].iter().enumerate()
-            {
+        if entry.pool != cap.pool() {
+            return false;
+        }
+        let mut asids = entry.free_slots[..const { asid_pool_words::<C>() }]
+            .iter()
+            .enumerate()
+            .flat_map(|(group, &free)| {
                 let mut assigned = !free;
                 if base == 0 && group == 0 {
                     assigned &= !1;
                 }
-                while assigned != 0 {
+                let group_base = base + group * WORD_BITS;
+                iter::from_fn(move || {
+                    if assigned == 0 {
+                        return None;
+                    }
                     let bit = assigned.trailing_zeros() as usize;
-                    let offset = group * WORD_BITS + bit;
-                    // SAFETY: 位图选出本核已分配的 ASID，池撤销后不会再选用旧页表。
-                    unsafe { arch::tlb_invalidate_asid((base + offset).truncate()) };
                     assigned &= assigned - 1;
-                }
-            }
-            *entry = AsidPoolEntry::EMPTY;
-        }
+                    Some((group_base + bit).truncate::<u16>())
+                })
+            });
+        // SAFETY: 位图只枚举本核已分配的 ASID，登记在整批失效完成后撤销。
+        unsafe { arch::tlb_invalidate_asids(&mut asids) };
+        *entry = AsidPoolEntry::EMPTY;
+        true
     }
 
     /// 查找 ASID 登记的根页表。没有登记时返回空指针。
@@ -321,11 +328,9 @@ impl KernelState {
         cap: &AsidPoolCap,
         final_cap: bool,
     ) {
-        // 删除 ASID 池可使根表登记失效，返回用户态时须重新选择 TTBR0。
-        self.syscall.restore_registers = true;
         if final_cap {
-            // SAFETY: 最后一份能力仍保活 ASID 池。
-            unsafe { self.vm.asids.unregister::<C>(cap) };
+            // SAFETY: 最后一份能力仍保活 ASID 池。实际撤销后须重新选择 TTBR0。
+            self.syscall.restore_registers |= unsafe { self.vm.asids.unregister::<C>(cap) };
         }
     }
 }

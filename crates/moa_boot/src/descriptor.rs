@@ -5,6 +5,10 @@
 pub const DESC_BLOCK: u64 = 0b01;
 /// 指向下一级页表的描述符类型。
 pub const DESC_TABLE: u64 = 0b11;
+/// 描述符类型字段，最低位同时表示有效。
+pub const DESC_TYPE_MASK: u64 = 0b11;
+/// 描述符有效位。
+pub const DESC_VALID: u64 = 1;
 
 /// 块描述符的 Inner Shareable 属性。
 pub const DESC_INNER_SHAREABLE: u64 = 0b11 << 8;

@@ -21,10 +21,10 @@ pub(crate) use irq::{
     irqchip_send_ipi, irqchip_spi_snapshot_layout, irqchip_unmask,
 };
 pub(crate) use mmu::{
-    DEVICE_VIRT_BASE, Descriptor, RAM_VIRT_BASE, clear_page, device_to_phys, install_kernel_mmu,
-    install_root_mmu, kernel_to_phys, mmu_value, phys_to_device, phys_to_kernel, phys_to_virt,
-    phys_to_virt_ptr, pte_sync, switch_mmu, tlb_invalidate_asid, tlb_invalidate_asid_va,
-    virt_to_phys,
+    DEVICE_VIRT_BASE, Descriptor, RAM_VIRT_BASE, clear_page, install_kernel_mmu, install_root_mmu,
+    kernel_to_phys, mmu_value, phys_to_device, phys_to_kernel, phys_to_virt, phys_to_virt_ptr,
+    pte_sync, switch_mmu, tlb_invalidate_asid, tlb_invalidate_asids, tlb_invalidate_leaf,
+    tlb_invalidate_table, virt_to_phys,
 };
 pub use power::__resume;
 pub(crate) use power::{PowerState, SleepMode, sleep};

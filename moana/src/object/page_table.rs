@@ -7,6 +7,7 @@ use moa_uapi::{CapRights, ErrorCode, PageTableOp, PhysAddr};
 
 use super::VSpaceCap;
 use crate::arch::{self, Descriptor};
+use crate::config::KernelConfig;
 use crate::kernel::{
     Cap, CapabilityKind, KernelState, Mapping, RawCap, find_table_slot, install_entry, walk,
 };
@@ -66,7 +67,10 @@ impl PageTableCap {
 }
 
 impl KernelState {
-    pub(crate) unsafe fn invoke_page_table(&mut self, request: &Invocation) -> Result<()> {
+    pub(crate) unsafe fn invoke_page_table<C: KernelConfig>(
+        &mut self,
+        request: &Invocation,
+    ) -> Result<()> {
         // SAFETY: 参数长度校验先于读取，提交前验证 ASID、页表路径和最终能力状态。
         unsafe {
             let cap = PageTableCap::unchecked_from(&(*request.slot).cap);
@@ -79,7 +83,7 @@ impl KernelState {
                 if !Self::final_cap(request.slot) {
                     return Err(InvocationError::new(ErrorCode::RevokeFirst));
                 }
-                self.unmap_page_table(cap, mapping);
+                self.unmap_page_table::<C>(cap, mapping);
                 (*request.slot).cap = cap.with_mapping(PageTableMapping::NONE);
                 return Ok(());
             }
@@ -110,18 +114,23 @@ impl KernelState {
 
     /// # Safety
     /// 调用方持有页表的最后一份能力。mapping 是该能力中记录的非零 ASID 映射。
-    pub(crate) unsafe fn unmap_page_table(&self, cap: &PageTableCap, mapping: PageTableMapping) {
+    pub(crate) unsafe fn unmap_page_table<C: KernelConfig>(
+        &self,
+        cap: &PageTableCap,
+        mapping: PageTableMapping,
+    ) {
         let asid = mapping.asid();
         let physical = cap.as_raw().physical_address();
         // SAFETY: cap 保活表存储，只有匹配物理地址的表描述符才会断开。
         unsafe {
             let root = self.vm.asids.lookup_root(asid);
             if !root.is_null() {
-                let slot =
-                    find_table_slot(root, mapping.address(), mapping.parent_bits(), physical);
+                let address = mapping.address();
+                let parent_bits = mapping.parent_bits();
+                let slot = find_table_slot(root, address, parent_bits, physical);
                 if !slot.is_null() {
                     slot.write_volatile(0);
-                    arch::tlb_invalidate_asid(asid);
+                    arch::tlb_invalidate_table::<C>(asid, address, parent_bits);
                 }
             }
             // 根表或父项可能已被移除，但这张表仍可能留有旧表项。

@@ -3616,18 +3616,17 @@ Tidcp1 => CapabilityDef { id: "features.tidcp1", status: Status::Unimplemented,
 //
 //
 // compiler:
-// LLVM 参考名称为 +tlb-rmi；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
+// 内核用汇编指令局部启用扩展，无需为镜像添加全局目标特性。
 //
 //
 // kernel:
-// 按 ASID、起始地址、SCALE、NUM 和粒度编码范围；超出单条覆盖能力时分段，
-// 完成跨核 shootdown 并应用重复 TLBI 等勘误。
+// 4 KiB 粒度下，摘除 2 MiB 或 1 GiB 的用户页表子树时使用本地 RVAE1。
+// 较大的子树使用本地 ASID 失效。
 //
 //
 // user:
 // 应用通过内核映射接口触发失效，无权直接执行 TLBI。
-TlbRange => CapabilityDef { id: "features.tlb_range", status: Status::Unimplemented,
+TlbRange => CapabilityDef { id: "features.tlb_range", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("TLB_RANGE"), user: Implementation::NONE },
 
 // hardware:

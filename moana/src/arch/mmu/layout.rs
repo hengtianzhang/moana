@@ -51,21 +51,9 @@ pub(crate) const fn phys_to_device(phys: PhysAddr) -> usize {
     arch::word_to_usize(DEVICE_VIRT_BASE + phys.value())
 }
 
-/// 将设备窗口内的虚拟地址还原为 MMIO 物理地址。
-#[inline]
-pub(crate) const fn device_to_phys(virt: u64) -> PhysAddr {
-    PhysAddr::from(virt - DEVICE_VIRT_BASE)
-}
-
 const _: () = {
-    use crate::arch::{
-        DEVICE_VIRT_BASE, RAM_VIRT_BASE, device_to_phys, phys_to_device, phys_to_kernel,
-        phys_to_virt, virt_to_phys,
-    };
-
-    let _: fn(PhysAddr) -> u64 = phys_to_kernel;
     let last = PhysAddr::from(u64::SZ_64T - 1);
-    assert!(device_to_phys(DEVICE_VIRT_BASE).value() == 0);
+    assert!(phys_to_device(PhysAddr::from(0)) as u64 == DEVICE_VIRT_BASE);
     assert!(phys_to_device(last) as u64 == RAM_VIRT_BASE - 1);
     assert!(virt_to_phys(RAM_VIRT_BASE).value() == 0);
     assert!(phys_to_virt(last) == RAM_VIRT_BASE + last.value());

@@ -417,7 +417,7 @@ impl KernelState {
                     let table = PageTableCap::unchecked_from(cap);
                     let mapping = table.mapping();
                     if mapping != PageTableMapping::NONE && Self::final_cap(slot) {
-                        self.unmap_page_table(table, mapping);
+                        self.unmap_page_table::<C>(table, mapping);
                     }
                 },
                 Some(CapabilityKind::VSpace) => {
