@@ -7,10 +7,10 @@ use moa_boot::{
 use moa_sizes::Sizes;
 use moa_uapi::{CapRights, PhysAddr, PhysRange, VmAttributes};
 
+use super::memblock::{MemBlockError, Memblock, Result};
 use crate::arch;
 use crate::arch::{DEVICE_VIRT_BASE, Descriptor, RAM_VIRT_BASE};
 use crate::config::KernelConfig;
-use crate::init::{MemBlockError, Memblock, Result};
 
 struct PageTables<'a> {
     pgd: PhysAddr,
@@ -272,8 +272,10 @@ mod tests {
     use moa_sizes::Sizes;
     use moa_uapi::PhysRange;
 
-    use super::{DEVICE_VIRT_BASE, Descriptor, PageTables, RAM_VIRT_BASE, alloc_table};
-    use crate::init::{MemBlockError, Memblock};
+    use super::{
+        DEVICE_VIRT_BASE, Descriptor, MemBlockError, Memblock, PageTables, RAM_VIRT_BASE,
+        alloc_table,
+    };
 
     #[derive(Clone)]
     #[repr(C, align(4096))]

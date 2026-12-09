@@ -9,7 +9,7 @@ const INIT_MEMBLOCK_REGIONS: usize = 32;
 
 /// 按物理地址升序排列的区间表。
 #[derive(Debug)]
-pub struct MemBlockType {
+pub(crate) struct MemBlockType {
     cnt: usize,
     total_size: u64,
     regions: [PhysRange; INIT_MEMBLOCK_REGIONS],
@@ -17,12 +17,12 @@ pub struct MemBlockType {
 
 impl MemBlockType {
     /// 创建空区间表。
-    pub const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         Self { cnt: 0, total_size: 0, regions: [PhysRange::new(0, 0); INIT_MEMBLOCK_REGIONS] }
     }
 
     /// 已登记的区间数。
-    pub const fn cnt(&self) -> usize {
+    pub(crate) const fn cnt(&self) -> usize {
         self.cnt
     }
 
@@ -30,18 +30,13 @@ impl MemBlockType {
         self.cnt == self.regions.len()
     }
 
-    /// 已登记区间的总字节数。
-    pub const fn total_size(&self) -> u64 {
-        self.total_size
-    }
-
     /// 已登记的区间，按物理起始地址升序排列。
-    pub const fn regions(&self) -> &[PhysRange] {
+    pub(crate) const fn regions(&self) -> &[PhysRange] {
         self.regions.split_at(self.cnt).0
     }
 
     /// 二分查找包含物理地址的区间，返回它在 `regions()` 中的下标。
-    pub const fn find(&self, addr: PhysAddr) -> Option<usize> {
+    pub(crate) const fn find(&self, addr: PhysAddr) -> Option<usize> {
         let addr = addr.value();
         let mut lo = 0;
         let mut hi = self.cnt;
@@ -60,7 +55,7 @@ impl MemBlockType {
     }
 
     /// 判断给定物理区间是否与已登记区间相交。空区间和仅端点相接的区间返回 `false`。
-    pub fn overlaps(&self, range: &PhysRange) -> bool {
+    pub(crate) fn overlaps(&self, range: &PhysRange) -> bool {
         if range.is_empty() {
             return false;
         }
@@ -74,7 +69,7 @@ impl MemBlockType {
     /// # Errors
     /// 区间为空或需要新增表项且表已满时返回错误。
     #[moa_sec_macros::init]
-    pub fn add_range(&mut self, range: &PhysRange) -> Result<()> {
+    pub(super) fn add_range(&mut self, range: &PhysRange) -> Result<()> {
         if range.is_empty() {
             return Err(MemBlockError::InvalidRange);
         }
@@ -106,53 +101,96 @@ impl MemBlockType {
         self.total_size += range.end.value() - range.start.value() - merged_bytes;
         Ok(())
     }
+}
 
-    /// 移除与给定区间重叠的部分，保留两侧的剩余区间。没有交集时直接成功。
-    ///
-    /// # Errors
-    /// 区间为空，或表已满且需要把一个区间拆成两段时返回错误。
-    #[moa_sec_macros::init]
-    pub fn remove_range(&mut self, range: &PhysRange) -> Result<()> {
-        if range.is_empty() {
-            return Err(MemBlockError::InvalidRange);
-        }
+#[cfg(test)]
+mod tests {
+    use moa_uapi::{PhysAddr, PhysRange};
 
-        let regions = self.regions();
-        let first = regions.partition_point(|r| r.end <= range.start);
-        let mut next = first;
-        let mut removed_bytes = 0;
-        for old in &regions[first..] {
-            if old.start >= range.end {
-                break;
-            }
-            let start = old.start.max(range.start);
-            let end = old.end.min(range.end);
-            removed_bytes += end.value() - start.value();
-            next += 1;
-        }
-        if first == next {
-            return Ok(());
-        }
+    use super::{MemBlockError, MemBlockType};
 
-        let left = PhysRange { start: regions[first].start, end: range.start };
-        let right = PhysRange { start: range.end, end: regions[next - 1].end };
-        // 用两侧非空的剩余区间替换已命中的表项，然后接上原表尾部。
-        let tail = first + usize::from(!left.is_empty()) + usize::from(!right.is_empty());
-        let new_cnt = tail + (self.cnt - next);
-        if new_cnt > self.regions.len() {
-            return Err(MemBlockError::RegionsFull);
+    #[test]
+    fn finds_the_region_containing_a_physical_address() {
+        let mut table = MemBlockType::new();
+        assert_eq!(table.find(PhysAddr::from(0)), None);
+        table.add_range(&PhysRange::new(30, u64::MAX)).unwrap();
+        table.add_range(&PhysRange::new(10, 20)).unwrap();
+        for (addr, index) in [
+            (9, None),
+            (10, Some(0)),
+            (19, Some(0)),
+            (20, None),
+            (29, None),
+            (30, Some(1)),
+            (u64::MAX - 1, Some(1)),
+            (u64::MAX, None),
+        ] {
+            assert_eq!(table.find(PhysAddr::from(addr)), index);
         }
-        if tail != next {
-            self.regions.copy_within(next..self.cnt, tail);
+    }
+
+    #[test]
+    fn detects_nonempty_intersections_with_registered_ranges() {
+        let mut table = MemBlockType::new();
+        assert!(!table.overlaps(&PhysRange::new(0, u64::MAX)));
+        table.add_range(&PhysRange::new(10, 20)).unwrap();
+        table.add_range(&PhysRange::new(30, 40)).unwrap();
+        for (start, end, expected) in [
+            (0, 10, false),
+            (20, 30, false),
+            (40, u64::MAX, false),
+            (15, 15, false),
+            (18, 12, false),
+            (12, 18, true),
+            (19, 30, true),
+            (20, 31, true),
+            (0, u64::MAX, true),
+        ] {
+            assert_eq!(table.overlaps(&PhysRange::new(start, end)), expected, "[{start}, {end})");
         }
-        if !left.is_empty() {
-            self.regions[first] = left;
+    }
+
+    #[test]
+    fn merges_adjacent_and_overlapping_ranges_in_address_order() {
+        let mut table = MemBlockType::new();
+        for (start, end) in [(40, 50), (10, 20), (30, 35), (15, 30), (35, 40), (12, 18)] {
+            table.add_range(&PhysRange::new(start, end)).unwrap();
         }
-        if !right.is_empty() {
-            self.regions[tail - 1] = right;
+        assert_eq!(table.cnt(), 1);
+        assert_eq!(table.total_size, 40);
+        let region = table.regions()[0];
+        assert_eq!((region.start.value(), region.end.value()), (10, 50));
+    }
+
+    #[test]
+    fn full_table_can_merge_but_cannot_insert_another_range() {
+        let mut table = MemBlockType::new();
+        for index in 0..32 {
+            table.add_range(&PhysRange::new(2 * index, 2 * index + 1)).unwrap();
         }
-        self.cnt = new_cnt;
-        self.total_size -= removed_bytes;
-        Ok(())
+        assert_eq!(table.add_range(&PhysRange::new(65, 66)), Err(MemBlockError::RegionsFull));
+        assert_eq!(table.cnt(), 32);
+        assert_eq!(table.total_size, 32);
+        for (i, region) in table.regions().iter().enumerate() {
+            let base = i as u64 * 2;
+            assert_eq!((region.start.value(), region.end.value()), (base, base + 1));
+        }
+        table.add_range(&PhysRange::new(1, 2)).unwrap();
+        assert_eq!(table.cnt(), 31);
+        assert_eq!(table.total_size, 33);
+        table.add_range(&PhysRange::new(65, 66)).unwrap();
+        assert_eq!(table.cnt(), 32);
+        assert_eq!(table.total_size, 34);
+    }
+
+    #[test]
+    fn counts_only_new_bytes_at_the_address_limit() {
+        let mut table = MemBlockType::new();
+        table.add_range(&PhysRange::new(1, u64::MAX)).unwrap();
+        table.add_range(&PhysRange::new(0, u64::MAX)).unwrap();
+        assert_eq!(table.add_range(&PhysRange::new(1, 1)), Err(MemBlockError::InvalidRange));
+        assert_eq!(table.add_range(&PhysRange::new(1, 0)), Err(MemBlockError::InvalidRange));
+        assert_eq!(table.cnt(), 1);
+        assert_eq!(table.total_size, u64::MAX);
     }
 }

@@ -56,6 +56,18 @@ impl SchedContext {
         }
     }
 
+    /// 初始化已清零的 SC 及其尾部补充数组。
+    ///
+    /// # Safety
+    /// `context` 须指向已对齐、清零且独占的存储，尾部须容纳 `capacity` 个补充项。
+    pub(crate) const unsafe fn init_zeroed(context: *mut Self, capacity: usize) {
+        // SAFETY: Retype 已清零头部和尾部，补充环只需写入数组地址与容量。
+        unsafe {
+            let entries = context.add(1).cast::<Refill>();
+            RefillQueue::init_zeroed(&raw mut (*context).refills, entries, capacity);
+        }
+    }
+
     /// 将 SC 的线程绑定交给接收者。尚未绑定线程时，原所有者为空。
     #[inline(always)]
     pub(crate) unsafe fn handoff(sc: *mut Self, from: *mut Tcb, to: *mut Tcb) {

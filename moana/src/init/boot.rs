@@ -3,9 +3,9 @@ use core::{ptr, slice};
 use moa_boot::{BootInfo, KERNEL_LINK_BASE, KernelBootStatus};
 use moa_uapi::BootTable;
 
+use super::memblock::Memblock;
 use super::{memory, root};
 use crate::config::KernelConfig;
-use crate::init::Memblock;
 use crate::kernel::KERNEL;
 use crate::{arch, config};
 

@@ -74,7 +74,7 @@ impl KernelState {
             let physical = cap.as_raw().physical_address().value();
             install_entry(found.slot, Descriptor::table(physical));
             let base = moa_align::align_down(address, 1u64 << found.bits);
-            (*request.slot).cap = cap.with_mapping(Mapping::new(vspace.mapping().asid(), base));
+            (*request.slot).cap = cap.with_mapping(Mapping::new(vspace.asid(), base));
             Ok(())
         }
     }

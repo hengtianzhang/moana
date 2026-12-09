@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 根页表能力、ASID 校验和按虚拟地址维护缓存。
 
-use moa_boot::USER_STACK_TOP as USER_TOP;
+use core::ptr;
+
+use moa_boot::{PAGE_SIZE, USER_STACK_TOP as USER_TOP};
 use moa_uapi::{CapRights, ErrorCode, FrameOp, PhysAddr, VSpaceOp};
 
+use super::{Tcb, TcbSlot};
+use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{Cap, CapabilityKind, KernelState, Mapping, RawCap, invalid_cap, walk};
+use crate::kernel::{Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap, invalid_cap, walk};
 use crate::syscall::{Invocation, InvocationError, Result};
 
 /// 指向用户地址空间根页表的能力。
@@ -16,41 +20,50 @@ impl VSpaceCap {
     /// 物理地址须指向存活的根页表。非零 ASID 须已与此根表登记。
     pub(crate) const unsafe fn new_vspace(physical: PhysAddr, asid: u16) -> Self {
         // SAFETY: 调用方保证根页表和 ASID 登记有效。
-        unsafe { Self::new(CapRights::ALL, 0, physical, Mapping::new(asid, 0).value()) }
+        unsafe { Self::new(CapRights::ALL, 0, physical, asid as u64) }
     }
 
-    pub(crate) const fn mapping(&self) -> Mapping {
-        Mapping::from(self.as_raw().data())
+    pub(crate) const fn asid(&self) -> u16 {
+        self.as_raw().data().truncate()
+    }
+
+    pub(crate) const fn ttbr0(&self) -> u64 {
+        arch::ttbr0_value(self.as_raw().physical_address().value(), self.asid())
     }
 
     /// # Safety
     /// ASID 须已与此根表登记。
     pub(super) const unsafe fn with_asid(&self, asid: u16) -> RawCap {
         // SAFETY: 调用方保证根页表与 ASID 登记一致。
-        unsafe { self.as_raw().with_data(Mapping::new(asid, 0).value()) }
+        unsafe { self.as_raw().with_data(asid as u64) }
     }
 }
 
-const fn user_range(start: u64, end: u64) -> bool {
-    start < end && end <= USER_TOP
+const fn check_range(start: u64, end: u64) -> Result<()> {
+    if start >= end {
+        return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
+    }
+    if end > USER_TOP {
+        return Err(InvocationError::new(ErrorCode::IllegalOperation));
+    }
+    Ok(())
 }
 
 impl KernelState {
     #[inline(always)]
     pub(crate) fn valid_vspace(&self, cap: &RawCap) -> bool {
         let Some(vspace) = VSpaceCap::checked_from(cap) else { return false };
-        let mapping = vspace.mapping();
-        mapping.vaddr() == 0
-            && mapping.asid() != 0
-            && self.vm.asids.lookup_root(mapping.asid()) == cap.pointer::<u64>()
+        let asid = vspace.asid();
+        asid != 0 && self.vm.asids.lookup_root(asid) == cap.pointer::<u64>()
     }
 
     #[inline(always)]
     pub(super) fn validate_vspace(&self, cap: &VSpaceCap, index: u64) -> Result<*mut u64> {
-        if cap.mapping().asid() == 0 {
+        let asid = cap.asid();
+        if asid == 0 {
             return Err(invalid_cap(index));
         }
-        let root = self.root_for_asid(cap.mapping().asid())?;
+        let root = self.root_for_asid(asid)?;
         if root != cap.as_raw().pointer::<u64>() {
             return Err(invalid_cap(index));
         }
@@ -62,58 +75,82 @@ impl KernelState {
         request: &Invocation,
         cap: &VSpaceCap,
     ) -> Result<()> {
-        let operation = match VSpaceOp::try_from(request.label) {
-            Some(VSpaceOp::CleanData) => FrameOp::CleanData,
-            Some(VSpaceOp::InvalidateData) => FrameOp::InvalidateData,
-            Some(VSpaceOp::CleanInvalidateData) => FrameOp::CleanInvalidateData,
-            Some(VSpaceOp::UnifyInstruction) => FrameOp::UnifyInstruction,
-            None => return Err(InvocationError::new(ErrorCode::IllegalOperation)),
-        };
+        let operation = VSpaceOp::try_from(request.label)
+            .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
         request.require(2, 0)?;
-        // SAFETY: 两个范围字已经验证；根页表须先通过 ASID 身份校验。
+        // SAFETY: 调用能力和两个消息字由分发保活。
+        unsafe { self.maintain_vspace_cache::<C>(cap, operation, request.word(0), request.word(1)) }
+    }
+
+    /// # Safety
+    /// 调用期间由本核独占并保活能力及其登记的页表。
+    pub(crate) unsafe fn maintain_vspace_cache<C: KernelConfig>(
+        &self,
+        cap: &VSpaceCap,
+        operation: VSpaceOp,
+        start: u64,
+        end: u64,
+    ) -> Result<()> {
+        check_range(start, end)?;
+        let root = self.validate_vspace(cap, 0)?;
+        // SAFETY: 已验证范围和根表登记，维护范围须落在同一个有效叶项中。
         unsafe {
-            let start = request.word(0);
-            let end = request.word(1);
-            if start >= end {
-                return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
-            }
-            if !user_range(start, end) {
-                return Err(InvocationError::new(ErrorCode::IllegalOperation));
-            }
-            let root = self.validate_vspace(cap, 0)?;
-            let found = walk(root, start, 12);
-            if !found.leaf() {
+            let found = walk(root, start, PAGE_SIZE.ilog2());
+            // 遍历已沿所有表项下探，有效的停止项就是叶项。
+            if !found.entry.valid() {
                 return Ok(());
             }
             let size = 1u64 << found.bits;
             let base = moa_align::align_down(start, size);
-            if end > base + size {
-                return Err(InvocationError::range(base, base + size - 1));
+            let limit = base + size;
+            if end > limit {
+                return Err(InvocationError::range(base, limit - 1));
             }
-            self.maintain_cache::<C>(operation, found.entry, root, cap.mapping().asid(), start, end)
+            let operation = match operation {
+                VSpaceOp::CleanData => FrameOp::CleanData,
+                VSpaceOp::InvalidateData => FrameOp::InvalidateData,
+                VSpaceOp::CleanInvalidateData => FrameOp::CleanInvalidateData,
+                VSpaceOp::UnifyInstruction => FrameOp::UnifyInstruction,
+            };
+            self.maintain_cache::<C>(operation, found.entry, root, cap.asid(), start, end)
         }
     }
 
-    pub(crate) unsafe fn finalise_vspace(&mut self, cap: &VSpaceCap, final_cap: bool) {
-        // 删除内部 VSpace 槽后，返回用户态时须重新选择 TTBR0。
-        self.syscall.restore_registers = true;
-        if final_cap {
-            // SAFETY: 最后一份能力仍保活根页表，只删除与此根表一致的登记。
-            unsafe { self.vm.asids.remove_root(cap.mapping().asid(), cap.as_raw().pointer()) };
+    pub(crate) unsafe fn finalise_vspace(
+        &mut self,
+        current: *mut Tcb,
+        slot: *mut CapabilitySlot,
+        cap: &VSpaceCap,
+        final_cap: bool,
+    ) {
+        // SAFETY: 当前线程仍存活或为空；最后一份能力在移除登记期间保活根表。
+        unsafe {
+            // 撤销可清除当前线程的内部槽，此时根表可能仍有其他能力引用。
+            let current_slot = !current.is_null()
+                && ptr::eq(slot, &raw const (*current).slots[TcbSlot::VSpace.value()]);
+            let removed =
+                final_cap && self.vm.asids.remove_root(cap.asid(), cap.as_raw().pointer());
+            self.syscall.restore_registers |=
+                current_slot || (removed && self.context.active_mmu == cap.ttbr0());
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::user_range;
+    use moa_uapi::ErrorCode;
+
+    use super::check_range;
 
     #[test]
     fn user_range_accepts_the_exclusive_address_limit() {
-        assert!(user_range(0x50000000, 0x50001000));
-        assert!(user_range(0x3ffff000, 0x40001000));
-        assert!(user_range((1 << 48) - 4096, 1 << 48));
-        assert!(!user_range((1 << 48) - 4096, (1 << 48) + 4096));
-        assert!(user_range(0x09000000, 0x09001000));
+        assert!(check_range(0x50000000, 0x50001000).is_ok());
+        assert!(check_range(0x3ffff000, 0x40001000).is_ok());
+        assert!(check_range((1 << 48) - 4096, 1 << 48).is_ok());
+        assert_eq!(
+            check_range((1 << 48) - 4096, (1 << 48) + 4096).unwrap_err().code(),
+            ErrorCode::IllegalOperation,
+        );
+        assert_eq!(check_range(1 << 48, 1 << 48).unwrap_err().code(), ErrorCode::InvalidArgument);
     }
 }

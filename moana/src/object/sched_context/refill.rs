@@ -35,6 +35,20 @@ impl RefillQueue {
         Self { entries, config: capacity << 1, head: 0, length: 0, period: Tick::ZERO }
     }
 
+    /// # Safety
+    /// `queue` 须已清零且独占，`entries` 须满足 `new` 的存储约束。
+    pub(super) const unsafe fn init_zeroed(
+        queue: *mut Self,
+        entries: *mut Refill,
+        capacity: usize,
+    ) {
+        // SAFETY: 头部其他字段已是零值，调用方保证尾部数组有效。
+        unsafe {
+            (&raw mut (*queue).entries).write(entries);
+            (&raw mut (*queue).config).write(capacity << 1);
+        }
+    }
+
     pub(crate) const fn is_configured(&self) -> bool {
         self.length != 0
     }

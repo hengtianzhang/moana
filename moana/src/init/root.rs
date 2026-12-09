@@ -11,12 +11,12 @@ use moa_uapi::{
     InitialCap, IpcBuffer, ObjectType, PhysRange, RootBootInfo, UntypedOp,
 };
 
+use super::memblock::Memblock;
 use super::paging::RootPages;
 use super::{boot, paging};
 use crate::arch::{self, TrapFrame};
 use crate::config;
 use crate::config::KernelConfig;
-use crate::init::Memblock;
 use crate::kernel::{CapabilitySlot, KERNEL, KernelState, Mapping};
 use crate::object::{
     AsidControlCap, AsidPool, AsidPoolCap, AsidTable, CNodeCap, DomainControlCap, FpContext,

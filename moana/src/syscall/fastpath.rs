@@ -3,9 +3,9 @@
 
 use core::ptr;
 
+use moa_boot::PAGE_SIZE;
 use moa_uapi::{CapRights, FrameOp, IrqHandlerOp, MessageInfo, Syscall, VSpaceOp};
 
-use super::Invocation;
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{CSpaceLookup, CapabilityKind, CapabilitySlot, KernelState, RawCap};
@@ -25,53 +25,40 @@ pub(crate) enum IpcPath {
 impl KernelState {
     /// 单条缓存行的操作沿用当前预算截止点及完整的页表权限检查。
     unsafe fn fast_cache_line<C: KernelConfig>(
-        &mut self,
+        &self,
         thread: *mut Tcb,
-        slot: *mut CapabilitySlot,
         target: &RawCap,
         info: MessageInfo,
     ) -> bool {
-        use moa_sizes::Sizes;
-
-        let label = info.label();
-        let operation = if target.is_kind(CapabilityKind::Frame) {
-            let Some(
-                operation @ (FrameOp::CleanData
-                | FrameOp::InvalidateData
-                | FrameOp::CleanInvalidateData
-                | FrameOp::UnifyInstruction),
-            ) = FrameOp::try_from(label)
-            else {
-                return false;
-            };
-            Some(operation)
-        } else {
-            if !target.is_kind(CapabilityKind::VSpace) || VSpaceOp::try_from(label).is_none() {
-                return false;
-            }
-            None
-        };
         if info.nr_mrs() != 2 {
             return false;
         }
-        // SAFETY: cache 已验证目标类型。消息字来自已保存的现场，
-        // 小范围请求仍经过完整的映射校验。
+        // SAFETY: 消息字取自当前线程的现场，缓存操作仍经过完整的映射校验。
         unsafe {
             let start = (*thread).frame.user.x[2];
             let end = (*thread).frame.user.x[3];
             if start >= end
-                || (start ^ (end - 1))
-                    >= u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES).min(u64::SZ_4K)
+                || (start ^ (end - 1)) >= u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES).min(PAGE_SIZE)
             {
                 return false;
             }
-            if let Some(operation) = operation {
-                let cap = FrameCap::unchecked_from(target);
-                self.maintain_frame_cache::<C>(cap, operation, start, end).is_ok()
-            } else {
-                let Ok(request) = Invocation::decode(thread, slot) else { return false };
-                self.invoke_vspace::<C>(&request, VSpaceCap::unchecked_from(target)).is_ok()
+            let label = info.label();
+            if let Some(cap) = FrameCap::checked_from(target)
+                && let Some(
+                    operation @ (FrameOp::CleanData
+                    | FrameOp::InvalidateData
+                    | FrameOp::CleanInvalidateData
+                    | FrameOp::UnifyInstruction),
+                ) = FrameOp::try_from(label)
+            {
+                return self.maintain_frame_cache::<C>(cap, operation, start, end).is_ok();
             }
+            if let Some(cap) = VSpaceCap::checked_from(target)
+                && let Some(operation) = VSpaceOp::try_from(label)
+            {
+                return self.maintain_vspace_cache::<C>(cap, operation, start, end).is_ok();
+            }
+            false
         }
     }
 
@@ -253,7 +240,7 @@ impl KernelState {
                     (*sender).frame.user.x[2] = frame.physical();
                     return IpcPath::Resume;
                 }
-                if self.fast_cache_line::<C>(sender, slot, target, MessageInfo::from(info)) {
+                if self.fast_cache_line::<C>(sender, target, MessageInfo::from(info)) {
                     (*sender).frame.user.x[0] = 0;
                     (*sender).frame.user.x[1] = 0;
                     return IpcPath::Resume;

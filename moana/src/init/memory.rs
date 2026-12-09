@@ -8,9 +8,9 @@ use moa_sizes::Sizes;
 use moa_uapi::PhysRange;
 
 use super::boot;
+use super::memblock::{MemBlockError, MemBlockType, Memblock, Result};
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::init::{MemBlockError, MemBlockType, Memblock, Result};
 
 /// 登记本核内存和启动占用区间，返回从 `BootInfo` 到内核镜像末尾的物理区间。
 ///

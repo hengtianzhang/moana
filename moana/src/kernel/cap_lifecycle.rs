@@ -50,9 +50,7 @@ impl KernelState {
                 {
                     Err(illegal)
                 },
-                Some(CapabilityKind::VSpace)
-                    if VSpaceCap::unchecked_from(cap).mapping().asid() == 0 =>
-                {
+                Some(CapabilityKind::VSpace) if VSpaceCap::unchecked_from(cap).asid() == 0 => {
                     Err(illegal)
                 },
                 Some(CapabilityKind::Frame) => {
@@ -164,6 +162,22 @@ impl KernelState {
         }
     }
 
+    #[inline(always)]
+    pub(crate) unsafe fn has_untyped_children(
+        slot: *mut CapabilitySlot,
+        start: u64,
+        bytes: u64,
+    ) -> bool {
+        // SAFETY: slot 持有该区间的 Untyped，其 MDB 后继有效或为空。
+        unsafe {
+            let mdb = &(*slot).mdb;
+            let next = mdb.next();
+            !next.is_null()
+                && mdb.is_revocable()
+                && Self::untyped_contains(&(*next).cap, start, bytes)
+        }
+    }
+
     pub(crate) unsafe fn is_parent(
         parent: *mut CapabilitySlot,
         child: *mut CapabilitySlot,
@@ -177,8 +191,7 @@ impl KernelState {
             }
             if a.is_kind(CapabilityKind::Untyped) {
                 let (start, bytes) = UntypedCap::unchecked_from(a).bounds();
-                return Self::object_physical_address(b)
-                    .is_some_and(|address| address >= start && address - start < bytes);
+                return Self::untyped_contains(b, start, bytes);
             }
             if !a.same_kind(b) || a.physical_address().value() != b.physical_address().value() {
                 return false;
@@ -223,6 +236,12 @@ impl KernelState {
             RetypeProgress::update_slot(&(*slot).cap, ptr::null_mut());
             (*slot).cap.clear();
         }
+    }
+
+    #[inline(always)]
+    fn untyped_contains(cap: &RawCap, start: u64, bytes: u64) -> bool {
+        Self::object_physical_address(cap)
+            .is_some_and(|address| address >= start && address - start < bytes)
     }
 
     const fn object_physical_address(cap: &RawCap) -> Option<u64> {
@@ -295,7 +314,7 @@ impl KernelState {
                 }
                 if !cap.is_kind(CapabilityKind::Zombie) {
                     let final_cap = Self::final_cap(slot);
-                    let remainder = self.finalise_cap::<C>(current, &cap, final_cap)?;
+                    let remainder = self.finalise_cap::<C>(current, slot, &cap, final_cap)?;
                     if remainder.is_empty() {
                         Self::empty_slot(slot);
                         return Ok(());
@@ -334,6 +353,7 @@ impl KernelState {
     unsafe fn finalise_cap<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
+        slot: *mut CapabilitySlot,
         cap: &RawCap,
         final_cap: bool,
     ) -> Result<RawCap> {
@@ -381,7 +401,7 @@ impl KernelState {
                     }
                 },
                 Some(CapabilityKind::VSpace) => {
-                    self.finalise_vspace(VSpaceCap::unchecked_from(cap), final_cap);
+                    self.finalise_vspace(current, slot, VSpaceCap::unchecked_from(cap), final_cap);
                 },
                 Some(CapabilityKind::AsidPool) => {
                     if let Some(pool) = AsidPoolCap::checked_from_registered(cap) {

@@ -5,7 +5,7 @@ use core::result;
 
 /// 启动期物理内存登记和分配错误。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MemBlockError {
+pub(crate) enum MemBlockError {
     /// 区间为空、内存类别冲突，或分配大小、对齐无效。
     InvalidRange,
     /// 登记或拆分区间所需的表项超过容量。
@@ -15,4 +15,4 @@ pub enum MemBlockError {
 }
 
 /// memblock 操作的结果。
-pub type Result<T> = result::Result<T, MemBlockError>;
+pub(crate) type Result<T> = result::Result<T, MemBlockError>;

@@ -12,12 +12,12 @@
 extern crate moa_mem as _;
 
 mod arch;
+mod init;
 mod kernel;
 mod object;
 mod syscall;
 
 pub mod config;
-pub mod init;
 
 #[doc(hidden)]
 pub use arch::{__entry, __halt, __resume};

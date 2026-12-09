@@ -278,7 +278,7 @@ unsafe fn handoff(
     // SAFETY: 快速 IPC 已完成所有权交接，目标不同于发起调用的线程且其 ASID 有效。
     unsafe {
         let cap = VSpaceCap::unchecked_from((*next).cap(TcbSlot::VSpace));
-        let ttbr = mmu::ttbr0_value(cap.as_raw().physical_address().value(), cap.mapping().asid());
+        let ttbr = cap.ttbr0();
         let install = if kernel.context.active_mmu == ttbr { mmu::KEEP_VSPACE } else { ttbr };
         kernel.context.active_mmu = ttbr;
         Tcb::set_current(next);
@@ -292,7 +292,7 @@ unsafe fn selected_ttbr(kernel: &KernelState, thread: *mut Tcb) -> u64 {
     if kernel.valid_vspace(cap) {
         // SAFETY: valid_vspace 已验证能力类型和根页表登记。
         let vspace = unsafe { VSpaceCap::unchecked_from(cap) };
-        mmu::ttbr0_value(cap.physical_address().value(), vspace.mapping().asid())
+        vspace.ttbr0()
     } else {
         kernel.vm.empty_mmu
     }

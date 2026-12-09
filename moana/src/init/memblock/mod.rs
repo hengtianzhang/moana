@@ -4,7 +4,7 @@ mod alloc;
 mod error;
 mod region;
 
-pub use alloc::Memblock;
+pub(super) use alloc::Memblock;
 
-pub use error::{MemBlockError, Result};
-pub use region::MemBlockType;
+pub(super) use error::{MemBlockError, Result};
+pub(super) use region::MemBlockType;

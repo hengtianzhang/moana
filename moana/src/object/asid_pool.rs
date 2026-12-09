@@ -250,15 +250,15 @@ impl AsidTable {
         Ok((base + available).truncate())
     }
 
-    /// 移除与给定根页表匹配的登记，释放该 ASID。
-    pub(super) unsafe fn remove_root(&mut self, asid: u16, root: *mut u64) {
+    /// 移除与给定根页表匹配的登记，返回是否释放了该 ASID。
+    pub(super) unsafe fn remove_root(&mut self, asid: u16, root: *mut u64) -> bool {
         let index = usize::from(asid);
         if asid == 0 {
-            return;
+            return false;
         }
-        let Some(entry) = self.0.get_mut(index / ROOTS_PER_POOL) else { return };
+        let Some(entry) = self.0.get_mut(index / ROOTS_PER_POOL) else { return false };
         if entry.pool.is_null() {
-            return;
+            return false;
         }
         let offset = index % ROOTS_PER_POOL;
         // SAFETY: 池已登记且由本核独占，只清理与能力指向同一根表的槽。
@@ -268,8 +268,10 @@ impl AsidTable {
                 pool.roots[offset] = ptr::null_mut();
                 arch::tlb_invalidate_asid(asid);
                 entry.release(offset);
+                return true;
             }
         }
+        false
     }
 }
 
@@ -305,7 +307,7 @@ impl KernelState {
         // SAFETY: 附带槽已校验，分配前检查池身份和 VSpace 状态。
         unsafe {
             let vspace = VSpaceCap::checked_from(request.cap(0)).ok_or(invalid_cap(1))?;
-            if vspace.mapping().asid() != 0 {
+            if vspace.asid() != 0 {
                 return Err(invalid_cap(1));
             }
             let asid = self.vm.asids.assign_root::<C>(cap, vspace.as_raw().pointer())?;

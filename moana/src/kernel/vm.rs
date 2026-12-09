@@ -30,7 +30,7 @@ impl VmState {
 }
 
 newtype! {
-    /// Frame、PageTable 和 VSpace 能力的映射记录。ASID 为零表示未映射。
+    /// Frame 和 PageTable 能力的映射记录。ASID 为零表示未映射。
     pub(crate) struct Mapping(u64);
 }
 

@@ -19,7 +19,8 @@ use super::{
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{
-    Cap, CapabilityKind, CapabilitySlot, KernelState, Mapping, RawCap, resolve_slot_at_depth,
+    Cap, CapabilityKind, CapabilitySlot, KernelState, Mapping, MdbNode, RawCap,
+    resolve_slot_at_depth,
 };
 use crate::syscall::{Invocation, InvocationError, Result};
 
@@ -138,9 +139,9 @@ pub(crate) struct RetypeProgress {
     source: *mut CapabilitySlot,
     size: u64,
     stride: u64,
-    count: u64,
-    kind: u64,
     cleared: u64,
+    count: u16,
+    kind: u8,
 }
 
 impl RetypeProgress {
@@ -149,9 +150,9 @@ impl RetypeProgress {
         source: ptr::null_mut(),
         size: 0,
         stride: 0,
+        cleared: 0,
         count: 0,
         kind: 0,
-        cleared: 0,
     };
 
     /// # Safety
@@ -165,6 +166,15 @@ impl RetypeProgress {
         }
     }
 }
+
+const _: () = {
+    assert!(UntypedOp::MAX_OBJECTS <= u16::MAX as u64);
+    let mut index = 0;
+    while index < ObjectType::COUNT {
+        assert!(ObjectType::ALL[index].value() <= u8::MAX as u64);
+        index += 1;
+    }
+};
 
 struct ObjectLayout {
     size: u64,
@@ -368,16 +378,21 @@ impl KernelState {
         // SAFETY: 源槽、目标槽范围及线程都已校验，清零前核对空槽和物理范围。
         unsafe {
             let progress = &(*thread).retype;
-            let resumed = !progress.destination.is_null()
-                && progress.destination == *destination
-                && progress.source == source
-                && progress.kind == kind.value()
-                && progress.size == layout.size
-                && progress.stride == *stride
-                && progress.count == *count;
-            if !resumed && !progress.destination.is_null() {
-                Self::cancel_retype(thread);
-            }
+            let reserved = progress.destination;
+            let resumed = if reserved.is_null() {
+                false
+            } else {
+                let matches = reserved == *destination
+                    && progress.source == source
+                    && u64::from(progress.kind) == kind.value()
+                    && progress.size == layout.size
+                    && progress.stride == *stride
+                    && u64::from(progress.count) == *count;
+                if !matches {
+                    Self::cancel_retype(thread);
+                }
+                matches
+            };
             for index in u64::from(resumed)..*count {
                 let slot = destination.add(arch::word_to_usize(index));
                 if !(*slot).cap.is_empty() {
@@ -396,7 +411,8 @@ impl KernelState {
                 }
                 (start, progress.cleared)
             } else {
-                let cursor = if Self::has_children(source) { cap.cursor() } else { 0 };
+                let cursor =
+                    if Self::has_untyped_children(source, base, total) { cap.cursor() } else { 0 };
                 let start = moa_align::align_up(base + cursor, layout.align) - base;
                 if start > total || bytes > total - start {
                     return Err(InvocationError::argument(
@@ -408,9 +424,16 @@ impl KernelState {
             };
             let next = start + bytes;
             let physical = base + start;
-            if ObjectLayout::needs_clear(*kind)
-                && let Err(error) = self.clear_retype::<C>(thread, physical, objects, &mut cleared)
-            {
+            let clear = if !ObjectLayout::needs_clear(*kind) {
+                Ok(())
+            } else if *count == 1 && layout.size <= u64::SZ_4K {
+                let address = arch::phys_to_virt_ptr::<u8>(PhysAddr::from(physical));
+                address.write_bytes(0, arch::word_to_usize(layout.size));
+                Ok(())
+            } else {
+                self.clear_retype::<C>(thread, physical, objects, &mut cleared)
+            };
+            if let Err(error) = clear {
                 if resumed {
                     (*thread).retype.cleared = cleared;
                 } else {
@@ -426,9 +449,9 @@ impl KernelState {
                         source,
                         size: layout.size,
                         stride: *stride,
-                        count: *count,
-                        kind: kind.value(),
                         cleared,
+                        count: count.truncate(),
+                        kind: kind.value().truncate(),
                     };
                 }
                 return Err(error);
@@ -436,18 +459,43 @@ impl KernelState {
             if resumed {
                 Self::empty_slot(*destination);
             }
-            for index in 0..*count {
-                let physical = physical + index * stride;
-                let created = Self::create_object(*kind, physical, layout, cap);
-                let slot = destination.add(arch::word_to_usize(index));
-                Self::insert_cap(source, slot, created);
-            }
+            Self::insert_retyped_objects(source, physical, objects, cap);
             if !resumed {
                 (*source).cap = cap.with_cursor(next);
             }
             self.syscall.result[0] = next;
             self.syscall.result_len = 1;
             Ok(())
+        }
+    }
+
+    unsafe fn insert_retyped_objects(
+        source: *mut CapabilitySlot,
+        physical: u64,
+        objects: &RetypeObjects,
+        parent: &UntypedCap,
+    ) {
+        let RetypeObjects { destination, layout, kind, stride, count } = objects;
+        // SAFETY: 目标槽连续且为空，需要清零的后备内存已清零。
+        unsafe {
+            // 保持逐槽插入时的顺序：源槽、最高目标槽、其余目标槽、原后继。
+            let last = destination.add(arch::word_to_usize(count - 1));
+            let successor = (*source).mdb.next();
+            let mut previous = source;
+            let mut slot = last;
+            for index in (1..*count).rev() {
+                let next = slot.sub(1);
+                let cap = Self::create_object(*kind, physical + index * stride, layout, parent);
+                slot.write(CapabilitySlot { cap, mdb: MdbNode::new(previous, next, true) });
+                previous = slot;
+                slot = next;
+            }
+            let cap = Self::create_object(*kind, physical, layout, parent);
+            slot.write(CapabilitySlot { cap, mdb: MdbNode::new(previous, successor, true) });
+            (*source).mdb.set_next(last);
+            if !successor.is_null() {
+                (*successor).mdb.set_prev(*destination);
+            }
         }
     }
 
@@ -474,23 +522,15 @@ impl KernelState {
         let size = objects.layout.size;
         let stride = objects.stride;
         let count = objects.count;
-        if count == 1 && size <= u64::SZ_4K {
-            let address = arch::phys_to_virt_ptr::<u8>(PhysAddr::from(start));
-            // SAFETY: 单个对象已校验范围并由本核独占。
-            unsafe { address.write_bytes(0, arch::word_to_usize(size)) };
-            return Ok(());
-        }
-        let (size, stride, count) = if size == stride {
-            let bytes = size * count;
-            (bytes, bytes, 1)
-        } else {
-            (size, stride, count)
-        };
+        let (size, count) = if size == stride { (size * count, 1) } else { (size, count) };
         // SAFETY: 本次请求已验证。恢复时预留能力阻止其他分配占用清零范围。
         unsafe {
-            let mut cleared = *progress;
-            let mut index = cleared / size;
-            let mut offset = cleared % size;
+            let cleared = *progress;
+            let (mut index, mut offset) = if count == 1 || cleared == 0 {
+                (0, cleared)
+            } else {
+                (cleared / size, cleared % size)
+            };
             while index < count {
                 let base = arch::phys_to_virt_ptr::<u8>(PhysAddr::from(start + index * stride));
                 while offset < size {
@@ -501,9 +541,9 @@ impl KernelState {
                         arch::word_to_usize(chunk),
                     );
                     offset += chunk;
-                    cleared += chunk;
                     if let Err(error) = self.preemption_point::<C>(current) {
-                        *progress = cleared;
+                        // 进度只计对象实际清零的字节，跳过对齐空洞。
+                        *progress = index * size + offset;
                         return Err(error);
                     }
                 }
@@ -540,11 +580,9 @@ impl KernelState {
                     ReplyCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
                 ObjectType::SchedContext => {
-                    let context = arch::phys_to_virt_ptr::<SchedContext>(physical);
-                    let refills = context.add(1).cast::<Refill>();
                     let capacity = (arch::word_to_usize(layout.size) - size_of::<SchedContext>())
                         / size_of::<Refill>();
-                    ptr::write(context, SchedContext::new(refills, capacity));
+                    SchedContext::init_zeroed(arch::phys_to_virt_ptr(physical), capacity);
                     SchedContextCap::new_sched_context(physical, capacity as u64).into_raw()
                 },
                 ObjectType::DebugContext => {

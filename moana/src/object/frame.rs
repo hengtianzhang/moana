@@ -115,7 +115,7 @@ impl KernelState {
         unsafe {
             let vspace = VSpaceCap::checked_from(request.cap(0)).ok_or(invalid_cap(1))?;
             let root = self.validate_vspace(vspace, 1)?;
-            let asid = vspace.mapping().asid();
+            let asid = vspace.asid();
             let address = request.word(0);
             let bits = cap.size_bits().truncate::<u32>();
             let size = 1u64 << bits;
