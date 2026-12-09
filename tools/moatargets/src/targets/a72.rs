@@ -1,10 +1,23 @@
-use moa_boot::PsciConduit;
+use moa_boot::{GicV3Config, IrqchipConfig, PsciConduit};
 use moa_sizes::Sizes;
+use moa_uapi::PhysAddr;
 
 use crate::{
     AARCH64, Capability, Codegen, CoreGroup, CoreParameters, Cpu, CpuModel, TargetParameters,
     TargetSpec, TranslationMode,
 };
+
+pub(super) const QEMU_GICD: PhysAddr = PhysAddr::from(0x0800_0000);
+const QEMU_GICR: PhysAddr = PhysAddr::from(0x080a_0000);
+
+pub(super) const fn qemu_gicv3<const N: usize>() -> IrqchipConfig {
+    IrqchipConfig::GicV3(GicV3Config::new(
+        QEMU_GICD,
+        &const { GicV3Config::contiguous_redistributors::<N>(QEMU_GICR) },
+    ))
+}
+
+const CPU_COUNT: usize = 8;
 
 /// `A72` / `GICv3` 的 `EL2` 入口草案，用于验证内核 `ERET` 到 `EL1`。
 /// `QEMU` 10.2.1 无固件、直接 `-kernel` 加载裸镜像的入口探针为 `EL2`。
@@ -19,6 +32,7 @@ pub(crate) const A72: TargetSpec = TargetSpec {
         psci_conduit: PsciConduit::Smc,
         dma_cache_alignment_bytes: None,
     },
+    irqchip: qemu_gicv3::<CPU_COUNT>(),
     enable: &[Capability::Gicv3],
     core_groups: &[CoreGroup {
         model: CpuModel::CortexA72,
@@ -37,5 +51,5 @@ pub(crate) const A72: TargetSpec = TargetSpec {
         kernel_codegen: &[Codegen::Crc],
         user_codegen: &[Codegen::Crc],
     }],
-    cpus: &Cpu::sequential::<8>(),
+    cpus: &Cpu::sequential::<CPU_COUNT>(),
 };

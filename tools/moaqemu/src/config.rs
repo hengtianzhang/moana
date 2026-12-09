@@ -74,8 +74,6 @@ pub struct Qemu {
     pub accelerator: &'static str,
     /// `TCG` 线程模式。
     pub tcg_thread: &'static str,
-    /// `GIC` 版本。
-    pub gic_version: u8,
     /// 暴露安全扩展。
     pub secure: Switch,
     /// 暴露虚拟化扩展；不单独决定入口 `EL`。
@@ -120,6 +118,7 @@ impl Qemu {
     pub fn validate(self) -> Result<(), QemuError> {
         let target = self.target;
         target.validate().map_err(QemuError::Target)?;
+        let gic_version = target.irqchip.version();
         // QEMU virt 只能指定一种 -cpu。
         let [core] = target.core_groups else {
             return Err(QemuError::CoreGroups);
@@ -139,7 +138,7 @@ impl Qemu {
             || !self.cpus.min.is_multiple_of(factor)
             || (self.cpus.min != self.cpus.max && !self.cpus.step.is_multiple_of(factor))
             || !target.cpus.len().is_multiple_of(factor)
-            || (self.gic_version == 2 && self.cpus.max > 8)
+            || (gic_version == 2 && self.cpus.max > 8)
         {
             return Err(QemuError::CpuRange);
         }
@@ -147,7 +146,7 @@ impl Qemu {
             .cpus
             .iter()
             .enumerate()
-            .any(|(index, cpu)| cpu.mpidr_affinity != cpu_mpidr(index, self.gic_version))
+            .any(|(index, cpu)| cpu.mpidr_affinity != cpu_mpidr(index, gic_version))
         {
             return Err(QemuError::CpuRange);
         }
@@ -256,7 +255,7 @@ impl Qemu {
         let machine = format!(
             "{},gic-version={},secure={},virtualization={},highmem={},its={},iommu={}",
             self.machine,
-            self.gic_version,
+            self.target.irqchip.version(),
             switch(self.secure),
             switch(self.virtualization),
             switch(self.highmem),

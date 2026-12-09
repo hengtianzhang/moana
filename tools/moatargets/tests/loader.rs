@@ -87,6 +87,7 @@ fn boot_constants_follow_the_executing_core_groups() {
     assert_eq!(value(&plan, "ICACHE_PIPT"), ConstValue::Bool(false));
     assert_eq!(value(&plan, "PA_BITS"), ConstValue::U8(40));
     assert_eq!(value(&plan, "ASID_BITS"), ConstValue::U8(8));
+    assert_eq!(value(&plan, "IRQCHIP"), ConstValue::Irqchip(target.irqchip));
     let ConstValue::CpuCap(cap) = value(&plan, "CPU_CAP") else { panic!() };
     assert!(cap.has_crc32 && !cap.has_atomics);
 

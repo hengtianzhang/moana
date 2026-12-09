@@ -105,7 +105,7 @@ pub struct BootSlots {
 }
 
 /// 左闭右开的物理地址区间。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(C)]
 pub struct PhysRange {
     /// 起始物理地址，包含。

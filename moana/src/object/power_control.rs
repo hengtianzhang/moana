@@ -2,14 +2,24 @@
 //! 运行期电源管理。跨核操作只接受逻辑核号，由本核私有的启动拓扑提供目标 affinity 和恢复地址。
 
 use moa_boot::PsciFunction;
+use moa_time::Tick;
 use moa_uapi::{CpuState, ErrorCode, PowerControlOp};
 
 use crate::arch;
-use crate::config::KernelConfig;
+use crate::arch::SleepMode;
+use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
 
 pub(crate) type PowerControlCap = Cap<{ CapabilityKind::PowerControl }>;
+
+const OFFLINE_STATE: SuspendState = SuspendState {
+    parameter: 0,
+    exit_ticks: Tick::ZERO,
+    timer_wakes: false,
+    quiesce_gic: true,
+    save_distributor: false,
+};
 
 const fn denied() -> InvocationError {
     InvocationError::new(ErrorCode::IllegalOperation)
@@ -87,11 +97,12 @@ impl KernelState {
                 unsafe { C::PSCI_CONDUIT.invoke(function, 0, 0, 0) };
                 Err(denied())
             },
-            PowerControlOp::SuspendLight => unsafe { arch::sleep::<C>(self, request.thread, op) },
+            PowerControlOp::SuspendLight => {
+                let state = C::SUSPEND.light.as_ref().ok_or_else(denied)?;
+                unsafe { arch::sleep::<C>(self, request.thread, state, SleepMode::Light) }
+            },
             PowerControlOp::SuspendDeep => {
-                if C::DEEP_SLEEP.is_none() {
-                    return Err(denied());
-                }
+                let state = C::SUSPEND.deep.as_ref().ok_or_else(denied)?;
                 for (cpu, target) in self.topology.cpus.iter().enumerate() {
                     if cpu != self.cpuid
                         && Self::remote_cpu_state::<C>(target.affinity)? != CpuState::Off
@@ -99,7 +110,7 @@ impl KernelState {
                         return Err(InvocationError::new(ErrorCode::ResourceBusy));
                     }
                 }
-                unsafe { arch::sleep::<C>(self, request.thread, op) }
+                unsafe { arch::sleep::<C>(self, request.thread, state, SleepMode::Deep) }
             },
             PowerControlOp::Offline => {
                 // 管理应用负责协调下线顺序。固件中须还能看到另一颗在线的核。
@@ -107,7 +118,14 @@ impl KernelState {
                     if cpu != self.cpuid
                         && Self::remote_cpu_state::<C>(target.affinity)? == CpuState::Online
                     {
-                        return unsafe { arch::sleep::<C>(self, request.thread, op) };
+                        return unsafe {
+                            arch::sleep::<C>(
+                                self,
+                                request.thread,
+                                &OFFLINE_STATE,
+                                SleepMode::Offline,
+                            )
+                        };
                     }
                 }
                 Err(InvocationError::new(ErrorCode::ResourceBusy))

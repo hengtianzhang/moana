@@ -64,7 +64,7 @@ pub(super) unsafe fn init_runtime<C: KernelConfig>(
 
         let irqchip_data = boot::boot_table::<u8>(boot, boot.irqchip_data);
         k.init_ipi::<C>(copy_boot_table(memblock, irqchip_data));
-        if C::DEEP_SLEEP.is_some_and(|state| state.save_distributor) {
+        if C::SUSPEND.deep.as_ref().is_some_and(|state| state.save_distributor) {
             let (bytes, align) = arch::irqchip_spi_snapshot_layout::<C>(irq_count);
             if bytes != 0 {
                 let storage = allocate::<u8>(memblock, bytes as u64, align as u64);

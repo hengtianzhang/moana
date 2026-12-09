@@ -1,6 +1,8 @@
-use moa_boot::PsciConduit;
+use moa_boot::{GicV2Config, IrqchipConfig, PsciConduit};
 use moa_sizes::Sizes;
+use moa_uapi::PhysAddr;
 
+use super::a72::QEMU_GICD;
 use crate::{
     AARCH64, Capability, Codegen, CoreGroup, CoreParameters, Cpu, CpuModel, TargetParameters,
     TargetSpec, TranslationMode,
@@ -19,6 +21,7 @@ pub(crate) const A53: TargetSpec = TargetSpec {
         psci_conduit: PsciConduit::Hvc,
         dma_cache_alignment_bytes: None,
     },
+    irqchip: IrqchipConfig::GicV2(GicV2Config::new(QEMU_GICD, PhysAddr::from(0x0801_0000))),
     enable: &[],
     core_groups: &[CoreGroup {
         model: CpuModel::CortexA53,

@@ -27,7 +27,7 @@ pub(crate) use mmu::{
     virt_to_phys,
 };
 pub use power::__resume;
-pub(crate) use power::{PowerState, sleep};
+pub(crate) use power::{PowerState, SleepMode, sleep};
 pub(crate) use regs::counter;
 pub(crate) use timer::Timer;
 pub(crate) use trap::{TrapFrame, begin, preemption_pending};

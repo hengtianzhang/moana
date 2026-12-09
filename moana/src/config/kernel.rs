@@ -1,6 +1,6 @@
 //! 内核镜像的编译期配置。
 
-use moa_boot::{BootConfig, IrqchipConfig};
+use moa_boot::BootConfig;
 use moa_time::Tick;
 
 /// 由板型固件描述的 PSCI 空闲状态。退出时延使用系统计数器 tick。
@@ -18,23 +18,29 @@ pub struct SuspendState {
     pub save_distributor: bool,
 }
 
+/// 板型支持的 PSCI 休眠状态。
+#[derive(Debug)]
+pub struct SuspendConfig {
+    /// 本核的 standby 状态，由板型按实际唤醒能力选择。
+    pub light: Option<SuspendState>,
+    /// 最后一个在线核使用的 powerdown 状态，要求保留内核及用户 RAM。
+    pub deep: Option<SuspendState>,
+}
+
+impl SuspendConfig {
+    /// 板型未提供浅睡和深睡状态。
+    pub const NONE: Self = Self { light: None, deep: None };
+}
+
 /// 一份内核镜像的编译期配置。
 ///
 /// 内核二进制程序按核心组实现此 trait，通用配置来自 `moatargets` 的构建计划。
 /// 固件睡眠状态由板型按其支持的深度提供。
 pub trait KernelConfig: BootConfig {
-    /// 本核的 standby 参数，由板型按实际唤醒能力选择。
-    const LIGHT_SLEEP: Option<SuspendState> = None;
-
-    /// 最后一个在线核使用的 powerdown 参数，要求保留内核及用户 RAM。
-    const DEEP_SLEEP: Option<SuspendState> = None;
+    /// 板型提供的休眠配置。
+    const SUSPEND: SuspendConfig = SuspendConfig::NONE;
 
     /// `EL1` 虚拟定时器（`CNTV`）的 `GIC` PPI INTID，范围为 16 至 31。
     /// 由内核二进制程序按板型填写。
     const TIMER_INTID: u16;
-
-    /// 由内核二进制程序按板型填写的中断控制器类型和寄存器布局。
-    /// 选择 `GICv3` 时须启用 `CPU_CAP.has_gicv3`，
-    /// 并使用与加载器相同的逐核重分发器区间表。
-    const IRQCHIP: IrqchipConfig;
 }

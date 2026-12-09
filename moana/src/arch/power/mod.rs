@@ -4,4 +4,4 @@ mod resume;
 mod suspend;
 
 pub use resume::__resume;
-pub(crate) use suspend::{PowerState, sleep};
+pub(crate) use suspend::{PowerState, SleepMode, sleep};

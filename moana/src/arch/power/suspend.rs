@@ -3,7 +3,7 @@
 
 use moa_boot::PsciFunction;
 use moa_time::Tick;
-use moa_uapi::{ErrorCode, PowerControlOp};
+use moa_uapi::ErrorCode;
 
 use super::resume::{self, Resume};
 use crate::arch::{Timer, irq, regs, reset_debug};
@@ -26,6 +26,13 @@ impl PowerState {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SleepMode {
+    Light,
+    Deep,
+    Offline,
+}
+
 /// 在进入固件前按板级退出时延为释放队列和域切换预留时间。
 fn wake_deadline(k: &KernelState, state: &SuspendState) -> Result<Option<Tick>> {
     // 执行预算只在运行时消耗。释放队列和域窗口须由能唤醒本核的计时器保证。
@@ -43,21 +50,10 @@ fn wake_deadline(k: &KernelState, state: &SuspendState) -> Result<Option<Tick>> 
 pub(crate) unsafe fn sleep<C: KernelConfig>(
     k: &mut KernelState,
     current: *mut Tcb,
-    op: PowerControlOp,
+    state: &SuspendState,
+    mode: SleepMode,
 ) -> Result<()> {
     let denied = InvocationError::new(ErrorCode::IllegalOperation);
-    let state = match op {
-        PowerControlOp::SuspendLight => C::LIGHT_SLEEP.as_ref().ok_or(denied)?,
-        PowerControlOp::SuspendDeep => C::DEEP_SLEEP.as_ref().ok_or(denied)?,
-        PowerControlOp::Offline => &SuspendState {
-            parameter: 0,
-            exit_ticks: Tick::ZERO,
-            timer_wakes: false,
-            quiesce_gic: true,
-            save_distributor: false,
-        },
-        _ => return Err(denied),
-    };
     let supported = cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => true,
         _ => false,
@@ -66,8 +62,8 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
         return Err(denied);
     }
     let busy = InvocationError::new(ErrorCode::ResourceBusy);
-    let offline = op == PowerControlOp::Offline;
-    let light = op == PowerControlOp::SuspendLight;
+    let light = matches!(mode, SleepMode::Light);
+    let offline = matches!(mode, SleepMode::Offline);
     if k.sched.reschedule || !k.sched.ready.is_empty(k.sched.domains.current) {
         return Err(busy);
     }

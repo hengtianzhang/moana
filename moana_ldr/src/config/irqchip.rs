@@ -39,8 +39,8 @@ pub(super) const fn validate<C: LoaderConfig>() {
         },
         IrqchipConfig::GicV3(config) => {
             assert!(
-                config.redistributors().len() == C::CPU_MAP.len(),
-                "GICv3 requires one redistributor per logical CPU"
+                config.redistributors().len() >= C::CPU_MAP.len(),
+                "GICv3 redistributor table must cover every boot CPU"
             );
         },
     }

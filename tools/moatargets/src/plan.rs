@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use moa_boot::PsciConduit;
+use moa_boot::{IrqchipConfig, PsciConduit};
 use moa_cpucap::CpuCap;
 
 use crate::{
@@ -28,6 +28,8 @@ pub enum ConstValue {
     PsciConduit(PsciConduit),
     /// `CpuCap`。单独存放完整配置，保持其他常量紧凑。
     CpuCap(Box<CpuCap>),
+    /// `IrqchipConfig`。
+    Irqchip(IrqchipConfig),
 }
 
 impl ConstValue {
@@ -41,6 +43,7 @@ impl ConstValue {
             Self::Usize(_) => "usize",
             Self::PsciConduit(_) => "PsciConduit",
             Self::CpuCap(_) => "CpuCap",
+            Self::Irqchip(_) => "IrqchipConfig",
         }
     }
 }
@@ -56,6 +59,28 @@ impl fmt::Display for ConstValue {
             Self::Usize(value) => value.fmt(f),
             Self::PsciConduit(value) => write!(f, "PsciConduit::{value:?}"),
             Self::CpuCap(value) => write!(f, "{value:?}"),
+            Self::Irqchip(IrqchipConfig::GicV2(config)) => write!(
+                f,
+                "IrqchipConfig::GicV2(GicV2Config::new(PhysAddr::from({:#x}), PhysAddr::from({:#x})))",
+                config.distributor().value(),
+                config.cpu_interface().value(),
+            ),
+            Self::Irqchip(IrqchipConfig::GicV3(config)) => {
+                write!(
+                    f,
+                    "IrqchipConfig::GicV3(GicV3Config::new(PhysAddr::from({:#x}), &[",
+                    config.distributor().value(),
+                )?;
+                for range in config.redistributors() {
+                    write!(
+                        f,
+                        "PhysRange::new({:#x}, {:#x}),",
+                        range.start.value(),
+                        range.end.value(),
+                    )?;
+                }
+                f.write_str("]))")
+            },
         }
     }
 }
@@ -390,6 +415,7 @@ fn boot_constants(
             value: ConstValue::U32(core.dcache_maintenance_step_bytes),
         },
         ConstItem { name: "CPU_CAP", value: ConstValue::CpuCap(Box::new(cpu_cap)) },
+        ConstItem { name: "IRQCHIP", value: ConstValue::Irqchip(target.irqchip) },
     ]
 }
 
@@ -666,6 +692,12 @@ mod tests {
                 assert_eq!(
                     constant(&target, core, Scope::Kernel, "PSCI_CONDUIT"),
                     Some(ConstValue::PsciConduit(target.parameters.psci_conduit)),
+                    "{}",
+                    target.name
+                );
+                assert_eq!(
+                    constant(&target, core, Scope::Kernel, "IRQCHIP"),
+                    Some(ConstValue::Irqchip(target.irqchip)),
                     "{}",
                     target.name
                 );

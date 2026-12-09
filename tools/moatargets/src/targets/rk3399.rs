@@ -1,10 +1,20 @@
-use moa_boot::PsciConduit;
+use moa_boot::{GicV3Config, IrqchipConfig, PsciConduit};
 use moa_sizes::Sizes;
+use moa_uapi::PhysAddr;
 
 use crate::{
     AARCH64, Capability, Codegen, CoreGroup, CoreParameters, Cpu, CpuModel, TargetParameters,
     TargetSpec, TranslationMode,
 };
+
+const CPUS: &[Cpu] = &[
+    Cpu { mpidr_affinity: 0x000, core_group: 0 },
+    Cpu { mpidr_affinity: 0x001, core_group: 0 },
+    Cpu { mpidr_affinity: 0x002, core_group: 0 },
+    Cpu { mpidr_affinity: 0x003, core_group: 0 },
+    Cpu { mpidr_affinity: 0x100, core_group: 1 },
+    Cpu { mpidr_affinity: 0x101, core_group: 1 },
+];
 
 /// Rockchip RK3399 的六核配置。
 /// CPU 拓扑、缓存行、GICv3 和 PSCI 通道参考 [Linux 设备树]。
@@ -26,6 +36,10 @@ pub(crate) const RK3399: TargetSpec = TargetSpec {
         // 非一致 DMA 采用 Linux arm64 的保守分配对齐。
         dma_cache_alignment_bytes: Some(u32::SZ_128),
     },
+    irqchip: IrqchipConfig::GicV3(GicV3Config::new(
+        PhysAddr::from(0xfee0_0000),
+        &GicV3Config::contiguous_redistributors::<{ CPUS.len() }>(PhysAddr::from(0xfef0_0000)),
+    )),
     enable: &[Capability::Gicv3, Capability::ErratumRk3399Gic],
     core_groups: &[
         CoreGroup {
@@ -66,14 +80,7 @@ pub(crate) const RK3399: TargetSpec = TargetSpec {
             user_codegen: USER_CODEGEN,
         },
     ],
-    cpus: &[
-        Cpu { mpidr_affinity: 0x000, core_group: 0 },
-        Cpu { mpidr_affinity: 0x001, core_group: 0 },
-        Cpu { mpidr_affinity: 0x002, core_group: 0 },
-        Cpu { mpidr_affinity: 0x003, core_group: 0 },
-        Cpu { mpidr_affinity: 0x100, core_group: 1 },
-        Cpu { mpidr_affinity: 0x101, core_group: 1 },
-    ],
+    cpus: CPUS,
 };
 
 const CORE_PARAMETERS: CoreParameters = CoreParameters {

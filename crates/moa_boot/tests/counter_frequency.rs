@@ -1,8 +1,9 @@
 //! 通过公开接口校验启动配置的计数器频率。
 
-use moa_boot::{BootConfig, PsciConduit};
+use moa_boot::{BootConfig, GicV2Config, IrqchipConfig, PsciConduit, validate_boot_config};
 use moa_cpucap::CpuCap;
 use moa_sizes::Sizes;
+use moa_uapi::PhysAddr;
 
 struct Board<const HZ: u32>;
 
@@ -19,15 +20,17 @@ impl<const HZ: u32> BootConfig for Board<HZ> {
     const ICACHE_MAINTENANCE_STEP_BYTES: u32 = u32::SZ_64;
     const DCACHE_MAINTENANCE_STEP_BYTES: u32 = u32::SZ_64;
     const CPU_CAP: CpuCap = CpuCap::NONE;
+    const IRQCHIP: IrqchipConfig =
+        IrqchipConfig::GicV2(GicV2Config::new(PhysAddr::from(0), PhysAddr::from(0)));
 }
 
 #[test]
 fn accepts_maximum_frequency() {
-    moa_boot::validate_boot_config::<Board<{ u32::MAX }>>(false);
+    validate_boot_config::<Board<{ u32::MAX }>>();
 }
 
 #[test]
 #[should_panic(expected = "COUNTER_FREQUENCY_HZ must be nonzero")]
 fn rejects_zero_frequency() {
-    moa_boot::validate_boot_config::<Board<0>>(false);
+    validate_boot_config::<Board<0>>();
 }

@@ -13,7 +13,7 @@ pub const FIRST_SPI: usize = 32;
 pub const MAX_GIC_IRQS: u32 = 1020;
 
 /// `GICv2` 分发器和 CPU 接口的物理寄存器布局。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GicV2Config {
     distributor: PhysAddr,
     cpu_interface: PhysAddr,
@@ -49,13 +49,15 @@ impl const MmioRanges<Self> for GicV2Config {
 }
 
 /// `GICv3` 分发器和重分发器的物理寄存器布局。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GicV3Config {
     distributor: PhysAddr,
     redistributors: &'static [PhysRange],
 }
 
 impl GicV3Config {
+    const REDISTRIBUTOR_BYTES: u64 = u64::SZ_128K;
+
     /// 使用分发器基址和按逻辑 CPU 编号排列的重分发器区间构造配置。
     ///
     /// # Panics
@@ -69,12 +71,28 @@ impl GicV3Config {
             assert!(
                 moa_align::is_aligned(start, u64::SZ_64K)
                     && end >= start
-                    && end - start >= u64::SZ_128K,
+                    && end - start >= Self::REDISTRIBUTOR_BYTES,
                 "invalid GICv3 redistributor range"
             );
             remaining = rest;
         }
         Self { distributor, redistributors }
+    }
+
+    /// 按物理地址顺序构造 `N` 个连续的 128 KiB 重分发器窗口。
+    ///
+    /// # Panics
+    /// 窗口的排他终点超出 `u64` 时触发。
+    pub const fn contiguous_redistributors<const N: usize>(mut base: PhysAddr) -> [PhysRange; N] {
+        let mut ranges = [PhysRange::from(base, 0); N];
+        let mut index = 0;
+        while index < N {
+            let range = PhysRange::from(base, Self::REDISTRIBUTOR_BYTES);
+            base = range.end;
+            ranges[index] = range;
+            index += 1;
+        }
+        ranges
     }
 
     /// 分发器物理基址。
@@ -98,7 +116,7 @@ impl const MmioRanges<Self> for GicV3Config {
 }
 
 /// 板型的中断控制器版本和物理寄存器布局。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IrqchipConfig {
     /// `GICv2` 使用 MMIO 访问 CPU 接口。
     /// `irqchip_data` 按逻辑核号存放每核一个字节的目标掩码。
@@ -106,4 +124,14 @@ pub enum IrqchipConfig {
     /// `GICv3` 使用系统寄存器访问 CPU 接口。
     /// `irqchip_data` 为空。
     GicV3(GicV3Config),
+}
+
+impl IrqchipConfig {
+    /// 返回中断控制器的 GIC 架构版本。
+    pub const fn version(&self) -> u8 {
+        match self {
+            Self::GicV2(_) => 2,
+            Self::GicV3(_) => 3,
+        }
+    }
 }

@@ -4,7 +4,7 @@
 use moa_cpucap::CpuCap;
 use moa_sizes::Sizes;
 
-use crate::PsciConduit;
+use crate::{IrqchipConfig, PsciConduit};
 
 /// `moatargets` 为启动镜像提供的编译期配置。
 ///
@@ -47,6 +47,11 @@ pub trait BootConfig {
 
     /// 该镜像启用的 CPU 能力。
     const CPU_CAP: CpuCap;
+
+    /// 板型共用的中断控制器类型和物理寄存器布局。
+    /// `GICv3` 须启用 `CPU_CAP.has_gicv3`，重分发器区间按逻辑 CPU 编号排列。
+    /// 从 `EL2` 启动时，`ID_AA64PFR0_EL1.GIC` 须非零。
+    const IRQCHIP: IrqchipConfig;
 }
 
 /// 缓存维护步长须为 4 字节至 128 KiB 之间的 2 的幂。
@@ -54,13 +59,13 @@ const fn valid_cache_step(bytes: u32) -> bool {
     bytes.is_power_of_two() && bytes >= u32::SZ_4 && bytes <= u32::SZ_128K
 }
 
-/// 校验镜像的公共配置。调用方按所选中断控制器报告是否使用 `GICv3`。
+/// 校验镜像的公共配置。
 ///
 /// # Panics
 ///
 /// 地址翻译、频率、DMA 对齐、缓存行或维护步长超出支持范围，
 /// 或配置的 CPU 能力无法使用所选中断控制器时触发。
-pub const fn validate_boot_config<C: BootConfig>(uses_gicv3: bool) {
+pub const fn validate_boot_config<C: BootConfig>() {
     let _ = pa_range(C::PA_BITS);
     assert!(C::VA_BITS == 48, "boot page tables require 48-bit VA");
     assert!(C::COUNTER_FREQUENCY_HZ != 0, "COUNTER_FREQUENCY_HZ must be nonzero");
@@ -84,7 +89,10 @@ pub const fn validate_boot_config<C: BootConfig>(uses_gicv3: bool) {
             && C::DCACHE_MAINTENANCE_STEP_BYTES <= C::DCACHE_LINE_BYTES,
         "invalid D-cache maintenance step"
     );
-    assert!(!uses_gicv3 || C::CPU_CAP.has_gicv3, "GICv3 requires CPU_CAP.has_gicv3");
+    assert!(
+        !matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)) || C::CPU_CAP.has_gicv3,
+        "GICv3 requires CPU_CAP.has_gicv3"
+    );
 }
 
 /// 核对本核通用计数器频率。

@@ -2,6 +2,8 @@
 
 use core::fmt;
 
+use moa_boot::IrqchipConfig;
+
 use crate::catalog::catalog;
 use crate::{
     BuildConfig, Capability, Codegen, CoreParameters, Status, TargetParameters,
@@ -77,6 +79,9 @@ pub struct TargetSpec {
     pub build: BuildConfig,
     /// 所有核心组共用的平台参数。
     pub parameters: TargetParameters,
+    /// 加载器与各核心组的内核共用的中断控制器布局。
+    /// `GICv3` 重分发器下标与 [`Self::cpus`] 一致。
+    pub irqchip: IrqchipConfig,
     /// 平台级显式能力选择。
     pub enable: &'static [Capability],
     /// 核心配置组，每组对应一份内核镜像。

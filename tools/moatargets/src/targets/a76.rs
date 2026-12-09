@@ -1,10 +1,13 @@
 use moa_boot::PsciConduit;
 use moa_sizes::Sizes;
 
+use super::a72::qemu_gicv3;
 use crate::{
     AARCH64, Capability, Codegen, CoreGroup, CoreParameters, Cpu, CpuModel, TargetParameters,
     TargetSpec, TranslationMode,
 };
+
+const CPU_COUNT: usize = 16;
 
 /// `A76` / `GICv3` 的 `EL2` 入口草案，显式选择 `CRC` 和 `LSE`。
 /// `QEMU` 10.2.1 无固件、直接 `-kernel` 加载裸镜像的入口探针为 `EL2`。
@@ -20,6 +23,7 @@ pub(crate) const A76: TargetSpec = TargetSpec {
         psci_conduit: PsciConduit::Smc,
         dma_cache_alignment_bytes: None,
     },
+    irqchip: qemu_gicv3::<CPU_COUNT>(),
     enable: &[Capability::Gicv3],
     core_groups: &[CoreGroup {
         model: CpuModel::CortexA76,
@@ -38,5 +42,5 @@ pub(crate) const A76: TargetSpec = TargetSpec {
         kernel_codegen: &[Codegen::Crc, Codegen::Lse],
         user_codegen: &[Codegen::Crc, Codegen::Lse],
     }],
-    cpus: &Cpu::sequential::<16>(),
+    cpus: &Cpu::sequential::<CPU_COUNT>(),
 };
