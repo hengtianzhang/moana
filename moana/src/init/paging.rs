@@ -224,6 +224,33 @@ unsafe fn alloc_table(memblock: &mut Memblock) -> Result<PhysAddr> {
     Ok(page)
 }
 
+/// 从 memblock 建立电源恢复用的恒等映射。
+///
+/// # Safety
+/// 启动恒等映射须覆盖分配器返回的物理页，内核镜像地址偏移须已初始化。
+#[moa_sec_macros::init]
+pub(super) unsafe fn init_resume_idmap(memblock: &mut Memblock) -> Result<PhysAddr> {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            unsafe extern "C" {
+                static __text_start: u8;
+                static __text_end: u8;
+            }
+            let text = PhysRange {
+                start: arch::kernel_to_phys((&raw const __text_start).addr() as u64),
+                end: arch::kernel_to_phys((&raw const __text_end).addr() as u64),
+            };
+            // SAFETY: 启动恒等映射覆盖分配页，页表由本核独占。
+            let pgd = unsafe { alloc_table(memblock)? };
+            let mut tables = PageTables { pgd, memblock };
+            // 恢复入口打开 MMU 后只在恒等地址取指，随即跳到常驻 TTBR1。
+            tables.map_blocks::<PMD_SIZE>(&text, 0, Descriptor::KERNEL_BLOCK)?;
+            Ok(pgd)
+        }
+        _ => { let _ = memblock; unreachable!() }
+    }
+}
+
 /// 从 memblock 分配本核页表，三个窗口建好后安装一次 PGD。
 ///
 /// # Safety

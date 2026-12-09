@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 运行期物理恢复入口。本核栈、内核映像、启动恒等页表须保留在 RAM 中。
+//! 运行期物理恢复入口。本核栈、内核映像、恢复恒等页表须保留在 RAM 中。
 
 use moa_boot::PsciFunction;
 use moa_uapi::PhysAddr;
@@ -10,6 +10,7 @@ use crate::config::KernelConfig;
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct Resume {
+    /// 内核分配的恢复恒等映射根表物理地址。
     pub(crate) idmap: u64,
     tcr: u64,
     ttbr1: u64,

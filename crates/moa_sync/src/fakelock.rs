@@ -71,8 +71,4 @@ impl<T: ?Sized> FakeLock<T> {
         // SAFETY: 调用方保证已发布且借用期间无独占访问。
         unsafe { &*self.data.get() }
     }
-
-    /// 消费 guard，结束独占借用；没有实际解锁动作。
-    #[inline(always)]
-    pub const fn fake_unlock(_guard: FakeLockGuard<'_, T>) {}
 }

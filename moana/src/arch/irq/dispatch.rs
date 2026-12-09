@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 按内核编译期配置选择中断控制器。
 
-use moa_boot::{BootCpu, IrqchipConfig, MmioRanges};
+use moa_boot::{BootCpu, GicV2Config, IrqchipConfig, MmioRanges};
 use moa_time::Tick;
 use moa_uapi::{IpiNumber, PhysRange};
 
@@ -131,24 +131,16 @@ pub(crate) unsafe fn irqchip_set_masked<C: KernelConfig>(cpuid: usize, intid: u3
     }
 }
 
-#[inline(always)]
-fn irqchip_ipi_group_count<C: KernelConfig>(cpus: &[BootCpu]) -> usize {
-    match &C::IRQCHIP {
-        IrqchipConfig::GicV2(_) => GicV2::ipi_group_count(cpus),
-        IrqchipConfig::GicV3(_) => GicV3::ipi_group_count(cpus),
-    }
-}
-
 pub(crate) fn irqchip_encode_ipi<C: KernelConfig>(
     number: IpiNumber,
     selected: impl Iterator<Item = usize>,
     cpus: &[BootCpu],
-    sgi_targets: &[u8],
+    irqchip_data: &[u8],
     operands: &mut [u64],
 ) -> usize {
     match &C::IRQCHIP {
         IrqchipConfig::GicV2(_) => {
-            GicV2::encode_ipi(number, selected.map(|cpu| sgi_targets[cpu]), operands)
+            GicV2::encode_ipi(number, selected.map(|cpu| irqchip_data[cpu]), operands)
         },
         IrqchipConfig::GicV3(_) => {
             GicV3::encode_ipi(number, selected.map(|cpu| cpus[cpu].affinity), operands)
@@ -200,14 +192,16 @@ pub(crate) unsafe fn irqchip_suspend<C: KernelConfig>(
 }
 
 #[moa_sec_macros::init]
-pub(crate) fn irqchip_init_ipi<C: KernelConfig>(
-    cpus: &[BootCpu],
-    boot_data: &[u8],
-    sgi_targets: &mut [u8],
-) -> usize {
+pub(crate) fn irqchip_init_ipi<C: KernelConfig>(cpus: &[BootCpu], irqchip_data: &[u8]) -> usize {
     match &C::IRQCHIP {
-        IrqchipConfig::GicV2(_) => sgi_targets[..cpus.len()].copy_from_slice(boot_data),
-        IrqchipConfig::GicV3(_) => assert!(boot_data.is_empty()),
+        IrqchipConfig::GicV2(_) => {
+            assert!(cpus.len() <= GicV2Config::MAX_CPUS);
+            assert_eq!(irqchip_data.len(), cpus.len());
+            GicV2::ipi_group_count(cpus)
+        },
+        IrqchipConfig::GicV3(_) => {
+            assert!(irqchip_data.is_empty());
+            GicV3::ipi_group_count(cpus)
+        },
     }
-    irqchip_ipi_group_count::<C>(cpus)
 }

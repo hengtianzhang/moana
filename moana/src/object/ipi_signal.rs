@@ -97,12 +97,9 @@ impl IpiSignalCap {
 
 impl KernelState {
     #[moa_sec_macros::init]
-    pub(crate) fn init_ipi<C: KernelConfig>(&mut self, irqchip_data: &[u8]) {
-        self.irq.sgi_groups = arch::irqchip_init_ipi::<C>(
-            self.topology.cpus,
-            irqchip_data,
-            &mut self.irq.sgi_targets,
-        );
+    pub(crate) fn init_ipi<C: KernelConfig>(&mut self, irqchip_data: &'static [u8]) {
+        self.irq.sgi_groups = arch::irqchip_init_ipi::<C>(self.topology.cpus, irqchip_data);
+        self.irq.irqchip_data = irqchip_data;
     }
 
     pub(super) unsafe fn configure_ipi_signal<C: KernelConfig>(
@@ -167,7 +164,7 @@ impl KernelState {
                 number,
                 selected,
                 cpus,
-                &self.irq.sgi_targets,
+                self.irq.irqchip_data,
                 operands,
             );
             let physical = signal.as_raw().physical_address();

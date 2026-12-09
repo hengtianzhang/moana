@@ -4,7 +4,6 @@
 use moa_time::Tick;
 
 use super::KernelState;
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::object::{IrqState, NotificationCap, Tcb};
@@ -12,8 +11,8 @@ use crate::object::{IrqState, NotificationCap, Tcb};
 /// 本核中断控制器及各中断号的交付状态。
 #[derive(Debug)]
 pub(crate) struct Interrupts {
-    /// `GICv2` 按逻辑核号排列的硬件目标位。
-    pub(crate) sgi_targets: [u8; u8::BITS as usize],
+    /// 加载器交接的中断控制器私有数据，存放在常驻 RAM。
+    pub(crate) irqchip_data: &'static [u8],
     /// 启动拓扑能组成的 SGI 目标组数量。
     pub(crate) sgi_groups: usize,
     pub(crate) lines: &'static mut [*mut IrqState],
@@ -22,12 +21,7 @@ pub(crate) struct Interrupts {
 
 impl Interrupts {
     pub(super) const fn new() -> Self {
-        Self {
-            sgi_targets: [0; u8::BITS as usize],
-            sgi_groups: 0,
-            lines: &mut [],
-            routed_spis: &[],
-        }
+        Self { irqchip_data: &[], sgi_groups: 0, lines: &mut [], routed_spis: &[] }
     }
 }
 
@@ -51,10 +45,7 @@ impl KernelState {
         unsafe {
             self.account::<C>(current, now);
             if let Some(&state) = self.irq.lines.get(irq as usize) {
-                #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-                {
-                    arch::irqchip_set_masked::<C>(self.cpuid, irq, true);
-                }
+                arch::irqchip_set_masked::<C>(self.cpuid, irq, true);
                 if !state.is_null() {
                     (*state).enabled_by_ack = false;
                     if let Some(cap) = NotificationCap::checked_from(&(*state).notification.cap) {

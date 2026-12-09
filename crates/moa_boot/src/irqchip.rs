@@ -21,7 +21,7 @@ pub struct GicV2Config {
 
 impl GicV2Config {
     /// `GICD_ITARGETSR` 为每条 SPI 提供的 CPU 目标位数。
-    pub const MAX_CPUS: usize = u8::BITS as usize;
+    pub const MAX_CPUS: usize = 8;
 
     /// 以 4 KiB 的 `GICD` 和 8 KiB 的 `GICC` 窗口基址构造配置。
     pub const fn new(distributor: PhysAddr, cpu_interface: PhysAddr) -> Self {

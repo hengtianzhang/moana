@@ -90,10 +90,11 @@ fn scalar_value_remains_at_offset_zero_for_boot_assembly() {
 #[test]
 fn fake_lock_supports_serial_writes_and_shared_frozen_reads() {
     let data = FakeLock::new(vec![1, 2]);
-    // SAFETY: 尚无线程和其他借用。
-    let mut guard = unsafe { data.fake_lock() };
-    guard.push(3);
-    FakeLock::fake_unlock(guard);
+    {
+        // SAFETY: 尚无线程和其他借用。
+        let mut guard = unsafe { data.fake_lock() };
+        guard.push(3);
+    }
     thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {

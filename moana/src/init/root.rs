@@ -4,7 +4,6 @@ use core::{ptr, slice};
 
 use moa_boot::{BootCpu, BootInfo, FIRST_SPI, MAX_GIC_IRQS};
 use moa_sizes::Sizes;
-use moa_sync::FakeLock;
 use moa_time::Tick;
 use moa_uapi::{
     BootMemory, BootMemoryKind, BootSlots, BootTable, CAP_ADDRESS_BITS, CapData, CapRights,
@@ -139,6 +138,24 @@ unsafe fn allocate<T>(memblock: &mut Memblock, bytes: u64, align: u64) -> *mut T
         ptr::write_bytes(address as *mut u8, 0, arch::word_to_usize(bytes));
     }
     address as *mut T
+}
+
+/// 将启动表复制到本核的常驻 RAM。
+///
+/// # Safety
+/// RAM 窗口须已安装，表项须占用存储。分配区须保留至本内核停止使用。
+#[moa_sec_macros::init]
+unsafe fn copy_boot_table<T: Copy + 'static>(memblock: &mut Memblock, table: &[T]) -> &'static [T] {
+    if table.is_empty() {
+        return &[];
+    }
+    let storage = memblock.alloc(size_of_val(table) as u64, align_of::<T>() as u64).unwrap();
+    let dest = arch::phys_to_virt_ptr::<T>(storage);
+    // SAFETY: memblock 保留与启动表不相交的常驻内存，复制后仅共享读取。
+    unsafe {
+        dest.copy_from_nonoverlapping(table.as_ptr(), table.len());
+        slice::from_raw_parts(dest, table.len())
+    }
 }
 
 #[moa_sec_macros::init]
@@ -302,23 +319,14 @@ pub(super) unsafe fn start<C: KernelConfig>(
 ) -> ! {
     let cpus = unsafe { boot::boot_table::<BootCpu>(boot, boot.cpus) };
     let spis = unsafe { boot::boot_table::<u16>(boot, boot.spi_intids) };
-    unsafe {
+    let tcb = unsafe {
         let pages = paging::init_root_vspace(memblock, boot).unwrap();
+        let resume_idmap = paging::init_resume_idmap(memblock).unwrap();
         paging::init_paging::<C>(memblock, image).unwrap();
         let mut k = KERNEL.fake_lock();
+        k.power.resume.idmap = resume_idmap.value();
 
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-        {
-            k.power.resume.idmap = boot.idmap_pgd.value();
-        }
-
-        // 在启动信息可回收前，将拓扑复制到本核的常驻 RAM。
-        let bytes = size_of_val(cpus) as u64;
-        let storage = memblock.alloc(bytes, align_of::<BootCpu>() as u64).unwrap();
-        let dest = arch::phys_to_virt(storage) as *mut BootCpu;
-        dest.copy_from_nonoverlapping(cpus.as_ptr(), cpus.len());
-        let cpus = slice::from_raw_parts(dest, cpus.len());
-        k.topology.cpus = cpus;
+        k.topology.cpus = copy_boot_table(memblock, cpus);
 
         let irq_count = boot.irq_count as usize;
         assert!(
@@ -344,7 +352,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         k.irq.routed_spis = routes;
 
         let irqchip_data = boot::boot_table::<u8>(boot, boot.irqchip_data);
-        k.init_ipi::<C>(irqchip_data);
+        k.init_ipi::<C>(copy_boot_table(memblock, irqchip_data));
         if C::DEEP_SLEEP.is_some_and(|state| state.save_distributor) {
             let (bytes, align) = arch::irqchip_spi_snapshot_layout::<C>(irq_count);
             if bytes != 0 {
@@ -391,9 +399,10 @@ pub(super) unsafe fn start<C: KernelConfig>(
         let now = arch::counter();
         let budget = Tick::from((u64::from(C::COUNTER_FREQUENCY_HZ) / 100).max(1));
         (*sc).refills.configure(now, budget, Tick::ZERO, 4, false, false);
-        FakeLock::fake_unlock(k);
-        arch::begin::<C>(tcb)
-    }
+        tcb
+    };
+    // SAFETY: 内核状态的独占借用已结束，根线程和返回现场均已就绪。
+    unsafe { arch::begin::<C>(tcb) }
 }
 
 #[cfg(test)]
