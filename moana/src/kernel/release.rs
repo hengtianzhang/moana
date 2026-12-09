@@ -137,6 +137,7 @@ mod tests {
                     Tick::from(100),
                     2,
                     false,
+                    false,
                 );
                 threads[i].domain = u8::from(i == 65);
                 threads[i].priority = if i == 66 { 255 } else { 4 };

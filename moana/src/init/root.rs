@@ -383,7 +383,8 @@ pub(super) unsafe fn start<C: KernelConfig>(
         let mappings = MappingSlots::new(&pages, stack_base);
         let (cnode, radix) = root_cnode(memblock, &pages, &mappings, tcb, sc, pool);
         mappings.install(&pages, stack_base, cnode);
-        (*tcb).set_buffer_address(pages.ipc_address);
+        let frame = FrameCap::unchecked_from((*tcb).cap(TcbSlot::IpcBuffer));
+        (*tcb).ipcbuf = frame.ipc_buffer_at(pages.ipc_address);
         let info_address =
             publish_regions::<C>(memblock, boot, &pages, &mappings, cnode, radix, spis);
         (*tcb).frame = TrapFrame::root(boot.root_task.entry, info_address);
@@ -391,7 +392,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         k.context.active_mmu = arch::ttbr0_value(pages.pgd.value(), ROOT_ASID);
         let now = arch::counter();
         let budget = Tick::from((u64::from(C::COUNTER_FREQUENCY_HZ) / 100).max(1));
-        (*sc).refills.configure(now, budget, Tick::ZERO, 4, false);
+        (*sc).refills.configure(now, budget, Tick::ZERO, 4, false, false);
         FakeLock::fake_unlock(k);
         arch::begin::<C>(tcb)
     }

@@ -4,7 +4,7 @@ use core::{mem, ptr};
 
 use moa_uapi::UserContext;
 
-use super::regs::SPSR_SS;
+use super::regs::{SPSR_NZCV, SPSR_SS};
 
 /// EL0 的整数寄存器现场。ELR 保留硬件返回地址，SVC 的指令地址为 ELR 减 4。
 #[repr(C, align(16))]
@@ -29,6 +29,12 @@ impl TrapFrame {
         unsafe {
             ptr::from_ref(&self.user).byte_add(UserContext::RESERVED_OFFSET).cast::<u64>().read()
         }
+    }
+
+    /// 只保留用户提供的 NZCV，按内核的单步设置返回 `AArch64` `EL0t`。
+    pub(crate) const fn sanitize_spsr(&mut self, single_step: bool) {
+        let stepping = if single_step { SPSR_SS } else { 0 };
+        self.user.spsr = (self.user.spsr & SPSR_NZCV) | stepping;
     }
 
     pub(crate) const fn set_single_step(&mut self, enabled: bool) {
@@ -90,6 +96,17 @@ mod tests {
     use core::{array, ptr};
 
     use super::TrapFrame;
+
+    #[test]
+    fn sanitize_spsr_keeps_only_nzcv_and_kernel_step() {
+        let mut frame = TrapFrame::EMPTY;
+        frame.user.spsr = 0xffff_ffff_afff_ffff;
+        frame.sanitize_spsr(false);
+        assert_eq!(frame.user.spsr, 0xa000_0000);
+
+        frame.sanitize_spsr(true);
+        assert_eq!(frame.user.spsr, 0xa020_0000);
+    }
 
     #[test]
     fn register_transfer_follows_user_abi_and_preserves_fault_ip() {

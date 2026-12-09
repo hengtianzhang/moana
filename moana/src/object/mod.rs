@@ -39,6 +39,6 @@ pub(crate) use power_control::PowerControlCap;
 pub(crate) use reply::{Reply, ReplyCap};
 pub(crate) use sched_context::{Refill, SchedContext, SchedContextCap};
 pub(crate) use sched_control::SchedControlCap;
-pub(crate) use tcb::{Tcb, TcbCap, TcbSlot, ThreadState, sanitize_context};
+pub(crate) use tcb::{Tcb, TcbCap, TcbSlot, ThreadState};
 pub(crate) use untyped::{UntypedCap, UntypedRegion};
 pub(crate) use vspace::VSpaceCap;

@@ -9,6 +9,14 @@ use crate::arch;
 use crate::kernel::CapabilityKind;
 use crate::object::{FrameCap, Tcb, TcbSlot};
 
+impl FrameCap {
+    /// 将 IPC buffer 的帧内偏移换算为内核线性地址。
+    pub(crate) const fn ipc_buffer_at(&self, address: u64) -> *mut IpcBuffer {
+        let offset = address & ((1 << self.size_bits()) - 1);
+        arch::phys_to_virt_ptr(PhysAddr::from(self.physical() + offset))
+    }
+}
+
 impl Tcb {
     pub(crate) unsafe fn message_word(&self, index: usize) -> u64 {
         // SAFETY: 调用方保证有效线程；index 在消息头限制的有效前缀内。
@@ -54,18 +62,6 @@ impl Tcb {
             arch::word_to_usize(MessageInfo::MAX_MRS)
         };
         length.min(max)
-    }
-
-    /// 安装或清空内部 Frame 槽后，记录 IPC buffer 在内核线性映射中的位置。
-    pub(crate) const fn set_buffer_address(&mut self, user_address: u64) {
-        self.ipcbuf = if user_address != 0
-            && let Some(cap) = FrameCap::checked_from(self.cap(TcbSlot::IpcBuffer))
-        {
-            let offset = user_address & ((1 << cap.size_bits()) - 1);
-            arch::phys_to_virt_ptr(PhysAddr::from(cap.physical() + offset))
-        } else {
-            ptr::null_mut()
-        };
     }
 
     pub(crate) const fn ipc_buffer(&self, write: bool) -> *mut IpcBuffer {

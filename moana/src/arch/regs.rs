@@ -3,6 +3,8 @@
 
 use moa_time::Tick;
 
+/// `SPSR_EL1` 中保存的条件标志。
+pub(super) const SPSR_NZCV: u64 = 0xf000_0000;
 /// `SPSR_EL1.SS` 控制返回用户态时的软件单步状态。
 pub(super) const SPSR_SS: u64 = 1 << 21;
 

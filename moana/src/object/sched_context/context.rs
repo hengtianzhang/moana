@@ -260,7 +260,14 @@ mod tests {
         unsafe {
             let mut contexts = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
             for i in 0..2 {
-                contexts[i].refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false);
+                contexts[i].refills.configure(
+                    Tick::ZERO,
+                    Tick::from(10),
+                    Tick::ZERO,
+                    2,
+                    false,
+                    false,
+                );
                 threads[i].state = ThreadState::Runnable;
                 kernel.bind_sc(ptr::null_mut(), &raw mut contexts[i], &raw mut threads[i]);
             }

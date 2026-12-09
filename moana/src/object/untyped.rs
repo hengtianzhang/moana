@@ -390,7 +390,6 @@ impl KernelState {
             let device = parent.is_device();
             match ty {
                 ObjectType::Untyped => parent.child_untyped(physical, layout.size).into_raw(),
-                // TCB 初始化包含整块拷贝，单独调用可避免其他分支保存寄存器。
                 ObjectType::Tcb => TcbCap::retype(physical).into_raw(),
                 ObjectType::Endpoint => {
                     ptr::write(arch::phys_to_virt_ptr(physical), Endpoint::new());

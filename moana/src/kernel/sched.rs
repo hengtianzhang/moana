@@ -212,28 +212,40 @@ impl KernelState {
         // SAFETY: SC 及其 owner 属于同一内核，链接稳定。
         unsafe {
             let thread = (*sc).owner;
-            if thread.is_null() {
-                return;
+            // 未配置的 SC 没有可排队的预算。
+            if !thread.is_null() && (*sc).refills.is_configured() {
+                self.refresh_sc_owner(current, thread, (*sc).refills.front().ready);
             }
-            self.remove_release(thread);
-            if (*thread).state != ThreadState::Runnable || !(*sc).refills.is_configured() {
-                self.dequeue_ready(thread);
-                return;
-            }
-            if (*sc).refills.ready(self.sched.accounted_at) {
-                if thread != current {
-                    self.enqueue_ready(thread);
-                }
-                return;
-            }
-            self.queue_refill(thread, sc);
         }
     }
 
-    pub(super) unsafe fn queue_refill(&mut self, thread: *mut Tcb, sc: *mut SchedContext) {
+    /// 按已配置的环首截止点更新 SC 持有者的队列位置。
+    ///
+    /// # Safety
+    /// thread 须为有效的 SC 持有者。截止点须取自当前补充环。
+    pub(crate) unsafe fn refresh_sc_owner(
+        &mut self,
+        current: *mut Tcb,
+        thread: *mut Tcb,
+        deadline: Tick,
+    ) {
+        // SAFETY: 调用方保证线程、SC 和队列由本核独占。
+        unsafe {
+            self.remove_release(thread);
+            if (*thread).state != ThreadState::Runnable {
+                self.dequeue_ready(thread);
+            } else if deadline > self.sched.accounted_at {
+                self.queue_refill(thread, deadline);
+            } else if thread != current && !(*thread).queued {
+                (*thread).queued = true;
+                self.append_ready(thread, thread);
+            }
+        }
+    }
+
+    pub(super) unsafe fn queue_refill(&mut self, thread: *mut Tcb, deadline: Tick) {
         unsafe {
             self.dequeue_ready(thread);
-            let deadline = (*sc).refills.front().ready;
             self.insert_release(thread, deadline);
         }
     }
@@ -383,8 +395,8 @@ mod tests {
         unsafe {
             let mut first_sc = SchedContext::new(first_refills.as_mut_ptr(), 2);
             let mut second_sc = SchedContext::new(second_refills.as_mut_ptr(), 2);
-            first_sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false);
-            second_sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false);
+            first_sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false, false);
+            second_sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut first_sc, &raw mut first);
             kernel.bind_sc(ptr::null_mut(), &raw mut second_sc, &raw mut second);
             first.state = ThreadState::Runnable;
@@ -417,6 +429,7 @@ mod tests {
                     Tick::from(100),
                     2,
                     false,
+                    false,
                 );
                 threads[i].state = ThreadState::Runnable;
                 kernel.bind_sc(ptr::null_mut(), &raw mut contexts[i], &raw mut threads[i]);
@@ -424,8 +437,15 @@ mod tests {
             assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(10)));
             kernel.unbind_sc_thread(&raw mut contexts[4]);
             assert_eq!(kernel.sched.release.waiting.tail, &raw mut threads[0]);
-            contexts[0].refills.configure(Tick::from(20), Tick::from(1), Tick::from(100), 2, false);
-            kernel.refresh_sc(ptr::null_mut(), &raw mut contexts[0]);
+            let ready = contexts[0].refills.configure(
+                Tick::from(20),
+                Tick::from(1),
+                Tick::from(100),
+                2,
+                false,
+                false,
+            );
+            kernel.refresh_sc_owner(ptr::null_mut(), &raw mut threads[0], ready);
             for (index, deadline) in [(2, 10), (1, 20), (3, 20), (0, 20)] {
                 let first = kernel.sched.release.waiting.head;
                 assert_eq!(first, &raw mut threads[index]);
@@ -447,7 +467,7 @@ mod tests {
         // SAFETY: SC 数组和线程保持地址稳定，所有入口时间单调。
         unsafe {
             let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
-            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::from(100), 2, false);
+            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::from(100), 2, false, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut sc, &raw mut thread);
             thread.state = ThreadState::Runnable;
             kernel.account::<TestBoard>(&raw mut thread, Tick::from(3));
@@ -472,8 +492,8 @@ mod tests {
         unsafe {
             let mut first_sc = SchedContext::new(first_refills.as_mut_ptr(), 2);
             let mut second_sc = SchedContext::new(second_refills.as_mut_ptr(), 2);
-            first_sc.refills.configure(Tick::ZERO, Tick::from(100), Tick::ZERO, 2, false);
-            second_sc.refills.configure(Tick::ZERO, Tick::from(100), Tick::ZERO, 2, false);
+            first_sc.refills.configure(Tick::ZERO, Tick::from(100), Tick::ZERO, 2, false, false);
+            second_sc.refills.configure(Tick::ZERO, Tick::from(100), Tick::ZERO, 2, false, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut first_sc, &raw mut first);
             kernel.bind_sc(ptr::null_mut(), &raw mut second_sc, &raw mut second);
             kernel.sched.domains.entries[0] = DomainEntry { domain: 0, duration: Tick::from(10) };
@@ -506,7 +526,7 @@ mod tests {
         // SAFETY: 构造一条有效的 SC 绑定和延期读取链，删除发生在对象销毁之前。
         unsafe {
             let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
-            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::from(100), 2, false);
+            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::from(100), 2, false, false);
             kernel.bind_sc(ptr::null_mut(), &raw mut sc, &raw mut owner);
             sc.notification = &raw mut notification;
             notification.sc = &raw mut sc;

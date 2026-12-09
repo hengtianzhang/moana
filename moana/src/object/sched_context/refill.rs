@@ -47,16 +47,8 @@ impl RefillQueue {
         self.config >> 1
     }
 
-    const fn set_capacity(&mut self, capacity: usize) {
-        self.config = (capacity << 1) | (self.config & 1);
-    }
-
     pub(crate) const fn sporadic(&self) -> bool {
         self.config & 1 != 0
-    }
-
-    pub(crate) const fn set_sporadic(&mut self, sporadic: bool) {
-        self.config = (self.config & !1) | sporadic as usize;
     }
 
     /// 读取环首记录。
@@ -134,6 +126,8 @@ impl RefillQueue {
         }
     }
 
+    /// 配置补充环并返回环首预算的可用时刻。
+    ///
     /// # Safety
     /// `budget` 须大于零，`capacity` 须在已分配的槽数内且至少为二。
     /// `preserve` 为真时，环须已配置并已结算旧预算。
@@ -143,8 +137,9 @@ impl RefillQueue {
         budget: Tick,
         period: Tick,
         capacity: usize,
+        sporadic: bool,
         preserve: bool,
-    ) {
+    ) -> Tick {
         // SAFETY: 调用方已校验预算与容量，并已结算旧 SC。
         unsafe {
             let initial = if preserve {
@@ -154,17 +149,19 @@ impl RefillQueue {
                 Refill { ready: now, amount: budget }
             };
             self.head = 0;
-            self.length = 1;
-            self.set_capacity(capacity);
+            self.config = (capacity << 1) | usize::from(sporadic);
             self.period = period;
             *self.entries = initial;
-            if period == Tick::ZERO || initial.amount < budget {
+            self.length = if period == Tick::ZERO || initial.amount < budget {
                 self.entries.add(1).write(Refill {
                     ready: initial.ready.saturating_add(period),
                     amount: budget - initial.amount,
                 });
-                self.length = 2;
-            }
+                2
+            } else {
+                1
+            };
+            initial.ready
         }
     }
 
@@ -295,16 +292,21 @@ mod tests {
     }
 
     #[test]
-    fn minimum_sc_keeps_two_refills_and_preserves_the_sporadic_flag() {
+    fn configure_updates_capacity_and_sporadic_flag_together() {
         assert!(size_of::<SchedContext>() + 2 * size_of::<Refill>() <= usize::SZ_128);
-        let mut storage = [Refill::EMPTY; 2];
-        // SAFETY: 两个补充项在此 SC 的使用期间保持独占且地址稳定。
-        let mut sc = unsafe { SchedContext::new(storage.as_mut_ptr(), storage.len()) };
-        sc.refills.set_sporadic(true);
-        sc.refills.set_capacity(storage.len());
-        assert!(sc.refills.sporadic());
-        sc.refills.set_sporadic(false);
-        assert_eq!(sc.refills.capacity(), 2);
+        let mut storage = [Refill::EMPTY; 4];
+        // SAFETY: 数组覆盖两种配置的容量，SC 独占环。
+        unsafe {
+            let mut sc = SchedContext::new(storage.as_mut_ptr(), storage.len());
+            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::from(100), 4, true, false);
+            assert!(sc.refills.sporadic());
+            assert_eq!(sc.refills.capacity(), 4);
+            assert_eq!(sc.refills.length, 1);
+            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false, false);
+            assert!(!sc.refills.sporadic());
+            assert_eq!(sc.refills.capacity(), 2);
+            assert_eq!(sc.refills.length, 2);
+        }
     }
 
     #[test]
@@ -313,7 +315,7 @@ mod tests {
         // SAFETY: 存储地址在整个测试期间稳定且由一个 SC 独占。
         unsafe {
             let mut sc = SchedContext::new(storage.as_mut_ptr(), storage.len());
-            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::from(100), 2, false);
+            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::from(100), 2, false, false);
             assert!(!sc.charge(Tick::from(3)));
             sc.refills.unblock(Tick::from(50));
             assert!(!sc.charge(Tick::from(3)));
@@ -340,9 +342,17 @@ mod tests {
         // SAFETY: 数组覆盖两种配置的容量，SC 独占环。
         unsafe {
             let mut sc = SchedContext::new(storage.as_mut_ptr(), storage.len());
-            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::from(100), 4, false);
+            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::from(100), 4, false, false);
             sc.charge(Tick::from(8));
-            sc.refills.configure(Tick::from(8), Tick::from(20), Tick::from(200), 2, true);
+            let ready = sc.refills.configure(
+                Tick::from(8),
+                Tick::from(20),
+                Tick::from(200),
+                2,
+                false,
+                true,
+            );
+            assert_eq!(ready, Tick::from(8));
             assert_eq!(sc.refills.budget(), Tick::from(20));
             assert_eq!(storage[0], Refill { ready: Tick::from(8), amount: Tick::from(2) });
             assert_eq!(storage[1], Refill { ready: Tick::from(208), amount: Tick::from(18) });
@@ -359,7 +369,7 @@ mod tests {
         // SAFETY: 与构造 SC 相同的独占存储保证。
         unsafe {
             let mut sc = SchedContext::new(storage.as_mut_ptr(), storage.len());
-            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false);
+            sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false, false);
             assert!(!sc.charge(Tick::from(3)));
             assert_eq!(storage[0].amount, Tick::from(7));
             assert!(sc.charge(Tick::from(18)));

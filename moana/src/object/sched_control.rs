@@ -48,22 +48,23 @@ impl KernelState {
                 return Err(InvocationError::range(0, max_extra));
             }
             let sc = cap.context();
+            let owner = (*sc).owner;
             let preserve = (*sc).refills.is_configured()
-                && (!(*sc).owner.is_null()
-                    || !(*sc).notification.is_null()
-                    || !(*sc).reply.is_null());
+                && (!owner.is_null() || !(*sc).notification.is_null() || !(*sc).reply.is_null());
             let badge = request.word(3);
             let flags = request.word(4);
-            (*sc).refills.configure(
+            let deadline = (*sc).refills.configure(
                 self.sched.accounted_at,
                 budget,
                 period,
                 arch::word_to_usize(extra + SchedContext::MIN_REFILLS),
+                flags & SchedContextFlags::SPORADIC.value() != 0,
                 preserve,
             );
             (*sc).badge = badge;
-            (*sc).refills.set_sporadic(flags & SchedContextFlags::SPORADIC.value() != 0);
-            self.refresh_sc(request.thread, sc);
+            if !owner.is_null() {
+                self.refresh_sc_owner(request.thread, owner, deadline);
+            }
             Ok(())
         }
     }

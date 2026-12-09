@@ -18,8 +18,8 @@ use super::{
 use crate::arch::{self, TrapFrame};
 use crate::config::KernelConfig;
 use crate::kernel::{
-    Cap, CapabilityKind, CapabilitySlot, FaultState, KernelState, PendingSend, RawCap, ThreadLinks,
-    WaitQueue,
+    Cap, CapabilityKind, CapabilitySlot, FaultState, KernelState, Mapping, PendingSend, RawCap,
+    ThreadLinks, WaitQueue,
 };
 use crate::syscall::{Invocation, InvocationError, Result};
 
@@ -145,6 +145,16 @@ impl Tcb {
         &self.slots[slot.value()].cap
     }
 
+    /// 根据目标线程的调试状态规范用户现场。
+    ///
+    /// # Safety
+    /// 已绑定的调试上下文须仍然有效，并由本核维护。
+    pub(crate) unsafe fn sanitize_context(&mut self) {
+        // SAFETY: 调用方保活调试上下文，空指针表示未绑定。
+        let single_step = unsafe { self.debug.as_ref() }.is_some_and(|d| d.step.remaining != 0);
+        self.frame.sanitize_spsr(single_step);
+    }
+
     /// 读取本核当前 TCB 的指针，空指针表示尚未选中线程。
     #[inline(always)]
     pub(crate) fn current() -> *mut Self {
@@ -205,12 +215,13 @@ impl TcbCap {
     }
 
     /// # Safety
-    /// 地址须指向对齐且由本核独占的 TCB 存储。
-    #[inline(never)]
+    /// 地址须指向已清零、对齐且由本核独占的 TCB 存储。
     pub(super) const unsafe fn retype(physical: PhysAddr) -> Self {
-        // SAFETY: Retype 已验证存储范围，初始化后才发布能力。
+        // SAFETY: Retype 已清零 TCB 存储。枚举初始化后才发布能力。
         unsafe {
-            arch::phys_to_virt_ptr::<Tcb>(physical).write(Tcb::STOPPED);
+            let thread = arch::phys_to_virt_ptr::<Tcb>(physical);
+            (&raw mut (*thread).state).write(ThreadState::Inactive);
+            FaultState::init_zeroed(&raw mut (*thread).fault);
             Self::new_tcb(physical)
         }
     }
@@ -365,7 +376,12 @@ impl KernelState {
                 cnode_source,
                 &cnode,
             )?;
-            self.replace_vspace::<C>(request.thread, thread, vspace_source, &vspace)?;
+            self.replace_thread_cap::<C>(
+                request.thread,
+                &raw mut (*thread).slots[TcbSlot::VSpace.value()],
+                vspace_source,
+                &vspace,
+            )?;
             self.replace_ipc_buffer::<C>(
                 request.thread,
                 thread,
@@ -377,7 +393,7 @@ impl KernelState {
             user.sp = sp;
             user.pc = pc;
             user.x[0] = arg0;
-            sanitize_context(thread);
+            (*thread).sanitize_context();
             Ok(())
         }
     }
@@ -425,7 +441,12 @@ impl KernelState {
         unsafe {
             let source = request.extra[0];
             let cap = Self::vspace_cap(source)?;
-            self.replace_vspace::<C>(request.thread, thread, source, &cap)
+            self.replace_thread_cap::<C>(
+                request.thread,
+                &raw mut (*thread).slots[TcbSlot::VSpace.value()],
+                source,
+                &cap,
+            )
         }
     }
 
@@ -437,24 +458,6 @@ impl KernelState {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             Self::derive_cap(source, cap)
-        }
-    }
-
-    unsafe fn replace_vspace<C: KernelConfig>(
-        &mut self,
-        current: *mut Tcb,
-        thread: *mut Tcb,
-        source: *mut CapabilitySlot,
-        cap: &RawCap,
-    ) -> Result<()> {
-        // SAFETY: 目标 TCB 有效，源槽和派生能力已经校验。
-        unsafe {
-            self.replace_thread_cap::<C>(
-                current,
-                &raw mut (*thread).slots[TcbSlot::VSpace.value()],
-                source,
-                cap,
-            )
         }
     }
 
@@ -474,7 +477,11 @@ impl KernelState {
                 source,
                 cap,
             )?;
-            (*thread).set_buffer_address(address);
+            (*thread).ipcbuf = if address == 0 {
+                ptr::null_mut()
+            } else {
+                FrameCap::unchecked_from(cap).ipc_buffer_at(address)
+            };
             Ok(())
         }
     }
@@ -488,14 +495,13 @@ impl KernelState {
         }
         // SAFETY: source 已由分发解析，即便停用缓冲区也要求该附带槽存在。
         unsafe {
-            let cap = &(*source).cap;
-            let Some(frame) = FrameCap::checked_from(cap) else {
+            let Some(frame) = FrameCap::checked_from(&(*source).cap) else {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             };
             if frame.is_device() {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
-            Self::derive_cap(source, cap)
+            Ok(frame.with_mapping(Mapping::NONE))
         }
     }
 
@@ -522,7 +528,9 @@ impl KernelState {
     ) -> Result<()> {
         // SAFETY: 目标为内部槽；删除旧引用后重新核对源，避免级联删除造成悬空能力。
         unsafe {
-            self.delete_slot::<C>(current, destination)?;
+            if !(*destination).cap.is_empty() {
+                self.delete_slot::<C>(current, destination)?;
+            }
             if !cap.is_empty() {
                 if !(*source).cap.same_kind(cap)
                     || (*source).cap.physical_address().value() != cap.physical_address().value()
@@ -555,9 +563,7 @@ impl KernelState {
     ) {
         // SAFETY: 必须在改变优先级之前，从使用旧优先级索引的队列摘除。
         unsafe {
-            let pending = (*thread).release_at > self.sched.release.released_through;
-            self.remove_release(thread);
-            self.dequeue_ready(thread);
+            let pending = self.dequeue_scheduled(thread);
             let queue = (*thread).wait_queue;
             if !queue.is_null() {
                 Self::remove_waiter(thread);
@@ -630,7 +636,7 @@ impl KernelState {
                 let message = (&raw const (*buffer).msg).cast::<u64>();
                 let words = (&raw mut (*thread).frame.user).cast::<u64>();
                 ptr::copy_nonoverlapping(message.add(start), words.add(start), count);
-                sanitize_context(thread);
+                (*thread).sanitize_context();
             }
             if request.word(0) & WriteRegistersFlags::RESUME_TARGET.value() != 0 {
                 self.syscall.restore_registers = true;
@@ -650,15 +656,22 @@ impl KernelState {
             }
             let source = cap.pointer::<Tcb>();
             let flags = CopyRegistersFlags::from(request.word(0));
+            self.syscall.restore_registers |= thread == request.thread;
             if flags.contains(CopyRegistersFlags::SUSPEND_SOURCE) {
+                self.syscall.restore_registers |= source == request.thread;
                 self.suspend_thread(source);
             }
             if source != thread && !range.is_empty() {
                 let start = usize::from(range.start);
                 let src = (&raw const (*source).frame.user).cast::<u64>();
                 let dst = (&raw mut (*thread).frame.user).cast::<u64>();
-                ptr::copy_nonoverlapping(src.add(start), dst.add(start), range.len());
-                sanitize_context(thread);
+                let count = range.len();
+                if count == 1 {
+                    ptr::copy_nonoverlapping(src.add(start), dst.add(start), 1);
+                } else {
+                    ptr::copy_nonoverlapping(src.add(start), dst.add(start), count);
+                }
+                (*thread).sanitize_context();
             }
             if flags.contains(CopyRegistersFlags::RESUME_TARGET) {
                 self.resume_thread(request.thread, thread);
@@ -707,24 +720,14 @@ const fn needs_context_restore(operation: TcbOp, current: bool) -> bool {
         | TcbOp::SetPriority
         | TcbOp::SetMcPriority
         | TcbOp::SetIpcBuffer
+        | TcbOp::CopyRegisters
         | TcbOp::BindNotification
         | TcbOp::UnbindNotification => false,
         TcbOp::Configure
         | TcbOp::SetCNode
         | TcbOp::SetVSpace
-        | TcbOp::CopyRegisters
         | TcbOp::SetFaultEndpoint
         | TcbOp::SetTimeoutEndpoint
         | TcbOp::SetDebugEndpoint => true,
-    }
-}
-
-pub(crate) unsafe fn sanitize_context(thread: *mut Tcb) {
-    // SAFETY: 只允许 EL0 的 NZCV，单步状态由调试控制配置决定。
-    unsafe {
-        (*thread).frame.user.spsr &= 0xf0000000;
-        (*thread)
-            .frame
-            .set_single_step((*thread).debug.as_ref().is_some_and(|d| d.step.remaining != 0));
     }
 }

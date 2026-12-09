@@ -131,8 +131,9 @@ impl KernelState {
             if sc.is_null() || !(*sc).refills.is_configured() {
                 return;
             }
-            if !(*sc).refills.ready(self.sched.accounted_at) {
-                self.queue_refill(thread, sc);
+            let deadline = (*sc).refills.front().ready;
+            if deadline > self.sched.accounted_at {
+                self.queue_refill(thread, deadline);
                 return;
             }
             (*thread).queued = true;
@@ -175,6 +176,21 @@ impl KernelState {
         }
     }
 
+    /// 摘除线程的调度链接，返回它是否在等待预算补充。
+    #[inline(always)]
+    pub(crate) unsafe fn dequeue_scheduled(&mut self, thread: *mut Tcb) -> bool {
+        // SAFETY: 调用方保活线程和队列链接，线程最多属于一个调度队列。
+        unsafe {
+            let pending = (*thread).release_at > self.sched.release.released_through;
+            if pending {
+                self.unlink_release(thread);
+            } else if (*thread).queued {
+                self.unlink_ready(thread);
+            }
+            pending
+        }
+    }
+
     #[inline(always)]
     unsafe fn unlink_ready(&mut self, thread: *mut Tcb) {
         // SAFETY: 线程已在就绪队列中，双向链接有效且由本核独占。
@@ -204,12 +220,7 @@ impl KernelState {
     ) {
         // SAFETY: 调用方保证线程和域有效。先从旧域队列摘除，再改域。
         unsafe {
-            let pending = (*thread).release_at > self.sched.release.released_through;
-            if pending {
-                self.unlink_release(thread);
-            } else if (*thread).queued {
-                self.unlink_ready(thread);
-            }
+            let pending = self.dequeue_scheduled(thread);
             (*thread).domain = domain;
             if (pending || thread != current) && (*thread).state == ThreadState::Runnable {
                 self.enqueue_runnable::<false>(thread);
@@ -236,7 +247,14 @@ mod tests {
         unsafe {
             let mut contexts = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
             for (i, thread) in threads.iter_mut().enumerate() {
-                contexts[i].refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false);
+                contexts[i].refills.configure(
+                    Tick::ZERO,
+                    Tick::from(10),
+                    Tick::ZERO,
+                    2,
+                    false,
+                    false,
+                );
                 thread.domain = u8::from(i >= 3);
                 kernel.bind_sc(ptr::null_mut(), &raw mut contexts[i], thread);
                 thread.state = ThreadState::Runnable;

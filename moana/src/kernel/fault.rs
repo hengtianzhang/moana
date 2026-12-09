@@ -6,7 +6,7 @@ use moa_uapi::{FaultLabel, LookupError, MessageInfo};
 
 use super::{KernelState, RawCap};
 use crate::object::{Tcb, TcbSlot, ThreadState};
-use crate::{object, syscall};
+use crate::syscall;
 
 /// 原线程保存的故障记录。标签为空时没有待处理故障。
 #[repr(C)]
@@ -29,6 +29,19 @@ impl FaultState {
         lookup: LookupError::InvalidRoot,
         receive: false,
     };
+
+    /// 初始化清零存储中的枚举字段。
+    ///
+    /// # Safety
+    /// `state` 须指向已清零、对齐且独占的 `FaultState` 存储。
+    #[inline(always)]
+    pub(crate) const unsafe fn init_zeroed(state: *mut Self) {
+        // SAFETY: 通过原始指针写字段，写入前不读取枚举。
+        unsafe {
+            (&raw mut (*state).label).write(Self::EMPTY.label);
+            (&raw mut (*state).lookup).write(Self::EMPTY.lookup);
+        }
+    }
 }
 
 impl Tcb {
@@ -211,7 +224,7 @@ impl KernelState {
             if info.nr_mrs() != 0 {
                 Self::write_fault_reply(sender, receiver, label);
             }
-            object::sanitize_context(receiver);
+            (*receiver).sanitize_context();
             (*receiver).fault.label = None;
         }
     }
