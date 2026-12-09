@@ -3,30 +3,39 @@
 
 use core::ptr;
 
-use crate::kernel::{KernelState, ThreadLinks, WaitQueue};
+use crate::config::KernelConfig;
+use crate::kernel::{KernelState, WaitQueue};
 use crate::object::{Endpoint, Tcb, ThreadState};
+use crate::syscall::Result;
 
 impl KernelState {
-    pub(crate) unsafe fn cancel_waiters(&mut self, queue: *mut WaitQueue) {
-        // SAFETY: 销毁对象时队列及索引已不再使用，各线程仍由本核保活。
+    /// 分段取消等待。暂停时，剩余等待队列及端点发送索引仍可正常摘除节点。
+    pub(crate) unsafe fn cancel_waiters<C: KernelConfig>(
+        &mut self,
+        current: *mut Tcb,
+        queue: *mut WaitQueue,
+    ) -> Result<()> {
+        const WAITERS_PER_BATCH: usize = 8;
+
+        // SAFETY: 内部清理能力独占并保活对象，排队线程仍可由本核管理。
         unsafe {
-            let mut thread = (*queue).head;
-            *queue = WaitQueue::EMPTY;
-            while !thread.is_null() {
-                let next = (*thread).wait_links.next;
-                (*thread).wait_links = ThreadLinks::EMPTY;
-                (*thread).wait_queue = ptr::null_mut();
-                if (*thread).state == ThreadState::WaitSend && (*thread).pending_send.badge != 0 {
-                    (*thread).pending_send.badge_leader = false;
-                    (*thread).badge_links = ThreadLinks::EMPTY;
+            loop {
+                for _ in 0..WAITERS_PER_BATCH {
+                    let thread = (*queue).head;
+                    if thread.is_null() {
+                        return Ok(());
+                    }
+                    let fault = (*thread).fault.is_pending();
+                    self.cancel_ipc(thread);
+                    if !fault {
+                        (*thread).state = ThreadState::Runnable;
+                        self.enqueue_ready(thread);
+                    }
                 }
-                let fault = (*thread).fault.is_pending();
-                self.cancel_ipc(thread);
-                if !fault {
-                    (*thread).state = ThreadState::Runnable;
-                    self.enqueue_ready(thread);
+                if (*queue).head.is_null() {
+                    return Ok(());
                 }
-                thread = next;
+                self.check_preemption::<C>(current)?;
             }
         }
     }
@@ -112,6 +121,57 @@ impl KernelState {
         unsafe {
             (*queue).unlink(thread, (*thread).wait_links.previous);
             (*thread).wait_queue = ptr::null_mut();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    mod config {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/board.rs"));
+    }
+
+    use core::{array, ptr};
+
+    use config::TestBoard;
+    use moa_uapi::FaultLabel;
+
+    use crate::kernel::{FaultState, KernelState};
+    use crate::object::{Endpoint, Tcb, ThreadState};
+
+    #[test]
+    fn endpoint_cancellation_can_resume_after_waiters_are_reordered() {
+        let mut kernel = KernelState::test_storage();
+        let mut endpoint = Endpoint::new();
+        let mut waiters: [Tcb; 11] = array::from_fn(|_| Tcb::new());
+        let queue = Endpoint::wait_queue(&raw mut endpoint);
+        // SAFETY: 测试独占端点和各线程，在队列排空前保持它们的地址有效。
+        unsafe {
+            for (index, waiter) in waiters.iter_mut().enumerate() {
+                waiter.state = ThreadState::WaitSend;
+                waiter.pending_send.badge = 1 + (index as u64 % 2);
+                kernel.append_waiter(queue, waiter);
+            }
+            waiters[8].fault = FaultState::exception(0, FaultLabel::Vm, &[0; 3]);
+            kernel.sched.reschedule = true;
+            assert!(kernel.cancel_waiters::<TestBoard>(ptr::null_mut(), queue).is_err());
+            assert!(kernel.syscall.preempted);
+            assert_eq!((*queue).head, &raw mut waiters[8]);
+            for waiter in &waiters[..8] {
+                assert!(waiter.wait_queue.is_null());
+                assert_eq!(waiter.state, ThreadState::Runnable);
+            }
+            kernel.set_priority(ptr::null_mut(), &raw mut waiters[10], 20);
+            assert_eq!((*queue).head, &raw mut waiters[10]);
+            kernel.cancel_ipc(&raw mut waiters[9]);
+            kernel.cancel_waiters::<TestBoard>(ptr::null_mut(), queue).unwrap();
+
+            assert_eq!(waiters[8].state, ThreadState::Inactive);
+            assert_eq!(waiters[9].state, ThreadState::Inactive);
+            assert_eq!(waiters[10].state, ThreadState::Runnable);
+            assert!(waiters.iter().all(|waiter| waiter.wait_queue.is_null()));
+            assert!(endpoint.waiters.head.is_null() && endpoint.waiters.tail.is_null());
+            assert!(!endpoint.sending);
         }
     }
 }

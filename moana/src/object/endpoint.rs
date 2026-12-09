@@ -174,16 +174,6 @@ impl EndpointCap {
 }
 
 impl KernelState {
-    /// 销毁端点时一次丢弃发送索引，再取消整条等待队列。
-    pub(crate) unsafe fn finalise_endpoint(&mut self, endpoint: *mut Endpoint) {
-        // SAFETY: 最后一份能力仍保活端点，取消期间没有新的发送者访问索引。
-        unsafe {
-            (*endpoint).sending = false;
-            (*endpoint).badges = ptr::null_mut();
-            self.cancel_waiters(Endpoint::wait_queue(endpoint));
-        }
-    }
-
     pub(super) unsafe fn cancel_badged_sends<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,

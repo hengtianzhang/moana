@@ -16,6 +16,17 @@ pub(crate) type CNodeCap = Cap<{ CapabilityKind::CNode }>;
 
 impl CNodeCap {
     const RADIX_MASK: u8 = 0x3f;
+    const FULL_ADDRESS: u8 = 1 << 6;
+
+    #[inline(always)]
+    const fn full_address_flag(radix: u64, guard_size: u64) -> u8 {
+        if radix + guard_size == CAP_ADDRESS_BITS { Self::FULL_ADDRESS } else { 0 }
+    }
+
+    #[inline(always)]
+    pub(crate) const fn covers_full_address(raw: &RawCap) -> bool {
+        raw.has_kind_flag(CapabilityKind::CNode, Self::FULL_ADDRESS)
+    }
 
     /// # Safety
     /// 地址须指向存活的槽表，radix 须与表大小一致。
@@ -26,8 +37,10 @@ impl CNodeCap {
         rights: CapRights,
         radix: u8,
     ) -> Self {
+        let radix = radix & Self::RADIX_MASK;
+        let private = radix | Self::full_address_flag(radix as u64, guard.guard_size());
         // SAFETY: 调用方保证槽表、位数及 guard 与权限有效。
-        unsafe { Self::new(rights, radix & Self::RADIX_MASK, physical, guard.value()) }
+        unsafe { Self::new(rights, private, physical, guard.value()) }
     }
 
     /// 提取槽索引位数，供一级查找与类型一起判断。
@@ -60,13 +73,15 @@ impl CNodeCap {
     /// 校验并设置该能力的 guard。
     pub(crate) const fn with_guard(&self, guard: CapData) -> Result<RawCap> {
         let guard_size = guard.guard_size();
-        if guard_size + self.radix() > CAP_ADDRESS_BITS {
+        let radix = self.radix();
+        if guard_size + radix > CAP_ADDRESS_BITS {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
         let mask = if guard_size == 0 { 0 } else { u64::MAX >> (u64::BITS as u64 - guard_size) };
         let data = CapData::cnode(guard.guard() & mask, guard_size);
+        let flag = Self::full_address_flag(radix, guard_size);
         // SAFETY: guard 已按本槽表的 radix 校验，对象地址和权限保持有效。
-        Ok(unsafe { self.as_raw().with_data(data.value()) })
+        Ok(unsafe { self.as_raw().with_private_data(Self::FULL_ADDRESS, flag, data.value()) })
     }
 }
 
@@ -90,8 +105,12 @@ impl KernelState {
             let words = match op {
                 CNodeOp::Delete => return self.delete_slot::<C>(invocation.thread, dest),
                 CNodeOp::Revoke => {
-                    while !(*dest).cap.is_empty() && Self::has_children(dest) {
-                        self.delete_slot::<C>(invocation.thread, (*dest).mdb.next())?;
+                    while !(*dest).cap.is_empty() {
+                        let child = Self::first_child(dest);
+                        if child.is_null() {
+                            break;
+                        }
+                        self.delete_slot::<C>(invocation.thread, child)?;
                         self.preemption_point::<C>(invocation.thread)?;
                     }
                     return Ok(());
@@ -194,7 +213,9 @@ const fn require_source(cap: &RawCap) -> Result<()> {
             source: true,
             reason: LookupError::MissingCapability { bits_left: 0 },
         })
-    } else if cap.is_kind(CapabilityKind::RetypeReservation) {
+    } else if cap.is_kind(CapabilityKind::RetypeReservation)
+        || cap.is_kind(CapabilityKind::IpcCleanup)
+    {
         Err(InvocationError::new(ErrorCode::IllegalOperation))
     } else {
         Ok(())

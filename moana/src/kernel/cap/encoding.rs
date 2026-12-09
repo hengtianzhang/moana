@@ -21,6 +21,8 @@ macro_rules! kernel_cap_kinds {
                 Zombie,
                 /// 被抢占的 Retype 所占用的物理区间。
                 RetypeReservation,
+                /// 等待分段取消 IPC 等待者的内部能力。
+                IpcCleanup,
             }
         }
     };
@@ -206,6 +208,18 @@ impl RawCap {
         self.meta & Self::KIND_MASK == Self::encode_kind(kind)
     }
 
+    #[inline(always)]
+    pub(crate) const fn has_kind_flag(&self, kind: CapabilityKind, flag: u8) -> bool {
+        let flag = Self::encode_private(flag);
+        self.meta & (Self::KIND_MASK | flag) == Self::encode_kind(kind) | flag
+    }
+
+    /// 按类型和物理地址比较，忽略权限和私有位。
+    #[inline(always)]
+    pub(crate) const fn same_object(&self, other: &Self) -> bool {
+        (self.meta ^ other.meta) & (Self::KIND_MASK | Self::PHYS_MASK) == 0
+    }
+
     /// 比较两份能力写入槽中的类型位。
     #[inline(always)]
     pub(crate) const fn same_kind(&self, other: &Self) -> bool {
@@ -353,7 +367,7 @@ impl<const KIND: CapabilityKind> Cap<KIND> {
 }
 
 const _: () = {
-    assert!(CapabilityKind::RetypeReservation.value() <= RawCap::KIND_MASK >> RawCap::KIND_SHIFT);
+    assert!(CapabilityKind::IpcCleanup.value() <= RawCap::KIND_MASK >> RawCap::KIND_SHIFT);
     assert!(size_of::<RawCap>() == usize::SZ_16);
     assert!(offset_of!(RawCap, meta) == 0);
     assert!(offset_of!(RawCap, data) == usize::SZ_8);

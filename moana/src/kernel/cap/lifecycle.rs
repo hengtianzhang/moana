@@ -8,11 +8,11 @@ use moa_uapi::{CapData, CapRights, ErrorCode};
 use super::{CapabilityKind, CapabilitySlot, MdbNode, RawCap};
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{KernelState, Mapping};
+use crate::kernel::{KernelState, Mapping, WaitQueue};
 use crate::object::{
-    AsidPoolCap, CNodeCap, DebugContextCap, EndpointCap, FpContextCap, FrameCap, IpiSignalCap,
-    IrqHandlerCap, NotificationCap, PageTableCap, PageTableMapping, ReplyCap, RetypeProgress,
-    SchedContextCap, Tcb, UntypedCap, VSpaceCap,
+    AsidPoolCap, CNodeCap, DebugContextCap, Endpoint, EndpointCap, FpContextCap, FrameCap,
+    IpiSignalCap, IrqHandlerCap, Notification, NotificationCap, PageTableCap, PageTableMapping,
+    ReplyCap, RetypeProgress, SchedContextCap, Tcb, UntypedCap, VSpaceCap,
 };
 use crate::syscall::{InvocationError, Result};
 
@@ -26,7 +26,8 @@ impl KernelState {
                 | Some(
                     CapabilityKind::IrqControl
                     | CapabilityKind::Zombie
-                    | CapabilityKind::RetypeReservation,
+                    | CapabilityKind::RetypeReservation
+                    | CapabilityKind::IpcCleanup,
                 ) => Err(illegal),
                 Some(CapabilityKind::IrqHandler)
                     if IrqHandlerCap::try_from_configured(cap).is_none() =>
@@ -43,7 +44,7 @@ impl KernelState {
                 {
                     Err(illegal)
                 },
-                Some(CapabilityKind::Untyped) if Self::has_children(slot) => {
+                Some(CapabilityKind::Untyped) if !Self::first_child(slot).is_null() => {
                     Err(InvocationError::new(ErrorCode::RevokeFirst))
                 },
                 Some(CapabilityKind::PageTable)
@@ -86,10 +87,9 @@ impl KernelState {
                     (*source).cap = old.with_cursor(length);
                 }
             }
-            let next = (*source).mdb.next();
+            let next = (*source).mdb.replace_next(dest);
             (*dest).cap = cap;
             (*dest).mdb = MdbNode::new(source, next, revocable);
-            (*source).mdb.set_next(dest);
             if !next.is_null() {
                 (*next).mdb.set_prev(dest);
             }
@@ -155,11 +155,16 @@ impl KernelState {
     }
 
     #[inline(always)]
-    pub(crate) unsafe fn has_children(slot: *mut CapabilitySlot) -> bool {
+    pub(crate) unsafe fn first_child(slot: *mut CapabilitySlot) -> *mut CapabilitySlot {
         // SAFETY: slot 持有能力，其 MDB 后继槽有效或为空指针。
         unsafe {
-            let next = (*slot).mdb.next();
-            !next.is_null() && Self::is_parent(slot, next)
+            let mdb = &(*slot).mdb;
+            let next = mdb.next();
+            if !next.is_null() && mdb.is_revocable() && Self::is_parent(slot, next) {
+                next
+            } else {
+                ptr::null_mut()
+            }
         }
     }
 
@@ -179,22 +184,16 @@ impl KernelState {
         }
     }
 
-    pub(crate) unsafe fn is_parent(
-        parent: *mut CapabilitySlot,
-        child: *mut CapabilitySlot,
-    ) -> bool {
+    unsafe fn is_parent(parent: *mut CapabilitySlot, child: *mut CapabilitySlot) -> bool {
         // SAFETY: 两个槽和它们的能力均有效。
         unsafe {
             let a = &(*parent).cap;
             let b = &(*child).cap;
-            if !(*parent).mdb.is_revocable() {
-                return false;
-            }
             if a.is_kind(CapabilityKind::Untyped) {
                 let (start, bytes) = UntypedCap::unchecked_from(a).bounds();
                 return Self::untyped_contains(b, start, bytes);
             }
-            if !a.same_kind(b) || a.physical_address().value() != b.physical_address().value() {
+            if !a.same_object(b) {
                 return false;
             }
             match a.kind() {
@@ -211,10 +210,7 @@ impl KernelState {
         unsafe {
             let cap = &(*slot).cap;
             for neighbour in [(*slot).mdb.prev(), (*slot).mdb.next()] {
-                if !neighbour.is_null()
-                    && (*neighbour).cap.same_kind(cap)
-                    && (*neighbour).cap.physical_address().value() == cap.physical_address().value()
-                {
+                if !neighbour.is_null() && (*neighbour).cap.same_object(cap) {
                     return false;
                 }
             }
@@ -309,21 +305,26 @@ impl KernelState {
         // SAFETY: 每次降阶后保持 MDB 与 zombie 引用有效；非立即模式不会向下递归。
         unsafe {
             loop {
-                let cap = (*slot).cap;
+                let mut cap = (*slot).cap;
                 if cap.is_empty() {
                     return Ok(());
                 }
-                if !cap.is_kind(CapabilityKind::Zombie) {
-                    let final_cap = Self::final_cap(slot);
-                    let remainder = self.finalise_cap::<C>(current, slot, &cap, final_cap)?;
-                    if remainder.is_empty() {
+                if !cap.is_kind(CapabilityKind::Zombie) && !cap.is_kind(CapabilityKind::IpcCleanup)
+                {
+                    cap = self.finalise_cap::<C>(current, slot, &cap)?;
+                    if cap.is_empty() {
                         Self::empty_slot(slot);
                         return Ok(());
                     }
-                    (*slot).cap = remainder;
+                    (*slot).cap = cap;
+                }
+                if cap.is_kind(CapabilityKind::IpcCleanup) {
+                    self.cancel_waiters::<C>(current, cap.pointer::<WaitQueue>())?;
+                    Self::empty_slot(slot);
+                    return Ok(());
                 }
                 // 递归删除可能改写同一槽，返回后须与旧能力比较。
-                let zombie = (*slot).cap;
+                let zombie = cap;
                 let base = zombie.pointer::<CapabilitySlot>();
                 let count = zombie.data();
                 if count == 0 || (count == 1 && base == slot) {
@@ -356,33 +357,53 @@ impl KernelState {
         current: *mut Tcb,
         slot: *mut CapabilitySlot,
         cap: &RawCap,
-        final_cap: bool,
     ) -> Result<RawCap> {
         // SAFETY: slot 的能力有效，仅最后一份能力销毁对象和它持有的链接。
         unsafe {
-            match cap.kind() {
-                Some(CapabilityKind::Endpoint) if final_cap => {
-                    self.finalise_endpoint(EndpointCap::unchecked_from(cap).endpoint());
+            let kind = cap.kind();
+            if matches!(
+                kind,
+                Some(
+                    CapabilityKind::Endpoint
+                        | CapabilityKind::Notification
+                        | CapabilityKind::Reply
+                        | CapabilityKind::SchedContext
+                        | CapabilityKind::FpContext
+                        | CapabilityKind::DebugContext
+                        | CapabilityKind::Tcb
+                        | CapabilityKind::CNode
+                )
+            ) && !Self::final_cap(slot)
+            {
+                return Ok(RawCap::EMPTY);
+            }
+
+            match kind {
+                Some(CapabilityKind::Endpoint) => {
+                    let endpoint = EndpointCap::unchecked_from(cap).endpoint();
+                    return Ok(Self::ipc_cleanup(cap, Endpoint::wait_queue(endpoint)));
                 },
-                Some(CapabilityKind::Notification) if final_cap => {
-                    self.finalise_notification(NotificationCap::unchecked_from(cap).notification());
+                Some(CapabilityKind::Notification) => {
+                    let notification = NotificationCap::unchecked_from(cap).notification();
+                    Self::detach_notification(notification);
+                    return Ok(Self::ipc_cleanup(cap, Notification::wait_queue(notification)));
                 },
-                Some(CapabilityKind::Reply) if final_cap => {
+                Some(CapabilityKind::Reply) => {
                     self.cancel_reply(ReplyCap::unchecked_from(cap).reply(), true);
                 },
-                Some(CapabilityKind::SchedContext) if final_cap => {
+                Some(CapabilityKind::SchedContext) => {
                     self.forget_sc::<C>(SchedContextCap::unchecked_from(cap).context());
                 },
-                Some(CapabilityKind::FpContext) if final_cap => {
+                Some(CapabilityKind::FpContext) => {
                     self.detach_fp_context(current, FpContextCap::unchecked_from(cap).context());
                 },
-                Some(CapabilityKind::DebugContext) if final_cap => {
+                Some(CapabilityKind::DebugContext) => {
                     self.detach_debug(current, DebugContextCap::unchecked_from(cap).context());
                 },
-                Some(CapabilityKind::Tcb) if final_cap => {
+                Some(CapabilityKind::Tcb) => {
                     return Ok(self.finalise_tcb(current, cap));
                 },
-                Some(CapabilityKind::CNode) if final_cap => {
+                Some(CapabilityKind::CNode) => {
                     return Ok(RawCap::new_with_phys_data(
                         CapabilityKind::Zombie,
                         cap.physical_address(),
@@ -392,29 +413,47 @@ impl KernelState {
                 Some(CapabilityKind::Frame) => {
                     self.unmap_frame(FrameCap::unchecked_from(cap));
                 },
-                Some(CapabilityKind::PageTable) if final_cap => {
+                Some(CapabilityKind::PageTable) => {
                     let table = PageTableCap::unchecked_from(cap);
                     let mapping = table.mapping();
-                    if mapping != PageTableMapping::NONE {
+                    if mapping != PageTableMapping::NONE && Self::final_cap(slot) {
                         self.unmap_page_table(table, mapping);
                     }
                 },
                 Some(CapabilityKind::VSpace) => {
-                    self.finalise_vspace(current, slot, VSpaceCap::unchecked_from(cap), final_cap);
+                    self.finalise_vspace(
+                        current,
+                        slot,
+                        VSpaceCap::unchecked_from(cap),
+                        Self::final_cap(slot),
+                    );
                 },
                 Some(CapabilityKind::AsidPool) => {
                     if let Some(pool) = AsidPoolCap::checked_from_registered(cap) {
-                        self.finalise_asid_pool::<C>(pool, final_cap);
+                        self.finalise_asid_pool::<C>(pool, Self::final_cap(slot));
                     }
                 },
-                Some(CapabilityKind::IrqHandler) if final_cap => {
-                    if let Some(handler) = IrqHandlerCap::try_from_configured(cap) {
+                Some(CapabilityKind::IrqHandler) => {
+                    if let Some(handler) = IrqHandlerCap::try_from_configured(cap)
+                        && Self::final_cap(slot)
+                    {
                         self.finalise_irq_handler::<C>(current, handler)?;
                     }
                 },
                 _ => {},
             }
             Ok(RawCap::EMPTY)
+        }
+    }
+
+    unsafe fn ipc_cleanup(cap: &RawCap, queue: *mut WaitQueue) -> RawCap {
+        // SAFETY: 队列位于对象起始处。内部能力继续通过 MDB 保活对象。
+        unsafe {
+            if (*queue).head.is_null() {
+                RawCap::EMPTY
+            } else {
+                RawCap::new_with_phys_data(CapabilityKind::IpcCleanup, cap.physical_address(), 0)
+            }
         }
     }
 }
@@ -465,10 +504,10 @@ mod tests {
             KernelState::insert_cap(base, base.add(3), cap.with_data(22));
             KernelState::insert_cap(base, base.add(1), cap.with_data(11));
             KernelState::insert_cap(base.add(1), base.add(2), cap.with_data(11));
-            assert!(KernelState::has_children(base.add(1)));
+            assert_eq!(KernelState::first_child(base.add(1)), base.add(2));
             kernel.delete_slot::<TestBoard>(ptr::null_mut(), base.add(2)).unwrap();
-            assert!(!KernelState::has_children(base.add(1)));
-            assert!(KernelState::has_children(base));
+            assert!(KernelState::first_child(base.add(1)).is_null());
+            assert!(!KernelState::first_child(base).is_null());
             assert_eq!((*base.add(3)).cap.data(), 22);
             assert_eq!(KernelState::derive_cap(base, &cap).unwrap(), cap);
             assert_eq!(

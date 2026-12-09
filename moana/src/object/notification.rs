@@ -19,6 +19,12 @@ pub(crate) struct Notification {
 }
 
 impl Notification {
+    #[inline(always)]
+    pub(crate) const fn wait_queue(notification: *mut Self) -> *mut WaitQueue {
+        const { assert!(core::mem::offset_of!(Notification, waiters) == 0) };
+        notification.cast()
+    }
+
     /// 构造未绑定的空通知。
     pub(crate) const fn new() -> Self {
         Self {
@@ -53,18 +59,19 @@ impl NotificationCap {
 }
 
 impl KernelState {
-    /// 删除最后一份通知能力时，取消等待并解除线程和调度上下文的绑定。
-    pub(crate) unsafe fn finalise_notification(&mut self, notification: *mut Notification) {
+    /// 删除最后一份能力时，先解除线程和调度上下文与通知的双向绑定。
+    pub(crate) unsafe fn detach_notification(notification: *mut Notification) {
         // SAFETY: 槽的能力仍保活通知，关联队列和对象由本核独占。
         unsafe {
-            self.cancel_waiters(&raw mut (*notification).waiters);
             let bound = (*notification).bound;
             if !bound.is_null() {
                 (*bound).notification = ptr::null_mut();
+                (*notification).bound = ptr::null_mut();
             }
             let sc = (*notification).sc;
             if !sc.is_null() {
                 (*sc).notification = ptr::null_mut();
+                (*notification).sc = ptr::null_mut();
             }
         }
     }
