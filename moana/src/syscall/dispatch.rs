@@ -8,7 +8,7 @@ use moa_uapi::{
     CAP_ADDRESS_BITS, CapRights, ErrorCode, FaultLabel, LookupError, MessageInfo, Syscall,
 };
 
-use super::{Invocation, InvocationError, Result};
+use super::{Invocation, InvocationError, Result, invalid_cap};
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{
@@ -228,6 +228,7 @@ impl KernelState {
             let slot = match cspace.resolve_cptr(address, false) {
                 Ok(slot) => slot,
                 Err(error) => {
+                    (*thread).cache_progress.clear();
                     if matches!(syscall, Syscall::Send | Syscall::Call) {
                         self.capability_fault(thread, address, false, error);
                     }
@@ -247,7 +248,26 @@ impl KernelState {
         // SAFETY: 调用方已定位服务槽，槽及目标对象在分发期间有效。
         unsafe {
             let cap = &(*slot).cap;
-            match cap.kind() {
+            let kind = cap.kind();
+            if (*thread).cache_progress.pending() {
+                let progress = &mut (*thread).cache_progress;
+                if progress.is_restart(&(*thread).frame) {
+                    if kind == Some(progress.kind()) {
+                        self.invoke_object::<C>(thread, slot, syscall, kind);
+                        if !self.syscall.preempted {
+                            (*thread).cache_progress.clear();
+                        }
+                    } else {
+                        progress.clear();
+                        if syscall == Syscall::Call {
+                            Self::write_error_reply(thread, &invalid_cap(0));
+                        }
+                    }
+                    return;
+                }
+                progress.clear();
+            }
+            match kind {
                 Some(CapabilityKind::Notification) if cap.rights().contains(CapRights::WRITE) => {
                     let cap = NotificationCap::unchecked_from(cap);
                     self.send_signal(cap.notification(), cap.badge());

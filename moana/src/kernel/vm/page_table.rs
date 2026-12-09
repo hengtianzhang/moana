@@ -1,33 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 每核地址空间状态、页表遍历和映射维护。
+//! 页表遍历、描述符更新和能力映射记录。
 
 use core::ptr;
 
 use moa_boot::{PAGE_SIZE, PGD_SIZE, PMD_SIZE, PT_ENTRIES, PUD_SIZE};
 use moa_types::newtype;
-use moa_uapi::{ErrorCode, FrameOp, PhysAddr};
+use moa_uapi::PhysAddr;
 
-use super::KernelState;
 use crate::arch::{self, Descriptor};
-use crate::config::KernelConfig;
-use crate::object::AsidTable;
-use crate::syscall::{InvocationError, Result, failed_lookup};
 
 const LEVELS: [u32; 4] = [PGD_SIZE.ilog2(), PUD_SIZE.ilog2(), PMD_SIZE.ilog2(), PAGE_SIZE.ilog2()];
-
-/// 本核的用户地址空间登记表和空映射。
-#[derive(Debug)]
-#[repr(C)]
-pub(crate) struct VmState {
-    pub(crate) asids: AsidTable,
-    pub(crate) empty_mmu: u64,
-}
-
-impl VmState {
-    pub(crate) const fn new() -> Self {
-        Self { asids: AsidTable::new(), empty_mmu: 0 }
-    }
-}
 
 newtype! {
     /// Frame 和 PageTable 能力的映射记录。ASID 为零表示未映射。
@@ -149,54 +131,4 @@ pub(crate) unsafe fn install_entry(slot: *mut u64, descriptor: Descriptor) {
         ptr::write_volatile(slot, descriptor.value());
     }
     arch::pte_sync();
-}
-
-impl KernelState {
-    #[inline(always)]
-    pub(crate) fn root_for_asid(&self, asid: u16) -> Result<*mut u64> {
-        let root = self.vm.asids.lookup_root(asid);
-        if root.is_null() { Err(failed_lookup(0)) } else { Ok(root) }
-    }
-
-    /// # Safety
-    /// 调用方须验证非空区间位于已登记的叶映射内，并屏蔽本核异常。
-    /// `SINGLE_LINE` 要求整个区间位于同一个数据缓存维护步长内。
-    pub(crate) unsafe fn maintain_cache<C: KernelConfig, const SINGLE_LINE: bool>(
-        &self,
-        operation: FrameOp,
-        entry: Descriptor,
-        target_mmu: impl FnOnce() -> u64,
-        start: u64,
-        end: u64,
-    ) -> Result<()> {
-        if entry.device() || (operation == FrameOp::InvalidateData && !entry.user_writable()) {
-            return Err(InvocationError::new(ErrorCode::IllegalOperation));
-        }
-        // SAFETY: 调用方已验证根表和整段映射，并保持本核异常屏蔽。
-        unsafe {
-            if !arch::cache_uses_va::<C>(operation) {
-                arch::unify_instruction::<C, SINGLE_LINE>(start, end);
-                return Ok(());
-            }
-            let active_mmu = self.context.active_mmu;
-            let target_mmu = target_mmu();
-            let switch = target_mmu != active_mmu;
-            if switch {
-                arch::switch_mmu(target_mmu);
-            }
-            match operation {
-                FrameOp::CleanData => arch::clean_data::<C, SINGLE_LINE>(start, end),
-                FrameOp::InvalidateData => arch::invalidate_data::<C, SINGLE_LINE>(start, end),
-                FrameOp::CleanInvalidateData => {
-                    arch::clean_invalidate_data::<C, SINGLE_LINE>(start, end);
-                },
-                FrameOp::UnifyInstruction => arch::unify_instruction::<C, SINGLE_LINE>(start, end),
-                _ => unreachable!(),
-            }
-            if switch {
-                arch::switch_mmu(active_mmu);
-            }
-        }
-        Ok(())
-    }
 }

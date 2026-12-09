@@ -32,7 +32,7 @@ impl KernelState {
     /// 单条缓存行的操作沿用当前预算截止点及完整的页表权限检查。
     #[inline(always)]
     unsafe fn fast_cache_line<C: KernelConfig>(
-        &self,
+        &mut self,
         thread: *mut Tcb,
         target: &RawCap,
         info: MessageInfo,
@@ -62,11 +62,15 @@ impl KernelState {
                     return false;
                 };
                 let cap = FrameCap::unchecked_from(target);
-                return self.maintain_frame_cache::<C, true>(cap, operation, start, end).is_ok();
+                return self
+                    .maintain_frame_cache::<C, true>(thread, cap, operation, start, end)
+                    .is_ok();
             }
             if let Some(operation) = VSpaceOp::try_from(label) {
                 let cap = VSpaceCap::unchecked_from(target);
-                return self.maintain_vspace_cache::<C, true>(cap, operation, start, end).is_ok();
+                return self
+                    .maintain_vspace_cache::<C, true>(thread, cap, operation, start, end)
+                    .is_ok();
             }
             false
         }
@@ -81,6 +85,9 @@ impl KernelState {
     ) -> IpcPath {
         // SAFETY: 异常入口独占本核，当前线程的 CSpace 保活通知及其绑定。
         unsafe {
+            if (*current).cache_progress.pending() {
+                return IpcPath::Slow;
+            }
             let cspace = CSpaceLookup::new((*current).cap(TcbSlot::CSpace));
             let slot = cspace.find_slot(address);
             if slot.is_null() {
@@ -133,6 +140,9 @@ impl KernelState {
     pub(crate) unsafe fn fast_try_send(current: *mut Tcb, address: u64) -> IpcPath {
         // SAFETY: 本核独占已验证的端点，无接收者时没有消息传递或队列更新。
         unsafe {
+            if (*current).cache_progress.pending() {
+                return IpcPath::Slow;
+            }
             let cspace = CSpaceLookup::new((*current).cap(TcbSlot::CSpace));
             let slot = cspace.find_slot(address);
             if slot.is_null() {
@@ -222,7 +232,7 @@ impl KernelState {
     ) -> IpcPath {
         // SAFETY: 入口契约保证所有可达对象有效且本核独占，提交前不修改对象。
         unsafe {
-            if (*sender).fault.is_pending() {
+            if (*sender).fault.is_pending() || (*sender).cache_progress.pending() {
                 return IpcPath::Slow;
             }
             let cspace = CSpaceLookup::new((*sender).cap(TcbSlot::CSpace));

@@ -19,8 +19,8 @@ use super::{
 use crate::arch::{self, TrapFrame};
 use crate::config::KernelConfig;
 use crate::kernel::{
-    Cap, CapabilityKind, CapabilitySlot, FaultState, KernelState, Mapping, PendingSend, RawCap,
-    ThreadLinks, WaitQueue,
+    CacheProgress, Cap, CapabilityKind, CapabilitySlot, FaultState, KernelState, Mapping,
+    PendingSend, RawCap, ThreadLinks, WaitQueue,
 };
 use crate::syscall::{Invocation, InvocationError, Result};
 
@@ -106,6 +106,7 @@ pub(crate) struct Tcb {
     pub(crate) debug: *mut DebugContext,
 
     pub(super) retype: RetypeProgress,
+    pub(crate) cache_progress: CacheProgress,
 }
 
 impl Tcb {
@@ -145,6 +146,7 @@ impl Tcb {
             debug: ptr::null_mut(),
 
             retype: RetypeProgress::EMPTY,
+            cache_progress: CacheProgress::EMPTY,
         }
     }
 
@@ -161,6 +163,7 @@ impl Tcb {
         // SAFETY: 调用方保活调试上下文，空指针表示未绑定。
         let single_step = unsafe { self.debug.as_ref() }.is_some_and(|d| d.step.remaining != 0);
         self.frame.sanitize_spsr(single_step);
+        self.cache_progress.cancel_if_redirected(&self.frame);
     }
 
     /// 读取本核当前 TCB 的指针，空指针表示尚未选中线程。

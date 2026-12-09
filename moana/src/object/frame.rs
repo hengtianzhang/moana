@@ -4,12 +4,12 @@
 use moa_boot::{PAGE_SIZE, PMD_SIZE, PUD_SIZE, USER_STACK_TOP as USER_TOP};
 use moa_uapi::{CapRights, ErrorCode, FrameOp, PhysAddr, VmAttributes};
 
-use super::VSpaceCap;
+use super::{Tcb, VSpaceCap};
 use crate::arch::{self, Descriptor};
 use crate::config::KernelConfig;
 use crate::kernel::{
-    Cap, CapabilityKind, KernelState, Mapping, RawCap, Walk, clear_leaf, install_entry, walk,
-    walk_to_level,
+    CacheTarget, Cap, CapabilityKind, KernelState, Mapping, RawCap, Walk, clear_leaf,
+    install_entry, walk, walk_to_level,
 };
 use crate::syscall::{Invocation, InvocationError, Result, failed_lookup, invalid_cap};
 
@@ -110,6 +110,7 @@ impl KernelState {
                 _ => {
                     request.require(2, 0)?;
                     self.maintain_frame_cache::<C, false>(
+                        request.thread,
                         cap,
                         operation,
                         request.word(0),
@@ -194,7 +195,8 @@ impl KernelState {
     /// # Safety
     /// 能力须保持有效，operation 须为 Frame 的缓存维护方法。
     pub(crate) unsafe fn maintain_frame_cache<C: KernelConfig, const SINGLE_LINE: bool>(
-        &self,
+        &mut self,
+        thread: *mut Tcb,
         cap: &FrameCap,
         operation: FrameOp,
         start: u64,
@@ -215,11 +217,16 @@ impl KernelState {
         unsafe {
             let found = cap.find_mapping(root, address, bits).ok_or(invalid_cap(0))?;
             self.maintain_cache::<C, SINGLE_LINE>(
+                thread,
                 operation,
-                found.entry,
+                &CacheTarget {
+                    start: address + start,
+                    end: address + end,
+                    entry: found.entry,
+                    bits,
+                    kind: CapabilityKind::Frame,
+                },
                 || arch::mmu_value(arch::virt_to_phys(root as u64), asid),
-                address + start,
-                address + end,
             )
         }
     }

@@ -9,7 +9,7 @@ use moa_uapi::{CapRights, ErrorCode, FrameOp, PhysAddr, VSpaceOp};
 use super::{Tcb, TcbSlot};
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap, walk};
+use crate::kernel::{CacheTarget, Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap, walk};
 use crate::syscall::{Invocation, InvocationError, Result, invalid_cap};
 
 /// 指向用户地址空间根页表的能力。
@@ -80,14 +80,21 @@ impl KernelState {
         request.require(2, 0)?;
         // SAFETY: 调用能力和两个消息字由分发保活。
         unsafe {
-            self.maintain_vspace_cache::<C, false>(cap, operation, request.word(0), request.word(1))
+            self.maintain_vspace_cache::<C, false>(
+                request.thread,
+                cap,
+                operation,
+                request.word(0),
+                request.word(1),
+            )
         }
     }
 
     /// # Safety
     /// 调用期间由本核独占并保活能力及其登记的页表。
     pub(crate) unsafe fn maintain_vspace_cache<C: KernelConfig, const SINGLE_LINE: bool>(
-        &self,
+        &mut self,
+        thread: *mut Tcb,
         cap: &VSpaceCap,
         operation: VSpaceOp,
         start: u64,
@@ -100,7 +107,11 @@ impl KernelState {
             let found = walk(root, start, PAGE_SIZE.ilog2());
             // 遍历已沿所有表项下探，有效的停止项就是叶项。
             if !found.entry.valid() {
-                return Ok(());
+                return if !SINGLE_LINE && (*thread).cache_progress.pending() {
+                    Err(invalid_cap(0))
+                } else {
+                    Ok(())
+                };
             }
             let size = 1u64 << found.bits;
             let base = moa_align::align_down(start, size);
@@ -115,11 +126,16 @@ impl KernelState {
                 VSpaceOp::UnifyInstruction => FrameOp::UnifyInstruction,
             };
             self.maintain_cache::<C, SINGLE_LINE>(
+                thread,
                 operation,
-                found.entry,
+                &CacheTarget {
+                    start,
+                    end,
+                    entry: found.entry,
+                    bits: found.bits,
+                    kind: CapabilityKind::VSpace,
+                },
                 || cap.mmu_value(),
-                start,
-                end,
             )
         }
     }

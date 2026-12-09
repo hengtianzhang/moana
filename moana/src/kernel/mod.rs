@@ -21,5 +21,6 @@ pub(crate) use queue::{Badge, Ring, ThreadLinks, WaitQueue};
 pub(crate) use sched::{DomainEntry, ReadyDomain, ReadyQueues};
 pub(crate) use state::{KERNEL, KernelState};
 pub(crate) use vm::{
-    Mapping, Walk, clear_leaf, find_table_slot, install_entry, walk, walk_to_level,
+    CacheProgress, CacheTarget, Mapping, Walk, clear_leaf, find_table_slot, install_entry, walk,
+    walk_to_level,
 };

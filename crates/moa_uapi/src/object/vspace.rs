@@ -16,7 +16,9 @@ repr_enum! {
     /// 未知 label 或访问内核区域返回 `IllegalOperation`，参数不足返回 `TruncatedMessage`；
     /// 空区间或反向区间返回 `InvalidArgument`，跨叶映射返回 `RangeError`；
     /// VSpace 能力无效返回 `InvalidCapability`，ASID 查找失败返回 `FailedLookup`。
-    /// 本核一次完成整个请求。逐行维护期间，待处理 IRQ 的等待时间随范围增长。
+    /// 大范围请求可分批维护并在批间抢占。成功返回时整个区间已维护。
+    /// 调用方须协调该范围内的其他访问和映射改动。续跑时映射失效或与原映射不符，
+    /// 调用会返回映射错误，已完成批次的效果保留。
     /// 范围边界可能影响同一缓存行内的相邻字节。
     /// 页映射由 [`FrameOp::Map`](crate::FrameOp::Map) 操作，不属于 VSpace 方法。
     pub enum VSpaceOp: u64, start = 1, step = 1 {

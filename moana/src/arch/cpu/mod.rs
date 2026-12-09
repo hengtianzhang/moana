@@ -8,7 +8,8 @@ mod halt;
 mod word;
 
 pub(crate) use cache::{
-    cache_uses_va, clean_data, clean_invalidate_data, invalidate_data, unify_instruction,
+    cache_batch_end, cache_uses_va, clean_data, clean_invalidate_data, invalidate_data,
+    unify_instruction,
 };
 pub(crate) use debug::{
     DebugControl, DebugRegisterState, INSTRUCTION_BYTES, read_debug_slots, watchpoint_base,

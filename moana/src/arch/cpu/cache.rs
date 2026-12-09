@@ -14,6 +14,30 @@ pub(crate) const fn cache_uses_va<C: KernelConfig>(operation: FrameOp) -> bool {
         && C::CPU_CAP.has_cache_dic)
 }
 
+/// 计算下一批的边界，目标为至多 64 条维护指令。
+/// 当一个对齐单元需要更多指令时，每批处理一个对齐单元。
+#[inline]
+pub(crate) fn cache_batch_end<C: KernelConfig>(operation: FrameOp, start: u64, end: u64) -> u64 {
+    const OPERATIONS: u64 = 64;
+    let data_step = u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES);
+    let data_line = u64::from(C::DCACHE_LINE_BYTES);
+    let instruction_step = u64::from(C::ICACHE_MAINTENANCE_STEP_BYTES);
+    let instruction_line = u64::from(C::ICACHE_LINE_BYTES);
+    let (alignment, bytes) = match operation {
+        FrameOp::InvalidateData => (data_line, OPERATIONS * data_step),
+        FrameOp::UnifyInstruction if C::CPU_CAP.has_cache_idc => {
+            (instruction_line, OPERATIONS * instruction_step)
+        },
+        FrameOp::UnifyInstruction if !C::CPU_CAP.has_cache_dic => {
+            let alignment = data_line.max(instruction_line);
+            (alignment, (OPERATIONS / 2) * data_step.min(instruction_step))
+        },
+        _ => (data_step, OPERATIONS * data_step),
+    };
+    let span = align_down(bytes, alignment).max(alignment);
+    (align_down(start, alignment) + span).min(end)
+}
+
 /// 将数据写回到一致性点，返回前等待设备可观察到结果。
 pub(crate) unsafe fn clean_data<C: KernelConfig, const SINGLE_LINE: bool>(start: u64, end: u64) {
     for_each_line::<SINGLE_LINE>(start, end, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
