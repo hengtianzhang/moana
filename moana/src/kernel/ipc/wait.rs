@@ -28,14 +28,15 @@ impl KernelState {
             self.dequeue_ready(thread);
             self.remove_release(thread);
             self.cancel_yield(thread);
-            Self::remove_waiter(thread);
-            if !(*thread).reply.is_null() {
-                self.cancel_reply((*thread).reply, false);
+            let reply = (*thread).reply;
+            if reply.is_null() {
+                Self::remove_waiter(thread);
+                (*thread).state = ThreadState::Inactive;
+            } else {
+                self.cancel_reply(reply, false);
             }
 
-            (*thread).reply = ptr::null_mut();
             (*thread).fault.label = None;
-            (*thread).state = ThreadState::Inactive;
         }
     }
 

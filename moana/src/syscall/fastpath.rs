@@ -347,10 +347,8 @@ impl KernelState {
             if (*endpoint).sending {
                 return None;
             }
+            // SC 的链顶始终关联一个正在等待回复的调用者。
             let caller = (*reply).thread;
-            if caller.is_null() || (*reply).sc != sc || !(*reply).next.is_null() {
-                return None;
-            }
             if (*caller).fault.label.is_some()
                 || !(*caller).sc.is_null()
                 || !self.valid_vspace((*caller).cap(TcbSlot::VSpace))
@@ -378,7 +376,7 @@ impl KernelState {
                 server,
             );
             Reply::pop(reply, sc, true);
-            *reply = Reply { thread: server, ..Reply::new() };
+            (*reply).reset(server);
             SchedContext::handoff(sc, server, caller);
             let (info, registers) = Self::handoff_message(server, caller, MessageInfo::from(info));
             (*caller).state = ThreadState::Runnable;

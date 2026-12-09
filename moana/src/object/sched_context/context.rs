@@ -147,10 +147,7 @@ impl KernelState {
                         (*(*sc).notification).sc = ptr::null_mut();
                         (*sc).notification = ptr::null_mut();
                     }
-                    if !(*sc).reply.is_null() {
-                        (*(*sc).reply).sc = ptr::null_mut();
-                        (*sc).reply = ptr::null_mut();
-                    }
+                    Reply::clear_sc(sc);
                 },
                 SchedContextOp::UnbindObject => {
                     request.require(0, 1)?;

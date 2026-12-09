@@ -8,7 +8,7 @@ use moa_uapi::{FaultLabel, MessageInfo};
 
 use super::KernelState;
 use crate::config::KernelConfig;
-use crate::object::{SchedContext, Tcb, ThreadState};
+use crate::object::{Reply, SchedContext, Tcb, ThreadState};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DomainEntry {
@@ -310,10 +310,7 @@ impl KernelState {
                 (*(*sc).notification).sc = ptr::null_mut();
                 (*sc).notification = ptr::null_mut();
             }
-            if !(*sc).reply.is_null() {
-                (*(*sc).reply).sc = ptr::null_mut();
-                (*sc).reply = ptr::null_mut();
-            }
+            Reply::clear_sc(sc);
             if !(*sc).yield_from.is_null() {
                 self.complete_yield::<C>((*sc).yield_from);
             }
@@ -501,6 +498,7 @@ mod tests {
     fn deleting_sc_clears_bindings_and_completes_pending_consumption() {
         let mut owner = Tcb::STOPPED;
         let mut waiter = Tcb::STOPPED;
+        let mut caller = Tcb::STOPPED;
         let mut notification = Notification::new();
         let mut reply = Reply::new();
         let mut refills = [Refill::EMPTY; 2];
@@ -512,8 +510,10 @@ mod tests {
             kernel.bind_sc(ptr::null_mut(), &raw mut sc, &raw mut owner);
             sc.notification = &raw mut notification;
             notification.sc = &raw mut sc;
-            sc.reply = &raw mut reply;
-            reply.sc = &raw mut sc;
+            caller.state = ThreadState::WaitReply;
+            caller.reply = &raw mut reply;
+            reply.thread = &raw mut caller;
+            Reply::push(&raw mut reply, &raw mut sc);
             sc.consumed = Tick::from(7);
             waiter.yield_to = &raw mut sc;
             waiter.yield_reply = true;
@@ -522,7 +522,8 @@ mod tests {
             kernel.forget_sc::<TestBoard>(&raw mut sc);
             assert!(owner.sc.is_null());
             assert!(notification.sc.is_null());
-            assert!(reply.sc.is_null());
+            assert!(sc.reply.is_null());
+            assert!(Reply::unlink(&raw mut reply, true).is_null());
             assert!(waiter.yield_to.is_null());
             assert_eq!(kernel.sched.pending_yields, 0);
             assert_eq!(waiter.frame.user.x[2], 7);

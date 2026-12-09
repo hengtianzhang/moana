@@ -20,18 +20,18 @@ impl KernelState {
     ) {
         // SAFETY: 双方线程和可选 Reply 均有效，发送方已离开等待队列。
         unsafe {
+            let needs_reply = call || (*sender).fault.label.is_some();
+            let can_reply = needs_reply && !reply.is_null() && rights.allows_reply_chain();
             if !reply.is_null() {
-                (*reply).thread = ptr::null_mut();
                 (*receiver).reply = ptr::null_mut();
+                (*reply).thread = if can_reply { sender } else { ptr::null_mut() };
             }
-            if call || (*sender).fault.label.is_some() {
-                if reply.is_null() || !rights.allows_reply_chain() {
-                    (*sender).state = ThreadState::Inactive;
-                    return;
-                }
+            if can_reply {
                 (*sender).state = ThreadState::WaitReply;
                 (*sender).reply = reply;
-                (*reply).thread = sender;
+            } else if needs_reply {
+                (*sender).state = ThreadState::Inactive;
+                return;
             } else {
                 (*sender).state = ThreadState::Runnable;
             }
@@ -39,7 +39,7 @@ impl KernelState {
             if donate && !sc.is_null() && (*receiver).sc.is_null() {
                 self.remove_release(sender);
                 self.dequeue_ready(sender);
-                if call || (*sender).fault.label.is_some() {
+                if can_reply {
                     Reply::push(reply, sc);
                 }
                 SchedContext::handoff(sc, sender, receiver);
@@ -59,15 +59,19 @@ impl KernelState {
             if receiver.is_null() || (*receiver).state != ThreadState::WaitReply {
                 return;
             }
-            if let Some(label) = (*receiver).fault.label {
+            let resume = if let Some(label) = (*receiver).fault.label {
                 Self::reply_fault(sender, receiver, label);
+                (*receiver).fault.label.is_none()
             } else {
                 Self::deliver(sender, receiver, ptr::null_mut(), 0, rights);
-            }
-            self.cancel_reply(reply, true);
-            if (*receiver).fault.label.is_none() {
+                true
+            };
+            self.detach_reply(reply, receiver, true);
+            if resume {
                 (*receiver).state = ThreadState::Runnable;
                 self.enqueue_ready(receiver);
+            } else {
+                (*receiver).state = ThreadState::Inactive;
             }
         }
     }
@@ -82,28 +86,26 @@ impl KernelState {
             if (*thread).state == ThreadState::WaitRecv {
                 Self::remove_waiter(thread);
             }
-            let sc = (*reply).sc;
-            let previous = (*reply).previous;
-            let next = (*reply).next;
-            if !sc.is_null() && (*sc).reply == reply {
-                Reply::pop(reply, sc, return_sc);
-                if return_sc && (*thread).sc.is_null() {
-                    let owner = (*sc).owner;
-                    if !owner.is_null() {
-                        self.remove_release(owner);
-                        self.dequeue_ready(owner);
-                    }
-                    SchedContext::handoff(sc, owner, thread);
-                }
-            } else if !previous.is_null() {
-                (*previous).next = ptr::null_mut();
-            }
-            if !next.is_null() {
-                (*next).previous = ptr::null_mut();
-            }
-            *reply = Reply::new();
-            (*thread).reply = ptr::null_mut();
+            self.detach_reply(reply, thread, return_sc);
             (*thread).state = ThreadState::Inactive;
+        }
+    }
+
+    /// 解除 Reply 绑定和 SC 链链接，由调用方决定线程的最终状态。
+    unsafe fn detach_reply(&mut self, reply: *mut Reply, thread: *mut Tcb, return_sc: bool) {
+        // SAFETY: reply 正与 thread 互相绑定，全链由本核独占。
+        unsafe {
+            let sc = Reply::unlink(reply, return_sc);
+            if return_sc && !sc.is_null() && (*thread).sc.is_null() {
+                let owner = (*sc).owner;
+                if !owner.is_null() {
+                    self.remove_release(owner);
+                    self.dequeue_ready(owner);
+                }
+                SchedContext::handoff(sc, owner, thread);
+            }
+            (*reply).reset(ptr::null_mut());
+            (*thread).reply = ptr::null_mut();
         }
     }
 }
@@ -112,10 +114,52 @@ impl KernelState {
 mod tests {
     use core::ptr;
 
-    use moa_uapi::CapRights;
+    use moa_uapi::{CapRights, FaultLabel, MessageInfo};
 
     use crate::kernel::KernelState;
-    use crate::object::{Refill, Reply, SchedContext, Tcb, ThreadState};
+    use crate::object::{Endpoint, Refill, Reply, SchedContext, Tcb, ThreadState};
+
+    #[test]
+    fn reply_completes_or_cancels_the_bound_wait() {
+        let mut kernel = KernelState::test_storage();
+        let mut caller = Tcb::STOPPED;
+        let mut server = Tcb::STOPPED;
+        let mut endpoint = Endpoint::new();
+        let mut reply = Reply::new();
+        // SAFETY: 测试独占两条线程、端点和回复对象，对象地址保持稳定。
+        unsafe {
+            kernel.receive_ipc(&raw mut server, &raw mut endpoint, true, &raw mut reply);
+            assert_eq!(endpoint.waiters.head, &raw mut server);
+            kernel.cancel_ipc(&raw mut server);
+            assert!(endpoint.waiters.head.is_null());
+            assert!(server.reply.is_null());
+            assert!(reply.thread.is_null());
+
+            for fault in [None, Some(FaultLabel::Vm)] {
+                caller.fault.label = fault;
+                kernel.establish_call(
+                    &raw mut caller,
+                    &raw mut server,
+                    &raw mut reply,
+                    true,
+                    false,
+                    CapRights::ALL,
+                );
+                server.frame.user.x[1] = MessageInfo::new(17, 1).value();
+                server.frame.user.x[2] = 42;
+                kernel.send_reply(&raw mut server, &raw mut reply, CapRights::GRANT);
+                assert!(caller.reply.is_null());
+                assert!(reply.thread.is_null());
+                assert_eq!(caller.fault.label, fault);
+                if fault.is_none() {
+                    assert_eq!(caller.state, ThreadState::Runnable);
+                    assert_eq!(caller.frame.user.x[2], 42);
+                } else {
+                    assert_eq!(caller.state, ThreadState::Inactive);
+                }
+            }
+        }
+    }
 
     #[test]
     fn nested_reply_returns_sc_in_order_and_cancellation_breaks_older_chain() {
@@ -152,12 +196,10 @@ mod tests {
                 CapRights::ALL,
             );
             assert_eq!(last.sc, sc_ptr);
-            assert!(outer.sc.is_null());
-            assert_eq!(inner.sc, sc_ptr);
+            assert_eq!(sc.reply, ptr::from_mut(&mut inner));
             kernel.cancel_reply(ptr::from_mut(&mut inner), true);
             assert!(last.sc.is_null());
             assert_eq!(middle.sc, sc_ptr);
-            assert_eq!(outer.sc, sc_ptr);
             assert_eq!(sc.reply, ptr::from_mut(&mut outer));
             kernel.cancel_reply(ptr::from_mut(&mut outer), true);
             assert_eq!(first.sc, sc_ptr);
@@ -182,8 +224,7 @@ mod tests {
                 CapRights::ALL,
             );
             kernel.cancel_reply(ptr::from_mut(&mut outer), false);
-            assert!(inner.previous.is_null());
-            assert_eq!(inner.sc, sc_ptr);
+            assert_eq!(sc.reply, ptr::from_mut(&mut inner));
             kernel.cancel_reply(ptr::from_mut(&mut inner), true);
             assert_eq!(middle.sc, sc_ptr);
             assert!(first.sc.is_null());

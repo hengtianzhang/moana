@@ -400,8 +400,8 @@ impl KernelState {
                 ObjectType::Notification => {
                     NotificationCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
+                // 清零后的私有内存已经是无调用者的 Reply。
                 ObjectType::Reply => {
-                    ptr::write(arch::phys_to_virt_ptr(physical), Reply::new());
                     ReplyCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
                 ObjectType::SchedContext => {
