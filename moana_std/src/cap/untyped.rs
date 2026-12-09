@@ -12,7 +12,7 @@ use crate::ipc::{self, call4_4};
 /// 对象特定参数 `object_arg` 的含义及请求行为见 [`UntypedOp::Retype`]。
 /// dest 定位接收能力的 `CNode`；深度为零时直接使用根能力，忽略索引。
 /// offset 是该节点内的起始槽下标，count 是创建数量。
-/// 成功返回相对源 Untyped 物理起点的新游标，单位为字节，包含对齐填充。
+/// 成功返回本批对象末尾相对源 Untyped 物理起点的字节偏移，包含对齐填充。
 /// MR0–MR3 直接通过寄存器传递，其余参数和目标根能力写入 IPC buffer。
 ///
 /// # Errors

@@ -120,7 +120,7 @@ mod tests {
     #[test]
     fn simultaneous_refills_append_fifo_and_dispatch_highest_active_priority() {
         let mut kernel = KernelState::test_storage();
-        let mut threads: [Tcb; 68] = array::from_fn(|_| Tcb::STOPPED);
+        let mut threads: [Tcb; 68] = array::from_fn(|_| Tcb::new());
         let mut refills = [[Refill::EMPTY; 2]; 68];
         // SAFETY: 各线程独占自己的 SC，所有队列和预算数据在测试结束前地址稳定。
         unsafe {

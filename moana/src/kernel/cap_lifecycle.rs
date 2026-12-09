@@ -10,8 +10,8 @@ use crate::arch;
 use crate::config::KernelConfig;
 use crate::object::{
     AsidPoolCap, CNodeCap, DebugContextCap, Endpoint, EndpointCap, FpContextCap, FrameCap,
-    IpiSignalCap, IrqHandlerCap, NotificationCap, PageTableCap, ReplyCap, SchedContextCap, Tcb,
-    UntypedCap, VSpaceCap,
+    IpiSignalCap, IrqHandlerCap, NotificationCap, PageTableCap, ReplyCap, RetypeProgress,
+    SchedContextCap, Tcb, UntypedCap, VSpaceCap,
 };
 use crate::syscall::{InvocationError, Result};
 
@@ -21,7 +21,12 @@ impl KernelState {
         unsafe {
             let illegal = InvocationError::new(ErrorCode::IllegalOperation);
             match cap.kind() {
-                None | Some(CapabilityKind::IrqControl | CapabilityKind::Zombie) => Err(illegal),
+                None
+                | Some(
+                    CapabilityKind::IrqControl
+                    | CapabilityKind::Zombie
+                    | CapabilityKind::RetypeReservation,
+                ) => Err(illegal),
                 Some(CapabilityKind::IrqHandler)
                     if IrqHandlerCap::try_from_configured(cap).is_none() =>
                 {
@@ -101,6 +106,7 @@ impl KernelState {
         unsafe {
             (*dest).cap = cap;
             (*dest).mdb = (*source).mdb;
+            RetypeProgress::update_slot(&cap, dest);
             let previous = (*dest).mdb.prev();
             if !previous.is_null() {
                 (*previous).mdb.set_next(dest);
@@ -121,6 +127,7 @@ impl KernelState {
             }
             ptr::swap(a, b);
             for slot in [a, b] {
+                RetypeProgress::update_slot(&(*slot).cap, slot);
                 let mdb = &mut (*slot).mdb;
                 let previous = mdb.prev();
                 if previous == a {
@@ -213,16 +220,13 @@ impl KernelState {
                 (*next).mdb.set_prev(previous);
                 (*next).mdb.inherit_first_badged(&(*slot).mdb);
             }
+            RetypeProgress::update_slot(&(*slot).cap, ptr::null_mut());
             (*slot).cap.clear();
         }
     }
 
-    fn object_physical_address(cap: &RawCap) -> Option<u64> {
+    const fn object_physical_address(cap: &RawCap) -> Option<u64> {
         match cap.kind() {
-            Some(CapabilityKind::Untyped) => {
-                // SAFETY: 已匹配 Untyped 类型。
-                Some(unsafe { UntypedCap::unchecked_from(cap) }.bounds().0)
-            },
             None
             | Some(
                 CapabilityKind::SchedControl

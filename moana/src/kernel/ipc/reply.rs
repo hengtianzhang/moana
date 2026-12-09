@@ -122,8 +122,8 @@ mod tests {
     #[test]
     fn reply_completes_or_cancels_the_bound_wait() {
         let mut kernel = KernelState::test_storage();
-        let mut caller = Tcb::STOPPED;
-        let mut server = Tcb::STOPPED;
+        let mut caller = Tcb::new();
+        let mut server = Tcb::new();
         let mut endpoint = Endpoint::new();
         let mut reply = Reply::new();
         // SAFETY: 测试独占两条线程、端点和回复对象，对象地址保持稳定。
@@ -163,9 +163,9 @@ mod tests {
 
     #[test]
     fn nested_reply_returns_sc_in_order_and_cancellation_breaks_older_chain() {
-        let mut first = Tcb::STOPPED;
-        let mut middle = Tcb::STOPPED;
-        let mut last = Tcb::STOPPED;
+        let mut first = Tcb::new();
+        let mut middle = Tcb::new();
+        let mut last = Tcb::new();
         let mut outer = Reply::new();
         let mut inner = Reply::new();
         let mut refills = [Refill::EMPTY; 2];

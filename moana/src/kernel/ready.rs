@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn enqueue_front_preserves_active_and_inactive_domain_order() {
         let mut kernel = KernelState::test_storage();
-        let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::STOPPED);
+        let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::new());
         let mut refills = [[Refill::EMPTY; 2]; 5];
         // SAFETY: 所有线程、SC 和补充数组在两个域的队列排空之前保持有效。
         unsafe {

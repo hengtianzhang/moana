@@ -30,13 +30,10 @@ impl FaultState {
         receive: false,
     };
 
-    /// 初始化清零存储中的枚举字段。
-    ///
     /// # Safety
-    /// `state` 须指向已清零、对齐且独占的 `FaultState` 存储。
-    #[inline(always)]
+    /// `state` 须指向对齐、已清零且由本核独占的存储。
     pub(crate) const unsafe fn init_zeroed(state: *mut Self) {
-        // SAFETY: 通过原始指针写字段，写入前不读取枚举。
+        // SAFETY: 其余字段可取零，枚举通过原始指针初始化。
         unsafe {
             (&raw mut (*state).label).write(Self::EMPTY.label);
             (&raw mut (*state).lookup).write(Self::EMPTY.lookup);

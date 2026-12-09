@@ -13,7 +13,8 @@ use moa_uapi::{
 };
 
 use super::{
-    CNodeCap, DebugContext, FpContext, FrameCap, Notification, NotificationCap, Reply, SchedContext,
+    CNodeCap, DebugContext, FpContext, FrameCap, Notification, NotificationCap, Reply,
+    RetypeProgress, SchedContext,
 };
 use crate::arch::{self, TrapFrame};
 use crate::config::KernelConfig;
@@ -102,43 +103,49 @@ pub(crate) struct Tcb {
     // 故障和调试。
     pub(crate) fault: FaultState,
     pub(crate) debug: *mut DebugContext,
+
+    pub(super) retype: RetypeProgress,
 }
 
 impl Tcb {
     /// 构造停止的线程，不授予能力、预算或地址空间。
-    pub(crate) const STOPPED: Self = Self {
-        frame: TrapFrame::EMPTY,
-        fp: ptr::null_mut(),
-        fp_used: false,
+    pub(crate) const fn new() -> Self {
+        Self {
+            frame: TrapFrame::EMPTY,
+            fp: ptr::null_mut(),
+            fp_used: false,
 
-        state: ThreadState::Inactive,
-        sc: ptr::null_mut(),
-        priority: 0,
-        mcp: 0,
-        domain: 0,
-        queued: false,
-        release_leader: false,
-        yield_reply: false,
-        ready_links: ThreadLinks::EMPTY,
-        release_links: ThreadLinks::EMPTY,
-        release_at: Tick::ZERO,
-        yield_to: ptr::null_mut(),
+            state: ThreadState::Inactive,
+            sc: ptr::null_mut(),
+            priority: 0,
+            mcp: 0,
+            domain: 0,
+            queued: false,
+            release_leader: false,
+            yield_reply: false,
+            ready_links: ThreadLinks::EMPTY,
+            release_links: ThreadLinks::EMPTY,
+            release_at: Tick::ZERO,
+            yield_to: ptr::null_mut(),
 
-        notification: ptr::null_mut(),
-        reply: ptr::null_mut(),
-        wait_queue: ptr::null_mut(),
-        wait_links: ThreadLinks::EMPTY,
+            notification: ptr::null_mut(),
+            reply: ptr::null_mut(),
+            wait_queue: ptr::null_mut(),
+            wait_links: ThreadLinks::EMPTY,
 
-        slots: [const { CapabilitySlot::new(RawCap::EMPTY) }; TcbSlot::ALL.len()],
-        ipcbuf: ptr::null_mut(),
+            slots: [const { CapabilitySlot::new(RawCap::EMPTY) }; TcbSlot::ALL.len()],
+            ipcbuf: ptr::null_mut(),
 
-        pending_send: PendingSend::EMPTY,
-        badge_links: ThreadLinks::EMPTY,
-        badge_children: [ptr::null_mut(); 2],
+            pending_send: PendingSend::EMPTY,
+            badge_links: ThreadLinks::EMPTY,
+            badge_children: [ptr::null_mut(); 2],
 
-        fault: FaultState::EMPTY,
-        debug: ptr::null_mut(),
-    };
+            fault: FaultState::EMPTY,
+            debug: ptr::null_mut(),
+
+            retype: RetypeProgress::EMPTY,
+        }
+    }
 
     #[inline(always)]
     pub(crate) const fn cap(&self, slot: TcbSlot) -> &RawCap {
@@ -215,9 +222,9 @@ impl TcbCap {
     }
 
     /// # Safety
-    /// 地址须指向已清零、对齐且由本核独占的 TCB 存储。
+    /// 地址须指向对齐、已清零且由本核独占的 TCB 存储。
     pub(super) const unsafe fn retype(physical: PhysAddr) -> Self {
-        // SAFETY: Retype 已清零 TCB 存储。枚举初始化后才发布能力。
+        // SAFETY: Retype 已清零存储，枚举初始化后才发布能力。
         unsafe {
             let thread = arch::phys_to_virt_ptr::<Tcb>(physical);
             (&raw mut (*thread).state).write(ThreadState::Inactive);
@@ -238,6 +245,7 @@ impl KernelState {
         // SAFETY: 最后一份 TCB 能力仍保活线程及其内部能力槽。
         unsafe {
             let thread = cap.pointer::<Tcb>();
+            Self::cancel_retype(thread);
             if !(*thread).fp.is_null() {
                 self.detach_fp_context(current, (*thread).fp);
             }

@@ -386,8 +386,8 @@ mod tests {
 
     #[test]
     fn current_keeps_equal_priority_cpu_until_slice_expiry() {
-        let mut first = Tcb::STOPPED;
-        let mut second = Tcb::STOPPED;
+        let mut first = Tcb::new();
+        let mut second = Tcb::new();
         let mut first_refills = [Refill::EMPTY; 2];
         let mut second_refills = [Refill::EMPTY; 2];
         let mut kernel = KernelState::test_storage();
@@ -417,7 +417,7 @@ mod tests {
     #[test]
     fn release_queue_preserves_equal_deadlines_when_reordered_or_cancelled() {
         let mut kernel = KernelState::test_storage();
-        let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::STOPPED);
+        let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::new());
         let mut refills = [[Refill::EMPTY; 2]; 5];
         // SAFETY: 线程、SC 与补充数组在队列排空前保持地址稳定。
         unsafe {
@@ -461,7 +461,7 @@ mod tests {
 
     #[test]
     fn exhausted_budget_releases_and_yield_does_not_count_as_execution() {
-        let mut thread = Tcb::STOPPED;
+        let mut thread = Tcb::new();
         let mut refills = [Refill::EMPTY; 2];
         let mut kernel = KernelState::test_storage();
         // SAFETY: SC 数组和线程保持地址稳定，所有入口时间单调。
@@ -482,8 +482,8 @@ mod tests {
 
     #[test]
     fn domain_windows_keep_independent_ready_queues() {
-        let mut first = Tcb::STOPPED;
-        let mut second = Tcb::STOPPED;
+        let mut first = Tcb::new();
+        let mut second = Tcb::new();
         second.domain = 1;
         let mut first_refills = [Refill::EMPTY; 2];
         let mut second_refills = [Refill::EMPTY; 2];
@@ -516,9 +516,9 @@ mod tests {
 
     #[test]
     fn deleting_sc_clears_bindings_and_completes_pending_consumption() {
-        let mut owner = Tcb::STOPPED;
-        let mut waiter = Tcb::STOPPED;
-        let mut caller = Tcb::STOPPED;
+        let mut owner = Tcb::new();
+        let mut waiter = Tcb::new();
+        let mut caller = Tcb::new();
         let mut notification = Notification::new();
         let mut reply = Reply::new();
         let mut refills = [Refill::EMPTY; 2];

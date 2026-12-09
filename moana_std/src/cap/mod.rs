@@ -6,7 +6,7 @@
 //!
 //! | 调用 | 成功结果 |
 //! | --- | --- |
-//! | `untyped_retype` | 新游标 `next_offset`（字节），MR0 |
+//! | `untyped_retype` | 本批对象末尾的偏移（字节），MR0 |
 //! | 配置、映射、删除、绑定等操作 | `()` |
 //! | `page_get_address` | `PhysAddr`，MR0 |
 //! | `sched_context_consumed`、`sched_context_yield_to` | 纳秒单位的 [`moa_time::TimeNs`]，MR0 |

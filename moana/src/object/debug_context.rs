@@ -55,17 +55,11 @@ impl DebugContext {
 
     pub(super) const unsafe fn init(address: *mut Self, bytes: usize) {
         let count = (bytes - size_of::<Self>()) / size_of::<HardwareDebugSlot>();
-        // SAFETY: Retype 为头部和 count 个槽分配了对齐且已清零的连续私有内存。
+        // SAFETY: Retype 已清零独占的存储，写入切片引用后头部才可读取。
         unsafe {
             let hardware_slots =
                 slice::from_raw_parts_mut(address.add(1).cast::<HardwareDebugSlot>(), count);
-            address.write(Self {
-                hardware_slots,
-                enabled_slots: 0,
-                bound_thread: ptr::null_mut(),
-                step: SingleStepState::EMPTY,
-                id_base: 0,
-            });
+            (&raw mut (*address).hardware_slots).write(hardware_slots);
         }
     }
 

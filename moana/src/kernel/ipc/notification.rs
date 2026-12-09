@@ -116,7 +116,7 @@ mod tests {
     fn notification_reorders_cancels_and_delivers_to_waiters() {
         let mut kernel = KernelState::test_storage();
         let mut notification = Notification::new();
-        let mut threads: [Tcb; 3] = array::from_fn(|_| Tcb::STOPPED);
+        let mut threads: [Tcb; 3] = array::from_fn(|_| Tcb::new());
         // SAFETY: 本测试独占通知和等待线程，直至最后一个等待者出队。
         unsafe {
             for thread in &mut threads {

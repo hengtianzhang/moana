@@ -503,7 +503,7 @@ mod tests {
         const CPU: BootCpu = BootCpu { affinity: 0, resume: PhysAddr::from(0x1000) };
         let mut kernel = KernelState::test_storage();
         kernel.topology.cpus = slice::from_ref(&CPU);
-        let mut thread = Tcb::STOPPED;
+        let mut thread = Tcb::new();
         thread.state = ThreadState::Runnable;
         thread.frame.user.x[1] = MessageInfo::new(PowerControlOp::CpuState.value(), 1).value();
         let saved = thread.frame;
@@ -527,7 +527,7 @@ mod tests {
 
     #[test]
     fn five_word_reply_without_ipc_buffer_delivers_four_register_words() {
-        let mut thread = Tcb::STOPPED;
+        let mut thread = Tcb::new();
         thread.frame.user.x[6] = u64::MAX;
         let words = [11, 22, 33, 44, 55];
 

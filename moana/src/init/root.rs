@@ -8,7 +8,7 @@ use moa_sync::FakeLock;
 use moa_time::Tick;
 use moa_uapi::{
     BootMemory, BootMemoryKind, BootSlots, BootTable, CAP_ADDRESS_BITS, CapData, CapRights,
-    InitialCap, IpcBuffer, PhysRange, RootBootInfo,
+    InitialCap, IpcBuffer, ObjectType, PhysRange, RootBootInfo, UntypedOp,
 };
 
 use super::paging::RootPages;
@@ -22,7 +22,7 @@ use crate::object::{
     AsidControlCap, AsidPool, AsidPoolCap, AsidTable, CNodeCap, DomainControlCap, FpContext,
     FpContextCap, FrameCap, IrqControlCap, IrqState, PageTableCap, PowerControlCap, Refill,
     SchedContext, SchedContextCap, SchedControlCap, Tcb, TcbCap, TcbSlot, ThreadState, UntypedCap,
-    UntypedRegion, VSpaceCap,
+    VSpaceCap,
 };
 
 #[moa_sec_macros::init]
@@ -32,11 +32,18 @@ fn memory_regions(
 ) -> usize {
     let mut count = 0;
     let mut region = |range: &PhysRange, kind| {
-        let start = moa_align::align_up(range.start.value(), u64::SZ_4K);
+        let mut start = moa_align::align_up(range.start.value(), u64::SZ_4K);
         let limit = if kind == BootMemoryKind::Device { 1 << 48 } else { u64::SZ_64T };
         let end = moa_align::align_down(range.end.value().min(limit), u64::SZ_4K);
-        if start < end {
-            visit(count, &PhysRange::new(start, end), kind);
+        while start < end {
+            let size = end - start;
+            let chunk = if size <= UntypedOp::MAX_EXACT_SIZE {
+                size
+            } else {
+                1 << moa_align::floor_log2(size.min(1 << ObjectType::MAX_SIZE_BITS))
+            };
+            visit(count, &PhysRange::new(start, start + chunk), kind);
+            start += chunk;
             count += 1;
         }
     };
@@ -146,8 +153,8 @@ unsafe fn root_cnode(
     // SAFETY: 传入的对象来自本核独占启动分配，目标槽刚刚清零。
     unsafe {
         let first_slot = mappings.page_tables.end;
-        // 分配根 CNode 和内核区间表各可能分割一个区间，另留用户槽。
-        let grants = memory_regions(memblock, |_, _, _| {}) + 2;
+        // 根 CNode 分配也可能分割区间，按启动信息页能容纳的表项数预留槽。
+        let grants = (usize::SZ_4K - size_of::<RootBootInfo>()) / size_of::<BootMemory>();
         let slots = (arch::word_to_usize(first_slot) + grants + 256).next_power_of_two();
         let bytes = (slots * size_of::<CapabilitySlot>()) as u64;
         let cnode = allocate::<CapabilitySlot>(memblock, bytes, bytes);
@@ -229,7 +236,7 @@ fn bootinfo_offset(bytes: usize) -> Option<usize> {
 
 #[moa_sec_macros::init]
 unsafe fn publish_regions<C: KernelConfig>(
-    memblock: &mut Memblock,
+    memblock: &Memblock,
     boot: &BootInfo,
     pages: &RootPages,
     mappings: &MappingSlots,
@@ -237,33 +244,22 @@ unsafe fn publish_regions<C: KernelConfig>(
     radix: u8,
     spis: &[u16],
 ) -> u64 {
-    // 内核独占区间表，用户可写的启动信息只持有副本。分配此表最多新分割一个区间。
-    let capacity = memory_regions(memblock, |_, _, _| {}) + 1;
-    // SAFETY: 该表常驻本核私有 RAM，交接给用户的每段内存占一项。
-    let bounds = unsafe {
-        allocate::<UntypedRegion>(
-            memblock,
-            (capacity * size_of::<UntypedRegion>()) as u64,
-            align_of::<UntypedRegion>() as u64,
-        )
-    };
     let regions = memory_regions(memblock, |_, _, _| {});
     let bytes = size_of::<RootBootInfo>() + regions * size_of::<BootMemory>() + size_of_val(spis);
     let offset = bootinfo_offset(bytes).unwrap() as u64;
     let info_address = boot.root_task.stack.top - u64::SZ_4K + offset;
     assert!(info_address > boot.root_task.stack.base);
-    // SAFETY: 此后不再分配。已按最终表项数检查容量，最高栈页由本核独占写入。
+    // SAFETY: 已按最终表项数检查容量，最高栈页由本核独占写入。
     unsafe {
         let info = (arch::phys_to_virt(pages.stack_page) + offset) as *mut RootBootInfo;
         let records = info.add(1).cast::<BootMemory>();
         let mut next = mappings.page_tables.end;
         memory_regions(memblock, |index, range, kind| {
-            let descriptor = bounds.add(index);
-            descriptor.write(UntypedRegion::new(*range));
             records.add(index).write(BootMemory { range: *range, slot: next, kind });
             assert!(next < 1 << radix);
             cnode.add(arch::word_to_usize(next)).write(CapabilitySlot::new(
-                UntypedCap::initial_untyped(arch::virt_to_phys(descriptor as u64), kind).into_raw(),
+                UntypedCap::new_untyped(range.start, range.end.value() - range.start.value(), kind)
+                    .into_raw(),
             ));
             next += 1;
         });
@@ -364,8 +360,10 @@ pub(super) unsafe fn start<C: KernelConfig>(
         k.vm.asids.register_initial::<C>(pool, ROOT_ASID, arch::phys_to_virt_ptr(pages.pgd));
         let empty = allocate::<u8>(memblock, u64::SZ_4K, u64::SZ_4K);
         k.vm.empty_mmu = arch::virt_to_phys(empty as u64).value();
-        let tcb = allocate::<Tcb>(memblock, size_of::<Tcb>() as u64, align_of::<Tcb>() as u64);
-        tcb.write(Tcb::STOPPED);
+        let tcb_physical =
+            memblock.alloc(size_of::<Tcb>() as u64, align_of::<Tcb>() as u64).unwrap();
+        let tcb = arch::phys_to_virt_ptr::<Tcb>(tcb_physical);
+        tcb.write(Tcb::new());
         let fp = allocate::<FpContext>(
             memblock,
             size_of::<FpContext>() as u64,
@@ -401,8 +399,9 @@ pub(super) unsafe fn start<C: KernelConfig>(
 #[cfg(test)]
 mod tests {
     use moa_sizes::Sizes;
+    use moa_uapi::{BootMemoryKind, PhysRange};
 
-    use super::bootinfo_offset;
+    use super::{Memblock, bootinfo_offset, memory_regions};
 
     #[test]
     fn bootinfo_fits_in_top_stack_page_or_is_rejected() {
@@ -411,5 +410,23 @@ mod tests {
         assert_eq!(bootinfo_offset(capacity), Some(0));
         assert_eq!(bootinfo_offset(capacity - 15), Some(0));
         assert_eq!(bootinfo_offset(capacity - 16), Some(16));
+    }
+
+    #[test]
+    fn boot_ranges_use_the_wider_exact_encoding() {
+        for chunks in [&[u64::SZ_32G + u64::SZ_8G][..], &[u64::SZ_128G, u64::SZ_8G][..]] {
+            let mut memblock = Memblock::new();
+            let start = u64::SZ_4K;
+            let end = start + chunks.iter().sum::<u64>();
+            memblock.add_memory(&PhysRange::new(start, end)).unwrap();
+            let mut next = start;
+            let count = memory_regions(&memblock, |index, range, kind| {
+                assert_eq!(kind, BootMemoryKind::Private);
+                assert_eq!(range.start.value(), next);
+                next += chunks[index];
+                assert_eq!(range.end.value(), next);
+            });
+            assert_eq!(count, chunks.len());
+        }
     }
 }

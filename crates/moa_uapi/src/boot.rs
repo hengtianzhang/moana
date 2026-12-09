@@ -147,6 +147,7 @@ pub enum BootMemoryKind {
 }
 
 /// 一个连续物理区间及覆盖整个区间的初始 Untyped 能力。
+/// 超过精确长度编码上限的大块区间可拆成多个表项。
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
 pub struct BootMemory {

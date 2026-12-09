@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Untyped 的单调分配与可抢占重置。
+//! Untyped 的单调分配与按对象初始化。
 
 use core::mem::size_of;
 use core::ptr;
@@ -7,7 +7,7 @@ use core::ptr;
 use moa_sizes::Sizes;
 use moa_uapi::{
     BootMemoryKind, CAP_ADDRESS_BITS, CapData, CapRights, ErrorCode, LookupError, ObjectType,
-    PhysAddr, PhysRange, UntypedOp,
+    PhysAddr, UntypedOp,
 };
 
 use super::{
@@ -23,127 +23,148 @@ use crate::kernel::{
 };
 use crate::syscall::{Invocation, InvocationError, Result};
 
-/// 初始 Untyped 的常驻描述符，同一区间的能力副本共用首次清零进度。
-pub(crate) struct UntypedRegion {
-    range: PhysRange,
-    /// 私有 RAM 从起点到此偏移已完成首次清零，已分配的前缀在重用时另行重置。
-    initialized: u64,
-}
-
-impl UntypedRegion {
-    pub(crate) const fn new(range: PhysRange) -> Self {
-        Self { range, initialized: 0 }
-    }
-}
-
 /// 尚未重类型化的物理内存能力。
 pub(crate) type UntypedCap = Cap<{ CapabilityKind::Untyped }>;
 
 impl UntypedCap {
-    const UNTYPED_SIZE_MASK: u8 = 0x3f;
-    const UNTYPED_DEVICE_BIT: u8 = 1 << 6;
+    // [6:5] 是内存类型，[4] 区分大块格式。
+    const MEMORY_MASK: u8 = 0x60;
+    const SHARED: u8 = 1 << 5;
+    const DEVICE: u8 = 1 << 6;
+    const LARGE: u8 = 1 << 4;
 
-    const EXACT_UNTYPED: u8 = 1;
-    // Untyped 的大小编码只使用 0、1 和 35–47，保留其中的第 4 位给共享属性。
-    const SHARED_UNTYPED_BIT: u8 = 1 << 4;
+    // 大块格式的 [3:0] 是相对于最小大块的长度指数。
+    const EXPONENT_MASK: u8 = Self::LARGE - 1;
+    const EXPONENT_BASE: u32 = UntypedOp::MAX_EXACT_SIZE.ilog2() + 1;
 
-    /// 建立指向启动区间描述符的 Untyped。
-    ///
+    // 精确格式的 [3:2] 和 [1:0] 分别存长度与游标的高两位。
+    const SIZE_HIGH_SHIFT: u32 = 2;
+    const CURSOR_HIGH_MASK: u8 = 0b11;
+    const SIZE_HIGH_MASK: u8 = 0b11 << Self::SIZE_HIGH_SHIFT;
+    const LOW_MASK: u64 = (1 << u32::BITS) - 1;
+
     /// # Safety
-    /// region 须指向本核持有的常驻描述符，内存类型须与该区间一致。
-    pub(crate) unsafe fn initial_untyped(region: PhysAddr, memory: BootMemoryKind) -> Self {
-        let shared = if memory == BootMemoryKind::Shared { Self::SHARED_UNTYPED_BIT } else { 0 };
-        // SAFETY: 描述符在能力存续期间有效，大小编码零表示描述符。
-        unsafe { Self::new_untyped(region, 0, shared, memory == BootMemoryKind::Device) }
+    /// 物理区间须有效、按 8 字节对齐，长度须满足 Untyped 编码范围。
+    pub(crate) const unsafe fn new_untyped(
+        base: PhysAddr,
+        size: u64,
+        memory: BootMemoryKind,
+    ) -> Self {
+        let memory = match memory {
+            BootMemoryKind::Private => 0,
+            BootMemoryKind::Shared => Self::SHARED,
+            BootMemoryKind::Device => Self::DEVICE,
+        };
+        // SAFETY: 调用方保证物理区间、长度和内存属性有效。
+        unsafe { Self::encode_range(base, size, memory) }
     }
 
-    /// # Safety
-    /// 地址、数据、大小和设备属性须符合 Untyped 的不变量。
-    const unsafe fn new_untyped(physical: PhysAddr, data: u64, bits: u8, device: bool) -> Self {
-        let private =
-            (bits & Self::UNTYPED_SIZE_MASK) | if device { Self::UNTYPED_DEVICE_BIT } else { 0 };
-        // SAFETY: 调用方保证 Untyped 私有编码与后备区间一致。
-        unsafe { Self::new(CapRights::ALL, private, physical, data) }
+    const unsafe fn encode_range(base: PhysAddr, size: u64, memory: u8) -> Self {
+        let (private, data) = if size <= UntypedOp::MAX_EXACT_SIZE {
+            let units = size / u64::SZ_8;
+            let high = (units >> u32::BITS).truncate::<u8>();
+            (high << Self::SIZE_HIGH_SHIFT, (units & Self::LOW_MASK) << u32::BITS)
+        } else {
+            let exponent = (size.trailing_zeros() - Self::EXPONENT_BASE).truncate::<u8>();
+            (Self::LARGE | exponent, 0)
+        };
+        // SAFETY: 调用方保证区间可编码，位域已编码长度和内存类型。
+        unsafe { Self::new(CapRights::ALL, memory | private, base, data) }
     }
 
-    const fn encoded_size(&self) -> u64 {
-        (self.meta_private() & Self::UNTYPED_SIZE_MASK) as u64
-    }
-
-    const fn size_bits(&self) -> u64 {
-        self.encoded_size() & !(Self::SHARED_UNTYPED_BIT as u64)
-    }
-
-    const fn shared_bit(&self) -> u8 {
-        self.encoded_size().truncate::<u8>() & Self::SHARED_UNTYPED_BIT
+    const fn is_private(&self) -> bool {
+        self.meta_private() & Self::MEMORY_MASK == 0
     }
 
     const fn is_device(&self) -> bool {
-        self.meta_private() & Self::UNTYPED_DEVICE_BIT != 0
+        self.meta_private() & Self::DEVICE != 0
     }
 
-    /// 创建子 Untyped。能装入 32 位的长度和游标均按 8 字节计，放在同一个数据字内。
-    ///
-    /// # Safety
-    /// 物理范围须由 Retype 验证。超过精确编码上限的大小必须为 2 的幂。
-    unsafe fn child_untyped(&self, physical: PhysAddr, size: u64) -> Self {
-        let (bits, data) = if size <= UntypedOp::MAX_EXACT_SIZE {
-            (Self::EXACT_UNTYPED, (size / u64::SZ_8) << u32::BITS)
-        } else {
-            (size.trailing_zeros().truncate(), 0)
-        };
-        // SAFETY: 范围已由 Retype 验证，内存类型沿用父能力。
-        unsafe { Self::new_untyped(physical, data, bits | self.shared_bit(), self.is_device()) }
-    }
-
-    /// Untyped 的物理起点和字节数。大小位为零表示初始区间描述符。
+    /// Untyped 的物理起点和字节数。
     pub(crate) fn bounds(&self) -> (u64, u64) {
-        match self.size_bits() {
-            0 => {
-                // SAFETY: 初始能力的区间边界在启动时写定，描述符由本核保活。
-                let range = unsafe { &(*self.as_raw().pointer::<UntypedRegion>()).range };
-                (range.start.value(), range.end.value() - range.start.value())
-            },
-            bits if bits == u64::from(Self::EXACT_UNTYPED) => (
-                self.as_raw().physical_address().value(),
-                (self.as_raw().data() >> u32::BITS) * u64::SZ_8,
-            ),
-            bits => (self.as_raw().physical_address().value(), 1 << bits),
-        }
+        let private = self.meta_private();
+        let size = if private & Self::LARGE == 0 {
+            let high = u64::from((private & Self::SIZE_HIGH_MASK) >> Self::SIZE_HIGH_SHIFT);
+            let low = self.as_raw().data() >> u32::BITS;
+            ((high << u32::BITS) | low) * u64::SZ_8
+        } else {
+            1 << (Self::EXPONENT_BASE + u32::from(private & Self::EXPONENT_MASK))
+        };
+        (self.as_raw().physical_address().value(), size)
     }
 
     fn cursor(&self) -> u64 {
-        if self.size_bits() == u64::from(Self::EXACT_UNTYPED) {
-            (self.as_raw().data() & u64::from(u32::MAX)) * u64::SZ_8
+        let private = self.meta_private();
+        let data = self.as_raw().data();
+        if private & Self::LARGE == 0 {
+            let high = u64::from(private & Self::CURSOR_HIGH_MASK);
+            ((high << u32::BITS) | (data & Self::LOW_MASK)) * u64::SZ_8
         } else {
-            self.as_raw().data()
+            data
         }
     }
 
-    /// 更新字节游标。
+    /// 更新相对于物理起点的字节游标。
     ///
     /// # Safety
-    /// 游标须按 8 字节对齐且不超过其长度。
+    /// 游标须按 8 字节对齐且不超过区间长度。
     #[must_use]
     pub(crate) unsafe fn with_cursor(&self, cursor: u64) -> RawCap {
-        let data = if self.size_bits() == u64::from(Self::EXACT_UNTYPED) {
-            (self.as_raw().data() & !u64::from(u32::MAX)) | (cursor / u64::SZ_8)
-        } else {
-            cursor
-        };
-        // SAFETY: 保留能力的长度编码，游标由调用方校验。
-        unsafe { self.as_raw().with_data(data) }
+        let raw = self.as_raw();
+        let private = self.meta_private();
+        // SAFETY: 保留内存属性、长度和基址，游标由调用方校验。
+        unsafe {
+            if private & Self::LARGE != 0 {
+                return raw.with_data(cursor);
+            }
+            let units = cursor / u64::SZ_8;
+            let high = (units >> u32::BITS).truncate::<u8>();
+            let data = (raw.data() & !Self::LOW_MASK) | (units & Self::LOW_MASK);
+            raw.with_private_data(Self::CURSOR_HIGH_MASK, high, data)
+        }
     }
 }
 
 const _: () = {
-    assert!(UntypedCap::EXACT_UNTYPED & UntypedCap::SHARED_UNTYPED_BIT == 0);
-    let mut bits = UntypedOp::MAX_EXACT_SIZE.ilog2() + 1;
-    while bits <= ObjectType::MAX_SIZE_BITS {
-        assert!(bits & UntypedCap::SHARED_UNTYPED_BIT as u32 == 0);
-        bits += 1;
-    }
+    assert!(
+        ObjectType::MAX_SIZE_BITS - UntypedCap::EXPONENT_BASE <= UntypedCap::EXPONENT_MASK as u32
+    );
 };
+
+/// 发起线程尚未完成的 Retype，由第一个目标槽中的预留能力保活。
+#[derive(Debug)]
+pub(crate) struct RetypeProgress {
+    destination: *mut CapabilitySlot,
+    source: *mut CapabilitySlot,
+    size: u64,
+    stride: u64,
+    count: u64,
+    kind: u64,
+    cleared: u64,
+}
+
+impl RetypeProgress {
+    pub(crate) const EMPTY: Self = Self {
+        destination: ptr::null_mut(),
+        source: ptr::null_mut(),
+        size: 0,
+        stride: 0,
+        count: 0,
+        kind: 0,
+        cleared: 0,
+    };
+
+    /// # Safety
+    /// 预留能力须持有存活的发起线程。slot 须是预留的新位置或空指针。
+    #[inline(always)]
+    pub(crate) unsafe fn update_slot(cap: &RawCap, slot: *mut CapabilitySlot) {
+        if cap.is_kind(CapabilityKind::RetypeReservation) {
+            let owner = cap.data() as *mut Tcb;
+            // SAFETY: 预留在发起线程销毁前解除，只有本核更新记录。
+            unsafe { (*owner).retype.destination = slot };
+        }
+    }
+}
 
 struct ObjectLayout {
     size: u64,
@@ -154,6 +175,13 @@ struct ObjectLayout {
 impl ObjectLayout {
     const fn fixed<T>() -> Self {
         Self { size: size_of::<T>() as u64, align: align_of::<T>() as u64, cap_bits: 0 }
+    }
+
+    const fn needs_clear(ty: ObjectType) -> bool {
+        !matches!(
+            ty,
+            ObjectType::Untyped | ObjectType::Page4K | ObjectType::Page2M | ObjectType::Page1G
+        )
     }
 
     fn new(ty: ObjectType, object_arg: u64, debug_slots: usize, sgi_groups: usize) -> Result<Self> {
@@ -224,11 +252,30 @@ impl ObjectLayout {
     }
 }
 
+struct RetypeObjects {
+    destination: *mut CapabilitySlot,
+    layout: ObjectLayout,
+    kind: ObjectType,
+    stride: u64,
+    count: u64,
+}
+
 impl KernelState {
     pub(crate) unsafe fn invoke_untyped<C: KernelConfig>(
         &mut self,
         invocation: &Invocation,
     ) -> Result<()> {
+        // SAFETY: 分发已校验请求。因抢占退出时保留预留，普通错误结束本次操作。
+        unsafe {
+            let result = self.retype::<C>(invocation);
+            if result.is_err() && !self.syscall.preempted {
+                Self::cancel_retype(invocation.thread);
+            }
+            result
+        }
+    }
+
+    unsafe fn retype<C: KernelConfig>(&mut self, invocation: &Invocation) -> Result<()> {
         // SAFETY: 调用描述已验证目标和附带能力，所有内存均由 Untyped 独占持有。
         unsafe {
             if invocation.label != UntypedOp::Retype.value() {
@@ -237,7 +284,7 @@ impl KernelState {
             invocation.require(7, 1)?;
             let ty = ObjectType::try_from(invocation.word(0))
                 .ok_or_else(|| InvocationError::argument(ErrorCode::InvalidArgument, 0))?;
-            let layout = ObjectLayout::new(
+            let mut layout = ObjectLayout::new(
                 ty,
                 invocation.word(1),
                 self.context.debug.slot_counts.slot_count(),
@@ -250,10 +297,10 @@ impl KernelState {
             if alignment != 0 && !alignment.is_power_of_two() {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 6));
             }
-            // 清零和派生均可推进源槽游标，整批对象使用进入调用时的父能力。
+            // 派生可能更新源槽，整批对象使用进入调用时的父能力。
             let raw = (*invocation.slot).cap;
             let cap = UntypedCap::unchecked_from(&raw);
-            let private = !cap.is_device() && cap.shared_bit() == 0;
+            let private = cap.is_private();
             if !private
                 && !matches!(
                     ty,
@@ -265,6 +312,17 @@ impl KernelState {
             {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
             }
+            let (destination, count) = Self::retype_slots(invocation)?;
+            layout.align = layout.align.max(alignment);
+            let stride = moa_align::align_up(layout.size, layout.align);
+            let objects = RetypeObjects { destination, layout, kind: ty, stride, count };
+            self.retype_objects::<C>(invocation, cap, &objects)
+        }
+    }
+
+    unsafe fn retype_slots(invocation: &Invocation) -> Result<(*mut CapabilitySlot, u64)> {
+        // SAFETY: 调用方已确认消息长度及附带能力存在。
+        unsafe {
             let depth = invocation.word(3);
             if depth > CAP_ADDRESS_BITS {
                 return Err(InvocationError::range(0, CAP_ADDRESS_BITS));
@@ -292,93 +350,171 @@ impl KernelState {
             if count > slots - offset {
                 return Err(InvocationError::range(1, slots - offset));
             }
-            for index in offset..offset + count {
-                let slot = root.slots().add(arch::word_to_usize(index));
+            Ok((root.slots().add(arch::word_to_usize(offset)), count))
+        }
+    }
+
+    unsafe fn retype_objects<C: KernelConfig>(
+        &mut self,
+        invocation: &Invocation,
+        cap: &UntypedCap,
+        objects: &RetypeObjects,
+    ) -> Result<()> {
+        let RetypeObjects { destination, layout, kind, stride, count } = objects;
+        let (base, total) = cap.bounds();
+        let bytes = (count - 1) * stride + layout.size;
+        let thread = invocation.thread;
+        let source = invocation.slot;
+        // SAFETY: 源槽、目标槽范围及线程都已校验，清零前核对空槽和物理范围。
+        unsafe {
+            let progress = &(*thread).retype;
+            let resumed = !progress.destination.is_null()
+                && progress.destination == *destination
+                && progress.source == source
+                && progress.kind == kind.value()
+                && progress.size == layout.size
+                && progress.stride == *stride
+                && progress.count == *count;
+            if !resumed && !progress.destination.is_null() {
+                Self::cancel_retype(thread);
+            }
+            for index in u64::from(resumed)..*count {
+                let slot = destination.add(arch::word_to_usize(index));
                 if !(*slot).cap.is_empty() {
                     return Err(InvocationError::new(ErrorCode::DeleteFirst));
                 }
             }
-            let reset = !Self::has_children(invocation.slot);
-            let cursor = if reset { 0 } else { cap.cursor() };
-            let (base, total) = cap.bounds();
-            let align = layout.align.max(alignment);
-            let start = moa_align::align_up(base + cursor, align) - base;
-            let stride = moa_align::align_up(layout.size, align);
-            let bytes = (count - 1) * stride + layout.size;
-            if start > total || bytes > total - start {
-                return Err(InvocationError::argument(ErrorCode::NotEnoughMemory, total - cursor));
-            }
+            let (start, mut cleared) = if resumed {
+                let physical = (**destination).cap.physical_address().value();
+                if physical < base || !moa_align::is_aligned(physical, layout.align) {
+                    return Err(InvocationError::new(ErrorCode::IllegalOperation));
+                }
+                let start = physical - base;
+                let cursor = cap.cursor();
+                if start > cursor || bytes > cursor - start {
+                    return Err(InvocationError::new(ErrorCode::IllegalOperation));
+                }
+                (start, progress.cleared)
+            } else {
+                let cursor = if Self::has_children(source) { cap.cursor() } else { 0 };
+                let start = moa_align::align_up(base + cursor, layout.align) - base;
+                if start > total || bytes > total - start {
+                    return Err(InvocationError::argument(
+                        ErrorCode::NotEnoughMemory,
+                        total - cursor,
+                    ));
+                }
+                (start, 0)
+            };
             let next = start + bytes;
-            if private {
-                self.clear_untyped::<C>(
-                    invocation.thread,
-                    invocation.slot,
-                    cap,
-                    base,
-                    reset,
-                    next,
-                )?;
+            let physical = base + start;
+            if ObjectLayout::needs_clear(*kind)
+                && let Err(error) = self.clear_retype::<C>(thread, physical, objects, &mut cleared)
+            {
+                if resumed {
+                    (*thread).retype.cleared = cleared;
+                } else {
+                    let marker = RawCap::new_with_phys_data(
+                        CapabilityKind::RetypeReservation,
+                        PhysAddr::from(physical),
+                        thread as u64,
+                    );
+                    Self::insert_cap(source, *destination, marker);
+                    (*source).cap = cap.with_cursor(next);
+                    (*thread).retype = RetypeProgress {
+                        destination: *destination,
+                        source,
+                        size: layout.size,
+                        stride: *stride,
+                        count: *count,
+                        kind: kind.value(),
+                        cleared,
+                    };
+                }
+                return Err(error);
             }
-            for index in 0..count {
-                let physical = base + start + index * stride;
-                let created = Self::create_object(ty, physical, &layout, cap);
-                let dest = root.slots().add(arch::word_to_usize(offset + index));
-                Self::insert_cap(invocation.slot, dest, created);
+            if resumed {
+                Self::empty_slot(*destination);
             }
-            (*invocation.slot).cap = cap.with_cursor(next);
+            for index in 0..*count {
+                let physical = physical + index * stride;
+                let created = Self::create_object(*kind, physical, layout, cap);
+                let slot = destination.add(arch::word_to_usize(index));
+                Self::insert_cap(source, slot, created);
+            }
+            if !resumed {
+                (*source).cap = cap.with_cursor(next);
+            }
             self.syscall.result[0] = next;
             self.syscall.result_len = 1;
             Ok(())
         }
     }
 
-    unsafe fn clear_untyped<C: KernelConfig>(
-        &mut self,
-        current: *mut Tcb,
-        slot: *mut CapabilitySlot,
-        cap: &UntypedCap,
-        base: u64,
-        reset: bool,
-        next: u64,
-    ) -> Result<()> {
-        let address = arch::phys_to_virt_ptr::<u8>(PhysAddr::from(base));
-        // SAFETY: 只有私有 Untyped 进入此处，重置前已确认没有子对象。
-        // 每次抢占前保存清零进度，返回后由系统调用重新校验能力与目标槽。
+    /// # Safety
+    /// thread 须存活且由本核独占。
+    #[inline]
+    pub(super) unsafe fn cancel_retype(thread: *mut Tcb) {
+        // SAFETY: 删除预留槽时会同步清除线程记录，因此非空槽指针始终有效。
         unsafe {
-            let region =
-                (cap.encoded_size() == 0).then(|| &mut *cap.as_raw().pointer::<UntypedRegion>());
-            if reset {
-                let cursor = cap.cursor();
-                let mut remaining = region.as_ref().map_or(cursor, |r| r.initialized.min(cursor));
-                while remaining != 0 {
-                    let chunk = remaining.min(u64::SZ_4K);
-                    remaining -= chunk;
-                    ptr::write_bytes(
-                        address.add(arch::word_to_usize(remaining)),
-                        0,
-                        chunk as usize,
-                    );
-                    (*slot).cap = cap.with_cursor(remaining);
-                    self.preemption_point::<C>(current)?;
-                }
-            }
-            if let Some(region) = region {
-                while region.initialized < next {
-                    let chunk = (next - region.initialized).min(u64::SZ_4K);
-                    ptr::write_bytes(
-                        address.add(arch::word_to_usize(region.initialized)),
-                        0,
-                        chunk as usize,
-                    );
-                    region.initialized += chunk;
-                    self.preemption_point::<C>(current)?;
-                }
+            let destination = (*thread).retype.destination;
+            if !destination.is_null() {
+                Self::empty_slot(destination);
             }
         }
-        Ok(())
     }
 
-    unsafe fn create_object(
+    unsafe fn clear_retype<C: KernelConfig>(
+        &mut self,
+        current: *mut Tcb,
+        start: u64,
+        objects: &RetypeObjects,
+        progress: &mut u64,
+    ) -> Result<()> {
+        let size = objects.layout.size;
+        let stride = objects.stride;
+        let count = objects.count;
+        if count == 1 && size <= u64::SZ_4K {
+            let address = arch::phys_to_virt_ptr::<u8>(PhysAddr::from(start));
+            // SAFETY: 单个对象已校验范围并由本核独占。
+            unsafe { address.write_bytes(0, arch::word_to_usize(size)) };
+            return Ok(());
+        }
+        let (size, stride, count) = if size == stride {
+            let bytes = size * count;
+            (bytes, bytes, 1)
+        } else {
+            (size, stride, count)
+        };
+        // SAFETY: 本次请求已验证。恢复时预留能力阻止其他分配占用清零范围。
+        unsafe {
+            let mut cleared = *progress;
+            let mut index = cleared / size;
+            let mut offset = cleared % size;
+            while index < count {
+                let base = arch::phys_to_virt_ptr::<u8>(PhysAddr::from(start + index * stride));
+                while offset < size {
+                    let chunk = (size - offset).min(u64::SZ_4K);
+                    ptr::write_bytes(
+                        base.add(arch::word_to_usize(offset)),
+                        0,
+                        arch::word_to_usize(chunk),
+                    );
+                    offset += chunk;
+                    cleared += chunk;
+                    if let Err(error) = self.preemption_point::<C>(current) {
+                        *progress = cleared;
+                        return Err(error);
+                    }
+                }
+                offset = 0;
+                index += 1;
+            }
+            Ok(())
+        }
+    }
+
+    const unsafe fn create_object(
         ty: ObjectType,
         physical: u64,
         layout: &ObjectLayout,
@@ -389,17 +525,17 @@ impl KernelState {
             let physical = PhysAddr::from(physical);
             let device = parent.is_device();
             match ty {
-                ObjectType::Untyped => parent.child_untyped(physical, layout.size).into_raw(),
+                ObjectType::Untyped => {
+                    let memory = parent.meta_private() & UntypedCap::MEMORY_MASK;
+                    UntypedCap::encode_range(physical, layout.size, memory).into_raw()
+                },
                 ObjectType::Tcb => TcbCap::retype(physical).into_raw(),
                 ObjectType::Endpoint => {
-                    ptr::write(arch::phys_to_virt_ptr(physical), Endpoint::new());
                     EndpointCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
-                // 清零后的私有内存已经是未绑定的空通知。
                 ObjectType::Notification => {
                     NotificationCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
-                // 清零后的私有内存已经是无调用者的 Reply。
                 ObjectType::Reply => {
                     ReplyCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
@@ -418,7 +554,6 @@ impl KernelState {
                     );
                     DebugContextCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
-                // 私有 Untyped 已清零，初始寄存器为零且没有绑定线程。
                 ObjectType::FpContext => {
                     FpContextCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
@@ -451,9 +586,50 @@ impl KernelState {
 #[cfg(test)]
 mod tests {
     use moa_sizes::Sizes;
-    use moa_uapi::ObjectType;
+    use moa_uapi::{BootMemoryKind, ObjectType, PhysAddr, UntypedOp};
 
-    use super::{InvocationError, ObjectLayout, Refill, SchedContext};
+    use super::{InvocationError, ObjectLayout, Refill, SchedContext, UntypedCap};
+
+    #[test]
+    fn exact_and_large_untyped_store_the_range_start() {
+        let base = PhysAddr::from(0x1008);
+        for size in [
+            16,
+            24,
+            u64::SZ_32G + u64::SZ_8G,
+            UntypedOp::MAX_EXACT_SIZE,
+            u64::SZ_128G,
+            1 << ObjectType::MAX_SIZE_BITS,
+        ] {
+            // SAFETY: 只校验编码，不解引用测试物理地址。
+            unsafe {
+                let cap = UntypedCap::new_untyped(base, size, BootMemoryKind::Shared);
+                assert_eq!(cap.cursor(), 0);
+                let mut raw = cap.into_raw();
+                for cursor in [size, (u64::SZ_32G + u64::SZ_8).min(size), 0] {
+                    raw = UntypedCap::unchecked_from(&raw).with_cursor(cursor);
+                    let cap = UntypedCap::unchecked_from(&raw);
+                    assert_eq!(cap.bounds(), (base.value(), size));
+                    assert_eq!(cap.cursor(), cursor);
+                    assert!(!cap.is_private() && !cap.is_device());
+                    assert_eq!(
+                        cap.meta_private() & UntypedCap::LARGE != 0,
+                        size > UntypedOp::MAX_EXACT_SIZE,
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn exact_untyped_retype_checks_the_new_limit() {
+        for size in [u64::SZ_32G + u64::SZ_8, UntypedOp::MAX_EXACT_SIZE, u64::SZ_128G] {
+            let layout = ObjectLayout::new(ObjectType::Untyped, size, 0, 0).unwrap();
+            assert_eq!((layout.size, layout.align), (size, u64::SZ_8));
+        }
+        let invalid = ObjectLayout::new(ObjectType::Untyped, u64::SZ_128G + u64::SZ_8, 0, 0);
+        assert!(invalid.is_err());
+    }
 
     #[test]
     fn ipi_signal_layout_reserves_an_operand_per_group() {

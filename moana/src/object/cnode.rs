@@ -194,6 +194,8 @@ const fn require_source(cap: &RawCap) -> Result<()> {
             source: true,
             reason: LookupError::MissingCapability { bits_left: 0 },
         })
+    } else if cap.is_kind(CapabilityKind::RetypeReservation) {
+        Err(InvocationError::new(ErrorCode::IllegalOperation))
     } else {
         Ok(())
     }

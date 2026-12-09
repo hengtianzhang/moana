@@ -152,6 +152,13 @@ impl Endpoint {
     }
 }
 
+// Retype 以清零的存储建立空端点。
+const _: () = {
+    let endpoint = Endpoint::new();
+    assert!(endpoint.waiters.head.is_null() && endpoint.waiters.tail.is_null());
+    assert!(!endpoint.sending && endpoint.badges.is_null());
+};
+
 pub(crate) type EndpointCap = Cap<{ CapabilityKind::Endpoint }>;
 
 impl EndpointCap {
@@ -230,7 +237,7 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         for state in [ThreadState::WaitRecv, ThreadState::WaitSend] {
             let mut endpoint = Endpoint::new();
-            let mut threads: [Tcb; 7] = array::from_fn(|_| Tcb::STOPPED);
+            let mut threads: [Tcb; 7] = array::from_fn(|_| Tcb::new());
             let entries = [(100, 2), (40, 1), (130, 1), (130, 1), (115, 2), (10, 1), (130, 2)];
             // SAFETY: 端点和线程均由本测试独占，队列清空前地址稳定。
             unsafe {
@@ -257,7 +264,7 @@ mod tests {
     fn cancellation_resumes_after_queue_changes_in_priority_order() {
         let mut kernel = KernelState::test_storage();
         let mut endpoint = Endpoint::new();
-        let mut threads: [Tcb; 32] = array::from_fn(|_| Tcb::STOPPED);
+        let mut threads: [Tcb; 32] = array::from_fn(|_| Tcb::new());
         // SAFETY: 两条队列及所有线程在本测试内地址稳定，线程没有可捐出的 SC。
         unsafe {
             for (i, thread) in threads.iter_mut().enumerate() {
@@ -308,7 +315,7 @@ mod tests {
     fn leaf_substitution_preserves_long_common_prefix_and_zero_badge() {
         let mut kernel = KernelState::test_storage();
         let mut endpoint = Endpoint::new();
-        let mut threads: [Tcb; 65] = array::from_fn(|_| Tcb::STOPPED);
+        let mut threads: [Tcb; 65] = array::from_fn(|_| Tcb::new());
         // SAFETY: 相同低位前缀形成深树，逐个摘除内部节点后重新核对所有存活链接。
         unsafe {
             for (i, thread) in threads.iter_mut().enumerate() {

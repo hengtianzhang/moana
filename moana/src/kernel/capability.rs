@@ -19,6 +19,8 @@ macro_rules! kernel_cap_kinds {
                 $($name,)+
                 /// 等待渐进清理的内部对象。
                 Zombie,
+                /// 被抢占的 Retype 所占用的物理区间。
+                RetypeReservation,
             }
         }
     };
@@ -168,6 +170,17 @@ impl RawCap {
     #[inline(always)]
     pub(crate) const unsafe fn with_data(&self, data: u64) -> Self {
         Self { meta: self.meta, data }
+    }
+
+    /// 更新选中的私有位和 `data`。
+    ///
+    /// # Safety
+    /// 更新后的私有字段和数据须保持能力的不变量及派生关系。
+    #[must_use]
+    #[inline(always)]
+    pub(crate) const unsafe fn with_private_data(&self, mask: u8, bits: u8, data: u64) -> Self {
+        let meta = (self.meta & !Self::encode_private(mask)) | Self::encode_private(bits & mask);
+        Self { meta, data }
     }
 
     /// 将原权限与掩码取交集。
@@ -340,7 +353,7 @@ impl<const KIND: CapabilityKind> Cap<KIND> {
 }
 
 const _: () = {
-    assert!(CapabilityKind::Zombie.value() <= RawCap::KIND_MASK >> RawCap::KIND_SHIFT);
+    assert!(CapabilityKind::RetypeReservation.value() <= RawCap::KIND_MASK >> RawCap::KIND_SHIFT);
     assert!(size_of::<RawCap>() == usize::SZ_16);
     assert!(offset_of!(RawCap, meta) == 0);
     assert!(offset_of!(RawCap, data) == usize::SZ_8);
