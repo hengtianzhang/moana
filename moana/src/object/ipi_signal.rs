@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 核间中断发送能力及配置时编码的目标组。
 
-use core::slice;
+use core::{iter, slice};
 
 use moa_uapi::{CapRights, ErrorCode, IpiNumber, PhysAddr};
 
-use crate::arch::{self, SGI_TARGET_LIST};
+use crate::arch;
 use crate::config::{IrqchipConfig, KernelConfig};
 use crate::kernel::{Cap, CapabilityKind, KernelState, RawCap};
 use crate::syscall::{Invocation, InvocationError, Result};
@@ -77,13 +77,14 @@ impl IpiSignalCap {
         unsafe {
             let data = self.as_raw().data();
             if self.is_single_group::<C>() {
-                arch::send_ipi::<C>(data, self.meta_private() & Self::LOCAL_ONLY_BIT != 0);
+                let local_only = self.meta_private() & Self::LOCAL_ONLY_BIT != 0;
+                arch::irqchip_send_ipi::<C>(slice::from_ref(&data), local_only);
             } else {
                 let operands = slice::from_raw_parts(
                     self.as_raw().pointer::<u64>(),
                     arch::word_to_usize(data),
                 );
-                arch::send_ipi_groups(operands);
+                arch::irqchip_send_ipi::<C>(operands, false);
             }
         }
     }
@@ -92,39 +93,27 @@ impl IpiSignalCap {
 impl KernelState {
     #[moa_sec_macros::init]
     pub(crate) fn init_ipi<C: KernelConfig>(&mut self, irqchip_data: &[u8]) {
-        let cpus = self.topology.cpus;
-        match &C::IRQCHIP {
-            IrqchipConfig::GicV2(_) => {
-                self.irq.sgi_targets[..cpus.len()].copy_from_slice(irqchip_data);
-                self.irq.sgi_groups = 1;
-            },
-            IrqchipConfig::GicV3(_) => {
-                assert!(irqchip_data.is_empty());
-                for (index, cpu) in cpus.iter().enumerate() {
-                    let group = arch::sgi_target(cpu.affinity) & !SGI_TARGET_LIST;
-                    if !cpus[..index].iter().any(|previous| {
-                        arch::sgi_target(previous.affinity) & !SGI_TARGET_LIST == group
-                    }) {
-                        self.irq.sgi_groups += 1;
-                    }
-                }
-            },
-        }
+        self.irq.sgi_groups = arch::irqchip_init_ipi::<C>(
+            self.topology.cpus,
+            irqchip_data,
+            &mut self.irq.sgi_targets,
+        );
     }
 
     pub(super) unsafe fn configure_ipi_signal<C: KernelConfig>(
         &mut self,
         request: &Invocation,
     ) -> Result<()> {
+        const WORD_BITS: usize = u64::BITS as usize;
         let cpus = self.topology.cpus;
-        let words = cpus.len().div_ceil(64);
+        let words = cpus.len().div_ceil(WORD_BITS);
         let length = 1 + words;
         request.require(length, 1)?;
         let invalid_mask = InvocationError::argument(ErrorCode::InvalidArgument, 1);
         if request.length != length || words == 0 {
             return Err(invalid_mask);
         }
-        // SAFETY: Retype 已分配本拓扑所需的存储，未配置时该能力没有副本。
+        // SAFETY: Retype 已分配并清零本拓扑所需的存储，未配置时该能力没有副本。
         unsafe {
             let signal: &IpiSignalCap = request.typed_cap(0)?;
             if signal.is_configured() {
@@ -134,58 +123,39 @@ impl KernelState {
                 return Err(InvocationError::range(0, 15));
             };
             let last = request.word(length - 1);
-            let tail = cpus.len() % 64;
+            let tail = cpus.len() % WORD_BITS;
             if tail != 0 && last >> tail != 0 {
                 return Err(invalid_mask);
             }
 
-            let physical = signal.as_raw().physical_address();
-            let configured = match &C::IRQCHIP {
-                IrqchipConfig::GicV2(_) => {
-                    if last == 0 {
-                        return Err(invalid_mask);
-                    }
-                    let mut mask = last;
-                    let mut targets = 0;
-                    while mask != 0 {
-                        targets |= self.irq.sgi_targets[mask.trailing_zeros() as usize];
-                        mask &= mask - 1;
-                    }
-                    let operand = u64::from(targets) << 16 | number.value();
-                    IpiSignalCap::new_configured(physical, operand, false)
-                },
-                IrqchipConfig::GicV3(_) => {
-                    let base = signal.as_raw().pointer::<u64>();
-                    let mut count = 0;
-                    let mut local_only = true;
-                    for word in 0..words {
-                        let mut mask =
-                            if word == words - 1 { last } else { request.word(1 + word) };
-                        while mask != 0 {
-                            let cpu = word * 64 + mask.trailing_zeros() as usize;
-                            mask &= mask - 1;
-                            local_only &= cpu == self.cpuid;
-                            let operand =
-                                arch::sgi_target(cpus[cpu].affinity) | number.value() << 24;
-                            let group = operand & !SGI_TARGET_LIST;
-                            let groups = slice::from_raw_parts_mut(base, count);
-                            if let Some(existing) = groups
-                                .iter_mut()
-                                .find(|existing| **existing & !SGI_TARGET_LIST == group)
-                            {
-                                *existing |= operand;
-                            } else {
-                                base.add(count).write(operand);
-                                count += 1;
-                            }
+            let mut local_only = true;
+            let selected = (0..words)
+                .flat_map(|word| {
+                    let mut mask = if word == words - 1 { last } else { request.word(1 + word) };
+                    iter::from_fn(move || {
+                        if mask == 0 {
+                            return None;
                         }
-                    }
-                    match count {
-                        0 => return Err(invalid_mask),
-                        1 => IpiSignalCap::new_configured(physical, base.read(), local_only),
-                        _ => IpiSignalCap::new_grouped(physical, count),
-                    }
-                },
+                        let cpu = word * WORD_BITS + mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        Some(cpu)
+                    })
+                })
+                .inspect(|&cpu| local_only &= cpu == self.cpuid);
+            let operands =
+                slice::from_raw_parts_mut(signal.as_raw().pointer::<u64>(), self.irq.sgi_groups);
+            let count = arch::irqchip_encode_ipi::<C>(
+                number,
+                selected,
+                cpus,
+                &self.irq.sgi_targets,
+                operands,
+            );
+            let physical = signal.as_raw().physical_address();
+            let configured = match count {
+                0 => return Err(invalid_mask),
+                1 => IpiSignalCap::new_configured(physical, operands[0], local_only),
+                _ => IpiSignalCap::new_grouped(physical, count),
             };
             (*request.extra[0]).cap = configured.into_raw();
         }

@@ -163,8 +163,7 @@ pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
         kernel.make_ready(thread);
         let thread = kernel.schedule(ptr::null_mut());
         kernel.context.fp.init_fp();
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-        arch::set_masked::<C>(kernel.irq.local_base, u32::from(C::TIMER_INTID), false);
+        arch::irqchip_set_masked::<C>(kernel.cpuid, u32::from(C::TIMER_INTID), false);
         update_timer(kernel.next_deadline(thread).as_ref());
         dispatch::<C>(&mut kernel, thread)
     }
@@ -187,7 +186,7 @@ pub(crate) fn preemption_pending<C: KernelConfig>(kernel: &KernelState, current:
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 此处只检查抢占条件，调用方先记录重试位置，调度出口再投递超时。
             let deadline = unsafe { kernel.next_deadline(current) };
-            irq::pending::<C>()
+            irq::irqchip_pending::<C>()
                 || deadline.is_some_and(|d| regs::counter() >= d)
         }
         _ => { let _ = (kernel, current, &C::IRQCHIP); unreachable!() }
@@ -197,7 +196,7 @@ pub(crate) fn preemption_pending<C: KernelConfig>(kernel: &KernelState, current:
 unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb) -> *mut Tcb {
     // SAFETY: 异常入口和空闲轮询均已屏蔽 IRQ。
     unsafe {
-        let ack = irq::acknowledge::<C>();
+        let ack = irq::irqchip_acknowledge::<C>();
         if ack.intid >= MAX_GIC_IRQS {
             return current;
         }
@@ -207,7 +206,7 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
         } else {
             kernel.handle_irq::<C>(current, ack.intid, regs::counter())
         };
-        irq::end::<C>(ack);
+        irq::irqchip_end::<C>(ack);
         update_timer(kernel.next_deadline(next).as_ref());
         next
     }

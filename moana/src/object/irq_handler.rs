@@ -149,7 +149,7 @@ impl KernelState {
         unsafe {
             let state = handler.state();
             if !(*state).enabled_by_ack {
-                arch::set_masked::<C>(self.irq.local_base, handler.intid(), false);
+                arch::irqchip_set_masked::<C>(self.cpuid, handler.intid(), false);
                 (*state).enabled_by_ack = true;
             }
         }
@@ -165,7 +165,7 @@ impl KernelState {
         unsafe {
             #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
             {
-                arch::set_masked::<C>(self.irq.local_base, irq, true);
+                arch::irqchip_set_masked::<C>(self.cpuid, irq, true);
             }
             let state = handler.state();
             self.delete_slot::<C>(current, &raw mut (*state).notification)?;

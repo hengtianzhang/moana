@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 运行期物理恢复入口。本核栈、内核映像、启动恒等页表须保留在 RAM 中。
 
+use moa_boot::PsciFunction;
+use moa_uapi::PhysAddr;
+
 use crate::config::KernelConfig;
 
 /// 物理入口启用 MMU 前需要的五个字，其余现场保存在原内核栈中。
@@ -20,26 +23,17 @@ impl Resume {
     }
 }
 
-cfg_select! {
-    all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-        use core::mem::offset_of;
+pub(super) unsafe fn transition<C: KernelConfig>(
+    context: &mut Resume,
+    entry: PhysAddr,
+    op: PsciFunction,
+    state: u32,
+) -> i32 {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            use moa_boot::PsciConduit;
 
-        use moa_boot::{MAIR_ATTR, PsciConduit, PsciFunction};
-        use moa_uapi::PhysAddr;
-
-        use crate::config::IrqchipConfig;
-        use crate::kernel::{KERNEL, KernelState};
-
-        // TTBR1 和 SCTLR 由同一条 STP 保存、同一条 LDP 恢复。
-        const _: () =
-            assert!(offset_of!(Resume, sctlr) == offset_of!(Resume, ttbr1) + size_of::<u64>());
-
-        pub(super) unsafe fn transition<C: KernelConfig>(
-            context: &mut Resume,
-            entry: PhysAddr,
-            op: PsciFunction,
-            state: u32,
-        ) -> i32 {
+            // SAFETY: 调用方已保存恢复现场，本核独占这些寄存器。
             unsafe {
                 enter(
                     u64::from(op.value()),
@@ -51,6 +45,22 @@ cfg_select! {
                 )
             }
         }
+        _ => { let _ = (context, entry, op, state, C::PSCI_CONDUIT); unreachable!() }
+    }
+}
+
+cfg_select! {
+    all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+        use core::mem::offset_of;
+
+        use moa_boot::MAIR_ATTR;
+
+        use crate::config::IrqchipConfig;
+        use crate::kernel::{KERNEL, KernelState};
+
+        // TTBR1 和 SCTLR 由同一条 STP 保存、同一条 LDP 恢复。
+        const _: () =
+            assert!(offset_of!(Resume, sctlr) == offset_of!(Resume, ttbr1) + size_of::<u64>());
 
         /// 现场跨越 CPU reset，按 AAPCS64 保存调用者要求保留的通用寄存器。
         /// 直接返回保留固件状态码，经物理入口恢复则返回 1。

@@ -1,15 +1,13 @@
 //! 内核中断控制器接口及静态分发。
 
+mod common;
 mod dispatch;
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 mod gicv2;
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 mod gicv3;
 mod power;
-mod sgi;
 
-pub(crate) use dispatch::{acknowledge, end, mmio_ranges, send_ipi, send_ipi_groups};
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-pub(crate) use dispatch::{local_base, pending, set_masked, suspend};
+pub(crate) use dispatch::{
+    irqchip_acknowledge, irqchip_encode_ipi, irqchip_end, irqchip_init_ipi, irqchip_mmio_ranges,
+    irqchip_pending, irqchip_send_ipi, irqchip_set_masked, irqchip_suspend,
+};
 pub(crate) use power::SpiBank;
-pub(crate) use sgi::{SGI_TARGET_LIST, sgi_target};

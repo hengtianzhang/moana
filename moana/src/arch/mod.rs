@@ -29,9 +29,10 @@ pub(crate) use fp::FpRegisterState;
 pub(crate) use frame::TrapFrame;
 pub use halt::__halt;
 pub(crate) use handler::{begin, preemption_pending};
-pub(crate) use irq::{SGI_TARGET_LIST, mmio_ranges, send_ipi, send_ipi_groups, sgi_target};
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-pub(crate) use irq::{SpiBank, local_base, set_masked};
+pub(crate) use irq::{
+    SpiBank, irqchip_encode_ipi, irqchip_init_ipi, irqchip_mmio_ranges, irqchip_send_ipi,
+    irqchip_set_masked,
+};
 pub(crate) use layout::{
     DEVICE_VIRT_BASE, RAM_VIRT_BASE, device_to_phys, kernel_to_phys, phys_to_device,
     phys_to_kernel, phys_to_virt, phys_to_virt_ptr, virt_to_phys,

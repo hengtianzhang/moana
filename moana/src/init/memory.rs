@@ -41,7 +41,7 @@ pub(super) unsafe fn init_memblock<C: KernelConfig>(
         memblock.add_device(range)?;
     }
     let devices = memblock.device();
-    if arch::mmio_ranges::<C>().iter().any(|range| devices.overlaps(range)) {
+    if arch::irqchip_mmio_ranges::<C>().iter().any(|range| devices.overlaps(range)) {
         return Err(MemBlockError::InvalidRange);
     }
 

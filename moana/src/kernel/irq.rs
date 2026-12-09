@@ -12,9 +12,6 @@ use crate::object::{IrqState, NotificationCap, Tcb};
 /// 本核中断控制器及各中断号的交付状态。
 #[derive(Debug)]
 pub(crate) struct Interrupts {
-    /// `GICv3` 本核的 SGI 和 PPI 寄存器基址。
-    #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-    pub(crate) local_base: usize,
     /// `GICv2` 按逻辑核号排列的硬件目标位。
     pub(crate) sgi_targets: [u8; u8::BITS as usize],
     /// 启动拓扑能组成的 SGI 目标组数量。
@@ -26,8 +23,6 @@ pub(crate) struct Interrupts {
 impl Interrupts {
     pub(super) const fn new() -> Self {
         Self {
-            #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-            local_base: 0,
             sgi_targets: [0; u8::BITS as usize],
             sgi_groups: 0,
             lines: &mut [],
@@ -58,7 +53,7 @@ impl KernelState {
             if let Some(&state) = self.irq.lines.get(irq as usize) {
                 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
                 {
-                    arch::set_masked::<C>(self.irq.local_base, irq, true);
+                    arch::irqchip_set_masked::<C>(self.cpuid, irq, true);
                 }
                 if !state.is_null() {
                     (*state).enabled_by_ack = false;

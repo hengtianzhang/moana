@@ -253,7 +253,7 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
         let range = tables.memblock.share().regions()[i];
         tables.map_window(&range, RAM_VIRT_BASE, Descriptor::RAM_BLOCK)?;
     }
-    for range in arch::mmio_ranges::<C>() {
+    for range in arch::irqchip_mmio_ranges::<C>() {
         tables.map_window(range, DEVICE_VIRT_BASE, Descriptor::DEVICE_BLOCK)?;
     }
 
