@@ -97,23 +97,21 @@ impl DebugRegisterState {
     pub(crate) const fn new() -> Self {
         Self { slots: 0, slot_counts: DebugSlots::NONE, step: false }
     }
-}
 
-#[inline(always)]
-pub(super) unsafe fn restore() {
-    // SAFETY: 当前线程有效，硬件槽数量来自本处理器；EL0 不能修改这些寄存器。
-    unsafe {
-        let state = (*Tcb::current()).debug.as_ref();
-        let active = state.map_or(0, |s| s.enabled_slots);
-        let step = state.is_some_and(|s| s.step.remaining != 0);
-        let mut kernel = KERNEL.fake_lock();
-        let debug = &mut kernel.context.debug;
-        if active == 0 && !step && debug.slots == 0 && !debug.step {
-            return;
+    #[inline(always)]
+    pub(super) unsafe fn restore(&mut self, thread: *mut Tcb) {
+        // SAFETY: 目标线程有效，硬件槽数量来自本处理器。
+        unsafe {
+            let state = (*thread).debug.as_ref();
+            let active = state.map_or(0, |s| s.enabled_slots);
+            let step = state.is_some_and(|s| s.step.remaining != 0);
+            if active == 0 && !step && self.slots == 0 && !self.step {
+                return;
+            }
+            load(state, active | self.slots, usize::from(self.slot_counts.breakpoint_count), step);
+            self.slots = active;
+            self.step = step;
         }
-        load(state, active | debug.slots, usize::from(debug.slot_counts.breakpoint_count), step);
-        debug.slots = active;
-        debug.step = step;
     }
 }
 

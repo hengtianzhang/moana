@@ -233,15 +233,13 @@ impl KernelState {
                 },
                 DebugContextOp::SetBreakpoint => {
                     let id = state.set_breakpoint(request, breaks)?;
-                    self.syscall.result[0] = id;
-                    self.syscall.result_len = 1;
+                    self.syscall.set_word_reply(id);
                     false
                 },
                 DebugContextOp::GetBreakpoint => {
                     request.require(1, 0)?;
                     let index = state.breakpoint_index(request.word(0))?;
-                    state.write_breakpoint(index, breaks, &mut self.syscall.result);
-                    self.syscall.result_len = 5;
+                    state.write_breakpoint(index, breaks, self.syscall.five_word_reply());
                     return Ok(());
                 },
                 DebugContextOp::UnsetBreakpoint => {

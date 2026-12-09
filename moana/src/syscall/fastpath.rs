@@ -4,6 +4,7 @@
 use core::ptr;
 
 use moa_boot::PAGE_SIZE;
+use moa_time::Tick;
 use moa_uapi::{CapRights, FrameOp, IrqHandlerOp, MessageInfo, Syscall, VSpaceOp};
 
 use crate::arch;
@@ -22,18 +23,25 @@ pub(crate) enum IpcPath {
     Handoff { next: *mut Tcb, badge: u64, info: MessageInfo, registers: *const Tcb },
 }
 
+pub(crate) enum ReceivePath {
+    Resume,
+    Invoke { slot: *mut CapabilitySlot, reply_slot: *mut CapabilitySlot },
+}
+
 impl KernelState {
     /// 单条缓存行的操作沿用当前预算截止点及完整的页表权限检查。
+    #[inline(always)]
     unsafe fn fast_cache_line<C: KernelConfig>(
         &self,
         thread: *mut Tcb,
         target: &RawCap,
         info: MessageInfo,
+        frame: bool,
     ) -> bool {
         if info.nr_mrs() != 2 {
             return false;
         }
-        // SAFETY: 消息字取自当前线程的现场，缓存操作仍经过完整的映射校验。
+        // SAFETY: 调用方已分辨 Frame 或 VSpace，缓存操作仍经过完整的映射校验。
         unsafe {
             let start = (*thread).frame.user.x[2];
             let end = (*thread).frame.user.x[3];
@@ -43,19 +51,21 @@ impl KernelState {
                 return false;
             }
             let label = info.label();
-            if let Some(cap) = FrameCap::checked_from(target)
-                && let Some(
+            if frame {
+                let Some(
                     operation @ (FrameOp::CleanData
                     | FrameOp::InvalidateData
                     | FrameOp::CleanInvalidateData
                     | FrameOp::UnifyInstruction),
                 ) = FrameOp::try_from(label)
-            {
+                else {
+                    return false;
+                };
+                let cap = FrameCap::unchecked_from(target);
                 return self.maintain_frame_cache::<C, true>(cap, operation, start, end).is_ok();
             }
-            if let Some(cap) = VSpaceCap::checked_from(target)
-                && let Some(operation) = VSpaceOp::try_from(label)
-            {
+            if let Some(operation) = VSpaceOp::try_from(label) {
+                let cap = VSpaceCap::unchecked_from(target);
                 return self.maintain_vspace_cache::<C, true>(cap, operation, start, end).is_ok();
             }
             false
@@ -84,8 +94,10 @@ impl KernelState {
                     let groups = signal.group_count::<C>();
                     // 双组快路径最多写两次寄存器，已到截止点时交给调度出口。
                     if groups == 1
-                        || (groups == 2
-                            && self.next_deadline(current).is_none_or(|end| arch::counter() < end))
+                        || (groups == 2 && {
+                            let deadline = self.context.timer.deadline();
+                            deadline == Tick::MAX || arch::counter() < deadline
+                        })
                     {
                         signal.signal::<C>();
                         return IpcPath::Resume;
@@ -118,17 +130,22 @@ impl KernelState {
 
     /// 端点没有等待中的接收者时，非阻塞发送可在原线程直接结束。
     #[inline(always)]
-    pub(crate) unsafe fn fast_try_send(current: *mut Tcb, address: u64) -> bool {
+    pub(crate) unsafe fn fast_try_send(current: *mut Tcb, address: u64) -> IpcPath {
         // SAFETY: 本核独占已验证的端点，无接收者时没有消息传递或队列更新。
         unsafe {
             let cspace = CSpaceLookup::new((*current).cap(TcbSlot::CSpace));
-            let Some(slot) = cspace.find_slot(address).as_ref() else { return false };
-            let cap = &slot.cap;
-            if !cap.is_kind(CapabilityKind::Endpoint) || !cap.rights().contains(CapRights::WRITE) {
-                return false;
+            let slot = cspace.find_slot(address);
+            if slot.is_null() {
+                return IpcPath::Slow;
             }
-            let endpoint = EndpointCap::unchecked_from(cap).endpoint();
-            (*endpoint).waiters.head.is_null() || (*endpoint).sending
+            let cap = &(*slot).cap;
+            if cap.permits(CapabilityKind::Endpoint, CapRights::WRITE) {
+                let endpoint = EndpointCap::unchecked_from(cap).endpoint();
+                if (*endpoint).waiters.head.is_null() || (*endpoint).sending {
+                    return IpcPath::Resume;
+                }
+            }
+            IpcPath::Invoke(slot)
         }
     }
 
@@ -140,55 +157,49 @@ impl KernelState {
         thread: *mut Tcb,
         address: u64,
         syscall: Syscall,
-    ) -> bool {
+    ) -> ReceivePath {
         // SAFETY: 当前运行线程独占寄存器现场。修改前核对能力与等待对象状态。
         unsafe {
             let cspace = CSpaceLookup::new((*thread).cap(TcbSlot::CSpace));
-            let Some(slot) = cspace.find_slot(address).as_ref() else { return false };
-            let cap = &slot.cap;
-            if !cap.rights().contains(CapRights::READ) {
-                return false;
+            let slot = cspace.find_slot(address);
+            let mut reply_slot = ptr::null_mut();
+            if slot.is_null() {
+                return ReceivePath::Invoke { slot, reply_slot };
             }
+            let cap = &(*slot).cap;
             let poll = matches!(syscall, Syscall::TryRecv | Syscall::TryRecvCall);
-            let notification = match cap.kind() {
-                Some(CapabilityKind::Notification) => {
-                    let n = NotificationCap::unchecked_from(cap).notification();
-                    if !(*n).bound.is_null() && (*n).bound != thread {
-                        return false;
+            let (notification, endpoint) = if cap.permits(CapabilityKind::Endpoint, CapRights::READ)
+            {
+                if matches!(syscall, Syscall::RecvCall | Syscall::TryRecvCall) {
+                    reply_slot = cspace.find_slot((*thread).frame.user.x[6]);
+                    if reply_slot.is_null() {
+                        return ReceivePath::Invoke { slot, reply_slot };
                     }
-                    n
-                },
-                Some(CapabilityKind::Endpoint) => {
-                    if matches!(syscall, Syscall::RecvCall | Syscall::TryRecvCall) {
-                        let Some(slot) = cspace.find_slot((*thread).frame.user.x[6]).as_ref()
-                        else {
-                            return false;
-                        };
-                        let Some(reply) = ReplyCap::checked_from(&slot.cap) else {
-                            return false;
-                        };
-                        if !(*reply.reply()).thread.is_null() {
-                            return false;
-                        }
+                    let Some(reply) = ReplyCap::checked_from(&(*reply_slot).cap) else {
+                        return ReceivePath::Invoke { slot, reply_slot };
+                    };
+                    if !(*reply.reply()).thread.is_null() {
+                        return ReceivePath::Invoke { slot, reply_slot };
                     }
-                    let n = (*thread).notification;
-                    if (n.is_null() || !(*n).pending)
-                        && (*EndpointCap::unchecked_from(cap).endpoint()).sending
-                    {
-                        return false;
-                    }
-                    n
-                },
-                _ => return false,
+                }
+                ((*thread).notification, EndpointCap::unchecked_from(cap).endpoint())
+            } else if cap.permits(CapabilityKind::Notification, CapRights::READ) {
+                let notification = NotificationCap::unchecked_from(cap).notification();
+                if !(*notification).bound.is_null() && (*notification).bound != thread {
+                    return ReceivePath::Invoke { slot, reply_slot };
+                }
+                (notification, ptr::null_mut())
+            } else {
+                return ReceivePath::Invoke { slot, reply_slot };
             };
             if !notification.is_null() && (*notification).pending {
                 self.take_signal(thread, notification);
-                true
-            } else if poll {
+                ReceivePath::Resume
+            } else if poll && (endpoint.is_null() || !(*endpoint).sending) {
                 (*thread).frame.user.x[0] = 0;
-                true
+                ReceivePath::Resume
             } else {
-                false
+                ReceivePath::Invoke { slot, reply_slot }
             }
         }
     }
@@ -220,31 +231,39 @@ impl KernelState {
                 return IpcPath::Slow;
             }
             let target = &(*slot).cap;
-            if MessageInfo::from(info).extra_caps() != 0 {
+            let info = MessageInfo::from(info);
+            if info.extra_caps() != 0 {
                 return IpcPath::Invoke(slot);
             }
-            if !target.can_call_endpoint() {
-                if let Some(handler) = IrqHandlerCap::try_from_configured(target)
-                    && MessageInfo::from(info).label() == IrqHandlerOp::Ack.value()
-                {
-                    self.ack_irq::<C>(handler);
-                    (*sender).frame.user.x[0] = 0;
-                    (*sender).frame.user.x[1] = 0;
-                    return IpcPath::Resume;
-                }
-                if let Some(frame) = FrameCap::checked_from(target)
-                    && MessageInfo::from(info).label() == FrameOp::GetAddress.value()
-                {
+            let kind = target.kind_bits();
+            if kind != CapabilityKind::Endpoint.value() {
+                let frame = kind == CapabilityKind::Frame.value();
+                if frame && info.label() == FrameOp::GetAddress.value() {
+                    let cap = FrameCap::unchecked_from(target);
                     (*sender).frame.user.x[0] = 0;
                     (*sender).frame.user.x[1] = MessageInfo::new(0, 1).value();
-                    (*sender).frame.user.x[2] = frame.physical();
+                    (*sender).frame.user.x[2] = cap.physical();
                     return IpcPath::Resume;
                 }
-                if self.fast_cache_line::<C>(sender, target, MessageInfo::from(info)) {
+                let resumed = if frame || kind == CapabilityKind::VSpace.value() {
+                    self.fast_cache_line::<C>(sender, target, info, frame)
+                } else if info.label() == IrqHandlerOp::Ack.value()
+                    && let Some(handler) = IrqHandlerCap::try_from_configured(target)
+                {
+                    self.ack_irq::<C>(handler);
+                    true
+                } else {
+                    false
+                };
+                if resumed {
                     (*sender).frame.user.x[0] = 0;
                     (*sender).frame.user.x[1] = 0;
                     return IpcPath::Resume;
                 }
+                return IpcPath::Invoke(slot);
+            }
+            let rights = target.rights();
+            if !rights.contains(CapRights::WRITE) || !rights.allows_reply_chain() {
                 return IpcPath::Invoke(slot);
             }
             let target = EndpointCap::unchecked_from(target);
@@ -278,8 +297,7 @@ impl KernelState {
             let sc = (*sender).sc;
             Reply::push(reply, sc);
             SchedContext::handoff(sc, sender, receiver);
-            let (info, registers) =
-                Self::handoff_message(sender, receiver, MessageInfo::from(info));
+            let (info, registers) = Self::handoff_message(sender, receiver, info);
             (*receiver).state = ThreadState::Runnable;
             IpcPath::Handoff { next: receiver, badge, info, registers }
         }

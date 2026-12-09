@@ -45,7 +45,7 @@ impl KernelState {
         }
         let args = usize::from(matches!(op, PowerControlOp::CpuState | PowerControlOp::Online));
         request.require(args, 0)?;
-        if request.length != args || request.extra_count != 0 {
+        if request.length() != args || request.extra_count() != 0 {
             return Err(denied());
         }
         match op {
@@ -60,8 +60,7 @@ impl KernelState {
                     } else {
                         Self::remote_cpu_state::<C>(target.affinity)?
                     };
-                    self.syscall.result[0] = state.value();
-                    self.syscall.result_len = 1;
+                    self.syscall.set_word_reply(state.value());
                 } else {
                     if cpu == self.cpuid {
                         return Err(InvocationError::new(ErrorCode::ResourceBusy));

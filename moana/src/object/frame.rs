@@ -104,8 +104,7 @@ impl KernelState {
                     Ok(())
                 },
                 FrameOp::GetAddress => {
-                    self.syscall.result[0] = cap.physical();
-                    self.syscall.result_len = 1;
+                    self.syscall.set_word_reply(cap.physical());
                     Ok(())
                 },
                 _ => {

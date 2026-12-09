@@ -463,8 +463,7 @@ impl KernelState {
             if !resumed {
                 (*source).cap = cap.with_cursor(next);
             }
-            self.syscall.result[0] = next;
-            self.syscall.result_len = 1;
+            self.syscall.set_word_reply(next);
             Ok(())
         }
     }

@@ -116,7 +116,7 @@ impl KernelState {
         let length = 1 + words;
         request.require(length, 1)?;
         let invalid_mask = InvocationError::argument(ErrorCode::InvalidArgument, 1);
-        if request.length != length || words == 0 {
+        if request.length() != length || words == 0 {
             return Err(invalid_mask);
         }
         // SAFETY: Retype 已分配并清零本拓扑所需的存储，未配置时该能力没有副本。

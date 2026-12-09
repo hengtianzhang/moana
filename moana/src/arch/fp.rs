@@ -97,19 +97,16 @@ impl FpRegisterState {
         }
         self.owner = ptr::null_mut();
     }
-}
 
-#[inline(always)]
-pub(super) unsafe fn restore() {
-    // SAFETY: IRQ 关闭，线程地址稳定；仅硬件所有者可直接使用 FP。
-    unsafe {
-        let mut kernel = KERNEL.fake_lock();
-        let fp = &mut kernel.context.fp;
-        let thread = Tcb::current();
-        if (*thread).fp_used {
-            fp.acquire((*thread).fp);
-        } else {
-            fp.set_access(FPEN_EL1_ONLY);
+    #[inline(always)]
+    pub(super) unsafe fn restore(&mut self, thread: *mut Tcb) {
+        // SAFETY: IRQ 关闭，线程地址稳定。仅硬件所有者可直接使用 FP。
+        unsafe {
+            if (*thread).fp_used {
+                self.acquire((*thread).fp);
+            } else {
+                self.set_access(FPEN_EL1_ONLY);
+            }
         }
     }
 }

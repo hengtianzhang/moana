@@ -5,8 +5,9 @@
 
 use moa_uapi::MessageInfo;
 
-use super::{debug, fp, handler};
+use super::handler;
 use crate::config::KernelConfig;
+use crate::kernel::KERNEL;
 use crate::object::Tcb;
 
 cfg_select! {
@@ -298,42 +299,44 @@ cfg_select! {
 }
 
 #[inline(always)]
-unsafe fn prepare_fp_and_debug() {
+unsafe fn prepare_fp_and_debug(thread: *mut Tcb) {
     // SAFETY: 被选中线程独占寄存器现场，返回前恢复本核扩展状态。
     unsafe {
-        fp::restore();
-        debug::restore();
+        let mut kernel = KERNEL.fake_lock();
+        kernel.context.fp.restore(thread);
+        kernel.context.debug.restore(thread);
     }
 }
 
-/// 从 `TPIDR_EL1` 所指线程的完整现场返回 EL0。
+/// 从已选中线程的完整现场返回 EL0。
 /// 传入目标 TTBR0 值，或用 [`super::mmu::KEEP_VSPACE`] 沿用当前地址空间。
 #[inline(always)]
-pub(super) unsafe fn return_to_user(ttbr: u64) -> ! {
+pub(super) unsafe fn return_to_user(thread: *mut Tcb, ttbr: u64) -> ! {
     // SAFETY: 调用者已选中线程，本核屏蔽异常直至 ERET。
-    unsafe { prepare_fp_and_debug() };
+    unsafe { prepare_fp_and_debug(thread) };
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 被选中线程的返回现场已就绪，本核屏蔽异常直至 ERET。
             unsafe {
-                __return_to_user(&raw mut (*Tcb::current()).frame, ttbr)
+                __return_to_user(&raw mut (*thread).frame, ttbr)
             }
         }
-        _ => { let _ = ttbr; unreachable!() }
+        _ => { let _ = (thread, ttbr); unreachable!() }
     }
 }
 
 /// 快速 IPC 交接后返回目标线程。x0、x1 取 badge 和消息头，
-/// x2 至 x5 取自 `registers`，其余现场取自 `TPIDR_EL1` 所指线程。
+/// x2 至 x5 取自 `registers`，其余现场取自已选中的目标线程。
 #[inline(always)]
 pub(super) unsafe fn return_to_ipc(
+    thread: *mut Tcb,
     badge: u64,
     info: MessageInfo,
     ttbr: u64,
     registers: *const Tcb,
 ) -> ! {
     // SAFETY: 调用者已选中线程，本核屏蔽异常直至 ERET。
-    unsafe { prepare_fp_and_debug() };
+    unsafe { prepare_fp_and_debug(thread) };
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 本核已提交 IPC 并选中接收线程，直至 ERET 都屏蔽异常。
@@ -343,11 +346,11 @@ pub(super) unsafe fn return_to_ipc(
                     info,
                     &raw const (*registers).frame,
                     ttbr,
-                    &raw mut (*Tcb::current()).frame,
+                    &raw mut (*thread).frame,
                 )
             }
         }
-        _ => { let _ = (badge, info, ttbr, registers); unreachable!() }
+        _ => { let _ = (thread, badge, info, ttbr, registers); unreachable!() }
     }
 }
 

@@ -20,6 +20,14 @@ use crate::object::{
     VSpaceCap,
 };
 
+#[derive(Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum ReplyLength {
+    Empty,
+    Word,
+    Five,
+}
+
 /// 当前系统调用的抢占、返回方式和对象调用回复。
 #[derive(Debug)]
 #[repr(C, align(16))]
@@ -27,8 +35,8 @@ pub(crate) struct SyscallState {
     pub(crate) operation_steps: usize,
     pub(crate) preempted: bool,
     pub(crate) restore_registers: bool,
-    pub(crate) result: [u64; 5],
-    pub(crate) result_len: usize,
+    result: [u64; 5],
+    result_len: ReplyLength,
 }
 
 impl SyscallState {
@@ -38,8 +46,18 @@ impl SyscallState {
             preempted: false,
             restore_registers: true,
             result: [0; 5],
-            result_len: 0,
+            result_len: ReplyLength::Empty,
         }
+    }
+
+    pub(crate) const fn set_word_reply(&mut self, word: u64) {
+        self.result[0] = word;
+        self.result_len = ReplyLength::Word;
+    }
+
+    pub(crate) const fn five_word_reply(&mut self) -> &mut [u64; 5] {
+        self.result_len = ReplyLength::Five;
+        &mut self.result
     }
 }
 
@@ -52,7 +70,10 @@ impl KernelState {
     pub(crate) unsafe fn handle_syscall<C: KernelConfig>(&mut self, current: *mut Tcb, now: Tick) {
         // SAFETY: 入口保证完整现场和全部内核对象有效，参数在各操作提交前验证。
         unsafe {
-            let Some(thread) = self.begin_syscall::<C>(current, now) else { return };
+            if !self.begin_syscall::<C>(current, now) {
+                return;
+            }
+            let thread = current;
             let Some(syscall) = Syscall::try_from((*thread).frame.user.x[8]) else {
                 self.raise_exception(
                     current,
@@ -117,7 +138,8 @@ impl KernelState {
     ) {
         // SAFETY: 本核独占当前线程，未超时时原 CSpace 的槽保持有效。
         unsafe {
-            if let Some(thread) = self.begin_syscall::<C>(current, now) {
+            if self.begin_syscall::<C>(current, now) {
+                let thread = current;
                 let cap = &(*slot).cap;
                 if op == Syscall::Send
                     && cap.is_kind(CapabilityKind::Endpoint)
@@ -133,12 +155,33 @@ impl KernelState {
         }
     }
 
-    #[inline]
-    unsafe fn begin_syscall<C: KernelConfig>(
+    /// 使用入口找到的槽继续接收。缺失的槽按完整查找规则处理。
+    pub(crate) unsafe fn handle_receive<C: KernelConfig>(
         &mut self,
-        current: *mut Tcb,
+        thread: *mut Tcb,
+        slot: *mut CapabilitySlot,
+        reply_slot: *mut CapabilitySlot,
+        syscall: Syscall,
         now: Tick,
-    ) -> Option<*mut Tcb> {
+    ) {
+        // SAFETY: 入口保活线程和能力槽，只在记账允许系统调用继续时使用槽。
+        unsafe {
+            if self.begin_syscall::<C>(thread, now) {
+                self.receive_from_slot(
+                    thread,
+                    (*thread).frame.user.x[0],
+                    slot,
+                    reply_slot,
+                    matches!(syscall, Syscall::Recv | Syscall::RecvCall),
+                    matches!(syscall, Syscall::RecvCall | Syscall::TryRecvCall),
+                );
+                self.restart_if_preempted(thread);
+            }
+        }
+    }
+
+    #[inline]
+    unsafe fn begin_syscall<C: KernelConfig>(&mut self, current: *mut Tcb, now: Tick) -> bool {
         unsafe {
             self.syscall.restore_registers = false;
             // EL0 入口的当前线程可运行，只有用尽预算才会在此处改变它的运行状态。
@@ -147,18 +190,18 @@ impl KernelState {
                     if (*current).fault.label() == Some(FaultLabel::Timeout) {
                         (*current).fault.pc = (*current).frame.user.pc.wrapping_sub(4);
                     }
-                    return None;
+                    return false;
                 }
                 let sc = (*current).sc;
                 if !sc.is_null() && !(*sc).refills.ready(now) {
                     self.syscall.restore_registers = true;
                     (*current).frame.user.pc = (*current).frame.fault_ip();
-                    return None;
+                    return false;
                 }
             }
             self.syscall.operation_steps = 0;
             self.syscall.preempted = false;
-            Some(current)
+            true
         }
     }
 
@@ -201,35 +244,45 @@ impl KernelState {
         slot: *mut CapabilitySlot,
         syscall: Syscall,
     ) {
+        // SAFETY: 调用方已定位服务槽，槽及目标对象在分发期间有效。
+        unsafe {
+            let cap = &(*slot).cap;
+            match cap.kind() {
+                Some(CapabilityKind::Notification) if cap.rights().contains(CapRights::WRITE) => {
+                    let cap = NotificationCap::unchecked_from(cap);
+                    self.send_signal(cap.notification(), cap.badge());
+                },
+                Some(CapabilityKind::IpiSignal)
+                    if IpiSignalCap::unchecked_from(cap).is_configured() =>
+                {
+                    IpiSignalCap::unchecked_from(cap).signal::<C>();
+                },
+                Some(CapabilityKind::Endpoint)
+                    if cap.rights().contains(CapRights::WRITE)
+                        && cap.rights().allows_reply_chain() =>
+                {
+                    self.invoke_ipc(thread, cap, syscall, false);
+                },
+                Some(CapabilityKind::Reply) => self.invoke_ipc(thread, cap, syscall, true),
+                kind => self.invoke_object::<C>(thread, slot, syscall, kind),
+            }
+        }
+    }
+
+    // 对象调用单独分配请求和错误详情，IPC 分发可以直接交给对应处理函数。
+    #[inline(never)]
+    unsafe fn invoke_object<C: KernelConfig>(
+        &mut self,
+        thread: *mut Tcb,
+        slot: *mut CapabilitySlot,
+        syscall: Syscall,
+        kind: Option<CapabilityKind>,
+    ) {
         let call = syscall == Syscall::Call;
         let blocking = matches!(syscall, Syscall::Send | Syscall::Call);
         let combined = matches!(syscall, Syscall::TrySendRecv | Syscall::TrySendRecvCall);
-        // SAFETY: 调用方已验证目标槽，所引用的对象在调用期间保活。
+        // SAFETY: 调用方保活服务槽和已匹配类型的对象。
         unsafe {
-            let cap = &(*slot).cap;
-            let kind = cap.kind();
-            if kind == Some(CapabilityKind::Notification) && cap.rights().contains(CapRights::WRITE)
-            {
-                let cap = NotificationCap::unchecked_from(cap);
-                self.send_signal(cap.notification(), cap.badge());
-                return;
-            }
-            if kind == Some(CapabilityKind::IpiSignal) {
-                let signal = IpiSignalCap::unchecked_from(cap);
-                if signal.is_configured() {
-                    signal.signal::<C>();
-                    return;
-                }
-            }
-            if cap.can_call_endpoint() || kind == Some(CapabilityKind::Reply) {
-                let count = MessageInfo::from((*thread).frame.user.x[1]).extra_caps();
-                if count == 0 {
-                    self.dispatch_ipc(thread, cap, syscall, None);
-                } else {
-                    self.invoke_ipc_with_caps(thread, cap, syscall, arch::word_to_usize(count));
-                }
-                return;
-            }
             if combined
                 && matches!(
                     kind,
@@ -255,7 +308,7 @@ impl KernelState {
                     return;
                 },
             };
-            self.syscall.result_len = 0;
+            self.syscall.result_len = ReplyLength::Empty;
             let result = match kind {
                 Some(CapabilityKind::Untyped) => self.invoke_untyped::<C>(&invocation),
                 Some(CapabilityKind::FpContext) => self.invoke_fp_context(&invocation, call),
@@ -267,15 +320,16 @@ impl KernelState {
                 Some(CapabilityKind::DomainControl) => self.invoke_domain_control::<C>(&invocation),
                 Some(CapabilityKind::Frame) => self.invoke_frame::<C>(&invocation),
                 Some(CapabilityKind::VSpace) => {
-                    self.invoke_vspace::<C>(&invocation, VSpaceCap::unchecked_from(cap))
+                    self.invoke_vspace::<C>(&invocation, VSpaceCap::unchecked_from(&(*slot).cap))
                 },
                 Some(CapabilityKind::PageTable) => self.invoke_page_table(&invocation),
                 Some(CapabilityKind::AsidControl) => self.invoke_asid_control::<C>(&invocation),
                 Some(CapabilityKind::AsidPool) => self.invoke_asid_pool::<C>(&invocation),
                 Some(CapabilityKind::IrqControl) => self.invoke_irq_control::<C>(&invocation),
-                Some(CapabilityKind::IrqHandler) => {
-                    self.invoke_irq_handler::<C>(&invocation, IrqHandlerCap::unchecked_from(cap))
-                },
+                Some(CapabilityKind::IrqHandler) => self.invoke_irq_handler::<C>(
+                    &invocation,
+                    IrqHandlerCap::unchecked_from(&(*slot).cap),
+                ),
                 Some(CapabilityKind::PowerControl) => self.invoke_power_control::<C>(&invocation),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             };
@@ -289,19 +343,34 @@ impl KernelState {
         }
     }
 
+    #[inline(always)]
+    unsafe fn invoke_ipc(&mut self, thread: *mut Tcb, cap: &RawCap, syscall: Syscall, reply: bool) {
+        // SAFETY: 分发器已确认能力类型，消息头来自当前线程。
+        unsafe {
+            let count =
+                arch::word_to_usize(MessageInfo::from((*thread).frame.user.x[1]).extra_caps());
+            if count == 0 {
+                self.dispatch_ipc(thread, cap, syscall, reply, None);
+            } else {
+                self.invoke_ipc_with_caps(thread, cap, syscall, reply, count);
+            }
+        }
+    }
+
     #[inline(never)]
     unsafe fn invoke_ipc_with_caps(
         &mut self,
         thread: *mut Tcb,
         cap: &RawCap,
         syscall: Syscall,
+        reply: bool,
         count: usize,
     ) {
         // SAFETY: 所有目标均已验证，count 取自消息头。
         unsafe {
             let buffer = (*thread).ipc_buffer(false);
             if buffer.is_null() {
-                self.dispatch_ipc(thread, cap, syscall, None);
+                self.dispatch_ipc(thread, cap, syscall, reply, None);
                 return;
             }
             let mut extra = ExtraCaps::default();
@@ -313,7 +382,7 @@ impl KernelState {
                 }
                 return;
             }
-            self.dispatch_ipc(thread, cap, syscall, Some(&extra));
+            self.dispatch_ipc(thread, cap, syscall, reply, Some(&extra));
         }
     }
 
@@ -323,11 +392,13 @@ impl KernelState {
         thread: *mut Tcb,
         cap: &RawCap,
         syscall: Syscall,
+        reply: bool,
         extra: Option<&ExtraCaps>,
     ) {
         // SAFETY: cap 是已验证的 Reply 或可发送 Endpoint，附带槽只供即时交付使用。
         unsafe {
-            if let Some(reply) = ReplyCap::checked_from(cap) {
+            if reply {
+                let reply = ReplyCap::unchecked_from(cap);
                 self.send_reply(thread, reply.reply(), reply.rights(), extra);
             } else {
                 let call = syscall == Syscall::Call;
@@ -341,49 +412,45 @@ impl KernelState {
 
     #[inline]
     unsafe fn invocation_reply(&self, thread: *mut Tcb, result: &Result<()>) {
-        // 空回复和单字回复只涉及调用者寄存器。
-        if result.is_ok() && self.syscall.result_len <= 1 {
-            // SAFETY: 分发入口保活调用线程，只有有效消息字才覆盖相应寄存器。
-            unsafe {
-                let frame = &mut (*thread).frame;
-                frame.user.x[0] = 0;
-                frame.user.x[1] = MessageInfo::new(0, self.syscall.result_len as u64).value();
-                if self.syscall.result_len != 0 {
-                    frame.user.x[2] = self.syscall.result[0];
-                }
+        // SAFETY: 调用者与回复值均由本核持有。只覆盖实际交付的寄存器。
+        unsafe {
+            if let Err(error) = result {
+                Self::write_error_reply(thread, error);
+                return;
             }
-            return;
+            let registers = &mut (*thread).frame.user.x;
+            match self.syscall.result_len {
+                ReplyLength::Empty => {
+                    registers[0] = 0;
+                    registers[1] = 0;
+                },
+                ReplyLength::Word => {
+                    registers[0] = 0;
+                    registers[1] = MessageInfo::new(0, 1).value();
+                    registers[2] = self.syscall.result[0];
+                },
+                ReplyLength::Five => Self::write_five_word_reply(thread, &self.syscall.result),
+            }
         }
-        // SAFETY: 长回复与错误回复遵循同一接收现场和能力有效性要求。
-        unsafe { self.reply_with_payload(thread, result) }
     }
 
     #[inline(never)]
-    unsafe fn reply_with_payload(&self, thread: *mut Tcb, result: &Result<()>) {
-        // SAFETY: 已确认调用者可接收回复，读取的目标现场由本次调用持有的能力保活。
+    unsafe fn write_error_reply(thread: *mut Tcb, error: &InvocationError) {
+        // SAFETY: 调用方保活线程及其后备能力。错误最多含五个消息字。
         unsafe {
-            match result {
-                Err(error) => {
-                    let mut count = 0;
-                    error.encode(|word| {
-                        if count < 4 || !(*thread).ipc_buffer(true).is_null() {
-                            (*thread).write_message_word(count, word);
-                            count += 1;
-                        }
-                    });
-                    (*thread).frame.user.x[0] = 0;
-                    (*thread).frame.user.x[1] =
-                        MessageInfo::new(error.code().value(), count as u64).value();
-                },
-                Ok(()) if self.syscall.result_len == self.syscall.result.len() => {
-                    Self::write_five_word_reply(thread, &self.syscall.result);
-                },
-                Ok(()) => Self::write_reply(
-                    thread,
-                    ErrorCode::NoError,
-                    &self.syscall.result[..self.syscall.result_len],
-                ),
-            }
+            let mut count = 0;
+            error.encode(|word| {
+                if count < 4 {
+                    (*thread).frame.user.x[count + 2] = word;
+                    count += 1;
+                } else if let Some(buffer) = (*thread).ipc_buffer(true).as_mut() {
+                    buffer.set_mr(count, word);
+                    count += 1;
+                }
+            });
+            (*thread).frame.user.x[0] = 0;
+            (*thread).frame.user.x[1] =
+                MessageInfo::new(error.code().value(), count as u64).value();
         }
     }
 
@@ -404,30 +471,6 @@ impl KernelState {
         }
     }
 
-    unsafe fn write_reply(thread: *mut Tcb, label: ErrorCode, words: &[u64]) {
-        // SAFETY: 调用者仍在运行，回复来源由能力保活，与接收现场分离。
-        unsafe {
-            let length = words.len();
-            let head = length.min(4);
-            let (prefix, tail) = words.split_at(head);
-            let frame = &mut (*thread).frame;
-            for (dest, &word) in frame.user.x[2..6].iter_mut().zip(prefix) {
-                *dest = word;
-            }
-            let mut delivered = head;
-            if !tail.is_empty() {
-                let buffer = (*thread).ipc_buffer(true);
-                if !buffer.is_null() {
-                    let dest = (&raw mut (*buffer).msg).cast::<u64>().add(4);
-                    ptr::copy_nonoverlapping(tail.as_ptr(), dest, tail.len());
-                    delivered = length;
-                }
-            }
-            (*thread).frame.user.x[0] = 0;
-            (*thread).frame.user.x[1] = MessageInfo::new(label.value(), delivered as u64).value();
-        }
-    }
-
     unsafe fn invoke_receive(
         &mut self,
         thread: *mut Tcb,
@@ -435,11 +478,34 @@ impl KernelState {
         blocking: bool,
         with_reply: bool,
     ) {
+        // SAFETY: 组合调用的接收槽须在发送结束后重新定位。
+        unsafe {
+            self.receive_from_slot(
+                thread,
+                address,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                blocking,
+                with_reply,
+            );
+        }
+    }
+
+    unsafe fn receive_from_slot(
+        &mut self,
+        thread: *mut Tcb,
+        address: u64,
+        slot: *mut CapabilitySlot,
+        reply_slot: *mut CapabilitySlot,
+        blocking: bool,
+        with_reply: bool,
+    ) {
         // SAFETY: thread 和 CSpace 有效；失败在修改接收队列前转为能力故障。
         unsafe {
-            let Some(slot) = self.receive_slot(thread, address) else {
+            let slot = if slot.is_null() { self.receive_slot(thread, address) } else { slot };
+            if slot.is_null() {
                 return;
-            };
+            }
             let cap = &(*slot).cap;
             if !cap.rights().contains(CapRights::READ) {
                 self.receive_invalid(thread, address);
@@ -449,9 +515,14 @@ impl KernelState {
                 Some(CapabilityKind::Endpoint) => {
                     let reply = if with_reply {
                         let address = (*thread).frame.user.x[6];
-                        let Some(slot) = self.receive_slot(thread, address) else {
-                            return;
+                        let slot = if reply_slot.is_null() {
+                            self.receive_slot(thread, address)
+                        } else {
+                            reply_slot
                         };
+                        if slot.is_null() {
+                            return;
+                        }
                         let Some(cap) = ReplyCap::checked_from(&(*slot).cap) else {
                             self.receive_invalid(thread, address);
                             return;
@@ -480,19 +551,15 @@ impl KernelState {
         }
     }
 
-    unsafe fn receive_slot(
-        &mut self,
-        thread: *mut Tcb,
-        address: u64,
-    ) -> Option<*mut CapabilitySlot> {
+    unsafe fn receive_slot(&mut self, thread: *mut Tcb, address: u64) -> *mut CapabilitySlot {
         // SAFETY: thread 持有有效 CSpace，失败通过自身故障能力处理。
         unsafe {
             let cspace = CSpaceLookup::new((*thread).cap(TcbSlot::CSpace));
             match cspace.resolve_cptr(address, false) {
-                Ok(slot) => Some(slot),
+                Ok(slot) => slot,
                 Err(error) => {
                     self.capability_fault(thread, address, true, error);
-                    None
+                    ptr::null_mut()
                 },
             }
         }
@@ -545,7 +612,7 @@ mod tests {
     use moa_boot::BootCpu;
     use moa_uapi::{CapRights, CpuState, MessageInfo, PhysAddr, PowerControlOp, Syscall};
 
-    use super::{CapabilityKind, CapabilitySlot, Tcb, ThreadState};
+    use super::{CapabilityKind, CapabilitySlot, ReplyLength, Tcb, ThreadState};
     use crate::kernel::{KernelState, RawCap};
 
     #[test]
@@ -568,7 +635,7 @@ mod tests {
             {
                 kernel.syscall.result[0] = u64::MAX;
                 kernel.invoke_slot::<TestBoard>(&raw mut thread, &raw mut slot, syscall);
-                assert_eq!(kernel.syscall.result_len, 1);
+                assert_eq!(kernel.syscall.result_len, ReplyLength::Word);
                 assert_eq!(kernel.syscall.result[0], CpuState::Online.value());
                 assert_eq!(thread.frame, saved);
             }

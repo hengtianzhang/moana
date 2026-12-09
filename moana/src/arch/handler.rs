@@ -12,7 +12,7 @@ use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{KERNEL, KernelState};
 use crate::object::{Tcb, TcbSlot, ThreadState, VSpaceCap};
-use crate::syscall::IpcPath;
+use crate::syscall::{IpcPath, ReceivePath};
 
 pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(interrupted: *const TrapFrame) -> ! {
     // SAFETY: IRQ 入口已屏蔽异常，本核独占中断控制器和调度状态。
@@ -99,17 +99,22 @@ pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
     unsafe {
         let mut kernel = KERNEL.fake_lock();
         let current = Tcb::current();
-        let handled = match Syscall::try_from(number) {
+        match Syscall::try_from(number) {
             Some(
                 op @ (Syscall::Recv | Syscall::TryRecv | Syscall::RecvCall | Syscall::TryRecvCall),
-            ) => kernel.fast_receive(current, cap.value(), op),
-            Some(Syscall::TrySend) => KernelState::fast_try_send(current, cap.value()),
-            _ => false,
-        };
-        if handled {
-            trap::return_to_current(current)
+            ) => match kernel.fast_receive(current, cap.value(), op) {
+                ReceivePath::Resume => trap::return_to_current(current),
+                ReceivePath::Invoke { slot, reply_slot } => {
+                    kernel.handle_receive::<C>(current, slot, reply_slot, op, regs::counter());
+                    finish_syscall::<C>(&mut kernel, current)
+                },
+            },
+            Some(Syscall::TrySend) => {
+                let path = KernelState::fast_try_send(current, cap.value());
+                finish_ipc::<C>(&mut kernel, current, &path, Syscall::TrySend)
+            },
+            _ => slow::<C>(&mut kernel, current),
         }
-        slow::<C>(&mut kernel, current)
     }
 }
 
@@ -144,7 +149,7 @@ fn handle_non_vm_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
             },
             _ => fault::<C>(FaultLabel::UserException, &[esr, 0, 0]),
         }
-        trap::return_to_user(mmu::KEEP_VSPACE)
+        trap::return_to_user(Tcb::current(), mmu::KEEP_VSPACE)
     }
 }
 
@@ -153,7 +158,7 @@ pub(super) extern "C" fn handle_user_serror() -> ! {
         arch::__halt();
     }
     // SAFETY: EL0 异常入口已屏蔽异常并保存当前线程的现场。
-    unsafe { trap::return_to_user(mmu::KEEP_VSPACE) }
+    unsafe { trap::return_to_user(Tcb::current(), mmu::KEEP_VSPACE) }
 }
 
 pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
@@ -255,7 +260,7 @@ unsafe fn dispatch<C: KernelConfig>(kernel: &mut KernelState, mut next: *mut Tcb
         if Tcb::current() != next {
             Tcb::set_current(next);
         }
-        trap::return_to_user(install)
+        trap::return_to_user(next, install)
     }
 }
 
@@ -275,7 +280,7 @@ unsafe fn handoff(
         let install = if kernel.context.active_mmu == ttbr { mmu::KEEP_VSPACE } else { ttbr };
         kernel.context.active_mmu = ttbr;
         Tcb::set_current(next);
-        trap::return_to_ipc(badge, info, install, registers)
+        trap::return_to_ipc(next, badge, info, install, registers)
     }
 }
 

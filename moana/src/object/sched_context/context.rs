@@ -186,8 +186,7 @@ impl KernelState {
                     }
                 },
                 SchedContextOp::Consumed => {
-                    self.syscall.result[0] = Self::consumed_ns::<C>(sc).value();
-                    self.syscall.result_len = 1;
+                    self.syscall.set_word_reply(Self::consumed_ns::<C>(sc).value());
                 },
                 SchedContextOp::YieldTo => self.yield_to::<C>(request, sc)?,
             }
@@ -240,8 +239,7 @@ impl KernelState {
                 self.enqueue_front(target);
                 self.sched.reschedule = true;
             } else {
-                self.syscall.result[0] = Self::consumed_ns::<C>(sc).value();
-                self.syscall.result_len = 1;
+                self.syscall.set_word_reply(Self::consumed_ns::<C>(sc).value());
             }
             Ok(())
         }
@@ -285,14 +283,8 @@ mod tests {
             }
             for (caller, target) in [(2, 0), (3, 1), (4, 0)] {
                 threads[caller].frame.user.x[8] = Syscall::Call.value();
-                let request = Invocation {
-                    thread: &raw mut threads[caller],
-                    slot: ptr::null_mut(),
-                    label: 0,
-                    length: 0,
-                    extra: [ptr::null_mut(); 3],
-                    extra_count: 0,
-                };
+                let request =
+                    Invocation::decode(&raw mut threads[caller], ptr::null_mut()).unwrap();
                 contexts[target].consumed = Tick::from(7);
                 kernel.yield_to::<TestBoard>(&request, &raw mut contexts[target]).unwrap();
             }

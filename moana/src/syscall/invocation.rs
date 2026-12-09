@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 对象调用的慢路径描述；消息字仍保留在线程现场中。
 
-use core::result;
+use core::{ptr, result};
 
 use moa_uapi::{ErrorCode, IpcBuffer, LookupError, MessageInfo};
 
@@ -15,9 +15,10 @@ pub(crate) struct Invocation {
     pub(crate) thread: *mut Tcb,
     pub(crate) slot: *mut CapabilitySlot,
     pub(crate) label: u64,
-    pub(crate) length: usize,
     pub(crate) extra: ExtraCaps,
-    pub(crate) extra_count: usize,
+    buffer: *const IpcBuffer,
+    length: u8,
+    extra_count: u8,
 }
 
 impl Invocation {
@@ -35,16 +36,21 @@ impl Invocation {
                 thread,
                 slot,
                 label: info.label(),
-                length: requested.min(4),
                 extra: ExtraCaps::default(),
+                buffer: ptr::null(),
+                length: requested.min(4).truncate(),
                 extra_count: 0,
             };
             if requested > 4 || count != 0 {
                 let buffer = (*thread).ipc_buffer(false);
                 if !buffer.is_null() {
-                    request.length = requested.min(arch::word_to_usize(MessageInfo::MAX_MRS));
-                    Self::resolve_caps(thread, buffer, &mut request.extra[..count])?;
-                    request.extra_count = count;
+                    request.buffer = buffer;
+                    request.length =
+                        requested.min(arch::word_to_usize(MessageInfo::MAX_MRS)).truncate();
+                    if count != 0 {
+                        Self::resolve_caps(thread, buffer, &mut request.extra[..count])?;
+                        request.extra_count = count.truncate();
+                    }
                 }
             }
             Ok(request)
@@ -69,8 +75,16 @@ impl Invocation {
         }
     }
 
+    pub(crate) const fn length(&self) -> usize {
+        self.length as usize
+    }
+
+    pub(crate) const fn extra_count(&self) -> usize {
+        self.extra_count as usize
+    }
+
     pub(crate) const fn require(&self, words: usize, caps: usize) -> Result<()> {
-        if self.length < words || self.extra_count < caps {
+        if self.length() < words || self.extra_count() < caps {
             Err(InvocationError::new(ErrorCode::TruncatedMessage))
         } else {
             Ok(())
@@ -90,7 +104,13 @@ impl Invocation {
 
     pub(crate) unsafe fn word(&self, index: usize) -> u64 {
         // SAFETY: 调用方先用 require 验证消息长度，线程及后备 Frame 由内核保活。
-        unsafe { (*self.thread).message_word(index) }
+        unsafe {
+            if index < 4 {
+                (*self.thread).frame.user.x[index + 2]
+            } else {
+                (*self.buffer).mr(index)
+            }
+        }
     }
 
     pub(crate) unsafe fn cap(&self, index: usize) -> &RawCap {

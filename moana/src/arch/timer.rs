@@ -13,6 +13,12 @@ impl Timer {
         Self(Tick::MAX)
     }
 
+    /// 本核已经装载的截止点。仅在调度状态尚未修改时用它判断预算到期。
+    #[inline(always)]
+    pub(crate) const fn deadline(&self) -> Tick {
+        self.0
+    }
+
     /// 将定时器重置为已关闭状态，用于启动或固件返回后。
     ///
     /// # Safety
