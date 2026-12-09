@@ -27,15 +27,10 @@ const fn finish_cpu_on(status: i32) -> Result<()> {
 }
 
 impl KernelState {
-    fn cpu_state<C: KernelConfig>(&self, cpu: usize) -> Result<CpuState> {
-        if cpu == self.cpuid {
-            return Ok(CpuState::Online);
-        }
+    fn remote_cpu_state<C: KernelConfig>(affinity: u64) -> Result<CpuState> {
         // SAFETY: affinity 来自加载器的 CPU 表，层级零只查询该 PE。
-        let state = unsafe {
-            C::PSCI_CONDUIT.invoke(PsciFunction::Affinity, self.topology.cpus[cpu].affinity, 0, 0)
-        };
-        u64::try_from(state).ok().and_then(CpuState::try_from).ok_or_else(denied)
+        let state = unsafe { C::PSCI_CONDUIT.invoke(PsciFunction::Affinity, affinity, 0, 0) };
+        CpuState::try_from(u64::from(state.cast_unsigned())).ok_or_else(denied)
     }
 
     pub(crate) unsafe fn invoke_power_control<C: KernelConfig>(
@@ -56,17 +51,21 @@ impl KernelState {
         match op {
             PowerControlOp::CpuState | PowerControlOp::Online => {
                 let cpu = arch::word_to_usize(unsafe { request.word(0) });
-                if cpu >= self.topology.cpus.len() {
+                let Some(target) = self.topology.cpus.get(cpu) else {
                     return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
-                }
+                };
                 if op == PowerControlOp::CpuState {
-                    self.syscall.result[0] = self.cpu_state::<C>(cpu)?.value();
+                    let state = if cpu == self.cpuid {
+                        CpuState::Online
+                    } else {
+                        Self::remote_cpu_state::<C>(target.affinity)?
+                    };
+                    self.syscall.result[0] = state.value();
                     self.syscall.result_len = 1;
                 } else {
                     if cpu == self.cpuid {
                         return Err(InvocationError::new(ErrorCode::ResourceBusy));
                     }
-                    let target = &self.topology.cpus[cpu];
                     // SAFETY: 目标和常驻入口来自同一条启动记录，恢复现场由目标核自行取得。
                     let status = unsafe {
                         C::PSCI_CONDUIT.invoke(
@@ -89,30 +88,30 @@ impl KernelState {
                 unsafe { C::PSCI_CONDUIT.invoke(function, 0, 0, 0) };
                 Err(denied())
             },
-            PowerControlOp::Offline
-            | PowerControlOp::SuspendDeep
-            | PowerControlOp::SuspendLight => {
-                if op == PowerControlOp::SuspendDeep {
-                    for cpu in 0..self.topology.cpus.len() {
-                        if cpu != self.cpuid && self.cpu_state::<C>(cpu)? != CpuState::Off {
-                            return Err(InvocationError::new(ErrorCode::ResourceBusy));
-                        }
-                    }
+            PowerControlOp::SuspendLight => unsafe { arch::sleep::<C>(self, request.thread, op) },
+            PowerControlOp::SuspendDeep => {
+                if C::DEEP_SLEEP.is_none() {
+                    return Err(denied());
                 }
-                if op == PowerControlOp::Offline {
-                    // 管理应用负责协调下线顺序。固件中须还能看到另一颗在线的核。
-                    let mut online = false;
-                    for cpu in 0..self.topology.cpus.len() {
-                        if cpu != self.cpuid && self.cpu_state::<C>(cpu)? == CpuState::Online {
-                            online = true;
-                            break;
-                        }
-                    }
-                    if !online {
+                for (cpu, target) in self.topology.cpus.iter().enumerate() {
+                    if cpu != self.cpuid
+                        && Self::remote_cpu_state::<C>(target.affinity)? != CpuState::Off
+                    {
                         return Err(InvocationError::new(ErrorCode::ResourceBusy));
                     }
                 }
                 unsafe { arch::sleep::<C>(self, request.thread, op) }
+            },
+            PowerControlOp::Offline => {
+                // 管理应用负责协调下线顺序。固件中须还能看到另一颗在线的核。
+                for (cpu, target) in self.topology.cpus.iter().enumerate() {
+                    if cpu != self.cpuid
+                        && Self::remote_cpu_state::<C>(target.affinity)? == CpuState::Online
+                    {
+                        return unsafe { arch::sleep::<C>(self, request.thread, op) };
+                    }
+                }
+                Err(InvocationError::new(ErrorCode::ResourceBusy))
             },
         }
     }

@@ -69,6 +69,11 @@ impl IpiSignalCap {
         matches!(C::IRQCHIP, IrqchipConfig::GicV2(_)) || self.meta_private() & Self::GROUPS_BIT == 0
     }
 
+    #[inline(always)]
+    pub(crate) const fn group_count<C: KernelConfig>(&self) -> u64 {
+        if self.is_single_group::<C>() { 1 } else { self.as_raw().data() }
+    }
+
     /// # Safety
     /// 能力须已配置并保活目标操作数。
     #[inline(always)]
@@ -106,7 +111,11 @@ impl KernelState {
     ) -> Result<()> {
         const WORD_BITS: usize = u64::BITS as usize;
         let cpus = self.topology.cpus;
-        let words = cpus.len().div_ceil(WORD_BITS);
+        let words = if matches!(C::IRQCHIP, IrqchipConfig::GicV2(_)) {
+            1
+        } else {
+            cpus.len().div_ceil(WORD_BITS)
+        };
         let length = 1 + words;
         request.require(length, 1)?;
         let invalid_mask = InvocationError::argument(ErrorCode::InvalidArgument, 1);
@@ -128,20 +137,30 @@ impl KernelState {
                 return Err(invalid_mask);
             }
 
-            let mut local_only = true;
-            let selected = (0..words)
-                .flat_map(|word| {
-                    let mut mask = if word == words - 1 { last } else { request.word(1 + word) };
-                    iter::from_fn(move || {
-                        if mask == 0 {
-                            return None;
-                        }
-                        let cpu = word * WORD_BITS + mask.trailing_zeros() as usize;
-                        mask &= mask - 1;
-                        Some(cpu)
-                    })
-                })
-                .inspect(|&cpu| local_only &= cpu == self.cpuid);
+            let mut word = 1;
+            let mut mask = if words == 1 { last } else { request.word(word) };
+            let local_word = 1 + self.cpuid / WORD_BITS;
+            let local_bit = 1 << (self.cpuid % WORD_BITS);
+            let mut local_only = matches!(C::IRQCHIP, IrqchipConfig::GicV3(_))
+                && (mask == 0 || (word == local_word && mask == local_bit));
+            let selected = iter::from_fn(|| {
+                while mask == 0 {
+                    if matches!(C::IRQCHIP, IrqchipConfig::GicV2(_)) || word == words {
+                        return None;
+                    }
+                    word += 1;
+                    mask = if word == words { last } else { request.word(word) };
+                    local_only &= mask == 0 || (word == local_word && mask == local_bit);
+                }
+                let base = if matches!(C::IRQCHIP, IrqchipConfig::GicV2(_)) {
+                    0
+                } else {
+                    (word - 1) * WORD_BITS
+                };
+                let cpu = base + mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                Some(cpu)
+            });
             let operands =
                 slice::from_raw_parts_mut(signal.as_raw().pointer::<u64>(), self.irq.sgi_groups);
             let count = arch::irqchip_encode_ipi::<C>(

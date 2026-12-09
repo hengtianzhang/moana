@@ -67,7 +67,6 @@ impl KernelState {
         // SAFETY: 调用方保证通知已有信号，接收者和通知均有效。
         unsafe {
             (*receiver).frame.user.x[0] = (*notification).badge;
-            (*notification).badge = 0;
             (*notification).pending = false;
             self.donate_notification_sc(receiver, notification);
         }

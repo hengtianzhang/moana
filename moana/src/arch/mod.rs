@@ -30,8 +30,8 @@ pub(crate) use frame::TrapFrame;
 pub use halt::__halt;
 pub(crate) use handler::{begin, preemption_pending};
 pub(crate) use irq::{
-    SpiBank, irqchip_encode_ipi, irqchip_init_ipi, irqchip_mmio_ranges, irqchip_send_ipi,
-    irqchip_set_masked,
+    irqchip_encode_ipi, irqchip_init_ipi, irqchip_mmio_ranges, irqchip_send_ipi,
+    irqchip_set_masked, irqchip_spi_snapshot_layout,
 };
 pub(crate) use layout::{
     DEVICE_VIRT_BASE, RAM_VIRT_BASE, device_to_phys, kernel_to_phys, phys_to_device,

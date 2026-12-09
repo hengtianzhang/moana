@@ -3,7 +3,7 @@
 
 use moa_boot::{BootCpu, IrqchipConfig, MmioRanges};
 use moa_time::Tick;
-use moa_uapi::{IpiNumber, PhysRange, PowerControlOp};
+use moa_uapi::{IpiNumber, PhysRange};
 
 use super::gicv2::GicV2;
 use super::gicv3::GicV3;
@@ -23,6 +23,11 @@ pub(super) trait Irqchip: const MmioRanges<Self::Config> {
     type Config;
     type IpiTarget;
     type LocalSnapshot;
+    type SpiRoutes;
+
+    const DISTRIBUTOR_RWP: u32;
+
+    fn distributor(config: &Self::Config) -> usize;
 
     /// 读取确认寄存器，取得当前最高优先级的待处理中断。
     unsafe fn acknowledge(config: &Self::Config) -> IrqAck;
@@ -34,9 +39,6 @@ pub(super) trait Irqchip: const MmioRanges<Self::Config> {
     unsafe fn pending(config: &Self::Config) -> bool;
 
     unsafe fn set_masked(config: &Self::Config, cpuid: usize, intid: u32, masked: bool);
-
-    /// 查询指定 SPI 在分发器中是否已启用。
-    unsafe fn irq_enabled(config: &Self::Config, intid: u32) -> bool;
 
     /// 返回此拓扑需要预留的 IPI 操作数容量。
     fn ipi_group_count(cpus: &[BootCpu]) -> usize;
@@ -65,13 +67,13 @@ pub(super) trait Irqchip: const MmioRanges<Self::Config> {
     unsafe fn save_distributor(
         config: &Self::Config,
         irq_count: usize,
-        banks: &mut [SpiBank],
+        banks: &mut [SpiBank<Self::SpiRoutes>],
     ) -> u32;
 
     unsafe fn restore_distributor(
         config: &Self::Config,
         irq_count: usize,
-        banks: &[SpiBank],
+        banks: &[SpiBank<Self::SpiRoutes>],
         control: u32,
     );
 }
@@ -130,17 +132,6 @@ pub(crate) unsafe fn irqchip_set_masked<C: KernelConfig>(cpuid: usize, intid: u3
 }
 
 #[inline(always)]
-pub(super) unsafe fn irqchip_irq_enabled<C: KernelConfig>(intid: u32) -> bool {
-    // SAFETY: 调用方已验证分发器和 SPI 中断号。
-    unsafe {
-        match &C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => GicV2::irq_enabled(config, intid),
-            IrqchipConfig::GicV3(config) => GicV3::irq_enabled(config, intid),
-        }
-    }
-}
-
-#[inline(always)]
 fn irqchip_ipi_group_count<C: KernelConfig>(cpus: &[BootCpu]) -> usize {
     match &C::IRQCHIP {
         IrqchipConfig::GicV2(_) => GicV2::ipi_group_count(cpus),
@@ -179,43 +170,19 @@ pub(crate) unsafe fn irqchip_send_ipi<C: KernelConfig>(operands: &[u64], local_o
     }
 }
 
-#[inline(always)]
-pub(super) unsafe fn irqchip_save_distributor<C: KernelConfig>(
+pub(crate) const fn irqchip_spi_snapshot_layout<C: KernelConfig>(
     irq_count: usize,
-    banks: &mut [SpiBank],
-) -> u32 {
-    // SAFETY: 调用方独占共享分发器，快照缓冲区覆盖所有 SPI。
-    unsafe {
-        match &C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => GicV2::save_distributor(config, irq_count, banks),
-            IrqchipConfig::GicV3(config) => GicV3::save_distributor(config, irq_count, banks),
-        }
-    }
-}
-
-#[inline(always)]
-pub(super) unsafe fn irqchip_restore_distributor<C: KernelConfig>(
-    irq_count: usize,
-    banks: &[SpiBank],
-    control: u32,
-) {
-    // SAFETY: 调用方独占共享分发器，快照和控制值来自同一控制器。
-    unsafe {
-        match &C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => {
-                GicV2::restore_distributor(config, irq_count, banks, control);
-            },
-            IrqchipConfig::GicV3(config) => {
-                GicV3::restore_distributor(config, irq_count, banks, control);
-            },
-        }
+) -> (usize, usize) {
+    match &C::IRQCHIP {
+        IrqchipConfig::GicV2(_) => SpiBank::<<GicV2 as Irqchip>::SpiRoutes>::layout(irq_count),
+        IrqchipConfig::GicV3(_) => SpiBank::<<GicV3 as Irqchip>::SpiRoutes>::layout(irq_count),
     }
 }
 
 pub(crate) unsafe fn irqchip_suspend<C: KernelConfig>(
     kernel: &mut KernelState,
     state: &SuspendState,
-    op: PowerControlOp,
+    offline: bool,
     alarm: Option<&Tick>,
     enter: impl FnOnce(&mut KernelState) -> Result<i32>,
 ) -> Result<i32> {
@@ -223,10 +190,10 @@ pub(crate) unsafe fn irqchip_suspend<C: KernelConfig>(
     unsafe {
         match &C::IRQCHIP {
             IrqchipConfig::GicV2(config) => {
-                suspend_with::<C, GicV2>(config, kernel, state, op, alarm, enter)
+                suspend_with::<GicV2>(config, kernel, state, offline, alarm, enter)
             },
             IrqchipConfig::GicV3(config) => {
-                suspend_with::<C, GicV3>(config, kernel, state, op, alarm, enter)
+                suspend_with::<GicV3>(config, kernel, state, offline, alarm, enter)
             },
         }
     }

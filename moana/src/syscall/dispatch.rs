@@ -15,7 +15,8 @@ use crate::kernel::{
     CSpaceLookup, CapabilityKind, CapabilitySlot, KernelState, resolve_slot_at_depth,
 };
 use crate::object::{
-    EndpointCap, IpiSignalCap, NotificationCap, ReplyCap, Tcb, TcbSlot, ThreadState, VSpaceCap,
+    EndpointCap, IpiSignalCap, IrqHandlerCap, NotificationCap, ReplyCap, Tcb, TcbSlot, ThreadState,
+    VSpaceCap,
 };
 
 /// 当前系统调用的抢占、返回方式和对象调用回复。
@@ -272,7 +273,9 @@ impl KernelState {
                 Some(CapabilityKind::AsidControl) => self.invoke_asid_control::<C>(&invocation),
                 Some(CapabilityKind::AsidPool) => self.invoke_asid_pool::<C>(&invocation),
                 Some(CapabilityKind::IrqControl) => self.invoke_irq_control::<C>(&invocation),
-                Some(CapabilityKind::IrqHandler) => self.invoke_irq_handler::<C>(&invocation),
+                Some(CapabilityKind::IrqHandler) => {
+                    self.invoke_irq_handler::<C>(&invocation, IrqHandlerCap::unchecked_from(cap))
+                },
                 Some(CapabilityKind::PowerControl) => self.invoke_power_control::<C>(&invocation),
                 _ => Err(InvocationError::new(ErrorCode::IllegalOperation)),
             };

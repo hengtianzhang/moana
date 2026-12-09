@@ -24,14 +24,6 @@ pub(super) unsafe fn set_masked(base: usize, intid: u32, masked: bool) {
     }
 }
 
-#[inline(always)]
-pub(super) unsafe fn irq_enabled(base: usize, intid: u32) -> bool {
-    // SAFETY: 调用方提供有效的寄存器窗口和中断号。
-    unsafe {
-        readl_relaxed(base + ISENABLER + (intid / 32) as usize * 4) & (1 << (intid % 32)) != 0
-    }
-}
-
 pub(super) unsafe fn wait_bits(address: usize, mask: u32, value: u32) -> bool {
     for _ in 0..1_000_000 {
         // SAFETY: 调用方保证该状态寄存器持续可读。

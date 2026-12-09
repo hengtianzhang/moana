@@ -3,6 +3,7 @@
 
 use core::ptr;
 
+use moa_boot::{PAGE_SIZE, PGD_SIZE, PMD_SIZE, PT_ENTRIES, PUD_SIZE};
 use moa_types::newtype;
 use moa_uapi::{ErrorCode, FrameOp, LookupError, PhysAddr};
 
@@ -11,6 +12,8 @@ use crate::arch::{self, Descriptor};
 use crate::config::KernelConfig;
 use crate::object::AsidTable;
 use crate::syscall::{InvocationError, Result};
+
+const TABLE_LEVELS: [u32; 3] = [PGD_SIZE.ilog2(), PUD_SIZE.ilog2(), PMD_SIZE.ilog2()];
 
 /// 本核的用户地址空间登记表和空映射。
 #[derive(Debug)]
@@ -55,6 +58,17 @@ pub(crate) struct Walk {
 }
 
 impl Walk {
+    #[inline(always)]
+    unsafe fn read(table: *mut u64, address: u64, bits: u32) -> Self {
+        let index = arch::word_to_usize(address >> bits) & (PT_ENTRIES - 1);
+        // SAFETY: table 指向存活的页表，index 在表内。
+        unsafe {
+            let slot = table.add(index);
+            let entry = Descriptor::from(slot.read_volatile());
+            Self { slot, bits, entry }
+        }
+    }
+
     pub(crate) const fn leaf(&self) -> bool {
         self.entry.valid() && !self.entry.is_table(self.bits)
     }
@@ -85,19 +99,36 @@ pub(crate) fn failed_lookup(bits: u32) -> InvocationError {
 #[inline(always)]
 pub(crate) unsafe fn walk(root: *mut u64, address: u64, stop: u32) -> Walk {
     let mut table = root;
-    for bits in [39, 30, 21, 12] {
-        let index = ((address >> bits) & 511) as usize;
+    let [pgd, pud, pmd] = TABLE_LEVELS;
+    for bits in [pgd, pud, pmd, PAGE_SIZE.ilog2()] {
         // SAFETY: 根表由 ASID 登记保证有效，表描述符仅由内核建立且指向完整页表。
-        unsafe {
-            let slot = table.add(index);
-            let entry = Descriptor::from(ptr::read_volatile(slot));
-            if bits <= stop || !entry.is_table(bits) {
-                return Walk { slot, bits, entry };
-            }
-            table = arch::phys_to_virt_ptr(PhysAddr::from(entry.output()));
+        let found = unsafe { Walk::read(table, address, bits) };
+        if bits <= stop || !found.entry.is_table(bits) {
+            return found;
         }
+        table = arch::phys_to_virt_ptr(PhysAddr::from(found.entry.output()));
     }
     unreachable!()
+}
+
+/// 沿地址路径查找指向指定页表的槽。
+#[inline(always)]
+pub(crate) unsafe fn find_table_slot(root: *mut u64, address: u64, physical: PhysAddr) -> *mut u64 {
+    // 用户页表的非叶描述符由 Descriptor::table 构造。
+    let target = Descriptor::table(physical.value());
+    let mut table = root;
+    for bits in TABLE_LEVELS {
+        // SAFETY: 调用方保证根表有效，后续只沿有效的表描述符下探。
+        let found = unsafe { Walk::read(table, address, bits) };
+        if found.entry == target {
+            return found.slot;
+        }
+        if !found.entry.is_table(bits) {
+            break;
+        }
+        table = arch::phys_to_virt_ptr(PhysAddr::from(found.entry.output()));
+    }
+    ptr::null_mut()
 }
 
 pub(crate) unsafe fn install_entry(slot: *mut u64, descriptor: Descriptor) {

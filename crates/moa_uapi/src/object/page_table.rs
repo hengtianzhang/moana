@@ -15,13 +15,11 @@ repr_enum! {
         /// 把页表挂到指定虚拟地址路径上的首个缺失层级。
         ///
         /// ```text
-        /// pub fn page_table_map(pt: Cap<PageTable>, vspace: Cap<VSpace>, vaddr: u64,
-        ///     attr: VmAttributes) -> ErrorCode;
+        /// pub fn page_table_map(pt: Cap<PageTable>, vspace: Cap<VSpace>, vaddr: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(1, 1, 2)`。
-        /// MR0、MR1 为 `vaddr`、`attr`，附带能力 0 为 `vspace`。
-        /// `attr` 在 AArch64 上忽略，调用者填 `VmAttributes::empty()`。
+        /// 请求为 `MessageInfo::with_caps(1, 1, 1)`。
+        /// MR0 为 `vaddr`，附带能力 0 为 `vspace`。
         /// VSpace 必须已分配 ASID，目标页表能力必须尚未映射。
         /// 挂接层级由遍历结果决定，`vaddr` 的层内偏移被忽略，不要求覆盖范围对齐。
         ///

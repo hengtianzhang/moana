@@ -21,7 +21,10 @@ pub(crate) use capability::{Cap, CapabilityKind, RawCap};
 pub(crate) use cspace::{CSpaceLookup, CapabilitySlot, MdbNode, resolve_slot_at_depth};
 pub(crate) use fault::FaultState;
 pub(crate) use ipc::PendingSend;
+pub(crate) use irq::spi_is_routed;
 pub(crate) use queue::{Badge, Ring, ThreadLinks, WaitQueue};
 pub(crate) use sched::DomainEntry;
 pub(crate) use state::{KERNEL, KernelState};
-pub(crate) use vm::{Mapping, Walk, failed_lookup, install_entry, invalid_cap, walk};
+pub(crate) use vm::{
+    Mapping, Walk, failed_lookup, find_table_slot, install_entry, invalid_cap, walk,
+};

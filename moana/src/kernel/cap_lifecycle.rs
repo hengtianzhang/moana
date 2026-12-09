@@ -370,7 +370,11 @@ impl KernelState {
                     self.unmap_frame(FrameCap::unchecked_from(cap));
                 },
                 Some(CapabilityKind::PageTable) if final_cap => {
-                    self.unmap_page_table(PageTableCap::unchecked_from(cap));
+                    let table = PageTableCap::unchecked_from(cap);
+                    let mapping = table.mapping();
+                    if mapping != Mapping::NONE {
+                        self.unmap_page_table(table, mapping);
+                    }
                 },
                 Some(CapabilityKind::VSpace) => {
                     self.finalise_vspace(VSpaceCap::unchecked_from(cap), final_cap);

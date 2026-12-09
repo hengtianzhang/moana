@@ -5,7 +5,6 @@ use moa_boot::PsciFunction;
 use moa_time::Tick;
 use moa_uapi::{ErrorCode, PowerControlOp};
 
-use super::irq::SpiBank;
 use super::resume::Resume;
 use super::{handler, irq, regs, resume};
 use crate::config::{KernelConfig, SuspendState};
@@ -17,7 +16,7 @@ use crate::syscall::{InvocationError, Result};
 #[derive(Debug)]
 #[repr(C)]
 pub(crate) struct PowerState {
-    pub(crate) spi_save: &'static mut [SpiBank],
+    pub(crate) spi_save: &'static mut [u8],
     pub(crate) resume: Resume,
 }
 
@@ -85,7 +84,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
         }
         handler::update_timer(alarm.as_ref());
         let mut paused = Tick::ZERO;
-        let result = irq::irqchip_suspend::<C>(k, state, op, alarm.as_ref(), |k| {
+        let mut enter = |k: &mut KernelState| {
             if !light {
                 k.context.fp.save_owner();
             }
@@ -107,10 +106,20 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
                 k.context.debug.step = false;
             }
             Ok(status)
-        });
+        };
+        let result = if light {
+            if irq::irqchip_pending::<C>()
+                || alarm.is_some_and(|deadline| deadline <= regs::counter())
+            {
+                Ok(0)
+            } else {
+                enter(k)
+            }
+        } else {
+            irq::irqchip_suspend::<C>(k, state, offline, alarm.as_ref(), enter)
+        };
         k.sched.accounted_at = k.sched.accounted_at.saturating_add(paused);
         k.account::<C>(current, regs::counter());
-        handler::update_timer(k.next_deadline(current).as_ref());
         k.syscall.restore_registers = true;
         k.sched.reschedule = true;
         result.map(|_| ())

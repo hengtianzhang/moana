@@ -396,8 +396,8 @@ impl KernelState {
                     ptr::write(arch::phys_to_virt_ptr(physical), Endpoint::new());
                     EndpointCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
+                // 清零后的私有内存已经是未绑定的空通知。
                 ObjectType::Notification => {
-                    ptr::write(arch::phys_to_virt_ptr(physical), Notification::new());
                     NotificationCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
                 ObjectType::Reply => {

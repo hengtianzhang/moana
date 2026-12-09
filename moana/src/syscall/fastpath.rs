@@ -3,16 +3,15 @@
 
 use core::ptr;
 
-use moa_uapi::{CapRights, FrameOp, MessageInfo, Syscall, VSpaceOp};
+use moa_uapi::{CapRights, FrameOp, IrqHandlerOp, MessageInfo, Syscall, VSpaceOp};
 
 use super::Invocation;
+use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{CSpaceLookup, CapabilityKind, CapabilitySlot, KernelState, RawCap};
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-use crate::object::IrqHandlerCap;
 use crate::object::{
-    Endpoint, EndpointCap, FrameCap, IpiSignalCap, NotificationCap, Reply, ReplyCap, SchedContext,
-    Tcb, TcbSlot, ThreadState, VSpaceCap,
+    Endpoint, EndpointCap, FrameCap, IpiSignalCap, IrqHandlerCap, NotificationCap, Reply, ReplyCap,
+    SchedContext, Tcb, TcbSlot, ThreadState, VSpaceCap,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -78,7 +77,11 @@ impl KernelState {
 
     /// 没有线程等待时直接累积通知位。唤醒涉及队列和预算，由慢路径完成。
     #[inline(always)]
-    pub(crate) unsafe fn fast_signal<C: KernelConfig>(current: *mut Tcb, address: u64) -> IpcPath {
+    pub(crate) unsafe fn fast_signal<C: KernelConfig>(
+        &self,
+        current: *mut Tcb,
+        address: u64,
+    ) -> IpcPath {
         // SAFETY: 异常入口独占本核，当前线程的 CSpace 保活通知及其绑定。
         unsafe {
             let cspace = CSpaceLookup::new((*current).cap(TcbSlot::CSpace));
@@ -90,9 +93,16 @@ impl KernelState {
             let kind = cap.kind_bits();
             if kind == CapabilityKind::IpiSignal.value() {
                 let signal = IpiSignalCap::unchecked_from(cap);
-                if signal.is_configured() && signal.is_single_group::<C>() {
-                    signal.signal::<C>();
-                    return IpcPath::Resume;
+                if signal.is_configured() {
+                    let groups = signal.group_count::<C>();
+                    // 双组快路径最多写两次寄存器，已到截止点时交给调度出口。
+                    if groups == 1
+                        || (groups == 2
+                            && self.next_deadline(current).is_none_or(|end| arch::counter() < end))
+                    {
+                        signal.signal::<C>();
+                        return IpcPath::Resume;
+                    }
                 }
                 return IpcPath::Invoke(slot);
             }
@@ -103,13 +113,17 @@ impl KernelState {
             }
             let cap = NotificationCap::unchecked_from(cap);
             let notification = &mut *cap.notification();
+            if notification.pending {
+                notification.badge |= cap.badge();
+                return IpcPath::Resume;
+            }
             if !notification.waiters.head.is_null()
                 || (!notification.bound.is_null()
                     && (*notification.bound).state == ThreadState::WaitRecv)
             {
                 return IpcPath::Invoke(slot);
             }
-            notification.badge |= cap.badge();
+            notification.badge = cap.badge();
             notification.pending = true;
             IpcPath::Resume
         }
@@ -223,9 +237,8 @@ impl KernelState {
                 return IpcPath::Invoke(slot);
             }
             if !target.can_call_endpoint() {
-                #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
                 if let Some(handler) = IrqHandlerCap::try_from_configured(target)
-                    && MessageInfo::from(info).label() == moa_uapi::IrqHandlerOp::Ack.value()
+                    && MessageInfo::from(info).label() == IrqHandlerOp::Ack.value()
                 {
                     self.ack_irq::<C>(handler);
                     (*sender).frame.user.x[0] = 0;

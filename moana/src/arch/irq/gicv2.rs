@@ -4,7 +4,7 @@
 use core::array;
 
 use moa_boot::{BootCpu, GicV2Config, MAX_GIC_IRQS, MmioRanges};
-use moa_mmio::{readb_relaxed, readl_relaxed, writeb_relaxed, writel_relaxed};
+use moa_mmio::{readl_relaxed, writel_relaxed};
 use moa_uapi::{IpiNumber, PhysRange};
 
 use super::common;
@@ -29,7 +29,7 @@ const SGIR_TARGET_SHIFT: u32 = 16;
 
 pub(super) struct LocalSnapshot {
     bank: LocalBank,
-    sgi_sources: [u8; 16],
+    sgi_sources: [u32; 4],
     control: u32,
     mask: u32,
     binary_point: u32,
@@ -47,6 +47,14 @@ impl Irqchip for GicV2 {
     type Config = GicV2Config;
     type IpiTarget = u8;
     type LocalSnapshot = LocalSnapshot;
+    type SpiRoutes = [u32; 8];
+
+    const DISTRIBUTOR_RWP: u32 = 0;
+
+    #[inline(always)]
+    fn distributor(config: &Self::Config) -> usize {
+        arch::phys_to_device(config.distributor())
+    }
 
     #[inline(always)]
     unsafe fn acknowledge(config: &Self::Config) -> IrqAck {
@@ -72,14 +80,8 @@ impl Irqchip for GicV2 {
     #[inline(always)]
     unsafe fn set_masked(config: &Self::Config, _: usize, intid: u32, masked: bool) {
         // SAFETY: 本核的银行化分发器寄存器有效，中断号已校验。
-        unsafe { common::set_masked(distributor(config), intid, masked) };
+        unsafe { common::set_masked(Self::distributor(config), intid, masked) };
         moa_barrier::system_complete();
-    }
-
-    #[inline(always)]
-    unsafe fn irq_enabled(config: &Self::Config, intid: u32) -> bool {
-        // SAFETY: 已验证分发器和中断号。
-        unsafe { common::irq_enabled(distributor(config), intid) }
     }
 
     #[inline(always)]
@@ -104,12 +106,12 @@ impl Irqchip for GicV2 {
         let encoded_sgi = operands[0];
         moa_barrier::inner_store_complete();
         // SAFETY: 编码已经包含 SGI 编号和硬件目标掩码。
-        unsafe { writel_relaxed(distributor(config) + GICD_SGIR, encoded_sgi.truncate()) };
+        unsafe { writel_relaxed(Self::distributor(config) + GICD_SGIR, encoded_sgi.truncate()) };
         moa_barrier::system_complete();
     }
 
     unsafe fn save_local(config: &Self::Config, _: usize) -> Self::LocalSnapshot {
-        let local = distributor(config);
+        let local = Self::distributor(config);
         let interface = cpu_interface(config);
         // SAFETY: 当前核独占本地中断接口。
         unsafe {
@@ -117,7 +119,8 @@ impl Irqchip for GicV2 {
             let mask = readl_relaxed(interface + GICC_PMR);
             let binary_point = readl_relaxed(interface + GICC_BPR);
             let bank = LocalBank::save(local);
-            let sgi_sources = array::from_fn(|irq| readb_relaxed(local + GICD_SPENDSGIR + irq));
+            let sgi_sources =
+                array::from_fn(|word| readl_relaxed(local + GICD_SPENDSGIR + word * 4));
             LocalSnapshot { bank, sgi_sources, control, mask, binary_point }
         }
     }
@@ -130,13 +133,13 @@ impl Irqchip for GicV2 {
     }
 
     unsafe fn restore_local(config: &Self::Config, _: usize, saved: &Self::LocalSnapshot) {
-        let local = distributor(config);
+        let local = Self::distributor(config);
         // SAFETY: 当前核独占接口，先恢复银行化中断，再开启 CPU 接口。
         unsafe {
             saved.bank.restore(local, |pending| {
-                for (irq, &sources) in saved.sgi_sources.iter().enumerate() {
+                for (word, &sources) in saved.sgi_sources.iter().enumerate() {
                     if sources != 0 {
-                        writeb_relaxed(local + GICD_SPENDSGIR + irq, sources);
+                        writel_relaxed(local + GICD_SPENDSGIR + word * 4, sources);
                     }
                 }
                 writel_relaxed(local + common::ISPENDR, pending & 0xffff_0000);
@@ -152,13 +155,15 @@ impl Irqchip for GicV2 {
     unsafe fn save_distributor(
         config: &Self::Config,
         irq_count: usize,
-        banks: &mut [SpiBank],
+        banks: &mut [SpiBank<Self::SpiRoutes>],
     ) -> u32 {
-        let base = distributor(config);
-        // SAFETY: 本核独占分发器，GICv2 路由按中断号逐字节保存。
+        let base = Self::distributor(config);
+        // SAFETY: 本核独占分发器，每个路由寄存器覆盖四条 SPI。
         unsafe {
-            power::save_distributor(base, irq_count, banks, |irq| {
-                u64::from(readb_relaxed(base + GICD_ITARGETSR + irq))
+            power::save_distributor(base, irq_count, banks, |irq, count, routes| {
+                for (word, route) in routes[..count / 4].iter_mut().enumerate() {
+                    *route = readl_relaxed(base + GICD_ITARGETSR + irq + word * 4);
+                }
             })
         }
     }
@@ -166,21 +171,27 @@ impl Irqchip for GicV2 {
     unsafe fn restore_distributor(
         config: &Self::Config,
         irq_count: usize,
-        banks: &[SpiBank],
+        banks: &[SpiBank<Self::SpiRoutes>],
         control: u32,
     ) {
-        let base = distributor(config);
+        let base = Self::distributor(config);
         // SAFETY: 本核独占分发器，快照来自同一控制器。
         unsafe {
-            power::restore_distributor(base, irq_count, banks, control, 3, 0, |irq, target| {
-                writeb_relaxed(base + GICD_ITARGETSR + irq, target.truncate());
-            });
+            power::restore_distributor(
+                base,
+                irq_count,
+                banks,
+                control,
+                3,
+                0,
+                |irq, count, routes| {
+                    for (word, &route) in routes[..count / 4].iter().enumerate() {
+                        writel_relaxed(base + GICD_ITARGETSR + irq + word * 4, route);
+                    }
+                },
+            );
         }
     }
-}
-
-const fn distributor(config: &GicV2Config) -> usize {
-    arch::phys_to_device(config.distributor())
 }
 
 const fn cpu_interface(config: &GicV2Config) -> usize {

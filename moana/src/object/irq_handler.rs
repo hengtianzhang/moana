@@ -9,7 +9,7 @@ use moa_uapi::{CapRights, ErrorCode, IrqHandlerOp, PhysAddr};
 use super::Tcb;
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap};
+use crate::kernel::{Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap, spi_is_routed};
 use crate::syscall::{Invocation, InvocationError, Result};
 
 #[derive(Debug)]
@@ -73,18 +73,18 @@ impl KernelState {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             let number = request.word(0);
-            let irq_count = self.irq.lines.len() as u64;
-            if number >= irq_count {
-                return Err(InvocationError::range(0, irq_count - 1));
-            }
             let index = arch::word_to_usize(number);
+            let irq_count = self.irq.lines.len() as u64;
+            let Some(line) = self.irq.lines.get_mut(index) else {
+                return Err(InvocationError::range(0, irq_count - 1));
+            };
             if index == usize::from(C::TIMER_INTID)
-                || (index >= FIRST_SPI && !self.irq.spi_is_routed(index))
-                || !self.irq.lines[index].is_null()
+                || (index >= FIRST_SPI && !spi_is_routed(self.irq.routed_spis, index))
+                || !line.is_null()
             {
                 return Err(InvocationError::new(ErrorCode::RevokeFirst));
             }
-            self.irq.lines[index] = handler.state();
+            *line = handler.state();
             (*request.extra[0]).cap =
                 IrqHandlerCap::new_configured(handler.as_raw().physical_address(), number)
                     .into_raw();
@@ -95,11 +95,11 @@ impl KernelState {
     pub(crate) unsafe fn invoke_irq_handler<C: KernelConfig>(
         &mut self,
         request: &Invocation,
+        handler: &IrqHandlerCap,
     ) -> Result<()> {
-        // SAFETY: syscall 分发已验证目标槽。
-        let raw = unsafe { &(*request.slot).cap };
-        let handler = IrqHandlerCap::try_from_configured(raw)
-            .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
+        if !handler.is_configured() {
+            return Err(InvocationError::new(ErrorCode::IllegalOperation));
+        }
         let operation = IrqHandlerOp::try_from(request.label)
             .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 能力保活后备对象，内部通知槽在对象存续期间地址稳定。
@@ -110,40 +110,23 @@ impl KernelState {
                 IrqHandlerOp::SetNotification => {
                     request.require(0, 1)?;
                     let notification = request.cap(0);
-                    if !notification.is_kind(CapabilityKind::Notification)
-                        || !notification.rights().contains(CapRights::WRITE)
-                    {
+                    if !notification.permits(CapabilityKind::Notification, CapRights::WRITE) {
                         return Err(InvocationError::argument(ErrorCode::InvalidCapability, 1));
                     }
-                    let derived = Self::derive_cap(request.extra[0], notification)?;
+                    let derived = *notification;
                     self.delete_slot::<C>(request.thread, destination)?;
                     Self::insert_cap(request.extra[0], destination, derived);
                 },
                 IrqHandlerOp::Clear => {
                     self.delete_slot::<C>(request.thread, destination)?;
                 },
-                IrqHandlerOp::Ack => {
-                    #[cfg(all(
-                        target_arch = "aarch64",
-                        target_os = "none",
-                        target_abi = "softfloat"
-                    ))]
-                    {
-                        self.ack_irq::<C>(handler);
-                    }
-                    #[cfg(not(all(
-                        target_arch = "aarch64",
-                        target_os = "none",
-                        target_abi = "softfloat"
-                    )))]
-                    return Err(InvocationError::new(ErrorCode::IllegalOperation));
-                },
+                IrqHandlerOp::Ack => self.ack_irq::<C>(handler),
             }
             Ok(())
         }
     }
 
-    #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+    #[inline(always)]
     pub(crate) unsafe fn ack_irq<C: KernelConfig>(&mut self, handler: &IrqHandlerCap) {
         // SAFETY: 当前核独占由 handler 保活的 IRQ 状态和对应的 GIC 路由。
         unsafe {
@@ -163,10 +146,7 @@ impl KernelState {
         let irq = handler.intid();
         // SAFETY: 最后一份 handler 删除时，本核独占归属表和对应的通知槽。
         unsafe {
-            #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-            {
-                arch::irqchip_set_masked::<C>(self.cpuid, irq, true);
-            }
+            arch::irqchip_set_masked::<C>(self.cpuid, irq, true);
             let state = handler.state();
             self.delete_slot::<C>(current, &raw mut (*state).notification)?;
             self.irq.lines[irq as usize] = ptr::null_mut();

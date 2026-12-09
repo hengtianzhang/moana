@@ -44,7 +44,7 @@ pub(super) extern "C" fn handle_send<C: KernelConfig>(cap: Cap<AnyObject>) -> ! 
     unsafe {
         let mut kernel = KERNEL.fake_lock();
         let current = Tcb::current();
-        let path = KernelState::fast_signal::<C>(current, cap.value());
+        let path = kernel.fast_signal::<C>(current, cap.value());
         finish_ipc::<C>(&mut kernel, current, &path, Syscall::Send)
     }
 }

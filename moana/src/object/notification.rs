@@ -12,6 +12,7 @@ use crate::kernel::{Cap, CapabilityKind, KernelState, WaitQueue};
 pub(crate) struct Notification {
     pub(crate) waiters: WaitQueue,
     pub(crate) pending: bool,
+    /// 仅在 `pending` 为真时有效。
     pub(crate) badge: u64,
     pub(crate) bound: *mut Tcb,
     pub(crate) sc: *mut SchedContext,
@@ -29,6 +30,13 @@ impl Notification {
         }
     }
 }
+
+// Retype 直接使用已清零的内存作为空通知。
+const _: () = {
+    let Notification { waiters, pending, badge, bound, sc } = Notification::new();
+    assert!(waiters.head.is_null() && waiters.tail.is_null());
+    assert!(!pending && badge == 0 && bound.is_null() && sc.is_null());
+};
 
 pub(crate) type NotificationCap = Cap<{ CapabilityKind::Notification }>;
 
@@ -50,13 +58,13 @@ impl KernelState {
         // SAFETY: 槽的能力仍保活通知，关联队列和对象由本核独占。
         unsafe {
             self.cancel_waiters(&raw mut (*notification).waiters);
-            if !(*notification).bound.is_null() {
-                (*(*notification).bound).notification = ptr::null_mut();
-                (*notification).bound = ptr::null_mut();
+            let bound = (*notification).bound;
+            if !bound.is_null() {
+                (*bound).notification = ptr::null_mut();
             }
-            if !(*notification).sc.is_null() {
-                (*(*notification).sc).notification = ptr::null_mut();
-                (*notification).sc = ptr::null_mut();
+            let sc = (*notification).sc;
+            if !sc.is_null() {
+                (*sc).notification = ptr::null_mut();
             }
         }
     }

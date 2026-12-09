@@ -29,10 +29,10 @@ impl Interrupts {
             routed_spis: &[],
         }
     }
+}
 
-    pub(crate) fn spi_is_routed(&self, irq: usize) -> bool {
-        self.routed_spis[irq / 32] & (1 << (irq % 32)) != 0
-    }
+pub(crate) fn spi_is_routed(routes: &[u32], irq: usize) -> bool {
+    routes[irq / 32] & (1 << (irq % 32)) != 0
 }
 
 impl KernelState {

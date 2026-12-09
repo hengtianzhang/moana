@@ -42,6 +42,14 @@ impl Irqchip for GicV3 {
     type Config = GicV3Config;
     type IpiTarget = u64;
     type LocalSnapshot = LocalSnapshot;
+    type SpiRoutes = [u64; 32];
+
+    const DISTRIBUTOR_RWP: u32 = GICD_RWP;
+
+    #[inline(always)]
+    fn distributor(config: &Self::Config) -> usize {
+        arch::phys_to_device(config.distributor())
+    }
 
     #[inline(always)]
     unsafe fn acknowledge(_: &Self::Config) -> IrqAck {
@@ -98,7 +106,7 @@ impl Irqchip for GicV3 {
             let rd = redistributor(config, cpuid);
             (rd + GICR_SGI_OFFSET, rd, GICR_RWP)
         } else {
-            let dist = distributor(config);
+            let dist = Self::distributor(config);
             (dist, dist, GICD_RWP)
         };
         // SAFETY: 调用方保证中断号有效，SGI/PPI 使用本核独占的重分发器。
@@ -111,12 +119,6 @@ impl Irqchip for GicV3 {
                 moa_barrier::system_complete();
             }
         }
-    }
-
-    #[inline(always)]
-    unsafe fn irq_enabled(config: &Self::Config, intid: u32) -> bool {
-        // SAFETY: 分发器已映射，调用方持有有效的 SPI 编号。
-        unsafe { common::irq_enabled(distributor(config), intid) }
     }
 
     #[moa_sec_macros::init]
@@ -182,7 +184,7 @@ impl Irqchip for GicV3 {
                          out(reg) binary_point, out(reg) group1_enable, options(nostack));
                     let sgi = redistributor(config, cpuid) + GICR_SGI_OFFSET;
                     let bank = LocalBank::save(sgi);
-                    let group0_enable = if readl_relaxed(distributor(config)) & GICD_DS != 0 {
+                    let group0_enable = if readl_relaxed(Self::distributor(config)) & GICD_DS != 0 {
                         let enabled: u64;
                         asm!("mrs {}, icc_igrpen0_el1", out(reg) enabled, options(nostack));
                         Some(enabled)
@@ -225,13 +227,15 @@ impl Irqchip for GicV3 {
     unsafe fn save_distributor(
         config: &Self::Config,
         irq_count: usize,
-        banks: &mut [SpiBank],
+        banks: &mut [SpiBank<Self::SpiRoutes>],
     ) -> u32 {
-        let base = distributor(config);
+        let base = Self::distributor(config);
         // SAFETY: 本核独占分发器，GICv3 使用 64 位亲和路由寄存器。
         unsafe {
-            power::save_distributor(base, irq_count, banks, |irq| {
-                readq_relaxed(base + GICD_IROUTER + irq * 8)
+            power::save_distributor(base, irq_count, banks, |irq, count, routes| {
+                for (offset, route) in routes[..count].iter_mut().enumerate() {
+                    *route = readq_relaxed(base + GICD_IROUTER + (irq + offset) * 8);
+                }
             })
         }
     }
@@ -239,10 +243,10 @@ impl Irqchip for GicV3 {
     unsafe fn restore_distributor(
         config: &Self::Config,
         irq_count: usize,
-        banks: &[SpiBank],
+        banks: &[SpiBank<Self::SpiRoutes>],
         control: u32,
     ) {
-        let base = distributor(config);
+        let base = Self::distributor(config);
         // SAFETY: 本核独占分发器，快照来自同一控制器。
         unsafe {
             power::restore_distributor(
@@ -252,16 +256,14 @@ impl Irqchip for GicV3 {
                 control,
                 7,
                 GICD_RWP,
-                |irq, route| {
-                    writeq_relaxed(base + GICD_IROUTER + irq * 8, route);
+                |irq, count, routes| {
+                    for (offset, &route) in routes[..count].iter().enumerate() {
+                        writeq_relaxed(base + GICD_IROUTER + (irq + offset) * 8, route);
+                    }
                 },
             );
         }
     }
-}
-
-const fn distributor(config: &GicV3Config) -> usize {
-    arch::phys_to_device(config.distributor())
 }
 
 const fn redistributor(config: &GicV3Config, cpuid: usize) -> usize {
@@ -271,7 +273,7 @@ const fn redistributor(config: &GicV3Config, cpuid: usize) -> usize {
 unsafe fn redist_sleep(config: &GicV3Config, rd: usize, sleep: bool) -> bool {
     // SAFETY: 当前核独占 GICR_WAKER，双安全状态下由固件管理。
     unsafe {
-        if readl_relaxed(distributor(config)) & GICD_DS == 0 {
+        if readl_relaxed(GicV3::distributor(config)) & GICD_DS == 0 {
             return true;
         }
         let waker = rd + GICR_WAKER;
