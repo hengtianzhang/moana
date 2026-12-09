@@ -9,9 +9,9 @@ use super::{CapabilityKind, CapabilitySlot, KernelState, Mapping, MdbNode, RawCa
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::object::{
-    AsidPoolCap, CNodeCap, DebugContextCap, Endpoint, EndpointCap, FpContextCap, FrameCap,
-    IpiSignalCap, IrqHandlerCap, NotificationCap, PageTableCap, ReplyCap, RetypeProgress,
-    SchedContextCap, Tcb, UntypedCap, VSpaceCap,
+    AsidPoolCap, CNodeCap, DebugContextCap, EndpointCap, FpContextCap, FrameCap, IpiSignalCap,
+    IrqHandlerCap, NotificationCap, PageTableCap, ReplyCap, RetypeProgress, SchedContextCap, Tcb,
+    UntypedCap, VSpaceCap,
 };
 use crate::syscall::{InvocationError, Result};
 
@@ -361,9 +361,7 @@ impl KernelState {
         unsafe {
             match cap.kind() {
                 Some(CapabilityKind::Endpoint) if final_cap => {
-                    self.cancel_waiters(Endpoint::wait_queue(
-                        EndpointCap::unchecked_from(cap).endpoint(),
-                    ));
+                    self.finalise_endpoint(EndpointCap::unchecked_from(cap).endpoint());
                 },
                 Some(CapabilityKind::Notification) if final_cap => {
                     self.finalise_notification(NotificationCap::unchecked_from(cap).notification());
@@ -431,8 +429,9 @@ mod tests {
     use config::TestBoard;
     use moa_uapi::{CapRights, ErrorCode, PhysAddr};
 
-    use super::{CapabilityKind, CapabilitySlot, Endpoint, RawCap, mask_rights, update_data};
+    use super::{CapabilityKind, CapabilitySlot, RawCap, mask_rights, update_data};
     use crate::kernel::KernelState;
+    use crate::object::Endpoint;
 
     #[test]
     fn power_derivations_intersect_rights_and_ignore_cap_data() {

@@ -20,7 +20,7 @@ pub(crate) use cap_lifecycle::{mask_rights, update_data};
 pub(crate) use capability::{Cap, CapabilityKind, RawCap};
 pub(crate) use cspace::{CSpaceLookup, CapabilitySlot, MdbNode, resolve_slot_at_depth};
 pub(crate) use fault::FaultState;
-pub(crate) use ipc::PendingSend;
+pub(crate) use ipc::{ExtraCaps, PendingSend};
 pub(crate) use irq::spi_is_routed;
 pub(crate) use queue::{Badge, Ring, ThreadLinks, WaitQueue};
 pub(crate) use sched::DomainEntry;

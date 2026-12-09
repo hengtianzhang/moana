@@ -3,11 +3,13 @@
 
 use core::ptr;
 
-use moa_uapi::{Badge, CAP_ADDRESS_BITS, CapRights, IpcBuffer, MessageInfo};
+use moa_uapi::{Badge, CapRights, IpcBuffer, MessageInfo};
 
 use crate::arch;
-use crate::kernel::{KernelState, resolve_slot_at_depth};
+use crate::kernel::{CSpaceLookup, CapabilitySlot, KernelState, resolve_slot_at_depth};
 use crate::object::{Endpoint, EndpointCap, Tcb, TcbSlot};
+
+pub(crate) type ExtraCaps = [*mut CapabilitySlot; arch::word_to_usize(MessageInfo::MAX_EXTRA_CAPS)];
 
 impl KernelState {
     /// 只覆盖接收方实际收到的寄存器消息字，保留剩余的寄存器现场。
@@ -27,6 +29,7 @@ impl KernelState {
         }
     }
 
+    /// 传递超过四个寄存器字的消息尾部。
     #[inline(never)]
     pub(crate) unsafe fn transfer_buffered(
         sender: *mut Tcb,
@@ -36,38 +39,48 @@ impl KernelState {
         // SAFETY: 两个线程及其缓冲区在传递期间由本核保活。
         unsafe {
             let source = (*sender).ipc_buffer(false);
+            if source.is_null() {
+                return 4;
+            }
             let target = (*receiver).ipc_buffer(true);
             Self::copy_buffer_words(source, target, requested)
         }
     }
 
-    /// 复制四个寄存器之后的消息字，返回含寄存器的实际交付长度。
-    /// 两端的 IPC buffer 可以是同一物理页。
+    /// 复制长消息的尾部，返回含寄存器的实际交付长度。
+    /// 两个按完整缓冲区大小对齐的线性地址相同或互不重叠。
     #[inline]
     unsafe fn copy_buffer_words(
         source: *mut IpcBuffer,
         target: *mut IpcBuffer,
         requested: u64,
     ) -> u64 {
-        let limit = if source.is_null() || target.is_null() { 4 } else { MessageInfo::MAX_MRS };
-        let length = requested.min(limit);
-        if length > 4 {
-            // SAFETY: 两端消息范围有效且无冲突访问，允许缓冲区相互重叠。
+        if source.is_null() || target.is_null() {
+            return 4;
+        }
+        let length = requested.min(MessageInfo::MAX_MRS);
+        if source != target {
+            // SAFETY: 两端消息范围有效。不同的对齐缓冲区互不重叠。
             unsafe {
                 let from = (&raw const (*source).msg).cast::<u64>().add(4);
                 let to = (&raw mut (*target).msg).cast::<u64>().add(4);
-                ptr::copy(from, to, arch::word_to_usize(length - 4));
+                if length == 5 {
+                    to.write(from.read());
+                } else {
+                    ptr::copy_nonoverlapping(from, to, arch::word_to_usize(length - 4));
+                }
             }
         }
         length
     }
 
-    pub(crate) unsafe fn deliver(
+    pub(super) unsafe fn deliver(
         sender: *mut Tcb,
         receiver: *mut Tcb,
         endpoint: *mut Endpoint,
         badge: u64,
         rights: CapRights,
+        mut extra: Option<&ExtraCaps>,
     ) {
         // SAFETY: 发送方与接收方是有效线程，后备 Frame 能力由内核保活。
         unsafe {
@@ -91,22 +104,25 @@ impl KernelState {
             }
             let source = (*sender).ipc_buffer(false);
             let target = (*receiver).ipc_buffer(true);
-            let length = Self::copy_buffer_words(source, target, requested);
+            let length = if requested > 4 {
+                Self::copy_buffer_words(source, target, requested)
+            } else {
+                requested
+            };
             let mut unwrapped = 0;
             let mut processed = 0;
             let mut installed = false;
             if !source.is_null() && !target.is_null() && rights.contains(CapRights::GRANT) {
+                let cspace = CSpaceLookup::new((*sender).cap(TcbSlot::CSpace));
                 for index in 0..arch::word_to_usize(info.extra_caps()) {
-                    let address = (*source).cap(index).value();
-                    let Ok(slot) = resolve_slot_at_depth(
-                        (*sender).cap(TcbSlot::CSpace),
-                        address,
-                        CAP_ADDRESS_BITS,
-                        false,
-                        true,
-                    ) else {
-                        break;
+                    let slot = if let Some(slots) = extra {
+                        slots[index]
+                    } else {
+                        cspace.find_slot((*source).cap(index).value())
                     };
+                    if slot.is_null() {
+                        break;
+                    }
                     let cap = &(*slot).cap;
                     if !endpoint.is_null()
                         && let Some(cap) = EndpointCap::checked_from(cap)
@@ -119,15 +135,11 @@ impl KernelState {
                             break;
                         }
                         let (root, index, depth) = (*target).receive_path();
-                        let Ok(root_slot) = resolve_slot_at_depth(
-                            (*receiver).cap(TcbSlot::CSpace),
-                            root.value(),
-                            CAP_ADDRESS_BITS,
-                            false,
-                            false,
-                        ) else {
+                        let receiver_space = CSpaceLookup::new((*receiver).cap(TcbSlot::CSpace));
+                        let root_slot = receiver_space.find_slot(root.value());
+                        if root_slot.is_null() {
                             break;
-                        };
+                        }
                         let Ok(dest) =
                             resolve_slot_at_depth(&(*root_slot).cap, index, depth, true, false)
                         else {
@@ -141,6 +153,8 @@ impl KernelState {
                         };
                         Self::insert_cap(slot, dest, derived);
                         installed = true;
+                        // 接收槽可能也在发送方的 CSpace 中。后续路径须按新布局查找。
+                        extra = None;
                     }
                     processed += 1;
                 }

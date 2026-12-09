@@ -14,12 +14,16 @@ impl KernelState {
                 (*notification).badge |= badge;
                 return;
             }
-            let mut receiver = (*notification).waiters.head;
+            let queue = &raw mut (*notification).waiters;
+            let mut receiver = (*queue).head;
             if receiver.is_null() {
                 let bound = (*notification).bound;
                 if !bound.is_null() && (*bound).state == ThreadState::WaitRecv {
                     receiver = bound;
+                    Self::remove_waiter(receiver);
                 }
+            } else {
+                Self::unlink_waiter_head(queue, receiver);
             }
             if receiver.is_null() {
                 (*notification).badge = badge;
@@ -27,7 +31,6 @@ impl KernelState {
                 return;
             }
             let reply = (*receiver).reply;
-            Self::remove_waiter(receiver);
             if !reply.is_null() {
                 (*reply).thread = ptr::null_mut();
                 (*receiver).reply = ptr::null_mut();

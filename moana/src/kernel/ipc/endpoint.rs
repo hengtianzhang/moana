@@ -3,7 +3,7 @@
 
 use moa_uapi::CapRights;
 
-use crate::kernel::{KernelState, RawCap};
+use crate::kernel::{ExtraCaps, KernelState, RawCap};
 use crate::object::{Endpoint, EndpointCap, Reply, Tcb, ThreadState};
 
 /// 线程阻塞在 Endpoint 发送队列时保留的参数。
@@ -11,7 +11,7 @@ use crate::object::{Endpoint, EndpointCap, Reply, Tcb, ThreadState};
 #[derive(Debug)]
 pub(crate) struct PendingSend {
     pub(crate) badge: u64,
-    rights: CapRights,
+    rights: u8,
     call: bool,
     donate: bool,
     /// 此发送者是非零 badge 环在索引树中的代表。
@@ -20,8 +20,10 @@ pub(crate) struct PendingSend {
 
 impl PendingSend {
     pub(crate) const EMPTY: Self =
-        Self { badge: 0, rights: CapRights::NONE, call: false, donate: false, badge_leader: false };
+        Self { badge: 0, rights: 0, call: false, donate: false, badge_leader: false };
 }
+
+const _: () = assert!(CapRights::ALL.value() <= u8::MAX as u64);
 
 impl KernelState {
     /// 投递附带能力时可能更新发送能力所在槽的派生链，进入队列操作前保存能力。
@@ -32,29 +34,32 @@ impl KernelState {
         blocking: bool,
         call: bool,
         donate: bool,
+        extra: Option<&ExtraCaps>,
     ) {
         // SAFETY: 调用方已验证 Endpoint 能力及写权限，队列和线程由本核独占。
         unsafe {
             let cap = EndpointCap::unchecked_from(&cap);
             let endpoint = cap.endpoint();
-            if !(*endpoint).sending && !(*endpoint).waiters.head.is_null() {
-                let receiver = (*endpoint).waiters.head;
+            let queue = Endpoint::wait_queue(endpoint);
+            let receiver = (*queue).head;
+            if !receiver.is_null() && !(*endpoint).sending {
                 let reply = (*receiver).reply;
-                Self::remove_waiter(receiver);
-                Self::deliver(sender, receiver, endpoint, cap.badge(), cap.rights());
-                self.establish_call(sender, receiver, reply, call, donate, cap.rights());
+                let rights = cap.rights();
+                Self::unlink_waiter_head(queue, receiver);
+                Self::deliver(sender, receiver, endpoint, cap.badge(), rights, extra);
+                self.establish_call(sender, receiver, reply, call, donate, rights);
                 (*receiver).state = ThreadState::Runnable;
                 self.enqueue_ready(receiver);
             } else if blocking {
                 (*sender).pending_send = PendingSend {
                     badge: cap.badge(),
-                    rights: cap.rights(),
+                    rights: cap.rights().value().truncate(),
                     call,
                     donate,
                     badge_leader: false,
                 };
                 (*sender).state = ThreadState::WaitSend;
-                self.append_waiter(Endpoint::wait_queue(endpoint), sender);
+                self.append_waiter(queue, sender);
             }
         }
     }
@@ -79,11 +84,20 @@ impl KernelState {
             if blocking {
                 self.return_notification_sc(receiver);
             }
+            let queue = Endpoint::wait_queue(endpoint);
             if (*endpoint).sending {
-                let sender = (*endpoint).waiters.head;
-                let rights = (*sender).pending_send.rights;
-                Self::remove_waiter(sender);
-                Self::deliver(sender, receiver, endpoint, (*sender).pending_send.badge, rights);
+                let sender = (*queue).head;
+                let rights = CapRights::from(u64::from((*sender).pending_send.rights));
+                Self::unlink_waiter_head(queue, sender);
+                Endpoint::sender_dequeued(queue, sender);
+                Self::deliver(
+                    sender,
+                    receiver,
+                    endpoint,
+                    (*sender).pending_send.badge,
+                    rights,
+                    None,
+                );
                 self.establish_call(
                     sender,
                     receiver,
@@ -99,7 +113,7 @@ impl KernelState {
                 if !reply.is_null() {
                     (*reply).thread = receiver;
                 }
-                self.append_waiter(Endpoint::wait_queue(endpoint), receiver);
+                self.append_waiter(queue, receiver);
             } else {
                 (*receiver).frame.user.x[0] = 0;
             }

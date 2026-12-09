@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 对象调用的慢路径描述；消息字仍保留在线程现场中。
 
-use core::{ptr, result};
+use core::result;
 
 use moa_uapi::{ErrorCode, IpcBuffer, LookupError, MessageInfo};
 
 use super::{InvocationError, Result};
 use crate::arch;
-use crate::kernel::{CSpaceLookup, Cap, CapabilityKind, CapabilitySlot, RawCap};
+use crate::kernel::{CSpaceLookup, Cap, CapabilityKind, CapabilitySlot, ExtraCaps, RawCap};
 use crate::object::{Tcb, TcbSlot};
 
 #[derive(Debug)]
@@ -16,7 +16,7 @@ pub(crate) struct Invocation {
     pub(crate) slot: *mut CapabilitySlot,
     pub(crate) label: u64,
     pub(crate) length: usize,
-    pub(crate) extra: [*mut CapabilitySlot; 3],
+    pub(crate) extra: ExtraCaps,
     pub(crate) extra_count: usize,
 }
 
@@ -36,24 +36,36 @@ impl Invocation {
                 slot,
                 label: info.label(),
                 length: requested.min(4),
-                extra: [ptr::null_mut(); 3],
+                extra: ExtraCaps::default(),
                 extra_count: 0,
             };
             if requested > 4 || count != 0 {
                 let buffer = (*thread).ipc_buffer(false);
                 if !buffer.is_null() {
                     request.length = requested.min(arch::word_to_usize(MessageInfo::MAX_MRS));
-                    let cspace = CSpaceLookup::new((*thread).cap(TcbSlot::CSpace));
-                    for (index, dest) in request.extra[..count].iter_mut().enumerate() {
-                        let address = (*buffer).cap(index).value();
-                        *dest = cspace
-                            .resolve_cptr(address, false)
-                            .map_err(|error| (address, error))?;
-                    }
+                    Self::resolve_caps(thread, buffer, &mut request.extra[..count])?;
                     request.extra_count = count;
                 }
             }
             Ok(request)
+        }
+    }
+
+    /// # Safety
+    /// 线程的 `CSpace` 和 IPC buffer 须有效，槽数须在消息头限制内。
+    pub(super) unsafe fn resolve_caps(
+        thread: *mut Tcb,
+        buffer: *mut IpcBuffer,
+        slots: &mut [*mut CapabilitySlot],
+    ) -> result::Result<(), (u64, LookupError)> {
+        // SAFETY: 调用方保活槽表和 IPC buffer，并校验了附带能力数量。
+        unsafe {
+            let cspace = CSpaceLookup::new((*thread).cap(TcbSlot::CSpace));
+            for (index, dest) in slots.iter_mut().enumerate() {
+                let address = (*buffer).cap(index).value();
+                *dest = cspace.resolve_cptr(address, false).map_err(|error| (address, error))?;
+            }
+            Ok(())
         }
     }
 

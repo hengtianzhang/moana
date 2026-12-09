@@ -12,7 +12,8 @@ use super::{Invocation, InvocationError, Result};
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{
-    CSpaceLookup, CapabilityKind, CapabilitySlot, KernelState, resolve_slot_at_depth,
+    CSpaceLookup, CapabilityKind, CapabilitySlot, ExtraCaps, KernelState, RawCap,
+    resolve_slot_at_depth,
 };
 use crate::object::{
     EndpointCap, IpiSignalCap, IrqHandlerCap, NotificationCap, ReplyCap, Tcb, TcbSlot, ThreadState,
@@ -76,7 +77,7 @@ impl KernelState {
                         true,
                     ) && let Some(cap) = ReplyCap::checked_from(&(*slot).cap)
                     {
-                        self.send_reply(thread, cap.reply(), cap.rights());
+                        self.send_reply(thread, cap.reply(), cap.rights(), None);
                     }
                     self.invoke_receive(thread, source, true, true);
                 },
@@ -123,7 +124,7 @@ impl KernelState {
                     && cap.rights().contains(CapRights::WRITE)
                     && MessageInfo::from((*thread).frame.user.x[1]).extra_caps() == 0
                 {
-                    self.send_ipc(thread, *cap, true, false, false);
+                    self.send_ipc(thread, *cap, true, false, false, None);
                 } else {
                     self.invoke_slot::<C>(thread, slot, op);
                 }
@@ -203,7 +204,6 @@ impl KernelState {
         let call = syscall == Syscall::Call;
         let blocking = matches!(syscall, Syscall::Send | Syscall::Call);
         let combined = matches!(syscall, Syscall::TrySendRecv | Syscall::TrySendRecvCall);
-        let donate = call || combined;
         // SAFETY: 调用方已验证目标槽，所引用的对象在调用期间保活。
         unsafe {
             let cap = &(*slot).cap;
@@ -220,6 +220,15 @@ impl KernelState {
                     signal.signal::<C>();
                     return;
                 }
+            }
+            if cap.can_call_endpoint() || kind == Some(CapabilityKind::Reply) {
+                let count = MessageInfo::from((*thread).frame.user.x[1]).extra_caps();
+                if count == 0 {
+                    self.dispatch_ipc(thread, cap, syscall, None);
+                } else {
+                    self.invoke_ipc_with_caps(thread, cap, syscall, arch::word_to_usize(count));
+                }
+                return;
             }
             if combined
                 && matches!(
@@ -248,15 +257,6 @@ impl KernelState {
             };
             self.syscall.result_len = 0;
             let result = match kind {
-                Some(CapabilityKind::Endpoint) if cap.rights().contains(CapRights::WRITE) => {
-                    self.send_ipc(thread, *cap, blocking, call, donate);
-                    return;
-                },
-                Some(CapabilityKind::Reply) => {
-                    let cap = ReplyCap::unchecked_from(cap);
-                    self.send_reply(thread, cap.reply(), cap.rights());
-                    return;
-                },
                 Some(CapabilityKind::Untyped) => self.invoke_untyped::<C>(&invocation),
                 Some(CapabilityKind::FpContext) => self.invoke_fp_context(&invocation, call),
                 Some(CapabilityKind::DebugContext) => self.invoke_debug(&invocation),
@@ -285,6 +285,56 @@ impl KernelState {
                 && (*thread).state == ThreadState::Runnable
             {
                 self.invocation_reply(thread, &result);
+            }
+        }
+    }
+
+    #[inline(never)]
+    unsafe fn invoke_ipc_with_caps(
+        &mut self,
+        thread: *mut Tcb,
+        cap: &RawCap,
+        syscall: Syscall,
+        count: usize,
+    ) {
+        // SAFETY: 所有目标均已验证，count 取自消息头。
+        unsafe {
+            let buffer = (*thread).ipc_buffer(false);
+            if buffer.is_null() {
+                self.dispatch_ipc(thread, cap, syscall, None);
+                return;
+            }
+            let mut extra = ExtraCaps::default();
+            if let Err((address, error)) =
+                Invocation::resolve_caps(thread, buffer, &mut extra[..count])
+            {
+                if matches!(syscall, Syscall::Send | Syscall::Call) {
+                    self.capability_fault(thread, address, false, error);
+                }
+                return;
+            }
+            self.dispatch_ipc(thread, cap, syscall, Some(&extra));
+        }
+    }
+
+    #[inline]
+    unsafe fn dispatch_ipc(
+        &mut self,
+        thread: *mut Tcb,
+        cap: &RawCap,
+        syscall: Syscall,
+        extra: Option<&ExtraCaps>,
+    ) {
+        // SAFETY: cap 是已验证的 Reply 或可发送 Endpoint，附带槽只供即时交付使用。
+        unsafe {
+            if let Some(reply) = ReplyCap::checked_from(cap) {
+                self.send_reply(thread, reply.reply(), reply.rights(), extra);
+            } else {
+                let call = syscall == Syscall::Call;
+                let blocking = matches!(syscall, Syscall::Send | Syscall::Call);
+                let donate =
+                    call || matches!(syscall, Syscall::TrySendRecv | Syscall::TrySendRecvCall);
+                self.send_ipc(thread, *cap, blocking, call, donate, extra);
             }
         }
     }

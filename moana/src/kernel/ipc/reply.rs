@@ -5,7 +5,7 @@ use core::ptr;
 
 use moa_uapi::CapRights;
 
-use crate::kernel::KernelState;
+use crate::kernel::{ExtraCaps, KernelState};
 use crate::object::{Reply, SchedContext, Tcb, ThreadState};
 
 impl KernelState {
@@ -52,6 +52,7 @@ impl KernelState {
         sender: *mut Tcb,
         reply: *mut Reply,
         rights: CapRights,
+        extra: Option<&ExtraCaps>,
     ) {
         // SAFETY: cap 已被检查为有效 Reply 能力，其调用链由本核独占维护。
         unsafe {
@@ -63,7 +64,7 @@ impl KernelState {
                 Self::reply_fault(sender, receiver, label);
                 (*receiver).fault.label.is_none()
             } else {
-                Self::deliver(sender, receiver, ptr::null_mut(), 0, rights);
+                Self::deliver(sender, receiver, ptr::null_mut(), 0, rights, extra);
                 true
             };
             self.detach_reply(reply, receiver, true);
@@ -147,7 +148,7 @@ mod tests {
                 );
                 server.frame.user.x[1] = MessageInfo::new(17, 1).value();
                 server.frame.user.x[2] = 42;
-                kernel.send_reply(&raw mut server, &raw mut reply, CapRights::GRANT);
+                kernel.send_reply(&raw mut server, &raw mut reply, CapRights::GRANT, None);
                 assert!(caller.reply.is_null());
                 assert!(reply.thread.is_null());
                 assert_eq!(caller.fault.label, fault);

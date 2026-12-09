@@ -116,7 +116,7 @@ impl KernelState {
             (*thread).fault.label = Some(FaultLabel::Timeout);
             (*thread).fault.pc = (*thread).frame.user.pc;
             (*thread).fault.details = [badge, consumed_ns.value(), 0];
-            self.send_ipc(thread, *endpoint, true, true, false);
+            self.send_ipc(thread, *endpoint, true, true, false, None);
         }
     }
 
@@ -129,7 +129,7 @@ impl KernelState {
                 self.dequeue_ready(thread);
                 return;
             };
-            self.send_ipc(thread, *cap, true, true, label != FaultLabel::Timeout);
+            self.send_ipc(thread, *cap, true, true, label != FaultLabel::Timeout, None);
             self.sched.reschedule = true;
         }
     }

@@ -3,30 +3,47 @@
 
 use core::ptr;
 
-use crate::kernel::{KernelState, WaitQueue};
+use crate::kernel::{KernelState, ThreadLinks, WaitQueue};
 use crate::object::{Endpoint, Tcb, ThreadState};
 
 impl KernelState {
     pub(crate) unsafe fn cancel_waiters(&mut self, queue: *mut WaitQueue) {
-        // SAFETY: 等待队列有效；取消时逐项移出后再加入就绪队列。
+        // SAFETY: 销毁对象时队列及索引已不再使用，各线程仍由本核保活。
         unsafe {
-            while !(*queue).head.is_null() {
-                let thread = (*queue).head;
+            let mut thread = (*queue).head;
+            *queue = WaitQueue::EMPTY;
+            while !thread.is_null() {
+                let next = (*thread).wait_links.next;
+                (*thread).wait_links = ThreadLinks::EMPTY;
+                (*thread).wait_queue = ptr::null_mut();
+                if (*thread).state == ThreadState::WaitSend && (*thread).pending_send.badge != 0 {
+                    (*thread).pending_send.badge_leader = false;
+                    (*thread).badge_links = ThreadLinks::EMPTY;
+                }
                 let fault = (*thread).fault.label;
                 self.cancel_ipc(thread);
                 if fault.is_none() {
                     (*thread).state = ThreadState::Runnable;
                     self.enqueue_ready(thread);
                 }
+                thread = next;
             }
+        }
+    }
+
+    #[inline(always)]
+    pub(super) unsafe fn unlink_waiter_head(queue: *mut WaitQueue, thread: *mut Tcb) {
+        // SAFETY: thread 是本核独占队列的队首，前驱为空。
+        unsafe {
+            (*queue).unlink(thread, ptr::null_mut());
+            (*thread).wait_queue = ptr::null_mut();
         }
     }
 
     pub(crate) unsafe fn cancel_ipc(&mut self, thread: *mut Tcb) {
         // SAFETY: thread 及其队列、Reply 链由本核维护，取消不解引用已经释放的对象。
         unsafe {
-            self.dequeue_ready(thread);
-            self.remove_release(thread);
+            self.dequeue_scheduled(thread);
             self.cancel_yield(thread);
             let reply = (*thread).reply;
             if reply.is_null() {
@@ -46,7 +63,7 @@ impl KernelState {
         unsafe {
             self.dequeue_ready(thread);
             let sending = (*thread).state == ThreadState::WaitSend;
-            let badge = (*thread).pending_send.badge;
+            let badge = if sending { (*thread).pending_send.badge } else { 0 };
             let priority = (*thread).priority;
             let mut before_badge = ptr::null_mut();
             let mut previous = (*queue).tail;
@@ -57,10 +74,9 @@ impl KernelState {
                     previous = ptr::null_mut();
                     next = head;
                 } else {
-                    let indexed = sending && badge != 0;
                     // 顺便记录同 badge 的后继，供端点更新发送者索引。
                     while (*previous).priority < priority {
-                        if indexed && (*previous).pending_send.badge == badge {
+                        if badge != 0 && (*previous).pending_send.badge == badge {
                             before_badge = previous;
                         }
                         next = previous;
