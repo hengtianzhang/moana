@@ -43,6 +43,8 @@ pub(crate) struct DebugContext {
     pub(crate) hardware_slots: &'static mut [HardwareDebugSlot],
     /// 第 i 位对应硬件槽表中的第 i 项。
     pub(crate) enabled_slots: u32,
+    /// 自上次装载后写过的槽，包含删除后在同一位置重新设置的槽。
+    pub(crate) dirty_slots: u32,
     bound_thread: *mut Tcb,
     pub(crate) step: SingleStepState,
     id_base: u64,
@@ -116,7 +118,9 @@ impl DebugContext {
             .ok_or(InvocationError::new(ErrorCode::ResourceBusy))?;
         let id = self.allocate_id(index)?;
         self.hardware_slots[index] = HardwareDebugSlot { address, control, id };
-        self.enabled_slots |= 1 << index;
+        let bit = 1 << index;
+        self.enabled_slots |= bit;
+        self.dirty_slots |= bit;
         Ok(id)
     }
 
@@ -194,6 +198,7 @@ impl KernelState {
         // SAFETY: 对象和已绑定的线程由本核保活，双方的链接在同一入口清除。
         unsafe {
             let Some(thread) = (*context).bound_thread.as_mut() else { return false };
+            self.context.debug.forget(context);
             thread.debug = ptr::null_mut();
             thread.frame.set_single_step(false);
             (*context).bound_thread = ptr::null_mut();
@@ -257,12 +262,18 @@ impl KernelState {
             };
             // 单步期间的系统调用返回前仍须同步 SPSR.SS。
             let stepping = state.step.remaining != 0;
-            if (stepping || sync_inactive_step)
-                && let Some(thread) = state.bound_thread.as_mut()
-            {
+            let sync_step = stepping || sync_inactive_step;
+            if sync_step && let Some(thread) = state.bound_thread.as_mut() {
                 thread.frame.set_single_step(stepping);
             }
-            self.syscall.restore_registers |= state.bound_thread == request.thread;
+            if state.bound_thread == request.thread {
+                if sync_step {
+                    self.syscall.restore_registers = true;
+                } else {
+                    // 只改硬件槽时就地同步，系统调用仍可快速返回原线程。
+                    self.context.debug.restore(request.thread);
+                }
+            }
             Ok(())
         }
     }

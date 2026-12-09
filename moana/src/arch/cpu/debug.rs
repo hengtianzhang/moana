@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 调试寄存器属于线程；未启用调试时不反复写硬件寄存器。
 
-use moa_types::newtype;
+use core::ptr;
+
+use moa_types::{newtype, repr_enum};
 use moa_uapi::{BreakpointAccess, BreakpointId, BreakpointSize, BreakpointType};
 
 use crate::arch::regs;
@@ -14,6 +16,20 @@ pub(crate) const INSTRUCTION_BYTES: u64 = 4;
 // DBGWVRn_EL1 保存 8 字节对齐的基址，BAS 选择块内的字节。
 const WATCHPOINT_BYTES: u64 = 8;
 const WATCHPOINT_ESR_WRITE: u64 = 1 << 6;
+
+const MDSCR_SS: u32 = 1;
+const MDSCR_TDCC: u32 = 1 << 12;
+const MDSCR_MDE: u32 = 1 << 15;
+
+repr_enum! {
+    /// `ESR_EL1.EC` 报告的用户态调试异常类别。
+    pub(crate) enum DebugException: u64 {
+        Breakpoint = 0x30,
+        SingleStep = 0x32,
+        Watchpoint = 0x34,
+        BreakInstruction = 0x3c,
+    }
+}
 
 #[inline(always)]
 pub(crate) const fn watchpoint_base(address: u64) -> u64 {
@@ -120,53 +136,86 @@ pub(crate) fn read_debug_slots() -> DebugSlots {
 /// 本核实现的硬件调试槽，以及当前已启用的槽和单步状态。
 #[derive(Debug)]
 pub(crate) struct DebugRegisterState {
-    pub(crate) slots: u32,
+    /// 本核已装入的硬件槽所属上下文。
+    owner: *const DebugContext,
+    slots: u32,
     pub(crate) slot_counts: DebugSlots,
-    pub(crate) step: bool,
+    step: bool,
 }
 
 impl DebugRegisterState {
     pub(crate) const fn new() -> Self {
-        Self { slots: 0, slot_counts: DebugSlots::NONE, step: false }
+        Self { owner: ptr::null(), slots: 0, slot_counts: DebugSlots::NONE, step: false }
+    }
+
+    /// 解绑时作废对象身份，保留硬件槽位图供下次恢复关闭旧槽。
+    pub(crate) fn forget(&mut self, context: *const DebugContext) {
+        if ptr::eq(self.owner, context) {
+            self.owner = ptr::null();
+        }
     }
 
     #[inline(always)]
     pub(crate) unsafe fn restore(&mut self, thread: *mut Tcb) {
         // SAFETY: 目标线程有效，硬件槽数量来自本处理器。
         unsafe {
-            let state = (*thread).debug.as_ref();
-            let active = state.map_or(0, |s| s.enabled_slots);
-            let step = state.is_some_and(|s| s.step.remaining != 0);
+            let context = (*thread).debug;
+            let state = context.as_mut();
+            let active = state.as_deref().map_or(0, |s| s.enabled_slots);
+            let step = state.as_deref().is_some_and(|s| s.step.remaining != 0);
             if active == 0 && !step && self.slots == 0 && !self.step {
                 return;
             }
-            load(state, active | self.slots, usize::from(self.slot_counts.breakpoint_count), step);
+            let slots = if ptr::eq(self.owner, context) {
+                let dirty = state.as_deref().map_or(0, |s| s.dirty_slots);
+                (active ^ self.slots) | (active & dirty)
+            } else {
+                active | self.slots
+            };
+            let update_control = step != self.step || (!step && (active == 0) != (self.slots == 0));
+            if slots == 0 && !update_control {
+                return;
+            }
+            let control = update_control.then(|| {
+                let monitor = u32::from(active != 0 || step);
+                MDSCR_TDCC | (MDSCR_MDE * monitor) | (MDSCR_SS * u32::from(step))
+            });
+            load(state.as_deref(), slots, usize::from(self.slot_counts.breakpoint_count), control);
+            if let Some(state) = state {
+                state.dirty_slots = 0;
+            }
+            self.owner = if active == 0 { ptr::null() } else { context };
             self.slots = active;
             self.step = step;
         }
     }
-}
 
-/// 启动或掉电恢复时，先清除本核所有已实现槽的控制位。
-pub(crate) unsafe fn reset_debug(slots: DebugSlots) {
-    let count = slots.slot_count();
-    if count == 0 {
-        return;
-    }
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 本核在 EL1 且已屏蔽异常，先解锁调试寄存器。
-            unsafe { core::arch::asm!("msr oslar_el1, xzr", "isb", options(nostack)) };
+    /// 启动或掉电恢复时，清除本核所有已实现槽的控制位和装载记录。
+    pub(crate) unsafe fn reset(&mut self) {
+        self.owner = ptr::null();
+        self.slots = 0;
+        self.step = false;
+        let count = self.slot_counts.slot_count();
+        if count == 0 {
+            return;
         }
-        _ => {}
+        cfg_select! {
+            all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+                // SAFETY: 本核在 EL1 且已屏蔽异常，先解锁调试寄存器。
+                unsafe { core::arch::asm!("msr oslar_el1, xzr", "isb", options(nostack)) };
+            }
+            _ => {}
+        }
+        let mask = u32::MAX >> (32 - count);
+        // SAFETY: mask 只包含本核实际实现的槽，空上下文禁用所有槽。
+        unsafe {
+            load(None, mask, usize::from(self.slot_counts.breakpoint_count), Some(MDSCR_TDCC));
+        }
     }
-    let mask = u32::MAX >> (32 - count);
-    // SAFETY: mask 只包含本核实际实现的槽，空上下文禁用所有槽。
-    unsafe { load(None, mask, usize::from(slots.breakpoint_count), false) };
 }
 
 #[inline(never)]
-unsafe fn load(state: Option<&DebugContext>, slots: u32, breaks: usize, step: bool) {
+unsafe fn load(state: Option<&DebugContext>, slots: u32, breaks: usize, control: Option<u32>) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::arch::asm;
@@ -213,16 +262,18 @@ unsafe fn load(state: Option<&DebugContext>, slots: u32, breaks: usize, step: bo
                         watchpoint(index - breaks, register);
                     }
                 }
-                let mdscr = (1 << 12) | (u64::from(active != 0 || step) << 15) | u64::from(step);
-                asm!("msr mdscr_el1, {mdscr}", "isb", mdscr = in(reg) mdscr, options(nostack));
+                if let Some(control) = control {
+                    asm!("msr mdscr_el1, {}", in(reg) u64::from(control), options(nostack));
+                }
+                asm!("isb", options(nostack));
             }
         }
-        _ => { let _ = (state, slots, breaks, step); unreachable!() }
+        _ => { let _ = (state, slots, breaks, control); unreachable!() }
     }
 }
 
 /// 识别触发异常的调试槽；多步执行未结束时直接恢复用户现场。
-pub(crate) unsafe fn debug_exception(class: u64, esr: u64) -> Option<[u64; 3]> {
+pub(crate) unsafe fn debug_exception(class: DebugException, esr: u64) -> Option<[u64; 3]> {
     // SAFETY: 入口已经保存当前线程的用户现场，调试状态只在本核修改。
     unsafe {
         let tcb = Tcb::current();
@@ -231,7 +282,7 @@ pub(crate) unsafe fn debug_exception(class: u64, esr: u64) -> Option<[u64; 3]> {
         let pc = (*tcb).frame.fault_ip();
         let breaks = usize::from(slots.breakpoint_count);
         let (kind, address, id) = match class {
-            0x30 => {
+            DebugException::Breakpoint => {
                 let slot = state.and_then(|s| {
                     s.hardware_slots[..breaks]
                         .iter()
@@ -239,7 +290,7 @@ pub(crate) unsafe fn debug_exception(class: u64, esr: u64) -> Option<[u64; 3]> {
                 });
                 (BreakpointType::Instruction, pc, slot.map_or(0, |slot| slot.id))
             },
-            0x34 => {
+            DebugException::Watchpoint => {
                 let far = regs::far_el1();
                 let slot = state.and_then(|s| {
                     let write = esr & WATCHPOINT_ESR_WRITE != 0;
@@ -250,7 +301,7 @@ pub(crate) unsafe fn debug_exception(class: u64, esr: u64) -> Option<[u64; 3]> {
                 });
                 (BreakpointType::Data, far, slot.map_or(0, |slot| slot.id))
             },
-            0x32 => {
+            DebugException::SingleStep => {
                 let id = state.as_ref().map_or(0, |state| state.step.id);
                 if let Some(state) = state {
                     state.step.remaining = state.step.remaining.saturating_sub(1);
@@ -262,8 +313,9 @@ pub(crate) unsafe fn debug_exception(class: u64, esr: u64) -> Option<[u64; 3]> {
                 (*tcb).frame.set_single_step(false);
                 (BreakpointType::SingleStep, pc, id)
             },
-            0x3c => (BreakpointType::Instruction, pc, BreakpointId::NONE.value()),
-            _ => unreachable!(),
+            DebugException::BreakInstruction => {
+                (BreakpointType::Instruction, pc, BreakpointId::NONE.value())
+            },
         };
         Some([kind.value(), address, id])
     }

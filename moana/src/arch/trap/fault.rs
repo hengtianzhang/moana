@@ -5,6 +5,7 @@ use moa_uapi::FaultLabel;
 
 use super::dispatch::finish;
 use super::{exit, status};
+use crate::arch::cpu::DebugException;
 use crate::arch::{self, cpu, mmu, regs};
 use crate::config::KernelConfig;
 use crate::kernel::KERNEL;
@@ -25,14 +26,13 @@ pub(super) extern "C" fn handle_user_exception<C: KernelConfig>(class: u64, esr:
 fn handle_non_vm_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
     // SAFETY: 用户异常入口已保存整数现场，当前 TCB 始终由本核独占。
     unsafe {
-        match class {
-            0x07 if cpu::fp_exception() => {},
-            0x30 | 0x32 | 0x34 | 0x3c => {
-                if let Some(details) = cpu::debug_exception(class, esr) {
-                    fault::<C>(FaultLabel::Debug, &details);
-                }
-            },
-            _ => fault::<C>(FaultLabel::UserException, &[esr, 0, 0]),
+        if class != status::ESR_EC_FP_ASIMD || !cpu::fp_exception() {
+            let Some(class) = DebugException::try_from(class) else {
+                fault::<C>(FaultLabel::UserException, &[esr, 0, 0])
+            };
+            if let Some(details) = cpu::debug_exception(class, esr) {
+                fault::<C>(FaultLabel::Debug, &details);
+            }
         }
         exit::return_to_user(Tcb::current(), mmu::KEEP_VSPACE)
     }

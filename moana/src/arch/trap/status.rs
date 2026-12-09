@@ -11,6 +11,9 @@ pub(super) const SPSR_SS: u64 = 1 << 21;
 /// `ESR_EL1.EC` 位于第 31 至 26 位。
 pub(super) const ESR_EC_SHIFT: u32 = 26;
 
+/// 浮点或高级 SIMD 访问陷入。
+pub(super) const ESR_EC_FP_ASIMD: u64 = 0x07;
+
 /// 来自较低异常级的数据中止。
 pub(super) const ESR_EC_LEL_DABT: u64 = 0x24;
 /// 来自较低异常级的指令中止。
