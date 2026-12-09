@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 按内核编译期配置选择中断控制器。
 
-use moa_boot::{BootCpu, GicV2Config, IrqchipConfig, MmioRanges};
+use moa_boot::{BootCpu, GicV2Config, GicV3Config, IrqchipConfig, MmioRanges};
 use moa_time::Tick;
 use moa_uapi::{IpiNumber, PhysRange};
 
+use super::common::{MaskWait, wait_timeout};
 use super::gicv2::GicV2;
-use super::gicv3::GicV3;
+use super::gicv3::{GicV3, SgiTarget};
 use super::power::{SpiBank, suspend_with};
 use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
@@ -19,13 +20,14 @@ pub(crate) struct IrqAck {
     pub(super) token: u32,
 }
 
-pub(super) trait Irqchip: const MmioRanges<Self::Config> {
+pub(super) trait Irqchip {
     type Config;
-    type IpiTarget;
+    type IpiTarget: 'static;
     type LocalSnapshot;
     type SpiRoutes;
 
     const DISTRIBUTOR_RWP: u32;
+    const DISTRIBUTOR_GROUPS: u32;
 
     fn distributor(config: &Self::Config) -> usize;
 
@@ -38,16 +40,15 @@ pub(super) trait Irqchip: const MmioRanges<Self::Config> {
     /// 查询是否有待处理的中断。
     unsafe fn pending(config: &Self::Config) -> bool;
 
-    unsafe fn set_masked(config: &Self::Config, cpuid: usize, intid: u32, masked: bool);
+    unsafe fn mask(config: &Self::Config, cpuid: usize, intid: u32) -> Option<MaskWait>;
 
-    /// 返回此拓扑需要预留的 IPI 操作数容量。
-    fn ipi_group_count(cpus: &[BootCpu]) -> usize;
+    unsafe fn unmask(config: &Self::Config, cpuid: usize, intid: u32);
 
     /// 按控制器格式编码目标，返回写入的操作数数量。
-    /// `operands` 须能容纳该拓扑的所有目标组。
-    fn encode_ipi(
+    /// `operands` 须已清零，并能容纳该拓扑的所有目标组。
+    fn encode_ipi<'a>(
         number: IpiNumber,
-        targets: impl Iterator<Item = Self::IpiTarget>,
+        targets: impl Iterator<Item = &'a Self::IpiTarget>,
         operands: &mut [u64],
     ) -> usize;
 
@@ -60,9 +61,15 @@ pub(super) trait Irqchip: const MmioRanges<Self::Config> {
         config: &Self::Config,
         cpuid: usize,
         saved: &Self::LocalSnapshot,
+        timeout: Tick,
     ) -> bool;
 
-    unsafe fn restore_local(config: &Self::Config, cpuid: usize, saved: &Self::LocalSnapshot);
+    unsafe fn restore_local(
+        config: &Self::Config,
+        cpuid: usize,
+        saved: &Self::LocalSnapshot,
+        timeout: Tick,
+    );
 
     unsafe fn save_distributor(
         config: &Self::Config,
@@ -75,14 +82,15 @@ pub(super) trait Irqchip: const MmioRanges<Self::Config> {
         irq_count: usize,
         banks: &[SpiBank<Self::SpiRoutes>],
         control: u32,
+        timeout: Tick,
     );
 }
 
 pub(crate) const fn irqchip_mmio_ranges<C: KernelConfig>() -> &'static [PhysRange] {
     const {
         match &C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => GicV2::mmio_ranges(config),
-            IrqchipConfig::GicV3(config) => GicV3::mmio_ranges(config),
+            IrqchipConfig::GicV2(config) => GicV2Config::mmio_ranges(config),
+            IrqchipConfig::GicV3(config) => GicV3Config::mmio_ranges(config),
         }
     }
 }
@@ -99,9 +107,12 @@ pub(crate) unsafe fn irqchip_acknowledge<C: KernelConfig>() -> IrqAck {
 }
 
 #[inline(always)]
-pub(crate) unsafe fn irqchip_end<C: KernelConfig>(ack: IrqAck) {
+pub(crate) unsafe fn irqchip_end<C: KernelConfig>(ack: IrqAck, masked: Option<&MaskWait>) {
     // SAFETY: ack 来自本次 IRQ 入口的确认操作。
     unsafe {
+        if let Some(masked) = masked {
+            masked.complete(const { wait_timeout::<C>() });
+        }
         match &C::IRQCHIP {
             IrqchipConfig::GicV2(config) => GicV2::end(config, ack),
             IrqchipConfig::GicV3(config) => GicV3::end(config, ack),
@@ -121,12 +132,34 @@ pub(crate) fn irqchip_pending<C: KernelConfig>() -> bool {
 }
 
 #[inline(always)]
-pub(crate) unsafe fn irqchip_set_masked<C: KernelConfig>(cpuid: usize, intid: u32, masked: bool) {
+pub(crate) unsafe fn irqchip_mask<C: KernelConfig>(cpuid: usize, intid: u32) -> Option<MaskWait> {
     // SAFETY: 调用方传入本核编号并已验证 INTID 的归属。
     unsafe {
         match &C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => GicV2::set_masked(config, cpuid, intid, masked),
-            IrqchipConfig::GicV3(config) => GicV3::set_masked(config, cpuid, intid, masked),
+            IrqchipConfig::GicV2(config) => GicV2::mask(config, cpuid, intid),
+            IrqchipConfig::GicV3(config) => GicV3::mask(config, cpuid, intid),
+        }
+    }
+}
+
+#[inline(always)]
+pub(crate) unsafe fn irqchip_mask_sync<C: KernelConfig>(cpuid: usize, intid: u32) {
+    // SAFETY: 调用方保证 INTID 属于本核，返回前须确认屏蔽生效。
+    unsafe {
+        if let Some(masked) = irqchip_mask::<C>(cpuid, intid) {
+            masked.complete(const { wait_timeout::<C>() });
+        }
+    }
+    moa_barrier::system_complete();
+}
+
+#[inline(always)]
+pub(crate) unsafe fn irqchip_unmask<C: KernelConfig>(cpuid: usize, intid: u32) {
+    // SAFETY: 调用方传入本核编号并已验证 INTID 的归属。
+    unsafe {
+        match &C::IRQCHIP {
+            IrqchipConfig::GicV2(config) => GicV2::unmask(config, cpuid, intid),
+            IrqchipConfig::GicV3(config) => GicV3::unmask(config, cpuid, intid),
         }
     }
 }
@@ -134,16 +167,16 @@ pub(crate) unsafe fn irqchip_set_masked<C: KernelConfig>(cpuid: usize, intid: u3
 pub(crate) fn irqchip_encode_ipi<C: KernelConfig>(
     number: IpiNumber,
     selected: impl Iterator<Item = usize>,
-    cpus: &[BootCpu],
     irqchip_data: &[u8],
+    sgi_targets: &[SgiTarget],
     operands: &mut [u64],
 ) -> usize {
     match &C::IRQCHIP {
         IrqchipConfig::GicV2(_) => {
-            GicV2::encode_ipi(number, selected.map(|cpu| irqchip_data[cpu]), operands)
+            GicV2::encode_ipi(number, selected.map(|cpu| &irqchip_data[cpu]), operands)
         },
         IrqchipConfig::GicV3(_) => {
-            GicV3::encode_ipi(number, selected.map(|cpu| cpus[cpu].affinity), operands)
+            GicV3::encode_ipi(number, selected.map(|cpu| &sgi_targets[cpu]), operands)
         },
     }
 }
@@ -182,26 +215,30 @@ pub(crate) unsafe fn irqchip_suspend<C: KernelConfig>(
     unsafe {
         match &C::IRQCHIP {
             IrqchipConfig::GicV2(config) => {
-                suspend_with::<GicV2>(config, kernel, state, offline, alarm, enter)
+                suspend_with::<GicV2, C>(config, kernel, state, offline, alarm, enter)
             },
             IrqchipConfig::GicV3(config) => {
-                suspend_with::<GicV3>(config, kernel, state, offline, alarm, enter)
+                suspend_with::<GicV3, C>(config, kernel, state, offline, alarm, enter)
             },
         }
     }
 }
 
 #[moa_sec_macros::init]
-pub(crate) fn irqchip_init_ipi<C: KernelConfig>(cpus: &[BootCpu], irqchip_data: &[u8]) -> usize {
+pub(crate) fn irqchip_init_ipi<C: KernelConfig>(
+    cpus: &[BootCpu],
+    irqchip_data: &[u8],
+    sgi_targets: &mut [SgiTarget],
+) -> usize {
     match &C::IRQCHIP {
         IrqchipConfig::GicV2(_) => {
             assert!(cpus.len() <= GicV2Config::MAX_CPUS);
             assert_eq!(irqchip_data.len(), cpus.len());
-            GicV2::ipi_group_count(cpus)
+            1
         },
         IrqchipConfig::GicV3(_) => {
             assert!(irqchip_data.is_empty());
-            GicV3::ipi_group_count(cpus)
+            GicV3::init_ipi(cpus, sgi_targets)
         },
     }
 }

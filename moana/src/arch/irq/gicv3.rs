@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 内核的 `GICv3` 分发器、重分发器和系统寄存器操作。
 
-use moa_boot::{BootCpu, FIRST_SPI, GicV3Config, MmioRanges};
+use core::iter;
+
+use moa_boot::{BootCpu, FIRST_SPI, GicV3Config};
 use moa_mmio::{readl_relaxed, readq_relaxed, writel_relaxed, writeq_relaxed};
 use moa_sizes::Sizes;
-use moa_uapi::{IpiNumber, PhysRange};
+use moa_time::Tick;
+use moa_uapi::IpiNumber;
 
-use super::common;
+use super::common::{self, MaskWait};
 use super::dispatch::{IrqAck, Irqchip};
 use super::power::{self, LocalBank, SpiBank};
 use crate::arch;
@@ -15,11 +18,20 @@ const GICD_IROUTER: usize = 0x6000;
 const GICD_RWP: u32 = 1 << 31;
 const GICR_RWP: u32 = 1 << 3;
 const GICR_WAKER: usize = 0x14;
+const GICR_PROCESSOR_SLEEP: u32 = 1 << 1;
+const GICR_CHILDREN_ASLEEP: u32 = 1 << 2;
 const GICR_SGI_OFFSET: usize = usize::SZ_64K;
 const GICD_DS: u32 = 1 << 6;
 
 const SGI_TARGET_LIST: u64 = u16::MAX as u64;
 const SGI_INTID_SHIFT: u32 = 24;
+
+/// 按逻辑 CPU 编号保存的 SGI 操作数和亲和组下标。
+#[derive(Debug)]
+pub(crate) struct SgiTarget {
+    operand: u64,
+    group: usize,
+}
 
 pub(super) struct LocalSnapshot {
     bank: LocalBank,
@@ -32,19 +44,37 @@ pub(super) struct LocalSnapshot {
 
 pub(super) struct GicV3;
 
-impl const MmioRanges<GicV3Config> for GicV3 {
-    fn mmio_ranges(config: &GicV3Config) -> &[PhysRange] {
-        GicV3Config::mmio_ranges(config)
+impl GicV3 {
+    #[moa_sec_macros::init]
+    pub(super) fn init_ipi(cpus: &[BootCpu], targets: &mut [SgiTarget]) -> usize {
+        let mut count = 0;
+        for (index, cpu) in cpus.iter().enumerate() {
+            let operand = sgi_target(cpu.affinity);
+            let affinity = operand & !SGI_TARGET_LIST;
+            let existing = targets[..index]
+                .iter()
+                .find(|target| target.operand & !SGI_TARGET_LIST == affinity);
+            let group = if let Some(target) = existing {
+                target.group
+            } else {
+                let group = count;
+                count += 1;
+                group
+            };
+            targets[index] = SgiTarget { operand, group };
+        }
+        count
     }
 }
 
 impl Irqchip for GicV3 {
     type Config = GicV3Config;
-    type IpiTarget = u64;
+    type IpiTarget = SgiTarget;
     type LocalSnapshot = LocalSnapshot;
     type SpiRoutes = [u64; 32];
 
     const DISTRIBUTOR_RWP: u32 = GICD_RWP;
+    const DISTRIBUTOR_GROUPS: u32 = 0b111;
 
     #[inline(always)]
     fn distributor(config: &Self::Config) -> usize {
@@ -101,57 +131,39 @@ impl Irqchip for GicV3 {
     }
 
     #[inline(always)]
-    unsafe fn set_masked(config: &Self::Config, cpuid: usize, intid: u32, masked: bool) {
-        let (base, status, rwp) = if (intid as usize) < FIRST_SPI {
-            let rd = redistributor(config, cpuid);
-            (rd + GICR_SGI_OFFSET, rd, GICR_RWP)
-        } else {
-            let dist = Self::distributor(config);
-            (dist, dist, GICD_RWP)
-        };
+    unsafe fn mask(config: &Self::Config, cpuid: usize, intid: u32) -> Option<MaskWait> {
+        let (base, wait) = irq_registers(config, cpuid, intid);
         // SAFETY: 调用方保证中断号有效，SGI/PPI 使用本核独占的重分发器。
-        unsafe {
-            common::set_masked(base, intid, masked);
-            if masked {
-                while readl_relaxed(status) & rwp != 0 {
-                    moa_barrier::cpu_relax();
-                }
-                moa_barrier::system_complete();
-            }
-        }
+        unsafe { common::set_masked(base, intid, true) };
+        Some(wait)
     }
 
-    #[moa_sec_macros::init]
-    fn ipi_group_count(cpus: &[BootCpu]) -> usize {
-        let mut count = 0;
-        for (index, cpu) in cpus.iter().enumerate() {
-            let group = sgi_target(cpu.affinity) & !SGI_TARGET_LIST;
-            if !cpus[..index]
-                .iter()
-                .any(|previous| sgi_target(previous.affinity) & !SGI_TARGET_LIST == group)
-            {
-                count += 1;
-            }
-        }
-        count
+    #[inline(always)]
+    unsafe fn unmask(config: &Self::Config, cpuid: usize, intid: u32) {
+        let (base, _) = irq_registers(config, cpuid, intid);
+        // SAFETY: 调用方保证中断号有效，SGI/PPI 使用本核独占的重分发器。
+        unsafe { common::set_masked(base, intid, false) };
     }
 
-    fn encode_ipi(
+    fn encode_ipi<'a>(
         number: IpiNumber,
-        targets: impl Iterator<Item = Self::IpiTarget>,
+        mut targets: impl Iterator<Item = &'a Self::IpiTarget>,
         operands: &mut [u64],
     ) -> usize {
+        let Some(first) = targets.next() else { return 0 };
         let intid = number.value() << SGI_INTID_SHIFT;
+        if let [operand] = operands {
+            *operand = targets.fold(intid | first.operand, |bits, target| bits | target.operand);
+            return 1;
+        }
+        for target in iter::once(first).chain(targets) {
+            operands[target.group] |= target.operand;
+        }
         let mut count = 0;
-        for affinity in targets {
-            let operand = sgi_target(affinity) | intid;
-            let group = operand & !SGI_TARGET_LIST;
-            if let Some(existing) =
-                operands[..count].iter_mut().find(|existing| **existing & !SGI_TARGET_LIST == group)
-            {
-                *existing |= operand;
-            } else {
-                operands[count] = operand;
+        for group in 0..operands.len() {
+            let operand = operands[group];
+            if operand != 0 {
+                operands[count] = operand | intid;
                 count += 1;
             }
         }
@@ -202,23 +214,33 @@ impl Irqchip for GicV3 {
         config: &Self::Config,
         cpuid: usize,
         saved: &Self::LocalSnapshot,
+        timeout: Tick,
     ) -> bool {
         // SAFETY: 已保存本核接口。双安全状态的 Group 0 由固件管理。
         unsafe {
             quiesce_cpu_interface(saved.group0_enable.is_some());
-            redist_sleep(config, redistributor(config, cpuid), true)
+            redist_sleep(config, redistributor(config, cpuid), true, timeout)
         }
     }
 
-    unsafe fn restore_local(config: &Self::Config, cpuid: usize, saved: &Self::LocalSnapshot) {
+    unsafe fn restore_local(
+        config: &Self::Config,
+        cpuid: usize,
+        saved: &Self::LocalSnapshot,
+        timeout: Tick,
+    ) {
         let rd = redistributor(config, cpuid);
         let sgi = rd + GICR_SGI_OFFSET;
         // SAFETY: 本核独占重分发器。唤醒完成后恢复本地中断和 CPU 接口。
         unsafe {
-            assert!(redist_sleep(config, rd, false));
+            assert!(redist_sleep(config, rd, false, timeout), "GIC redistributor wake timeout");
             enable_system_registers();
-            saved.bank.restore(sgi, |pending| writel_relaxed(sgi + common::ISPENDR, pending));
-            assert!(common::wait_bits(rd, GICR_RWP, 0));
+            saved.bank.restore(sgi, |pending| {
+                if pending != 0 {
+                    writel_relaxed(sgi + common::ISPENDR, pending);
+                }
+            });
+            MaskWait { status: rd, rwp: GICR_RWP }.complete(timeout);
             restore_cpu_interface(saved);
         }
         moa_barrier::system_complete();
@@ -245,17 +267,17 @@ impl Irqchip for GicV3 {
         irq_count: usize,
         banks: &[SpiBank<Self::SpiRoutes>],
         control: u32,
+        timeout: Tick,
     ) {
         let base = Self::distributor(config);
         // SAFETY: 本核独占分发器，快照来自同一控制器。
         unsafe {
-            power::restore_distributor(
+            power::restore_distributor::<Self>(
                 base,
                 irq_count,
                 banks,
                 control,
-                7,
-                GICD_RWP,
+                timeout,
                 |irq, count, routes| {
                     for (offset, &route) in routes[..count].iter().enumerate() {
                         writeq_relaxed(base + GICD_IROUTER + (irq + offset) * 8, route);
@@ -266,11 +288,22 @@ impl Irqchip for GicV3 {
     }
 }
 
+#[inline(always)]
+fn irq_registers(config: &GicV3Config, cpuid: usize, intid: u32) -> (usize, MaskWait) {
+    if (intid as usize) < FIRST_SPI {
+        let rd = redistributor(config, cpuid);
+        (rd + GICR_SGI_OFFSET, MaskWait { status: rd, rwp: GICR_RWP })
+    } else {
+        let dist = GicV3::distributor(config);
+        (dist, MaskWait { status: dist, rwp: GICD_RWP })
+    }
+}
+
 const fn redistributor(config: &GicV3Config, cpuid: usize) -> usize {
     arch::phys_to_device(config.redistributors()[cpuid].start)
 }
 
-unsafe fn redist_sleep(config: &GicV3Config, rd: usize, sleep: bool) -> bool {
+unsafe fn redist_sleep(config: &GicV3Config, rd: usize, sleep: bool, timeout: Tick) -> bool {
     // SAFETY: 当前核独占 GICR_WAKER，双安全状态下由固件管理。
     unsafe {
         if readl_relaxed(GicV3::distributor(config)) & GICD_DS == 0 {
@@ -278,11 +311,25 @@ unsafe fn redist_sleep(config: &GicV3Config, rd: usize, sleep: bool) -> bool {
         }
         let waker = rd + GICR_WAKER;
         let old = readl_relaxed(waker);
-        if ((old & 2) != 0) != sleep && !common::wait_bits(waker, 4, (old & 2) << 1) {
+        let was_asleep = old & GICR_PROCESSOR_SLEEP != 0;
+        let children = if sleep { GICR_CHILDREN_ASLEEP } else { 0 };
+        if was_asleep == sleep {
+            return old & GICR_CHILDREN_ASLEEP == children
+                || common::wait_bits(waker, GICR_CHILDREN_ASLEEP, children, timeout);
+        }
+        // 反向切换前，等待上一次状态转换完成。
+        if old & GICR_CHILDREN_ASLEEP == children
+            && !common::wait_bits(
+                waker,
+                GICR_CHILDREN_ASLEEP,
+                GICR_CHILDREN_ASLEEP ^ children,
+                timeout,
+            )
+        {
             return false;
         }
-        writel_relaxed(waker, (old & !2) | (u32::from(sleep) << 1));
-        common::wait_bits(waker, 4, u32::from(sleep) << 2)
+        writel_relaxed(waker, old ^ GICR_PROCESSOR_SLEEP);
+        common::wait_bits(waker, GICR_CHILDREN_ASLEEP, children, timeout)
     }
 }
 

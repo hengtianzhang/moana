@@ -17,8 +17,8 @@ pub(crate) use cpu::{
     read_debug_slots, unify_instruction, watchpoint_base, word_to_usize,
 };
 pub(crate) use irq::{
-    irqchip_encode_ipi, irqchip_init_ipi, irqchip_mmio_ranges, irqchip_send_ipi,
-    irqchip_set_masked, irqchip_spi_snapshot_layout,
+    SgiTarget, irqchip_encode_ipi, irqchip_init_ipi, irqchip_mask_sync, irqchip_mmio_ranges,
+    irqchip_send_ipi, irqchip_spi_snapshot_layout, irqchip_unmask,
 };
 pub(crate) use mmu::{
     DEVICE_VIRT_BASE, Descriptor, RAM_VIRT_BASE, clear_page, device_to_phys, install_kernel_mmu,

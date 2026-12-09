@@ -8,10 +8,12 @@ use moa_mmio::{readl_relaxed, writel_relaxed};
 use moa_time::Tick;
 use moa_uapi::ErrorCode;
 
-use super::common::{ICENABLER, ICFGR, IGROUPR, IPRIORITYR, ISENABLER, ISPENDR, wait_bits};
+use super::common::{
+    ICENABLER, ICFGR, IGROUPR, IPRIORITYR, ISENABLER, ISPENDR, MaskWait, wait_timeout,
+};
 use super::dispatch::Irqchip;
 use crate::arch::regs;
-use crate::config::SuspendState;
+use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
 use crate::syscall::{InvocationError, Result};
 
@@ -67,7 +69,9 @@ impl LocalBank {
             }
             restore_pending(self.pending);
             writel_relaxed(base + ICENABLER, !self.enabled);
-            writel_relaxed(base + ISENABLER, self.enabled);
+            if self.enabled != 0 {
+                writel_relaxed(base + ISENABLER, self.enabled);
+            }
         }
     }
 }
@@ -93,22 +97,23 @@ pub(super) unsafe fn save_distributor<R>(
     }
 }
 
-pub(super) unsafe fn restore_distributor<R>(
+pub(super) unsafe fn restore_distributor<I: Irqchip>(
     base: usize,
     irq_count: usize,
-    banks: &[SpiBank<R>],
+    banks: &[SpiBank<I::SpiRoutes>],
     control: u32,
-    groups: u32,
-    rwp: u32,
-    restore_routes: impl Fn(usize, usize, &R),
+    timeout: Tick,
+    restore_routes: impl Fn(usize, usize, &I::SpiRoutes),
 ) {
     // SAFETY: 当前核独占分发器，恢复顺序与本控制器的 RWP 规则一致。
     unsafe {
+        let groups = I::DISTRIBUTOR_GROUPS;
+        let wait = MaskWait { status: base, rwp: I::DISTRIBUTOR_RWP };
         writel_relaxed(base, readl_relaxed(base) & !groups);
-        if rwp != 0 {
-            assert!(wait_bits(base, rwp, 0));
+        if I::DISTRIBUTOR_RWP != 0 {
+            wait.complete(timeout);
             writel_relaxed(base, control & !groups);
-            assert!(wait_bits(base, rwp, 0));
+            wait.complete(timeout);
         }
         for (i, bank) in banks.iter().enumerate() {
             let irq = (i + 1) * 32;
@@ -121,19 +126,29 @@ pub(super) unsafe fn restore_distributor<R>(
             }
             restore_routes(irq, 32.min(irq_count - irq), &bank.routes);
             writel_relaxed(base + ICENABLER + irq / 8, !bank.enabled);
-            writel_relaxed(base + ISPENDR + irq / 8, bank.pending);
-            writel_relaxed(base + ISENABLER + irq / 8, bank.enabled);
+            if bank.pending != 0 {
+                writel_relaxed(base + ISPENDR + irq / 8, bank.pending);
+            }
+            if bank.enabled != 0 {
+                writel_relaxed(base + ISENABLER + irq / 8, bank.enabled);
+            }
         }
         moa_barrier::system_complete();
         writel_relaxed(base, control);
-        if rwp != 0 {
-            assert!(wait_bits(base, rwp, 0));
+        if I::DISTRIBUTOR_RWP != 0 {
+            wait.complete(timeout);
         }
         moa_barrier::system_complete();
     }
 }
 
-unsafe fn mask_spis(base: usize, routed: &[u32], masked: &mut [u32], rwp: u32) -> bool {
+unsafe fn mask_spis(
+    base: usize,
+    routed: &[u32],
+    masked: &mut [u32],
+    rwp: u32,
+    timeout: Tick,
+) -> bool {
     let mut changed = false;
     // SAFETY: 调用方独占这些 SPI 的路由，寄存器写一清零，其他 SPI 的状态不变。
     unsafe {
@@ -151,9 +166,7 @@ unsafe fn mask_spis(base: usize, routed: &[u32], masked: &mut [u32], rwp: u32) -
         }
         if changed {
             if rwp != 0 {
-                while readl_relaxed(base) & rwp != 0 {
-                    moa_barrier::cpu_relax();
-                }
+                MaskWait { status: base, rwp }.complete(timeout);
             }
             moa_barrier::system_complete();
         }
@@ -174,7 +187,7 @@ unsafe fn unmask_spis(base: usize, masked: &[u32]) {
     moa_barrier::system_complete();
 }
 
-pub(super) unsafe fn suspend_with<I: Irqchip>(
+pub(super) unsafe fn suspend_with<I: Irqchip, C: KernelConfig>(
     config: &I::Config,
     kernel: &mut KernelState,
     state: &SuspendState,
@@ -186,11 +199,12 @@ pub(super) unsafe fn suspend_with<I: Irqchip>(
     let irq_count = kernel.irq.lines.len();
     let busy = InvocationError::new(ErrorCode::ResourceBusy);
     let base = I::distributor(config);
+    let timeout = const { wait_timeout::<C>() };
     let mut masked = [0u32; (MAX_GIC_IRQS as usize).div_ceil(32)];
     // SAFETY: IRQ 已屏蔽。关停的 SPI 属于本核，返回前恢复原启用状态。
     unsafe {
-        let spis_masked =
-            offline && mask_spis(base, kernel.irq.routed_spis, &mut masked, I::DISTRIBUTOR_RWP);
+        let spis_masked = offline
+            && mask_spis(base, kernel.irq.routed_spis, &mut masked, I::DISTRIBUTOR_RWP, timeout);
         let saved = I::save_local(config, cpuid);
         let distributor = state.save_distributor.then(|| {
             I::save_distributor(config, irq_count, spi_snapshot::<I>(kernel.power.spi_save))
@@ -199,7 +213,7 @@ pub(super) unsafe fn suspend_with<I: Irqchip>(
         let quiesce = state.quiesce_gic && !interrupted;
         let result = if interrupted {
             if offline { Err(busy) } else { Ok(0) }
-        } else if quiesce && !I::quiesce_local(config, cpuid, &saved) {
+        } else if quiesce && !I::quiesce_local(config, cpuid, &saved, timeout) {
             Err(busy)
         } else {
             enter(kernel)
@@ -212,10 +226,11 @@ pub(super) unsafe fn suspend_with<I: Irqchip>(
                 irq_count,
                 spi_snapshot::<I>(kernel.power.spi_save),
                 control,
+                timeout,
             );
         }
         if quiesce || matches!(result, Ok(1)) {
-            I::restore_local(config, cpuid, &saved);
+            I::restore_local(config, cpuid, &saved, timeout);
         }
         if spis_masked {
             unmask_spis(base, &masked[..kernel.irq.routed_spis.len()]);

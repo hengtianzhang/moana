@@ -8,7 +8,7 @@ use moa_time::Tick;
 
 use super::exit;
 use super::frame::TrapFrame;
-use crate::arch::{self, irq, mmu, regs};
+use crate::arch::{irq, mmu, regs};
 use crate::config::KernelConfig;
 use crate::kernel::{KERNEL, KernelState};
 use crate::object::{Tcb, TcbSlot, ThreadState, VSpaceCap};
@@ -34,7 +34,7 @@ pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
         let thread = kernel.schedule(ptr::null_mut());
         kernel.context.fp.init_fp();
         kernel.context.timer.reset();
-        arch::irqchip_set_masked::<C>(kernel.cpuid, u32::from(C::TIMER_INTID), false);
+        irq::irqchip_unmask::<C>(kernel.cpuid, u32::from(C::TIMER_INTID));
         let deadline = kernel.next_deadline(thread).unwrap_or(Tick::MAX);
         kernel.context.timer.update(deadline);
         dispatch::<C>(&mut kernel, thread)
@@ -53,6 +53,7 @@ pub(crate) fn preemption_pending<C: KernelConfig>(kernel: &KernelState, current:
     }
 }
 
+#[inline(always)]
 unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb) -> *mut Tcb {
     // SAFETY: 异常入口和空闲轮询均已屏蔽 IRQ。
     unsafe {
@@ -60,14 +61,22 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
         if ack.intid >= MAX_GIC_IRQS {
             return current;
         }
-        let next = if ack.intid == u32::from(C::TIMER_INTID) {
-            kernel.finish_schedule::<C>(current, regs::counter())
+        let now = regs::counter();
+        kernel.account::<C>(current, now);
+        let masked = if ack.intid != u32::from(C::TIMER_INTID)
+            && let Some(&state) = kernel.irq.lines.get(ack.intid as usize)
+        {
+            let masked = irq::irqchip_mask::<C>(kernel.cpuid, ack.intid);
+            kernel.notify_irq(state);
+            masked
         } else {
-            kernel.handle_irq::<C>(current, ack.intid, regs::counter())
+            None
         };
+        let next = kernel.schedule_accounted::<C>(current, now);
         // 定时器中断是电平触发。在 EOI 前移走已到期的比较值或关闭定时器。
         kernel.context.timer.update(kernel.next_deadline(next).unwrap_or(Tick::MAX));
-        irq::irqchip_end::<C>(ack);
+        // 屏蔽写与通知和调度重叠。在 EOI 前确认屏蔽完成。
+        irq::irqchip_end::<C>(ack, masked.as_ref());
         next
     }
 }

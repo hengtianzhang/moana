@@ -3,11 +3,11 @@
 
 use core::slice;
 
-use moa_boot::{BootCpu, BootInfo, FIRST_SPI, MAX_GIC_IRQS};
+use moa_boot::{BootCpu, BootInfo, FIRST_SPI, IrqchipConfig, MAX_GIC_IRQS};
 
 use super::boot;
 use super::memblock::{Memblock, allocate, copy_boot_table};
-use crate::arch;
+use crate::arch::{self, SgiTarget};
 use crate::config::KernelConfig;
 use crate::kernel::{DomainEntry, KernelState, ReadyDomain, ReadyQueues};
 use crate::object::IrqState;
@@ -63,7 +63,20 @@ pub(super) unsafe fn init_runtime<C: KernelConfig>(
         k.irq.routed_spis = routes;
 
         let irqchip_data = boot::boot_table::<u8>(boot, boot.irqchip_data);
-        k.init_ipi::<C>(copy_boot_table(memblock, irqchip_data));
+        let cpus = k.topology.cpus;
+        let targets = if matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)) {
+            let storage = allocate::<SgiTarget>(
+                memblock,
+                (cpus.len() * size_of::<SgiTarget>()) as u64,
+                align_of::<SgiTarget>() as u64,
+            );
+            slice::from_raw_parts_mut(storage, cpus.len())
+        } else {
+            &mut []
+        };
+        k.irq.sgi_groups = arch::irqchip_init_ipi::<C>(cpus, irqchip_data, targets);
+        k.irq.irqchip_data = copy_boot_table(memblock, irqchip_data);
+        k.irq.sgi_targets = targets;
         if C::SUSPEND.deep.as_ref().is_some_and(|state| state.save_distributor) {
             let (bytes, align) = arch::irqchip_spi_snapshot_layout::<C>(irq_count);
             if bytes != 0 {

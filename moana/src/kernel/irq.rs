@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 交付设备中断并处理线程调度。
 
-use moa_time::Tick;
-
 use super::KernelState;
-use crate::arch;
-use crate::config::KernelConfig;
-use crate::object::{IrqState, NotificationCap, Tcb};
+use crate::arch::SgiTarget;
+use crate::object::{IrqState, NotificationCap};
 
 /// 本核中断控制器及各中断号的交付状态。
 #[derive(Debug)]
 pub(crate) struct Interrupts {
     /// 加载器交接的中断控制器私有数据，存放在常驻 RAM。
     pub(crate) irqchip_data: &'static [u8],
+    /// `GICv3` 按逻辑核号排列的 SGI 目标。
+    pub(crate) sgi_targets: &'static [SgiTarget],
     /// 启动拓扑能组成的 SGI 目标组数量。
     pub(crate) sgi_groups: usize,
     pub(crate) lines: &'static mut [*mut IrqState],
@@ -21,7 +20,13 @@ pub(crate) struct Interrupts {
 
 impl Interrupts {
     pub(super) const fn new() -> Self {
-        Self { irqchip_data: &[], sgi_groups: 0, lines: &mut [], routed_spis: &[] }
+        Self {
+            irqchip_data: &[],
+            sgi_targets: &[],
+            sgi_groups: 0,
+            lines: &mut [],
+            routed_spis: &[],
+        }
     }
 }
 
@@ -30,30 +35,21 @@ pub(crate) fn spi_is_routed(routes: &[u32], irq: usize) -> bool {
 }
 
 impl KernelState {
-    /// 屏蔽已交付中断并发送通知，然后执行 MCS 调度出口。
+    /// 将 IRQ 交付给绑定的通知对象。
     ///
     /// # Safety
     ///
-    /// 异常入口已保存当前现场；所有对象、内部能力槽和队列由本核独占。
-    pub(crate) unsafe fn handle_irq<C: KernelConfig>(
-        &mut self,
-        current: *mut Tcb,
-        irq: u32,
-        now: Tick,
-    ) -> *mut Tcb {
+    /// 异常入口已保存现场。状态非空时已发出屏蔽写，且由本核独占。
+    #[inline]
+    pub(crate) unsafe fn notify_irq(&mut self, state: *mut IrqState) {
         // SAFETY: 入口保证对象有效，通知能力的 MDB 关系保持对象存活。
         unsafe {
-            self.account::<C>(current, now);
-            if let Some(&state) = self.irq.lines.get(irq as usize) {
-                arch::irqchip_set_masked::<C>(self.cpuid, irq, true);
-                if !state.is_null() {
-                    (*state).enabled_by_ack = false;
-                    if let Some(cap) = NotificationCap::checked_from(&(*state).notification.cap) {
-                        self.send_signal(cap.notification(), cap.badge());
-                    }
+            if let Some(state) = state.as_mut() {
+                state.enabled_by_ack = false;
+                if let Some(cap) = NotificationCap::checked_from(&state.notification.cap) {
+                    self.send_signal(cap.notification(), cap.badge());
                 }
             }
-            self.schedule_accounted::<C>(current, now)
         }
     }
 }

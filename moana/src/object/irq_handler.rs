@@ -132,7 +132,7 @@ impl KernelState {
         unsafe {
             let state = handler.state();
             if !(*state).enabled_by_ack {
-                arch::irqchip_set_masked::<C>(self.cpuid, handler.intid(), false);
+                arch::irqchip_unmask::<C>(self.cpuid, handler.intid());
                 (*state).enabled_by_ack = true;
             }
         }
@@ -146,7 +146,7 @@ impl KernelState {
         let irq = handler.intid();
         // SAFETY: 最后一份 handler 删除时，本核独占归属表和对应的通知槽。
         unsafe {
-            arch::irqchip_set_masked::<C>(self.cpuid, irq, true);
+            arch::irqchip_mask_sync::<C>(self.cpuid, irq);
             let state = handler.state();
             self.delete_slot::<C>(current, &raw mut (*state).notification)?;
             self.irq.lines[irq as usize] = ptr::null_mut();
