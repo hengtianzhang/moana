@@ -27,8 +27,8 @@ impl VSpaceCap {
         self.as_raw().data().truncate()
     }
 
-    pub(crate) const fn ttbr0(&self) -> u64 {
-        arch::ttbr0_value(self.as_raw().physical_address().value(), self.asid())
+    pub(crate) const fn mmu_value(&self) -> u64 {
+        arch::mmu_value(self.as_raw().physical_address(), self.asid())
     }
 
     /// # Safety
@@ -131,7 +131,7 @@ impl KernelState {
             let removed =
                 final_cap && self.vm.asids.remove_root(cap.asid(), cap.as_raw().pointer());
             self.syscall.restore_registers |=
-                current_slot || (removed && self.context.active_mmu == cap.ttbr0());
+                current_slot || (removed && self.context.active_mmu == cap.mmu_value());
         }
     }
 }

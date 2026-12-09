@@ -135,11 +135,8 @@ pub(crate) unsafe fn install_entry(slot: *mut u64, descriptor: Descriptor) {
     // SAFETY: 此项为空，旧翻译的失效已完成；新描述符必须对页表遍历可见。
     unsafe {
         ptr::write_volatile(slot, descriptor.value());
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-        {
-            arch::pte_sync();
-        }
     }
+    arch::pte_sync();
 }
 
 impl KernelState {
@@ -161,8 +158,14 @@ impl KernelState {
         if entry.device() || (operation == FrameOp::InvalidateData && !entry.user_writable()) {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
-        // SAFETY: 调用前已安装目标地址空间并验证整段映射。
-        let maintain = || unsafe {
+        let active_mmu = self.context.active_mmu;
+        let target_mmu = arch::mmu_value(arch::virt_to_phys(root as u64), asid);
+        let switch = target_mmu != active_mmu && arch::cache_uses_va::<C>(operation);
+        // SAFETY: 调用方已验证根表和整段映射，并保持本核异常屏蔽。
+        unsafe {
+            if switch {
+                arch::switch_mmu(target_mmu);
+            }
             match operation {
                 FrameOp::CleanData => arch::clean_data::<C>(start, end),
                 FrameOp::InvalidateData => arch::invalidate_data::<C>(start, end),
@@ -170,29 +173,10 @@ impl KernelState {
                 FrameOp::UnifyInstruction => arch::unify_instruction::<C>(start, end),
                 _ => unreachable!(),
             }
-        };
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-        {
-            let ttbr = arch::ttbr0_value(arch::virt_to_phys(root as u64).value(), asid);
-            let needs_va = operation != FrameOp::UnifyInstruction
-                || !(C::CPU_CAP.has_cache_idc && C::CPU_CAP.has_cache_dic);
-            let switch = needs_va && ttbr != self.context.active_mmu;
-            // SAFETY: ASID、根表和整段叶映射已核验。本核在异常屏蔽期间完成维护并恢复 TTBR0。
-            unsafe {
-                if switch {
-                    arch::switch_ttbr0(ttbr);
-                }
-                maintain();
-                if switch {
-                    arch::switch_ttbr0(self.context.active_mmu);
-                }
+            if switch {
+                arch::switch_mmu(active_mmu);
             }
-            Ok(())
         }
-        #[cfg(not(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat")))]
-        {
-            let _ = (self, root, asid, maintain);
-            Err(InvocationError::new(ErrorCode::IllegalOperation))
-        }
+        Ok(())
     }
 }

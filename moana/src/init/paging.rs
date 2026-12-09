@@ -285,7 +285,7 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
     }
 
     // SAFETY: 新表保持镜像内所有在用地址的翻译，且本核仍可通过 TTBR0 执行切换代码。
-    unsafe { arch::install_ttbr1(pgd, offset) };
+    unsafe { arch::install_kernel_mmu(pgd, offset) };
     Ok(())
 }
 

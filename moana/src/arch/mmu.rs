@@ -12,8 +12,8 @@ use crate::config::KernelConfig;
 pub(super) const KEEP_VSPACE: u64 = 1;
 
 /// 组合根表物理地址与本核的地址空间标识。
-pub(crate) const fn ttbr0_value(pgd: u64, asid: u16) -> u64 {
-    pgd | ((asid as u64) << 48)
+pub(crate) const fn mmu_value(root: PhysAddr, asid: u16) -> u64 {
+    root.value() | ((asid as u64) << 48)
 }
 
 /// 启用首个用户空间的低地址翻译，使用本核首个用户 ASID。
@@ -22,7 +22,7 @@ pub(crate) const fn ttbr0_value(pgd: u64, asid: u16) -> u64 {
 /// 调用方须保证当前处于 EL1h，异常屏蔽，低地址翻译已停用并完成失效，
 /// pgd 指向已完整构建、在任务运行期间有效的页表。
 #[moa_sec_macros::init]
-pub(crate) unsafe fn install_root_ttbr0<C: KernelConfig>(pgd: PhysAddr) {
+pub(crate) unsafe fn install_root_mmu<C: KernelConfig>(pgd: PhysAddr) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use super::regs::TCR_EPD0;
@@ -46,7 +46,7 @@ pub(crate) unsafe fn install_root_ttbr0<C: KernelConfig>(pgd: PhysAddr) {
                     "msr cntkctl_el1, {tmp}",
                     "isb",
                     ASID_BITS = const C::ASID_BITS,
-                    base = in(reg) ttbr0_value(pgd.value(), 1),
+                    base = in(reg) mmu_value(pgd, 1),
                     tmp = out(reg) _,
                     EPD0 = const TCR_EPD0,
                     options(nostack, preserves_flags),
@@ -66,7 +66,7 @@ pub(crate) unsafe fn install_root_ttbr0<C: KernelConfig>(pgd: PhysAddr) {
 /// 须在屏蔽异常的 EL1 调用。offset 是内核镜像的 VA 减 PA，TTBR0 允许执行本函数。
 /// pgd 是已填充的 4 KiB 对齐根表，在高地址覆盖当前代码、栈与异常向量。
 #[moa_sec_macros::init]
-pub(crate) unsafe fn install_ttbr1(pgd: PhysAddr, offset: u64) {
+pub(crate) unsafe fn install_kernel_mmu(pgd: PhysAddr, offset: u64) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use super::regs::{TCR_EPD0, TCR_EPD1};
@@ -120,17 +120,29 @@ pub(crate) unsafe fn install_ttbr1(pgd: PhysAddr, offset: u64) {
     }
 }
 
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
 /// 切换到已登记的 ASID 和根表，随后通过该地址空间翻译用户 VA。
-pub(crate) unsafe fn switch_ttbr0(ttbr: u64) {
-    // SAFETY: 调用方屏蔽异常并保活页表，内核代码和栈始终位于 TTBR1。
-    unsafe { core::arch::asm!("msr ttbr0_el1, {}", "isb", in(reg) ttbr, options(nostack)) };
+pub(crate) unsafe fn switch_mmu(mmu: u64) {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            // SAFETY: 调用方屏蔽异常并保活页表，内核代码和栈始终位于 TTBR1。
+            unsafe { core::arch::asm!("msr ttbr0_el1, {}", "isb", in(reg) mmu, options(nostack)) };
+        }
+        _ => {
+            let _ = mmu;
+            unreachable!()
+        }
+    }
 }
 
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-pub(crate) unsafe fn pte_sync() {
-    // SAFETY: 调用者已经完成本核页表写入。
-    unsafe { core::arch::asm!("dsb ishst", "isb", options(nostack)) };
+/// 同步本核刚写入的页表描述符。
+pub(crate) fn pte_sync() {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            moa_barrier::inner_store_complete();
+            moa_barrier::context_sync();
+        }
+        _ => unreachable!(),
+    }
 }
 
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]

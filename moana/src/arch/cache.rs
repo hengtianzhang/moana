@@ -2,8 +2,17 @@
 //! 维护用户映射的数据和指令缓存。
 
 use moa_align::align_down;
+use moa_uapi::FrameOp;
 
 use crate::config::KernelConfig;
+
+/// 判断缓存维护是否按用户虚拟地址访问缓存行。
+#[inline]
+pub(crate) const fn cache_uses_va<C: KernelConfig>(operation: FrameOp) -> bool {
+    !(matches!(operation, FrameOp::UnifyInstruction)
+        && C::CPU_CAP.has_cache_idc
+        && C::CPU_CAP.has_cache_dic)
+}
 
 /// 将数据写回到一致性点，返回前等待设备可观察到结果。
 pub(crate) unsafe fn clean_data<C: KernelConfig>(start: u64, end: u64) {

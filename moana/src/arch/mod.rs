@@ -19,7 +19,9 @@ mod tlb;
 mod trap;
 mod word;
 
-pub(crate) use cache::{clean_data, clean_invalidate_data, invalidate_data, unify_instruction};
+pub(crate) use cache::{
+    cache_uses_va, clean_data, clean_invalidate_data, invalidate_data, unify_instruction,
+};
 pub(crate) use debug::{
     DebugControl, DebugRegisterState, INSTRUCTION_BYTES, reset_debug, watchpoint_base,
 };
@@ -37,9 +39,9 @@ pub(crate) use layout::{
     DEVICE_VIRT_BASE, RAM_VIRT_BASE, device_to_phys, kernel_to_phys, phys_to_device,
     phys_to_kernel, phys_to_virt, phys_to_virt_ptr, virt_to_phys,
 };
-pub(crate) use mmu::{clear_page, install_root_ttbr0, install_ttbr1, ttbr0_value};
-#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
-pub(crate) use mmu::{pte_sync, switch_ttbr0};
+pub(crate) use mmu::{
+    clear_page, install_kernel_mmu, install_root_mmu, mmu_value, pte_sync, switch_mmu,
+};
 pub(crate) use power::{PowerState, sleep};
 pub(crate) use regs::{Ctr, Isar0, Pfr0, asid_bits, counter, read_debug_slots};
 pub use resume::__resume;

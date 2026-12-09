@@ -367,7 +367,7 @@ pub(super) unsafe fn start<C: KernelConfig>(
         let pool = allocate::<AsidPool>(memblock, u64::SZ_4K, u64::SZ_4K);
         k.vm.asids.register_initial::<C>(pool, ROOT_ASID, arch::phys_to_virt_ptr(pages.pgd));
         let empty = allocate::<u8>(memblock, u64::SZ_4K, u64::SZ_4K);
-        k.vm.empty_mmu = arch::virt_to_phys(empty as u64).value();
+        k.vm.empty_mmu = arch::mmu_value(arch::virt_to_phys(empty as u64), 0);
         let tcb_physical =
             memblock.alloc(size_of::<Tcb>() as u64, align_of::<Tcb>() as u64).unwrap();
         let tcb = arch::phys_to_virt_ptr::<Tcb>(tcb_physical);
@@ -394,8 +394,8 @@ pub(super) unsafe fn start<C: KernelConfig>(
         let info_address =
             publish_regions::<C>(memblock, boot, &pages, &mappings, cnode, radix, spis);
         (*tcb).frame = TrapFrame::root(boot.root_task.entry, info_address);
-        arch::install_root_ttbr0::<C>(pages.pgd);
-        k.context.active_mmu = arch::ttbr0_value(pages.pgd.value(), ROOT_ASID);
+        arch::install_root_mmu::<C>(pages.pgd);
+        k.context.active_mmu = arch::mmu_value(pages.pgd, ROOT_ASID);
         let now = arch::counter();
         let budget = Tick::from((u64::from(C::COUNTER_FREQUENCY_HZ) / 100).max(1));
         (*sc).refills.configure(now, budget, Tick::ZERO, 4, false, false);
