@@ -61,9 +61,21 @@ impl KernelState {
         current: *mut Tcb,
         now: Tick,
     ) -> *mut Tcb {
-        // SAFETY: 统一调度出口串行维护运行、释放和域队列。
+        // SAFETY: 先结算本次运行量，再推进队列并选取线程。
         unsafe {
             self.account::<C>(current, now);
+            self.schedule_accounted::<C>(current, now)
+        }
+    }
+
+    /// 已按 `now` 结算运行量后，推进域和预算释放队列并选取线程。
+    pub(crate) unsafe fn schedule_accounted<C: KernelConfig>(
+        &mut self,
+        current: *mut Tcb,
+        now: Tick,
+    ) -> *mut Tcb {
+        // SAFETY: 统一调度出口串行维护运行、释放和域队列。
+        unsafe {
             if self.sched.domains.deadline != Tick::MAX && now >= self.sched.domains.deadline {
                 self.advance_domain();
             }

@@ -53,7 +53,7 @@ impl KernelState {
                     }
                 }
             }
-            self.finish_schedule::<C>(current, now)
+            self.schedule_accounted::<C>(current, now)
         }
     }
 }

@@ -45,7 +45,12 @@ impl InvocationError {
             },
             Self::Lookup { source, reason } => {
                 write(u64::from(*source));
-                write_lookup_error(reason, write);
+                write_lookup_error(reason, |code, details| {
+                    write(code);
+                    for &word in details {
+                        write(word);
+                    }
+                });
             },
         }
     }
@@ -54,23 +59,15 @@ impl InvocationError {
 /// 对象调用的返回值。
 pub(crate) type Result<T> = result::Result<T, InvocationError>;
 
-pub(crate) fn write_lookup_error(reason: &LookupError, mut write: impl FnMut(u64)) {
+pub(crate) fn write_lookup_error(reason: &LookupError, write: impl FnOnce(u64, &[u64])) {
     match *reason {
-        LookupError::InvalidRoot => write(1),
-        LookupError::MissingCapability { bits_left } => {
-            write(2);
-            write(u64::from(bits_left));
-        },
+        LookupError::InvalidRoot => write(1, &[]),
+        LookupError::MissingCapability { bits_left } => write(2, &[u64::from(bits_left)]),
         LookupError::DepthMismatch { bits_left, required_bits } => {
-            write(3);
-            write(u64::from(bits_left));
-            write(u64::from(required_bits));
+            write(3, &[u64::from(bits_left), u64::from(required_bits)]);
         },
         LookupError::GuardMismatch { bits_left, guard_bits, guard } => {
-            write(4);
-            write(u64::from(bits_left));
-            write(guard);
-            write(u64::from(guard_bits));
+            write(4, &[u64::from(bits_left), guard, u64::from(guard_bits)]);
         },
     }
 }

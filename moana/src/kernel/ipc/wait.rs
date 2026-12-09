@@ -20,9 +20,9 @@ impl KernelState {
                     (*thread).pending_send.badge_leader = false;
                     (*thread).badge_links = ThreadLinks::EMPTY;
                 }
-                let fault = (*thread).fault.label;
+                let fault = (*thread).fault.is_pending();
                 self.cancel_ipc(thread);
-                if fault.is_none() {
+                if !fault {
                     (*thread).state = ThreadState::Runnable;
                     self.enqueue_ready(thread);
                 }
@@ -53,7 +53,7 @@ impl KernelState {
                 self.cancel_reply(reply, false);
             }
 
-            (*thread).fault.label = None;
+            (*thread).fault.clear();
         }
     }
 

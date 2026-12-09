@@ -20,7 +20,7 @@ impl KernelState {
     ) {
         // SAFETY: 双方线程和可选 Reply 均有效，发送方已离开等待队列。
         unsafe {
-            let needs_reply = call || (*sender).fault.label.is_some();
+            let needs_reply = call || (*sender).fault.is_pending();
             let can_reply = needs_reply && !reply.is_null() && rights.allows_reply_chain();
             if !reply.is_null() {
                 (*receiver).reply = ptr::null_mut();
@@ -60,9 +60,8 @@ impl KernelState {
             if receiver.is_null() || (*receiver).state != ThreadState::WaitReply {
                 return;
             }
-            let resume = if let Some(label) = (*receiver).fault.label {
-                Self::reply_fault(sender, receiver, label);
-                (*receiver).fault.label.is_none()
+            let resume = if let Some(label) = (*receiver).fault.label() {
+                Self::reply_fault(sender, receiver, label)
             } else {
                 Self::deliver(sender, receiver, ptr::null_mut(), 0, rights, extra);
                 true
@@ -117,7 +116,7 @@ mod tests {
 
     use moa_uapi::{CapRights, FaultLabel, MessageInfo};
 
-    use crate::kernel::KernelState;
+    use crate::kernel::{FaultState, KernelState};
     use crate::object::{Endpoint, Refill, Reply, SchedContext, Tcb, ThreadState};
 
     #[test]
@@ -137,7 +136,10 @@ mod tests {
             assert!(reply.thread.is_null());
 
             for fault in [None, Some(FaultLabel::Vm)] {
-                caller.fault.label = fault;
+                caller.fault = match fault {
+                    Some(label) => FaultState::exception(0, label, &[0; 3]),
+                    None => FaultState::EMPTY,
+                };
                 kernel.establish_call(
                     &raw mut caller,
                     &raw mut server,
@@ -151,7 +153,7 @@ mod tests {
                 kernel.send_reply(&raw mut server, &raw mut reply, CapRights::GRANT, None);
                 assert!(caller.reply.is_null());
                 assert!(reply.thread.is_null());
-                assert_eq!(caller.fault.label, fault);
+                assert_eq!(caller.fault.label(), fault);
                 if fault.is_none() {
                     assert_eq!(caller.state, ThreadState::Runnable);
                     assert_eq!(caller.frame.user.x[2], 42);

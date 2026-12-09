@@ -6,38 +6,62 @@ use moa_uapi::{FaultLabel, LookupError, MessageInfo};
 
 use super::{KernelState, RawCap};
 use crate::object::{Tcb, TcbSlot, ThreadState};
-use crate::syscall;
+use crate::{arch, syscall};
 
-/// 原线程保存的故障记录。标签为空时没有待处理故障。
+#[derive(Debug)]
+enum FaultPayload {
+    None,
+    Capability { address: u64, lookup: LookupError, receive: bool },
+    Exception { label: FaultLabel, details: [u64; 3] },
+}
+
+/// 原线程保存的故障记录。不同故障的详情共用存储。
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct FaultState {
-    pub(crate) label: Option<FaultLabel>,
     pub(crate) pc: u64,
-    address: u64,
-    details: [u64; 3],
-    lookup: LookupError,
-    receive: bool,
+    payload: FaultPayload,
 }
 
 impl FaultState {
-    pub(crate) const EMPTY: Self = Self {
-        label: None,
-        pc: 0,
-        address: 0,
-        details: [0; 3],
-        lookup: LookupError::InvalidRoot,
-        receive: false,
-    };
+    pub(crate) const EMPTY: Self = Self { pc: 0, payload: FaultPayload::None };
+
+    pub(crate) const fn capability(
+        pc: u64,
+        address: u64,
+        receive: bool,
+        lookup: LookupError,
+    ) -> Self {
+        Self { pc, payload: FaultPayload::Capability { address, lookup, receive } }
+    }
+
+    pub(crate) const fn exception(pc: u64, label: FaultLabel, details: &[u64; 3]) -> Self {
+        Self { pc, payload: FaultPayload::Exception { label, details: *details } }
+    }
+
+    #[inline(always)]
+    pub(crate) const fn label(&self) -> Option<FaultLabel> {
+        match self.payload {
+            FaultPayload::None => None,
+            FaultPayload::Capability { .. } => Some(FaultLabel::Capability),
+            FaultPayload::Exception { label, .. } => Some(label),
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) const fn is_pending(&self) -> bool {
+        !matches!(self.payload, FaultPayload::None)
+    }
+
+    pub(crate) const fn clear(&mut self) {
+        self.payload = FaultPayload::None;
+    }
 
     /// # Safety
     /// `state` 须指向对齐、已清零且由本核独占的存储。
     pub(crate) const unsafe fn init_zeroed(state: *mut Self) {
-        // SAFETY: 其余字段可取零，枚举通过原始指针初始化。
-        unsafe {
-            (&raw mut (*state).label).write(Self::EMPTY.label);
-            (&raw mut (*state).lookup).write(Self::EMPTY.lookup);
-        }
+        // SAFETY: PC 已经清零，枚举通过原始指针初始化。
+        unsafe { (&raw mut (*state).payload).write(FaultPayload::None) };
     }
 }
 
@@ -73,11 +97,8 @@ impl KernelState {
     ) {
         // SAFETY: thread 是当前有效线程，故障元数据由本核独占修改。
         unsafe {
-            (*thread).fault.label = Some(FaultLabel::Capability);
-            (*thread).fault.pc = (*thread).frame.fault_ip();
-            (*thread).fault.address = address;
-            (*thread).fault.receive = receive;
-            (*thread).fault.lookup = lookup;
+            (*thread).fault =
+                FaultState::capability((*thread).frame.fault_ip(), address, receive, lookup);
             self.send_fault(thread, FaultLabel::Capability);
         }
     }
@@ -96,9 +117,7 @@ impl KernelState {
     ) {
         // SAFETY: 调用方保证当前线程有效，故障发送只使用已安装并保活的能力。
         unsafe {
-            (*thread).fault.label = Some(label);
-            (*thread).fault.pc = pc;
-            (*thread).fault.details = *details;
+            (*thread).fault = FaultState::exception(pc, label, details);
             self.send_fault(thread, label);
         }
     }
@@ -113,9 +132,12 @@ impl KernelState {
     ) {
         // SAFETY: 调度器保活线程及端点能力，并已请求重新调度。
         unsafe {
-            (*thread).fault.label = Some(FaultLabel::Timeout);
-            (*thread).fault.pc = (*thread).frame.user.pc;
-            (*thread).fault.details = [badge, consumed_ns.value(), 0];
+            (*thread).fault =
+                FaultState::exception((*thread).frame.user.pc, FaultLabel::Timeout, &[
+                    badge,
+                    consumed_ns.value(),
+                    0,
+                ]);
             self.send_ipc(thread, *endpoint, true, true, false, None);
         }
     }
@@ -135,130 +157,149 @@ impl KernelState {
     }
 
     /// 将故障记录编码为 IPC 消息，写入处理线程的接收现场。
-    pub(crate) unsafe fn deliver_fault(
-        sender: *mut Tcb,
-        receiver: *mut Tcb,
-        badge: u64,
-        label: FaultLabel,
-    ) {
-        // SAFETY: 双方是不同的有效线程，接收长度受后备 IPC buffer 的可写性限制。
+    pub(crate) unsafe fn deliver_fault(sender: *mut Tcb, receiver: *mut Tcb, badge: u64) {
+        // SAFETY: 双方是不同的有效线程，后备 IPC buffer 由接收线程的能力保活。
         unsafe {
-            let pc = (*sender).fault.pc;
-            let [first, second, third] = (*sender).fault.details;
-            let frame = &mut (*receiver).frame;
-            // 只有能力查找故障和未知系统调用可能用到 IPC buffer。
-            let words = match label {
-                FaultLabel::UserException => {
-                    [pc, (*sender).frame.user.sp, (*sender).frame.user.spsr, first]
-                },
-                FaultLabel::Debug => [pc, first, second, third],
-                FaultLabel::Vm => [pc, first, second, u64::from(third != 0)],
-                FaultLabel::Timeout => {
-                    frame.user.x[..4].copy_from_slice(&[
-                        badge,
-                        MessageInfo::new(label.value(), 2).value(),
-                        first,
-                        second,
+            let sender = &*sender;
+            let receiver = &mut *receiver;
+            let fault = &sender.fault;
+            receiver.frame.user.x[0] = badge;
+            let (label, count) = match &fault.payload {
+                FaultPayload::Capability { address, lookup, receive } => {
+                    let mut count = 4;
+                    receiver.frame.user.x[2..5].copy_from_slice(&[
+                        fault.pc,
+                        *address,
+                        u64::from(*receive),
                     ]);
-                    return;
+                    syscall::write_lookup_error(lookup, |code, details| {
+                        receiver.frame.user.x[5] = code;
+                        if !details.is_empty() {
+                            let buffer = receiver.ipc_buffer(true);
+                            if !buffer.is_null() {
+                                let message = &mut (*buffer).msg;
+                                message[4..4 + details.len()].copy_from_slice(details);
+                                count += details.len() as u64;
+                            }
+                        }
+                    });
+                    (FaultLabel::Capability, count)
                 },
-                FaultLabel::Capability | FaultLabel::UnknownSyscall => {
-                    Self::deliver_extended_fault(sender, receiver, badge, label);
-                    return;
+                FaultPayload::Exception { label, details } => {
+                    (*label, Self::deliver_exception(sender, receiver, *label, details))
                 },
+                FaultPayload::None => unreachable!(),
             };
-            frame.user.x[0] = badge;
-            frame.user.x[1] = MessageInfo::new(label.value(), 4).value();
-            frame.user.x[2..6].copy_from_slice(&words);
+            receiver.frame.user.x[1] = MessageInfo::new(label.value(), count).value();
         }
     }
 
-    /// 投递能力故障或未知系统调用故障。前四个消息字写入寄存器，
-    /// 剩余消息字在接收方有可写 IPC buffer 时写入缓冲区。
-    unsafe fn deliver_extended_fault(
-        sender: *mut Tcb,
-        receiver: *mut Tcb,
-        badge: u64,
+    /// 投递异常消息，并返回实际送达的消息字数。
+    #[inline]
+    unsafe fn deliver_exception(
+        sender: &Tcb,
+        receiver: &mut Tcb,
         label: FaultLabel,
-    ) {
-        // SAFETY: 双方是有效的不同线程，IPC buffer 由接收线程的能力保活。
-        unsafe {
-            let limit = if (*receiver).ipc_buffer(true).is_null() { 4 } else { 11 };
-            (*receiver).frame.user.x[0] = badge;
-            let mut count = 0;
-            let mut write = |word| {
-                if count < limit {
-                    (*receiver).write_message_word(count, word);
-                    count += 1;
+        details: &[u64; 3],
+    ) -> u64 {
+        let pc = sender.fault.pc;
+        let source = &sender.frame.user;
+        let [first, second, third] = *details;
+        let words = match label {
+            FaultLabel::UserException => [pc, source.sp, source.spsr, first],
+            FaultLabel::Debug => [pc, first, second, third],
+            FaultLabel::Vm => [pc, first, second, u64::from(third != 0)],
+            FaultLabel::Timeout => {
+                receiver.frame.user.x[2..4].copy_from_slice(&[first, second]);
+                return 2;
+            },
+            FaultLabel::UnknownSyscall => {
+                receiver.frame.user.x[2..6].copy_from_slice(&source.x[..4]);
+                let buffer = receiver.ipc_buffer(true);
+                if buffer.is_null() {
+                    return 4;
                 }
-            };
-            if label == FaultLabel::Capability {
-                write((*sender).fault.pc);
-                write((*sender).fault.address);
-                write(u64::from((*sender).fault.receive));
-                syscall::write_lookup_error(&(*sender).fault.lookup, write);
-            } else {
-                let frame = &(*sender).frame;
-                for &word in &frame.user.x[..9] {
-                    write(word);
+                // SAFETY: 接收者持有可写 buffer，MR4–MR10 均在消息数组内。
+                unsafe {
+                    let message = &mut (*buffer).msg;
+                    message[4..9].copy_from_slice(&source.x[4..9]);
+                    message[9] = pc;
+                    message[10] = source.sp;
                 }
-                write((*sender).fault.pc);
-                write(frame.user.sp);
-            }
-            (*receiver).frame.user.x[1] = MessageInfo::new(label.value(), count as u64).value();
-        }
+                return 11;
+            },
+            FaultLabel::Capability => unreachable!(),
+        };
+        receiver.frame.user.x[2..6].copy_from_slice(&words);
+        4
     }
 
     /// 接受标签为零的故障回复，更新故障线程的现场并清除故障状态。
-    pub(crate) unsafe fn reply_fault(sender: *mut Tcb, receiver: *mut Tcb, label: FaultLabel) {
-        // SAFETY: receiver 正等待故障回复，发送长度和后备 Frame 已经过内核验证。
+    pub(crate) unsafe fn reply_fault(
+        sender: *mut Tcb,
+        receiver: *mut Tcb,
+        label: FaultLabel,
+    ) -> bool {
+        // SAFETY: 双方是不同的有效线程，接收者正等待故障回复。
         unsafe {
-            let info = MessageInfo::from((*sender).frame.user.x[1]);
+            let sender = &*sender;
+            let receiver = &mut *receiver;
+            let info = MessageInfo::from(sender.frame.user.x[1]);
             if info.label() != 0 {
-                return;
+                return false;
             }
-            (*receiver).frame.user.pc = (*receiver).fault.pc;
-            if info.nr_mrs() != 0 {
-                Self::write_fault_reply(sender, receiver, label);
+            receiver.frame.user.pc = receiver.fault.pc;
+            let requested = arch::word_to_usize(info.nr_mrs());
+            if requested != 0 {
+                Self::write_fault_reply(sender, receiver, label, requested);
             }
-            (*receiver).sanitize_context();
-            (*receiver).fault.label = None;
+            receiver.sanitize_context();
+            receiver.fault.clear();
+            true
         }
     }
 
-    /// 按故障类型把回复中允许修改的寄存器写回故障线程。
-    unsafe fn write_fault_reply(sender: *mut Tcb, receiver: *mut Tcb, label: FaultLabel) {
-        // SAFETY: 故障线程与回复线程均由当前核保活，读取长度受 IPC buffer 约束。
-        unsafe {
-            let count = (*sender).message_length();
-            let count = match label {
-                FaultLabel::UnknownSyscall => count.min(11),
-                FaultLabel::UserException => count.min(3),
-                FaultLabel::Debug | FaultLabel::Vm => count.min(1),
-                FaultLabel::Timeout => count.min(36),
-                FaultLabel::Capability => 0,
-            };
-            match label {
-                FaultLabel::UnknownSyscall => {
-                    for index in 0..count {
-                        let value = (*sender).message_word(index);
-                        match index {
-                            0..=8 => (*receiver).frame.user.x[index] = value,
-                            9 => (*receiver).frame.user.pc = value,
-                            _ => (*receiver).frame.user.sp = value,
-                        }
+    /// 按故障类型裁剪回复，只在使用 MR4 之后的消息字时读取 IPC buffer。
+    unsafe fn write_fault_reply(
+        sender: &Tcb,
+        receiver: &mut Tcb,
+        label: FaultLabel,
+        requested: usize,
+    ) {
+        let registers = &sender.frame.user.x;
+        let target = &mut receiver.frame;
+        match label {
+            FaultLabel::Capability => {},
+            FaultLabel::Debug | FaultLabel::Vm => target.user.pc = registers[2],
+            FaultLabel::UserException => {
+                target.write_fault_prefix(&registers[2..2 + requested.min(3)], &[]);
+            },
+            FaultLabel::UnknownSyscall | FaultLabel::Timeout => {
+                let limit = if label == FaultLabel::UnknownSyscall { 11 } else { 36 };
+                let count = requested.min(limit);
+                let head = &registers[2..2 + count.min(4)];
+                let mut tail = &[][..];
+                if count > 4 {
+                    let buffer = sender.ipc_buffer(false);
+                    if !buffer.is_null() {
+                        // SAFETY: 发送者持有可读 buffer，count 已限制在对应协议的范围内。
+                        tail = unsafe { &(&(*buffer).msg)[4..count] };
                     }
-                },
-                FaultLabel::UserException | FaultLabel::Timeout => {
-                    (*receiver)
-                        .frame
-                        .write_fault_prefix(count, |index| (*sender).message_word(index));
-                },
-                FaultLabel::Debug | FaultLabel::Vm if count != 0 => {
-                    (*receiver).frame.user.pc = (*sender).message_word(0);
-                },
-                _ => {},
-            }
+                }
+                if label == FaultLabel::UnknownSyscall {
+                    target.user.x[..head.len()].copy_from_slice(head);
+                    let (gprs, rest) = tail.split_at(tail.len().min(5));
+                    target.user.x[4..4 + gprs.len()].copy_from_slice(gprs);
+                    if let Some(&pc) = rest.first() {
+                        target.user.pc = pc;
+                    }
+                    if let Some(&sp) = rest.get(1) {
+                        target.user.sp = sp;
+                    }
+                } else {
+                    target.write_fault_prefix(head, tail);
+                }
+            },
         }
     }
 }

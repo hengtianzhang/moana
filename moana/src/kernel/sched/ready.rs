@@ -56,9 +56,14 @@ impl ReadyQueues {
         }
         let group = moa_align::floor_log2(groups) as usize;
         let priority = group * 64 + moa_align::floor_log2(self.bitmap[domain][group]) as usize;
-        let thread = self.queues[domain][priority].head;
+        let queue = &mut self.queues[domain][priority];
+        let thread = queue.head;
         // SAFETY: 位图只标记非空队列，调用方独占链接。
-        unsafe { self.unlink(thread) };
+        unsafe {
+            queue.unlink(thread, ptr::null_mut());
+            let empty = queue.head.is_null();
+            self.finish_unlink(thread, domain, priority, empty);
+        }
         thread
     }
 
@@ -103,13 +108,30 @@ impl ReadyQueues {
             let priority = usize::from((*thread).priority);
             let queue = &mut self.queues[domain][priority];
             queue.unlink(thread, (*thread).ready_links.previous);
+            let empty = queue.head.is_null();
+            self.finish_unlink(thread, domain, priority, empty);
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn finish_unlink(
+        &mut self,
+        thread: *mut Tcb,
+        domain: usize,
+        priority: usize,
+        empty: bool,
+    ) {
+        // SAFETY: 调用方刚从对应队列摘下该线程，仍独占线程和位图。
+        unsafe {
             (*thread).queued = false;
             (*thread).release_at = Tick::ZERO;
-            if queue.head.is_null() {
-                self.bitmap[domain][priority / 64] &= !(1 << (priority % 64));
-                if self.bitmap[domain][priority / 64] == 0 {
-                    self.groups[domain] &= !(1 << (priority / 64));
-                }
+        }
+        if empty {
+            let group = priority / 64;
+            let bitmap = &mut self.bitmap[domain][group];
+            *bitmap &= !(1 << (priority % 64));
+            if *bitmap == 0 {
+                self.groups[domain] &= !(1 << group);
             }
         }
     }

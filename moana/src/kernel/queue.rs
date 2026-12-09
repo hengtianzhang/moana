@@ -63,10 +63,12 @@ pub(crate) trait Ring: Link {
     unsafe fn remove(thread: *mut Tcb) -> *mut Tcb {
         unsafe {
             let links = Self::links(thread);
-            let previous = (*links).previous;
             let next = (*links).next;
-            (*Self::links(previous)).next = next;
-            (*Self::links(next)).previous = previous;
+            if next != thread {
+                let previous = (*links).previous;
+                (*Self::links(previous)).next = next;
+                (*Self::links(next)).previous = previous;
+            }
             links.write(ThreadLinks::EMPTY);
             next
         }

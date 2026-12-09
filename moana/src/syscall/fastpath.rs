@@ -211,7 +211,7 @@ impl KernelState {
     ) -> IpcPath {
         // SAFETY: 入口契约保证所有可达对象有效且本核独占，提交前不修改对象。
         unsafe {
-            if (*sender).fault.label.is_some() {
+            if (*sender).fault.is_pending() {
                 return IpcPath::Slow;
             }
             let cspace = CSpaceLookup::new((*sender).cap(TcbSlot::CSpace));
@@ -306,7 +306,7 @@ impl KernelState {
             if MessageInfo::from(info).extra_caps() != 0 {
                 return None;
             }
-            if (*server).fault.label.is_some() {
+            if (*server).fault.is_pending() {
                 return None;
             }
             let sc = (*server).sc;
@@ -336,7 +336,7 @@ impl KernelState {
             }
             // SC 的链顶始终关联一个正在等待回复的调用者。
             let caller = (*reply).thread;
-            if (*caller).fault.label.is_some()
+            if (*caller).fault.is_pending()
                 || !(*caller).sc.is_null()
                 || !self.valid_vspace((*caller).cap(TcbSlot::VSpace))
                 || !self.highest_priority((*caller).priority)

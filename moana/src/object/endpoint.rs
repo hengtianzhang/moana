@@ -206,10 +206,10 @@ impl KernelState {
                 for _ in 0..8 {
                     let next = (*thread).badge_links.next;
                     Self::unlink_waiter(Endpoint::wait_queue(endpoint), thread);
-                    if (*thread).fault.label.is_none() {
-                        self.make_ready(thread);
-                    } else {
+                    if (*thread).fault.is_pending() {
                         (*thread).state = ThreadState::Inactive;
+                    } else {
+                        self.make_ready(thread);
                     }
                     if thread == tail {
                         Endpoint::remove_badge(slot, first);
@@ -237,10 +237,10 @@ mod tests {
     use core::{array, ptr};
 
     use config::TestBoard;
-    use moa_uapi::FaultLabel;
+    use moa_uapi::LookupError;
 
     use super::{Endpoint, Tcb, ThreadState};
-    use crate::kernel::KernelState;
+    use crate::kernel::{FaultState, KernelState};
 
     #[test]
     fn waiters_keep_fifo_within_each_priority() {
@@ -303,7 +303,7 @@ mod tests {
             kernel.set_priority(ptr::null_mut(), &raw mut threads[0], 100);
             assert!(threads[0].pending_send.badge_leader);
             assert!(!threads[12].pending_send.badge_leader);
-            threads[2].fault.label = Some(FaultLabel::Capability);
+            threads[2].fault = FaultState::capability(0, 0, false, LookupError::InvalidRoot);
             kernel.cancel_badged_sends::<TestBoard>(ptr::null_mut(), &raw mut endpoint, 1).unwrap();
             assert_eq!(threads[2].state, ThreadState::Inactive);
             assert_eq!(threads[14].state, ThreadState::Inactive);

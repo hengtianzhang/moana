@@ -692,8 +692,7 @@ impl KernelState {
         // SAFETY: 先取消 IPC 及调度链接，再发布停止状态。
         unsafe {
             let state = (*thread).state;
-            let fault = (*thread).fault.label;
-            if fault.is_some() {
+            if (*thread).fault.is_pending() {
                 (*thread).frame.user.pc = (*thread).fault.pc;
             } else if state != ThreadState::Inactive && state != ThreadState::Runnable {
                 (*thread).frame.user.pc = (*thread).frame.user.pc.saturating_sub(4);

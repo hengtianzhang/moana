@@ -3,7 +3,7 @@
 
 use core::ptr;
 
-use moa_uapi::{CapRights, IpcBuffer, MessageInfo, PhysAddr};
+use moa_uapi::{CapRights, IpcBuffer, PhysAddr};
 
 use crate::arch;
 use crate::kernel::CapabilityKind;
@@ -49,19 +49,6 @@ impl Tcb {
                 },
             }
         }
-    }
-
-    pub(crate) fn message_length(&self) -> usize {
-        let length = arch::word_to_usize(MessageInfo::from(self.frame.user.x[1]).nr_mrs());
-        if length <= 4 {
-            return length;
-        }
-        let max = if self.ipc_buffer(false).is_null() {
-            4
-        } else {
-            arch::word_to_usize(MessageInfo::MAX_MRS)
-        };
-        length.min(max)
     }
 
     pub(crate) const fn ipc_buffer(&self, write: bool) -> *mut IpcBuffer {

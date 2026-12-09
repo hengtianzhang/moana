@@ -47,25 +47,26 @@ impl TrapFrame {
 
     /// 按故障回复的顺序更新 PC、SP、SPSR、x0–x30 和 TLS。
     #[inline]
-    pub(crate) fn write_fault_prefix(&mut self, count: usize, mut read: impl FnMut(usize) -> u64) {
-        if count >= 1 {
-            self.user.pc = read(0);
+    pub(crate) fn write_fault_prefix(&mut self, head: &[u64], tail: &[u64]) {
+        if let Some(&pc) = head.first() {
+            self.user.pc = pc;
         }
-        if count >= 2 {
-            self.user.sp = read(1);
+        if let Some(&sp) = head.get(1) {
+            self.user.sp = sp;
         }
-        if count >= 3 {
-            self.user.spsr = read(2);
-            let gprs = (count - 3).min(self.user.x.len());
-            for (index, word) in self.user.x[..gprs].iter_mut().enumerate() {
-                *word = read(3 + index);
-            }
+        if let Some(&spsr) = head.get(2) {
+            self.user.spsr = spsr;
         }
-        if count > 34 {
-            self.user.tpidr_el0 = read(34);
+        if let Some(&x0) = head.get(3) {
+            self.user.x[0] = x0;
         }
-        if count > 34 + 1 {
-            self.user.tpidrro_el0 = read(34 + 1);
+        let (gprs, tls) = tail.split_at(tail.len().min(self.user.x.len() - 1));
+        self.user.x[1..=gprs.len()].copy_from_slice(gprs);
+        if let Some(&tpidr_el0) = tls.first() {
+            self.user.tpidr_el0 = tpidr_el0;
+        }
+        if let Some(&tpidrro_el0) = tls.get(1) {
+            self.user.tpidrro_el0 = tpidrro_el0;
         }
     }
 
@@ -121,16 +122,14 @@ mod tests {
             32, 31, 33, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
             21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 35, 36,
         ];
-        for count in [0, 1, 2, 3, 4, 34, 35, 36] {
+        for count in 0_usize..=abi.len() {
             let mut dest = TrapFrame::EMPTY;
             // SAFETY: 测试独占现场，内核保留槽是对齐的 u64。
             unsafe {
                 ptr::from_mut(&mut dest).byte_add(TrapFrame::FAULT_IP).cast::<u64>().write(99);
             }
-            dest.write_fault_prefix(count, |index| {
-                assert!(index < count);
-                abi[index]
-            });
+            let (head, tail) = abi[..count].split_at(count.min(4));
+            dest.write_fault_prefix(head, tail);
             assert_eq!(dest.fault_ip(), 99);
             assert_eq!(dest.user.pc, if count > 0 { source.user.pc } else { 0 });
             assert_eq!(dest.user.sp, if count > 1 { source.user.sp } else { 0 });
