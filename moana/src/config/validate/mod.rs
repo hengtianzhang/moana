@@ -2,6 +2,7 @@
 
 mod boot;
 mod cpu;
+mod irq;
 mod psci;
 
 pub use boot::__validate;

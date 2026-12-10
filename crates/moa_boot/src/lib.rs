@@ -109,27 +109,29 @@
 //! 将 [`BootInfo::idmap_pgd`] 安装到本核 `TTBR0_EL1` 并完成本地 TLB 同步。
 //! 内核安装自己的 `TTBR1` 并回到高地址后，停用低地址页表遍历，清空 `TTBR0_EL1`。
 //! 电源恢复使用内核分配的恒等页表。完成地址翻译切换和本地 TLB 同步后，
-//! 加载器交接的两套页表均可回收。各核须保留自己的恢复页表和恢复现场。
+//! 两套交接页表已不再使用。各核须保留自己的恢复页表和恢复现场。
 //!
 //! ## 逐核交接与回收
 //!
 //! 1. 主核在放行目标从核前准备好该核的内核映像、首个用户任务、`BootInfo`，
 //!    以及交接后仍需使用的页表。共享应用包须在第一个从核放行前准备完毕。
-//! 2. 加载器将本核 [`BootInfo::kernel_status`] 初始化为 [`KernelBootStatus::PENDING`]。
-//!    从核切到自己的栈、异常向量和页表，完成地址翻译同步并脱离加载器资源后，
+//! 2. 加载器将从核的状态初始化为 [`KernelBootStatus::PENDING`]。
+//!    从核校验配置，登记启动占用的内存并切换到自己的页表后，
 //!    通过 [`BootInfo::report_kernel_status`] 发布 [`KernelBootStatus::ACK`]。
-//!    启动失败时，从核发布错误码并停机。每个从核只发布一次最终状态。
-//! 3. 从核须保留状态字段的可写映射，双方以一致的 Normal 内存及共享属性访问该字段。
-//!    加载器主核以 `Acquire` 读到成功状态后才放行下一个从核。
-//!    收到错误码或等待超时都会终止交接。所有从核成功后，主核才进入内核。
-//! 4. 各核根据 [`BootInfo::private_ram`] 初始化物理页分配器前，
-//!    须预留内核映像、`BootInfo`、仍在使用的临时页表和首个用户任务占用的页。
-//!    内核映像范围由 [`BootInfo::kernel_phys_base`] 和内核链接符号确定。
-//!    `BootInfo` 的物理起点等于 [`BootInfo::kernel_phys_base`] 减去 [`BootInfo::byte_len`]。
-//!    头部和尾随表的物理范围止于 [`BootInfo::idmap_pgd`]。
-//!    首个用户任务的页范围由 [`BootInfo::root_task`] 中的物理地址和长度确定。
-//!    使用共享 RAM 时须保留仍在使用的 [`BootInfo::app_package`]。
-//!    主核完成本核的栈、异常向量和页表切换后，可以回收原加载器映像及其页表页。
+//!    发布 ACK 前遇到启动错误时，从核发布错误码并停机。
+//! 3. 主核以 `Acquire` 读到 ACK 后，以 `Release` 写入 [`KernelBootStatus::RELEASED`]，
+//!    结束对该从核启动块的访问，再放行下一个从核。
+//!    从核以 `Acquire` 确认该状态后，加载器不再持有其启动块。
+//!    双方须以一致的 Normal 内存和共享属性访问状态字段。
+//!    收到错误码或等待超时都会终止交接。主核在从核全部确认后进入内核，
+//!    本核的状态初始化为 `RELEASED`。
+//! 4. 启动分配须跳过内核映像、`BootInfo`、两套交接页表和根任务映像。
+//!    启动块的物理起点等于 [`BootInfo::kernel_phys_base`] 减去 [`BootInfo::byte_len`]，
+//!    头部和尾随表止于 [`BootInfo::idmap_pgd`]。
+//!    内核完成启动分配并读完启动信息后，解除启动块、交接页表和初始化段的物理保留，
+//!    再为根任务发放 Untyped。根任务进入用户态后可使用这些能力分配内存。
+//!    仍在使用的 [`BootInfo::app_package`] 须留在共享 RAM 中。
+//!    主核完成本核的栈、异常向量和页表切换后，可以回收加载器映像及其页表页。
 
 #![no_std]
 #![allow(internal_features)]
@@ -146,9 +148,11 @@ mod paging;
 mod psci;
 
 pub use bootinfo::{
-    BootCpu, BootInfo, ImageRegion, KernelBootStatus, RootTaskImage, RootTaskStack,
+    BootCpu, BootInfo, ImageRegion, KernelBootStatus, Result, RootTaskImage, RootTaskStack,
 };
-pub use config::{BootConfig, pa_range, validate_boot_config, validate_counter_frequency};
+pub use config::{
+    BootConfig, counter_frequency, pa_range, validate_boot_config, validate_counter_frequency,
+};
 pub use descriptor::{
     DESC_AF, DESC_BLOCK, DESC_CONT, DESC_DEVICE_NGNRE, DESC_INNER_SHAREABLE, DESC_NORMAL,
     DESC_NORMAL_NC, DESC_PXN, DESC_TABLE, DESC_TYPE_MASK, DESC_UXN, DESC_VALID, MAIR_ATTR,

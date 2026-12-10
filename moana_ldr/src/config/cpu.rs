@@ -35,7 +35,7 @@ impl CpuMapEntry {
         devices: &'static [PhysRange],
         spis: &'static [SpiConfig],
     ) -> Self {
-        assert!(domain_count > 0 && domain_count <= BootInfo::MAX_DOMAINS);
+        assert!(BootInfo::validate_domain_count(domain_count).is_ok());
         let ttbr0_pages = 1 + count_pud_tables(rams, 0, &mut [false; PT_ENTRIES]);
         Self { mpidr_affinity, core_group, domain_count, ttbr0_pages, rams, devices, spis }
     }

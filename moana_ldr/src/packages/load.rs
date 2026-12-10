@@ -129,6 +129,7 @@ impl<'a> PreparedPackages<'a> {
         &self,
         cpuid: usize,
         irq_count: u32,
+        primary: bool,
     ) -> (KernelLaunch, PhysAddr) {
         let images = self.plan_cpu::<C>(cpuid);
         let kernel = &images.kernel;
@@ -181,7 +182,10 @@ impl<'a> PreparedPackages<'a> {
                 cpuid: u32::try_from(cpuid).expect("BootInfo CPU ID"),
                 idmap_pgd: layout.ttbr0.start,
                 kernel_phys_base: layout.kernel.start,
-                kernel_status: AtomicU32::new(KernelBootStatus::PENDING.value()),
+                kernel_status: AtomicU32::new(
+                    if primary { KernelBootStatus::RELEASED } else { KernelBootStatus::PENDING }
+                        .value(),
+                ),
                 domain_count: cpu.domain_count(),
                 irq_count,
                 root_task: RootTaskImage {

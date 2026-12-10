@@ -2,7 +2,7 @@
 //! 加载器传给内核的启动信息。
 
 use core::sync::atomic::{AtomicU32, Ordering};
-use core::{fmt, ptr, slice};
+use core::{fmt, ptr, result, slice};
 
 use moa_elf::SegmentFlags;
 use moa_types::newtype;
@@ -51,7 +51,7 @@ pub struct RootTaskImage {
 }
 
 newtype! {
-    /// 内核启动状态字。零表示确认，`u32::MAX` 表示等待回复，其余值为内核报告的错误码。
+    /// 加载器与内核共用的交接状态字。
     pub struct KernelBootStatus(u32);
 }
 
@@ -70,10 +70,14 @@ impl KernelBootStatus {
     pub const INVALID_SUSPEND_STATE: Self = Self::from(5);
     /// 本核的硬件能力不满足内核镜像的要求。
     pub const CPU_CAP_MISMATCH: Self = Self::from(6);
-    /// 内核无法登记启动内存区间或保留已占用的物理内存。
-    pub const MEMBLOCK_FAILED: Self = Self::from(7);
     /// 本核的调度域数量超出支持范围。
-    pub const INVALID_DOMAIN_COUNT: Self = Self::from(8);
+    pub const INVALID_DOMAIN_COUNT: Self = Self::from(7);
+    /// 中断号范围、SPI 归属或 GIC 启动数据不符合交接协议。
+    pub const INVALID_IRQ_CONFIG: Self = Self::from(8);
+    /// 内核无法登记启动内存、保留在用区间或创建内核页表。
+    pub const MEMBLOCK_FAILED: Self = Self::from(9);
+    /// 加载器已读到 ACK 并结束对本核启动信息的访问。
+    pub const RELEASED: Self = Self::from(u32::MAX - 1);
     /// 等待内核回复。
     pub const PENDING: Self = Self::from(u32::MAX);
 }
@@ -88,13 +92,18 @@ impl fmt::Display for KernelBootStatus {
             Self::UNSUPPORTED_PSCI_VERSION => f.write_str("unsupported PSCI version"),
             Self::INVALID_SUSPEND_STATE => f.write_str("invalid suspend state"),
             Self::CPU_CAP_MISMATCH => f.write_str("CPU capability mismatch"),
-            Self::MEMBLOCK_FAILED => f.write_str("memblock initialization failed"),
             Self::INVALID_DOMAIN_COUNT => f.write_str("invalid scheduling domain count"),
+            Self::INVALID_IRQ_CONFIG => f.write_str("invalid interrupt configuration"),
+            Self::MEMBLOCK_FAILED => f.write_str("memblock initialization failed"),
+            Self::RELEASED => f.write_str("Released"),
             Self::PENDING => f.write_str("Pending"),
             code => write!(f, "error {}", code.value()),
         }
     }
 }
+
+/// 以内核启动状态表示错误的结果。
+pub type Result<T> = result::Result<T, KernelBootStatus>;
 
 /// 加载器按逻辑核号写入各份启动信息的 CPU 拓扑。
 #[derive(Clone, Copy, Debug)]
@@ -129,7 +138,8 @@ pub struct BootInfo {
     /// 对应内核链接基址 `__kernel_start` 的实际物理地址。
     /// 内核各 `PT_LOAD` 段使用相同的虚实地址偏移。
     pub kernel_phys_base: PhysAddr,
-    /// 加载器初始化为 [`KernelBootStatus::PENDING`]，随后以 `Acquire` 读取内核回复。
+    /// 从核由加载器初始化为 [`KernelBootStatus::PENDING`]，收到 ACK 后写入
+    /// [`KernelBootStatus::RELEASED`]。主核交接时直接初始化为 `RELEASED`。
     /// 固定头部和本字段的可写映射须独立于 `magic` 的值保持有效。
     pub kernel_status: AtomicU32,
     /// 本核开放的调度域数量，至少为一且不超过 [`Self::MAX_DOMAINS`]。
@@ -166,7 +176,20 @@ impl BootInfo {
     /// 每个内核实例支持的最大调度域数量。
     pub const MAX_DOMAINS: u32 = 16;
 
-    /// 从核在交接完成或启动失败时调用一次，以 `Release` 发布最终状态。
+    /// 校验本核开放的调度域数量。
+    ///
+    /// # Errors
+    /// 数量为零或超过 [`Self::MAX_DOMAINS`] 时返回无效域数量错误。
+    #[inline]
+    pub const fn validate_domain_count(count: u32) -> Result<()> {
+        if count > 0 && count <= Self::MAX_DOMAINS {
+            Ok(())
+        } else {
+            Err(KernelBootStatus::INVALID_DOMAIN_COUNT)
+        }
+    }
+
+    /// 内核在交接完成或启动失败时，以 `Release` 发布状态。
     pub fn report_kernel_status(&self, status: KernelBootStatus) {
         self.kernel_status.store(status.value(), Ordering::Release);
     }

@@ -4,7 +4,7 @@
 use moa_cpucap::CpuCap;
 use moa_sizes::Sizes;
 
-use crate::{IrqchipConfig, PsciConduit};
+use crate::{IrqchipConfig, KernelBootStatus, PsciConduit, Result};
 
 /// `moatargets` 为启动镜像提供的编译期配置。
 ///
@@ -95,17 +95,13 @@ pub const fn validate_boot_config<C: BootConfig>() {
     );
 }
 
-/// 核对本核通用计数器频率。
-///
-/// # Errors
-///
-/// 硬件频率与配置不符时返回实际读值，单位为 Hz。
+/// 读取本核通用计数器的硬件频率，单位为 Hz。
 ///
 /// # Panics
 ///
 /// 在非 `AArch64` 裸机目标上调用时触发。
 #[inline(always)]
-pub fn validate_counter_frequency<C: BootConfig>() -> Result<(), u32> {
+pub fn counter_frequency() -> u32 {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
             let hz: u32;
@@ -117,9 +113,22 @@ pub fn validate_counter_frequency<C: BootConfig>() -> Result<(), u32> {
                     options(nomem, nostack, preserves_flags),
                 );
             }
-            if hz == C::COUNTER_FREQUENCY_HZ { Ok(()) } else { Err(hz) }
+            hz
         }
-        _ => { let _ = C::COUNTER_FREQUENCY_HZ; unreachable!() }
+        _ => unreachable!(),
+    }
+}
+
+/// 核对读到的硬件频率与板型配置是否一致。
+///
+/// # Errors
+/// 硬件频率与配置不符时返回 [`KernelBootStatus::COUNTER_FREQUENCY_MISMATCH`]。
+#[inline]
+pub const fn validate_counter_frequency<C: BootConfig>(actual: u32) -> Result<()> {
+    if actual == C::COUNTER_FREQUENCY_HZ {
+        Ok(())
+    } else {
+        Err(KernelBootStatus::COUNTER_FREQUENCY_MISMATCH)
     }
 }
 

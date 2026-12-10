@@ -73,7 +73,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     let boot_timeout = const { C::COUNTER_FREQUENCY_HZ as u64 * KERNEL_BOOT_TIMEOUT_SECS };
     for secondary in (0..C::CPU_MAP.len()).filter(|&secondary| secondary != cpuid) {
         // SAFETY: 目标从核仍在加载器等待，装载布局已在任何放行前校验。
-        let (launch, bootinfo_pa) = unsafe { packages.load_cpu::<C>(secondary, irq_count) };
+        let (launch, bootinfo_pa) = unsafe { packages.load_cpu::<C>(secondary, irq_count, false) };
         inner_store_complete();
         LAUNCH.entry.store(launch.entry, Ordering::Relaxed);
         LAUNCH.bootinfo.store(launch.bootinfo, Ordering::Relaxed);
@@ -93,6 +93,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
                     assert!(!expired, "timed out waiting for CPU{secondary} kernel boot status");
                 },
                 KernelBootStatus::ACK => {
+                    status.store(KernelBootStatus::RELEASED.value(), Ordering::Release);
                     println!(" {} received", KernelBootStatus::ACK);
                     break;
                 },
@@ -103,7 +104,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     }
 
     // SAFETY: 全部从核均已脱离加载器，主核的装载布局已经校验。
-    let (launch, _) = unsafe { packages.load_cpu::<C>(cpuid, irq_count) };
+    let (launch, _) = unsafe { packages.load_cpu::<C>(cpuid, irq_count, true) };
 
     C::late_init();
     println!("Jumping to kernel on boot CPU{cpuid}");

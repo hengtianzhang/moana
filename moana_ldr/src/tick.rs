@@ -1,6 +1,6 @@
 //! 加载器启动阶段的虚拟计数器。
 
-use moa_boot::validate_counter_frequency;
+use moa_boot::{counter_frequency, validate_counter_frequency};
 use moa_time::NSEC_PER_SEC;
 
 use crate::config::LoaderConfig;
@@ -8,9 +8,11 @@ use crate::config::LoaderConfig;
 /// 校验板型频率与 `CNTFRQ_EL0` 一致，并输出计数周期。
 pub(crate) fn tick_init<C: LoaderConfig>() {
     let frequency = C::COUNTER_FREQUENCY_HZ;
-    if let Err(actual) = validate_counter_frequency::<C>() {
-        panic!("configured counter frequency {frequency} differs from CNTFRQ_EL0 {actual}");
-    }
+    let actual = counter_frequency();
+    assert!(
+        validate_counter_frequency::<C>(actual).is_ok(),
+        "configured counter frequency {frequency} differs from CNTFRQ_EL0 {actual}"
+    );
 
     let frequency = u64::from(frequency);
     let period = (NSEC_PER_SEC * 1_000 + frequency / 2) / frequency;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 本核的 PSCI 固件版本校验。
 
-use moa_boot::{KernelBootStatus, PsciFunction};
+use moa_boot::{KernelBootStatus, PsciFunction, Result};
 
 use crate::config::KernelConfig;
 
@@ -20,7 +20,7 @@ const EXTENDED_STATE_MASK: u32 = EXTENDED_STATE_ID_MASK | EXTENDED_POWERDOWN;
 
 /// 通过板型指定的通道查询固件版本，内核要求 PSCI 版本至少为 0.2。
 #[moa_sec_macros::init]
-pub(super) fn check<C: KernelConfig>() -> Result<(), KernelBootStatus> {
+pub(super) fn check<C: KernelConfig>() -> Result<()> {
     // SAFETY: 内核在 EL1 使用板型指定的固件通道。
     let version = unsafe { C::PSCI_CONDUIT.validate_version() }
         .map_err(|_| KernelBootStatus::UNSUPPORTED_PSCI_VERSION)?;
