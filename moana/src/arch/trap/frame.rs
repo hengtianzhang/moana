@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use core::{mem, ptr};
+use core::mem;
 
 use moa_uapi::UserContext;
 
 use super::status::{SPSR_NZCV, SPSR_SS};
+use crate::arch::INSTRUCTION_BYTES;
 
 /// EL0 的整数寄存器现场。ELR 保留硬件返回地址，SVC 的指令地址为 ELR 减 4。
 #[repr(C, align(16))]
@@ -19,16 +20,12 @@ impl TrapFrame {
     /// 用户链接寄存器 x30 在现场中的字节偏移。
     pub(super) const LR: usize = mem::offset_of!(Self, user.x) + 30 * size_of::<u64>();
     pub(super) const PC: usize = mem::offset_of!(Self, user.pc);
-    pub(crate) const FAULT_IP: usize = mem::offset_of!(Self, user) + UserContext::RESERVED_OFFSET;
     pub(super) const TPIDR_EL0: usize = mem::offset_of!(Self, user.tpidr_el0);
 
-    /// 异常入口保存的故障指令地址。
+    /// SVC 入口保存的 ELR 指向下一条指令，返回此次系统调用的指令地址。
     #[inline(always)]
-    pub(crate) const fn fault_ip(&self) -> u64 {
-        // SAFETY: 保留槽是已初始化的 u64，内核异常入口将其用作 fault_ip。
-        unsafe {
-            ptr::from_ref(&self.user).byte_add(UserContext::RESERVED_OFFSET).cast::<u64>().read()
-        }
+    pub(crate) const fn syscall_pc(&self) -> u64 {
+        self.user.pc.wrapping_sub(INSTRUCTION_BYTES)
     }
 
     /// 只保留用户提供的 NZCV，按内核的单步设置返回 `AArch64` `EL0t`。
@@ -86,7 +83,6 @@ const _: () = {
     assert!(mem::offset_of!(TrapFrame, user.sp) == 248);
     assert!(TrapFrame::PC == 256);
     assert!(mem::offset_of!(TrapFrame, user.spsr) == 264);
-    assert!(TrapFrame::FAULT_IP == 272);
     assert!(TrapFrame::TPIDR_EL0 == 280);
     assert!(mem::offset_of!(TrapFrame, user.tpidrro_el0) == 288);
     assert!(size_of::<TrapFrame>() == 304);
@@ -94,7 +90,7 @@ const _: () = {
 
 #[cfg(test)]
 mod tests {
-    use core::{array, ptr};
+    use core::array;
 
     use super::TrapFrame;
 
@@ -110,7 +106,7 @@ mod tests {
     }
 
     #[test]
-    fn register_transfer_follows_user_abi_and_preserves_fault_ip() {
+    fn register_transfer_follows_user_abi() {
         let mut source = TrapFrame::EMPTY;
         source.user.x = array::from_fn(|index| u64::try_from(index).unwrap());
         source.user.sp = 31;
@@ -124,13 +120,8 @@ mod tests {
         ];
         for count in 0_usize..=abi.len() {
             let mut dest = TrapFrame::EMPTY;
-            // SAFETY: 测试独占现场，内核保留槽是对齐的 u64。
-            unsafe {
-                ptr::from_mut(&mut dest).byte_add(TrapFrame::FAULT_IP).cast::<u64>().write(99);
-            }
             let (head, tail) = abi[..count].split_at(count.min(4));
             dest.write_fault_prefix(head, tail);
-            assert_eq!(dest.fault_ip(), 99);
             assert_eq!(dest.user.pc, if count > 0 { source.user.pc } else { 0 });
             assert_eq!(dest.user.sp, if count > 1 { source.user.sp } else { 0 });
             assert_eq!(dest.user.spsr, if count > 2 { source.user.spsr } else { 0 });

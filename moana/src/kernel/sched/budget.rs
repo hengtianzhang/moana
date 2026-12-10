@@ -294,7 +294,7 @@ mod tests {
             kernel.yield_budget(&raw mut thread);
             assert!(kernel.finish_schedule::<TestBoard>(&raw mut thread, Tick::from(3)).is_null());
             assert_eq!(sc.consumed, Tick::from(3));
-            assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(100)));
+            assert_eq!(kernel.next_deadline(ptr::null_mut()), Tick::from(100));
             assert!(kernel.finish_schedule::<TestBoard>(ptr::null_mut(), Tick::from(99)).is_null());
             assert_eq!(
                 kernel.finish_schedule::<TestBoard>(ptr::null_mut(), Tick::from(100)),

@@ -387,7 +387,7 @@ mod tests {
                 kernel.finish_schedule::<TestBoard>(ptr::null_mut(), Tick::from(50)),
                 &raw mut threads[66]
             );
-            assert_eq!(kernel.next_deadline(&raw mut threads[66]), Some(Tick::from(51)));
+            assert_eq!(kernel.next_deadline(&raw mut threads[66]), Tick::from(51));
             assert_eq!(kernel.sched.ready.domains[1].queues[4].head, &raw mut threads[65]);
             assert_eq!(kernel.sched.ready.domains[0].queues[5].head, &raw mut threads[2]);
             for i in (0..65).filter(|i| ![1, 2, 32].contains(i)) {
@@ -424,7 +424,7 @@ mod tests {
                 threads[i].state = ThreadState::Runnable;
                 kernel.bind_sc(ptr::null_mut(), &raw mut contexts[i], &raw mut threads[i]);
             }
-            assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(10)));
+            assert_eq!(kernel.next_deadline(ptr::null_mut()), Tick::from(10));
             kernel.unbind_sc_thread(&raw mut contexts[4]);
             assert_ne!(threads[0].release_height, 0);
             let ready = contexts[0].refills.configure(
@@ -439,12 +439,12 @@ mod tests {
             for (index, deadline) in [(2, 10), (1, 20), (3, 20), (0, 20)] {
                 let first = kernel.sched.release.first;
                 assert_eq!(first, &raw mut threads[index]);
-                assert_eq!(kernel.next_deadline(ptr::null_mut()), Some(Tick::from(deadline)));
+                assert_eq!(kernel.next_deadline(ptr::null_mut()), Tick::from(deadline));
                 kernel.remove_release(first);
             }
             assert_eq!(kernel.sched.release.first, ptr::null_mut());
             assert_eq!(kernel.sched.release.root, ptr::null_mut());
-            assert_eq!(kernel.next_deadline(ptr::null_mut()), None);
+            assert_eq!(kernel.next_deadline(ptr::null_mut()), Tick::MAX);
         }
     }
 }

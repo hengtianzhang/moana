@@ -5,11 +5,11 @@ use moa_uapi::{AnyObject, Cap, MessageInfo, Reply, Syscall, Waitable};
 
 use super::dispatch::finish_syscall;
 use super::exit;
-use crate::arch::{mmu, regs};
+use crate::arch::regs;
 use crate::config::KernelConfig;
 use crate::kernel::{KERNEL, KernelState};
-use crate::object::{Tcb, TcbSlot, VSpaceCap};
-use crate::syscall::{IpcPath, ReceivePath};
+use crate::object::Tcb;
+use crate::syscall::{IpcHandoff, IpcPath, ReceivePath};
 
 #[moa_sec_macros::trap]
 pub(super) extern "C" fn handle_call<C: KernelConfig>(cap: Cap<AnyObject>, info: MessageInfo) -> ! {
@@ -43,9 +43,7 @@ unsafe fn finish_ipc<C: KernelConfig>(
     // SAFETY: 入口持有本核独占状态，能力槽和交接现场由对应的快速路径验证。
     unsafe {
         match *path {
-            IpcPath::Handoff { next, badge, info, registers } => {
-                handoff(kernel, next, badge, info, registers)
-            },
+            IpcPath::Handoff(ref ipc) => handoff(kernel, ipc),
             IpcPath::Resume => exit::return_to_current(current),
             IpcPath::Invoke(slot) => {
                 kernel.handle_invocation::<C>(current, slot, op, regs::counter());
@@ -65,10 +63,8 @@ pub(super) extern "C" fn handle_reply_recv_call<C: KernelConfig>(
     unsafe {
         let mut k = KERNEL.fake_lock();
         let current = Tcb::current();
-        if let Some((next, info, registers)) =
-            k.fast_reply_recv(current, src.value(), info.value(), reply.value())
-        {
-            handoff(&mut k, next, 0, info, registers)
+        if let Some(ipc) = k.fast_reply_recv(current, src.value(), info.value(), reply.value()) {
+            handoff(&mut k, &ipc)
         }
         slow::<C>(&mut k, current)
     }
@@ -111,20 +107,17 @@ unsafe fn slow<C: KernelConfig>(k: &mut KernelState, current: *mut Tcb) -> ! {
 
 /// 短 IPC 已验证接收方地址空间，双方沿用同一调度上下文和截止点。
 #[inline(always)]
-unsafe fn handoff(
-    kernel: &mut KernelState,
-    next: *mut Tcb,
-    badge: u64,
-    info: MessageInfo,
-    registers: *const Tcb,
-) -> ! {
+unsafe fn handoff(kernel: &mut KernelState, ipc: &IpcHandoff) -> ! {
     // SAFETY: 快速 IPC 已完成所有权交接，目标不同于发起调用的线程且其 ASID 有效。
     unsafe {
-        let cap = VSpaceCap::unchecked_from((*next).cap(TcbSlot::VSpace));
-        let ttbr = cap.mmu_value();
-        let install = if kernel.context.active_mmu == ttbr { mmu::KEEP_VSPACE } else { ttbr };
-        kernel.context.active_mmu = ttbr;
-        Tcb::set_current(next);
-        exit::return_to_ipc(next, badge, info, install, registers)
+        Tcb::set_current(ipc.thread);
+        exit::return_to_ipc(
+            &mut kernel.context,
+            ipc.thread,
+            ipc.badge,
+            ipc.info,
+            ipc.ttbr,
+            ipc.registers,
+        )
     }
 }

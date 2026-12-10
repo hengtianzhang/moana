@@ -51,7 +51,7 @@ impl CacheProgress {
     const fn save(&mut self, frame: &TrapFrame, ttbr: u64, target: &CacheTarget, next: u64) {
         let &[cap, info, start, end, ..] = &frame.user.x;
         self.next = next;
-        self.pc = frame.fault_ip();
+        self.pc = frame.syscall_pc();
         self.arguments = [cap, info, start, end];
         self.send_cap = frame.user.x[7];
         self.syscall = frame.user.x[8];
@@ -68,7 +68,7 @@ impl CacheProgress {
     }
 
     pub(crate) fn is_restart(&self, frame: &TrapFrame) -> bool {
-        self.matches(frame, frame.fault_ip())
+        self.matches(frame, frame.syscall_pc())
     }
 
     #[inline(always)]

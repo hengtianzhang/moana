@@ -6,7 +6,7 @@ use moa_uapi::FaultLabel;
 use super::dispatch::finish;
 use super::{exit, status};
 use crate::arch::cpu::DebugException;
-use crate::arch::{self, cpu, mmu, regs};
+use crate::arch::{self, cpu, regs};
 use crate::config::KernelConfig;
 use crate::kernel::KERNEL;
 use crate::object::{Tcb, ThreadState};
@@ -45,7 +45,7 @@ pub(super) extern "C" fn handle_user_serror() -> ! {
         arch::__halt();
     }
     // SAFETY: EL0 异常入口已屏蔽异常并保存当前线程的现场。
-    unsafe { exit::return_to_user(Tcb::current(), mmu::KEEP_VSPACE) }
+    unsafe { exit::return_to_current(Tcb::current()) }
 }
 
 #[moa_sec_macros::trap]
@@ -53,7 +53,7 @@ unsafe fn fault<C: KernelConfig>(label: FaultLabel, details: &[u64; 3]) -> ! {
     unsafe {
         let mut k = KERNEL.fake_lock();
         let current = Tcb::current();
-        let pc = (*current).frame.fault_ip();
+        let pc = (*current).frame.user.pc;
         k.account::<C>(current, regs::counter());
         if (*current).state == ThreadState::Runnable {
             k.raise_exception(current, label, pc, details);

@@ -16,11 +16,20 @@ use crate::object::{
 };
 
 #[derive(Debug, PartialEq, Eq)]
+pub(crate) struct IpcHandoff {
+    pub(crate) thread: *mut Tcb,
+    pub(crate) badge: u64,
+    pub(crate) info: MessageInfo,
+    pub(crate) registers: *const Tcb,
+    pub(crate) ttbr: u64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum IpcPath {
     Slow,
     Invoke(*mut CapabilitySlot),
     Resume,
-    Handoff { next: *mut Tcb, badge: u64, info: MessageInfo, registers: *const Tcb },
+    Handoff(IpcHandoff),
 }
 
 pub(crate) enum ReceivePath {
@@ -284,13 +293,15 @@ impl KernelState {
                 return IpcPath::Invoke(slot);
             }
             if !(*receiver).sc.is_null()
-                || !self.valid_vspace((*receiver).cap(TcbSlot::VSpace))
                 || ((*receiver).priority < (*sender).priority
                     && !self.highest_priority((*receiver).priority))
                 || (*receiver).domain != self.sched.domains.current
             {
                 return IpcPath::Invoke(slot);
             }
+            let Some(ttbr) = self.validated_mmu((*receiver).cap(TcbSlot::VSpace)) else {
+                return IpcPath::Invoke(slot);
+            };
             let reply = (*receiver).reply;
             if reply.is_null() {
                 return IpcPath::Invoke(slot);
@@ -309,7 +320,7 @@ impl KernelState {
             SchedContext::handoff(sc, sender, receiver);
             let (info, registers) = Self::handoff_message(sender, receiver, info);
             (*receiver).state = ThreadState::Runnable;
-            IpcPath::Handoff { next: receiver, badge, info, registers }
+            IpcPath::Handoff(IpcHandoff { thread: receiver, badge, info, registers, ttbr })
         }
     }
 
@@ -328,7 +339,7 @@ impl KernelState {
         cap: u64,
         info: u64,
         reply_cap: u64,
-    ) -> Option<(*mut Tcb, MessageInfo, *const Tcb)> {
+    ) -> Option<IpcHandoff> {
         // SAFETY: 入口契约保证对象、ASID 表和队列有效且由本实例独占。
         unsafe {
             if MessageInfo::from(info).extra_caps() != 0 {
@@ -366,7 +377,6 @@ impl KernelState {
             let caller = (*reply).thread;
             if (*caller).fault.is_pending()
                 || !(*caller).sc.is_null()
-                || !self.valid_vspace((*caller).cap(TcbSlot::VSpace))
                 || !self.highest_priority((*caller).priority)
                 || (*caller).domain != self.sched.domains.current
             {
@@ -378,6 +388,7 @@ impl KernelState {
             {
                 return None;
             }
+            let ttbr = self.validated_mmu((*caller).cap(TcbSlot::VSpace))?;
 
             // 所有回退条件已检查，开始提交回复和再次接收。
             (*caller).reply = ptr::null_mut();
@@ -395,7 +406,7 @@ impl KernelState {
             SchedContext::handoff(sc, server, caller);
             let (info, registers) = Self::handoff_message(server, caller, MessageInfo::from(info));
             (*caller).state = ThreadState::Runnable;
-            Some((caller, info, registers))
+            Some(IpcHandoff { thread: caller, badge: 0, info, registers, ttbr })
         }
     }
 

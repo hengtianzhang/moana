@@ -78,7 +78,7 @@ impl KernelState {
                 self.raise_exception(
                     current,
                     FaultLabel::UnknownSyscall,
-                    (*thread).frame.user.pc.wrapping_sub(4),
+                    (*thread).frame.syscall_pc(),
                     &[0; 3],
                 );
                 return;
@@ -188,14 +188,14 @@ impl KernelState {
             if self.account::<C>(current, now) {
                 if (*current).state != ThreadState::Runnable {
                     if (*current).fault.label() == Some(FaultLabel::Timeout) {
-                        (*current).fault.pc = (*current).frame.user.pc.wrapping_sub(4);
+                        (*current).fault.pc = (*current).frame.syscall_pc();
                     }
                     return false;
                 }
                 let sc = (*current).sc;
                 if !sc.is_null() && !(*sc).refills.ready(now) {
                     self.syscall.restore_registers = true;
-                    (*current).frame.user.pc = (*current).frame.fault_ip();
+                    (*current).frame.user.pc = (*current).frame.syscall_pc();
                     return false;
                 }
             }
@@ -210,7 +210,7 @@ impl KernelState {
         unsafe {
             if self.syscall.preempted && (*thread).state == ThreadState::Runnable {
                 self.syscall.restore_registers = true;
-                (*thread).frame.user.pc = (*thread).frame.fault_ip();
+                (*thread).frame.user.pc = (*thread).frame.syscall_pc();
                 self.sched.reschedule = true;
             }
         }

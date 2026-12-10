@@ -98,7 +98,7 @@ impl KernelState {
         // SAFETY: thread 是当前有效线程，故障元数据由本核独占修改。
         unsafe {
             (*thread).fault =
-                FaultState::capability((*thread).frame.fault_ip(), address, receive, lookup);
+                FaultState::capability((*thread).frame.syscall_pc(), address, receive, lookup);
             self.send_fault(thread, FaultLabel::Capability);
         }
     }

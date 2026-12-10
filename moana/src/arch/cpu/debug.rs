@@ -282,7 +282,7 @@ pub(crate) unsafe fn debug_exception(
         let state = (*thread).debug.as_mut();
         let (kind, address, id) = match class {
             DebugException::Breakpoint => {
-                let pc = (*thread).frame.fault_ip();
+                let pc = (*thread).frame.user.pc;
                 let id = state.map_or(0, |s| {
                     let mask = KERNEL.get().context.debug.slot_counts.breakpoint_mask();
                     s.matching_id(mask, |slot| slot.address == pc)
@@ -311,13 +311,11 @@ pub(crate) unsafe fn debug_exception(
                     }
                 }
                 (*thread).frame.set_single_step(false);
-                (BreakpointType::SingleStep, (*thread).frame.fault_ip(), id)
+                (BreakpointType::SingleStep, (*thread).frame.user.pc, id)
             },
-            DebugException::BreakInstruction => (
-                BreakpointType::Instruction,
-                (*thread).frame.fault_ip(),
-                BreakpointId::NONE.value(),
-            ),
+            DebugException::BreakInstruction => {
+                (BreakpointType::Instruction, (*thread).frame.user.pc, BreakpointId::NONE.value())
+            },
         };
         Some([kind.value(), address, id])
     }

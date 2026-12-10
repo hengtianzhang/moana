@@ -51,10 +51,13 @@ const fn check_range(start: u64, end: u64) -> Result<()> {
 
 impl KernelState {
     #[inline(always)]
-    pub(crate) fn valid_vspace(&self, cap: &RawCap) -> bool {
-        let Some(vspace) = VSpaceCap::checked_from(cap) else { return false };
+    pub(crate) fn validated_mmu(&self, cap: &RawCap) -> Option<u64> {
+        let vspace = VSpaceCap::checked_from(cap)?;
         let asid = vspace.asid();
-        asid != 0 && self.vm.asids.lookup_root(asid) == cap.pointer::<u64>()
+        if asid == 0 || self.vm.asids.lookup_root(asid) != cap.pointer::<u64>() {
+            return None;
+        }
+        Some(arch::mmu_value(cap.physical_address(), asid))
     }
 
     #[inline(always)]

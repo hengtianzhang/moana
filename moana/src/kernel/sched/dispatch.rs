@@ -96,25 +96,53 @@ impl KernelState {
         }
     }
 
-    /// 下一个预算、释放或域窗口截止时刻。
+    /// 当前线程能直接继续时，返回其下一个预算、释放或域窗口截止时刻。
+    ///
+    /// # Safety
+    /// 调用方已结算预算，线程、SC 和调度队列必须有效并由本核独占。
+    #[inline(always)]
+    pub(crate) unsafe fn continuation_deadline(&self, thread: &Tcb) -> Option<Tick> {
+        if self.sched.reschedule
+            || thread.state != ThreadState::Runnable
+            || thread.queued
+            || !thread.yield_to.is_null()
+            || self.sched.pending_yields != 0
+            || thread.domain != self.sched.domains.current
+            || !self.highest_priority(thread.priority)
+        {
+            return None;
+        }
+        // SAFETY: 调用方保活线程和绑定的 SC，本核独占补充队列。
+        let sc = unsafe { thread.sc.as_ref() }?;
+        if !sc.refills.is_configured() {
+            return None;
+        }
+        // SAFETY: 已核对 SC 的补充队列已配置。
+        let head = unsafe { sc.refills.front() };
+        let now = self.sched.accounted_at;
+        if head.ready > now {
+            return None;
+        }
+        let deadline = self.sched.deadline_with_budget(head.amount);
+        (deadline > now).then_some(deadline)
+    }
+
+    /// 下一个预算、释放或域窗口截止时刻。无截止点时返回 `Tick::MAX`。
     ///
     /// # Safety
     ///
     /// 当前线程及释放队列须由本核独占且链接有效。
-    pub(crate) unsafe fn next_deadline(&self, current: *mut Tcb) -> Option<Tick> {
+    pub(crate) unsafe fn next_deadline(&self, current: *mut Tcb) -> Tick {
         // SAFETY: 调用者保证所有队列和 SC 有效。
-        let deadline = unsafe {
+        unsafe {
             if !current.is_null() {
                 let sc = (*current).sc;
                 if !sc.is_null() && (*sc).refills.is_configured() {
-                    let head = (*sc).refills.front();
-                    let deadline = self.sched.deadline_with_budget(head.amount);
-                    return (deadline != Tick::MAX).then_some(deadline);
+                    return self.sched.deadline_with_budget((*sc).refills.front().amount);
                 }
             }
-            self.sched.wall_deadline()
-        };
-        (deadline != Tick::MAX).then_some(deadline)
+        }
+        self.sched.wall_deadline()
     }
 
     /// 选择最高优先级的有预算线程，返回空指针表示本核应进入 idle。
