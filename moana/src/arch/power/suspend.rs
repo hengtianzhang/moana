@@ -6,7 +6,7 @@ use moa_time::Tick;
 use moa_uapi::ErrorCode;
 
 use super::resume::{self, Resume};
-use crate::arch::{Timer, irq, regs};
+use crate::arch::{Timer, irq, timer};
 use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
 use crate::object::Tcb;
@@ -41,7 +41,7 @@ fn wake_deadline(k: &KernelState, state: &SuspendState) -> Result<Option<Tick>> 
         return Err(InvocationError::new(ErrorCode::ResourceBusy));
     }
     let alarm = (wall != Tick::MAX).then(|| wall.saturating_sub(state.exit_ticks));
-    if alarm.is_some_and(|d| d <= regs::counter()) {
+    if alarm.is_some_and(|d| d <= timer::counter()) {
         return Err(InvocationError::new(ErrorCode::ResourceBusy));
     }
     Ok(alarm)
@@ -79,7 +79,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
             if !light {
                 k.context.fp.save_owner();
             }
-            let before = regs::counter();
+            let before = timer::counter();
             let status = if light {
                 C::PSCI_CONDUIT.invoke(PsciFunction::Suspend, u64::from(state.parameter), 0, 0)
             } else {
@@ -90,7 +90,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
             if status < 0 {
                 return Err(denied);
             }
-            paused = regs::counter().saturating_sub(before);
+            paused = timer::counter().saturating_sub(before);
             if status == 1 {
                 // 恢复入口已关闭 CNTV，与软件记录同步。
                 k.context.timer = Timer::new();
@@ -102,7 +102,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
         };
         let result = if light {
             if irq::irqchip_pending::<C>()
-                || alarm.is_some_and(|deadline| deadline <= regs::counter())
+                || alarm.is_some_and(|deadline| deadline <= timer::counter())
             {
                 Ok(0)
             } else {

@@ -28,6 +28,5 @@ pub(crate) use mmu::{
 };
 pub use power::__resume;
 pub(crate) use power::{PowerState, SleepMode, sleep};
-pub(crate) use regs::counter;
-pub(crate) use timer::Timer;
+pub(crate) use timer::{Timer, counter};
 pub(crate) use trap::{TrapFrame, begin, preemption_pending};

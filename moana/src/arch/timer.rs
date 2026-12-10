@@ -3,6 +3,14 @@
 
 use moa_time::Tick;
 
+use super::regs;
+
+/// 当前虚拟计数器的读数。
+#[inline]
+pub(crate) fn counter() -> Tick {
+    Tick::from(regs::cntvct_el0())
+}
+
 /// 最近写入本核比较器的截止点，`Tick::MAX` 表示定时器已关闭。
 #[derive(Debug)]
 #[repr(transparent)]

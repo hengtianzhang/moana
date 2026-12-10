@@ -6,7 +6,7 @@ use moa_uapi::FaultLabel;
 use super::dispatch::finish;
 use super::{exit, status};
 use crate::arch::cpu::DebugException;
-use crate::arch::{self, cpu, regs};
+use crate::arch::{self, cpu, regs, timer};
 use crate::config::KernelConfig;
 use crate::kernel::KERNEL;
 use crate::object::{Tcb, ThreadState};
@@ -54,7 +54,7 @@ unsafe fn fault<C: KernelConfig>(label: FaultLabel, details: &[u64; 3]) -> ! {
         let mut k = KERNEL.fake_lock();
         let current = Tcb::current();
         let pc = (*current).frame.user.pc;
-        k.account::<C>(current, regs::counter());
+        k.account::<C>(current, timer::counter());
         if (*current).state == ThreadState::Runnable {
             k.raise_exception(current, label, pc, details);
         }

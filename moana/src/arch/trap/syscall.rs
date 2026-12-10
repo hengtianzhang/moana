@@ -5,7 +5,7 @@ use moa_uapi::{AnyObject, Cap, MessageInfo, Reply, Syscall, Waitable};
 
 use super::dispatch::finish_syscall;
 use super::exit;
-use crate::arch::regs;
+use crate::arch::timer;
 use crate::config::KernelConfig;
 use crate::kernel::{KERNEL, KernelState};
 use crate::object::Tcb;
@@ -46,7 +46,7 @@ unsafe fn finish_ipc<C: KernelConfig>(
             IpcPath::Handoff(ref ipc) => handoff(kernel, ipc),
             IpcPath::Resume => exit::return_to_current(current),
             IpcPath::Invoke(slot) => {
-                kernel.handle_invocation::<C>(current, slot, op, regs::counter());
+                kernel.handle_invocation::<C>(current, slot, op, timer::counter());
                 finish_syscall::<C>(kernel, current)
             },
             IpcPath::Slow => slow::<C>(kernel, current),
@@ -85,7 +85,7 @@ pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
             ) => match kernel.fast_receive(current, cap.value(), op) {
                 ReceivePath::Resume => exit::return_to_current(current),
                 ReceivePath::Invoke { slot, reply_slot } => {
-                    kernel.handle_receive::<C>(current, slot, reply_slot, op, regs::counter());
+                    kernel.handle_receive::<C>(current, slot, reply_slot, op, timer::counter());
                     finish_syscall::<C>(&mut kernel, current)
                 },
             },
@@ -100,7 +100,7 @@ pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
 
 unsafe fn slow<C: KernelConfig>(k: &mut KernelState, current: *mut Tcb) -> ! {
     unsafe {
-        k.handle_syscall::<C>(current, regs::counter());
+        k.handle_syscall::<C>(current, timer::counter());
         finish_syscall::<C>(k, current)
     }
 }

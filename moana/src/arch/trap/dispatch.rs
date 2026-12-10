@@ -7,7 +7,7 @@ use moa_boot::MAX_GIC_IRQS;
 use moa_time::Tick;
 
 use super::exit;
-use crate::arch::{irq, regs};
+use crate::arch::{irq, timer};
 use crate::config::KernelConfig;
 use crate::kernel::{KERNEL, KernelState};
 use crate::object::{Tcb, TcbSlot};
@@ -28,7 +28,7 @@ pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(current: *mut Tcb) ->
 pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
     let mut kernel = unsafe { KERNEL.fake_lock() };
     unsafe {
-        kernel.sched.accounted_at = regs::counter();
+        kernel.sched.accounted_at = timer::counter();
         kernel.make_ready(thread);
         let thread = kernel.schedule(ptr::null_mut());
         kernel.context.fp.init_fp();
@@ -44,7 +44,7 @@ pub(crate) fn preemption_pending<C: KernelConfig>(kernel: &KernelState, current:
     irq::irqchip_pending::<C>() || {
         // SAFETY: 系统调用期间，当前线程及调度队列由本核独占并保持有效。
         let deadline = unsafe { kernel.next_deadline(current) };
-        deadline != Tick::MAX && regs::counter() >= deadline
+        deadline != Tick::MAX && timer::counter() >= deadline
     }
 }
 
@@ -56,7 +56,7 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
         if ack.intid >= MAX_GIC_IRQS {
             return current;
         }
-        let now = regs::counter();
+        let now = timer::counter();
         kernel.account::<C>(current, now);
         let masked = if ack.intid != u32::from(C::TIMER_INTID)
             && let Some(&state) = kernel.irq.lines.get(ack.intid as usize)
@@ -103,7 +103,7 @@ pub(super) unsafe fn finish_syscall<C: KernelConfig>(
 
 pub(super) unsafe fn finish<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb) -> ! {
     unsafe {
-        let next = kernel.finish_schedule::<C>(current, regs::counter());
+        let next = kernel.finish_schedule::<C>(current, timer::counter());
         kernel.context.timer.update(kernel.next_deadline(next));
         dispatch::<C>(kernel, next)
     }

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 内核使用的 `AArch64` 系统寄存器和字段。
 
-use moa_time::Tick;
-
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         /// 置位后禁止通过 `TTBR0_EL1` 遍历页表。
@@ -46,10 +44,4 @@ read_register!(ctr_el0, pub(super));
 read_register!(clidr_el1, pub(super));
 read_register!(esr_el1, pub(super));
 read_register!(far_el1, pub(super));
-read_register!(cntvct_el0);
-
-/// 当前虚拟计数器的读数。
-#[inline]
-pub(crate) fn counter() -> Tick {
-    Tick::from(cntvct_el0())
-}
+read_register!(cntvct_el0, pub(super));

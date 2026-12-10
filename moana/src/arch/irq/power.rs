@@ -12,7 +12,7 @@ use super::common::{
     ICENABLER, ICFGR, IGROUPR, IPRIORITYR, ISENABLER, ISPENDR, MaskWait, wait_timeout,
 };
 use super::dispatch::Irqchip;
-use crate::arch::regs;
+use crate::arch::timer;
 use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
 use crate::syscall::{InvocationError, Result};
@@ -212,7 +212,7 @@ pub(super) unsafe fn suspend_with<I: Irqchip, C: KernelConfig>(
     let timeout = const { wait_timeout::<C>() };
     // SAFETY: IRQ 已屏蔽。关停的 SPI 属于本核，返回前恢复原启用状态。
     unsafe {
-        let interrupted = || I::pending(config) || alarm.is_some_and(|d| *d <= regs::counter());
+        let interrupted = || I::pending(config) || alarm.is_some_and(|d| *d <= timer::counter());
         if interrupted() {
             return if offline { Err(busy) } else { Ok(0) };
         }

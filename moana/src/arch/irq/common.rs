@@ -4,7 +4,7 @@
 use moa_mmio::{readl_relaxed, writel_relaxed};
 use moa_time::{NSEC_PER_MSEC, Tick, TickRate, TimeNs};
 
-use crate::arch::regs;
+use crate::arch::timer;
 use crate::config::KernelConfig;
 
 pub(super) const IGROUPR: usize = 0x080;
@@ -61,14 +61,14 @@ pub(super) unsafe fn wait_bits(address: usize, mask: u32, value: u32, timeout: T
 #[cold]
 #[inline(never)]
 unsafe fn poll_bits(address: usize, mask: u32, value: u32, timeout: Tick) -> bool {
-    let start = regs::counter();
+    let start = timer::counter();
     loop {
         moa_barrier::cpu_relax();
         // SAFETY: 等待期间调用方保活状态寄存器窗口。
         if unsafe { readl_relaxed(address) } & mask == value {
             return true;
         }
-        let elapsed = Tick::from(regs::counter().value().wrapping_sub(start.value()));
+        let elapsed = Tick::from(timer::counter().value().wrapping_sub(start.value()));
         if elapsed >= timeout {
             return false;
         }
