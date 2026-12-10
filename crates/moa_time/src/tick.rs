@@ -137,6 +137,24 @@ impl TickRate {
             None => None,
         }
     }
+
+    /// tick 换算为纳秒，向下取整。结果超出 64 位时返回 64 位最大值。
+    #[inline]
+    pub const fn saturating_ticks_to_nanos_floor(&self, ticks: Tick) -> TimeNs {
+        match self.ticks_to_nanos_floor(ticks) {
+            Some(nanos) => nanos,
+            None => TimeNs::from(u64::MAX),
+        }
+    }
+
+    /// tick 换算为纳秒，向上取整。结果超出 64 位时返回 64 位最大值。
+    #[inline]
+    pub const fn saturating_ticks_to_nanos_ceil(&self, ticks: Tick) -> TimeNs {
+        match self.ticks_to_nanos_ceil(ticks) {
+            Some(nanos) => nanos,
+            None => TimeNs::from(u64::MAX),
+        }
+    }
 }
 
 #[inline]

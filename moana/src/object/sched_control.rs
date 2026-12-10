@@ -28,9 +28,8 @@ impl KernelState {
             let period_ns = TimeNs::from(request.word(1));
             let extra = request.word(2);
             let minimum = TimeNs::from(NSEC_PER_SEC.div_ceil(u64::from(C::COUNTER_FREQUENCY_HZ)));
-            let maximum = Self::tick_rate::<C>()
-                .ticks_to_nanos_floor(Tick::from(u64::MAX / 4))
-                .unwrap_or(TimeNs::from(u64::MAX));
+            let maximum =
+                Self::tick_rate::<C>().saturating_ticks_to_nanos_floor(Tick::from(u64::MAX / 4));
             let budget = Self::nanos_to_ticks::<C>(budget_ns, false)
                 .filter(|ticks| *ticks != Tick::ZERO)
                 .ok_or_else(|| InvocationError::range(minimum.value(), maximum.value()))?;

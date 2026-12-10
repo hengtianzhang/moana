@@ -57,6 +57,14 @@ fn conversions_match_wide_arithmetic() {
                     rate.ticks_to_nanos_ceil(Tick::from(input)),
                     u64::try_from((value * second).div_ceil(hz)).ok().map(TimeNs::from)
                 );
+                assert_eq!(
+                    rate.saturating_ticks_to_nanos_floor(Tick::from(input)),
+                    TimeNs::from((value * second / hz).min(max) as u64)
+                );
+                assert_eq!(
+                    rate.saturating_ticks_to_nanos_ceil(Tick::from(input)),
+                    TimeNs::from((value * second).div_ceil(hz).min(max) as u64)
+                );
             }
         }
     }

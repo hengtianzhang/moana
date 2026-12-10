@@ -66,12 +66,7 @@ impl KernelState {
                 && (*sc).refills.is_periodic()
                 && let Some(endpoint) = (*current).fault_endpoint(FaultLabel::Timeout)
             {
-                let ticks = (*sc).consumed;
-                let nanos = if ticks > const { Self::max_reply_ticks::<C>() } {
-                    TimeNs::from(u64::MAX)
-                } else {
-                    Self::reply_nanos::<C>(ticks)
-                };
+                let nanos = Self::tick_rate::<C>().saturating_ticks_to_nanos_floor((*sc).consumed);
                 self.dequeue_scheduled(current);
                 self.raise_timeout::<C>(current, endpoint, (*sc).badge, nanos);
                 return;
@@ -167,17 +162,12 @@ impl KernelState {
         }
     }
 
-    /// 将一次回复可表示的 tick 数换算成纳秒。
-    const fn reply_nanos<C: KernelConfig>(ticks: Tick) -> TimeNs {
-        Self::tick_rate::<C>().ticks_to_nanos_floor(ticks).unwrap()
-    }
-
     pub(crate) unsafe fn consumed_ns<C: KernelConfig>(sc: *mut SchedContext) -> TimeNs {
         // SAFETY: SC 有效并由本核独占；分段读取保留超出返回值的计数。
         unsafe {
             let ticks = (*sc).consumed.min(const { Self::max_reply_ticks::<C>() });
             (*sc).consumed -= ticks;
-            Self::reply_nanos::<C>(ticks)
+            Self::tick_rate::<C>().saturating_ticks_to_nanos_floor(ticks)
         }
     }
 
