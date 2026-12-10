@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 系统调用慢路径；只在需要时读取消息字。
 
+use core::ptr::NonNull;
 use core::{hint, ptr};
 
 use moa_time::Tick;
@@ -8,16 +9,16 @@ use moa_uapi::{
     CAP_ADDRESS_BITS, CapRights, ErrorCode, FaultLabel, LookupError, MessageInfo, Syscall,
 };
 
-use super::{Invocation, InvocationError, Result, invalid_cap};
+use super::{Invocation, InvocationError, ReceiveTarget, Result, invalid_cap};
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{
     CSpaceLookup, CapabilityKind, CapabilitySlot, ExtraCaps, KernelState, RawCap,
-    resolve_slot_at_depth,
+    ResolvedExtraCaps, resolve_slot_at_depth,
 };
 use crate::object::{
-    AsidPoolCap, EndpointCap, IpiSignalCap, IrqHandlerCap, NotificationCap, ReplyCap, Tcb, TcbSlot,
-    ThreadState, VSpaceCap,
+    AsidPoolCap, EndpointCap, IpiSignalCap, IrqHandlerCap, NotificationCap, Reply, ReplyCap, Tcb,
+    TcbSlot, ThreadState, VSpaceCap,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -95,6 +96,7 @@ impl KernelState {
                 },
                 Syscall::ReplyRecvCall => {
                     let reply_address = (*thread).frame.user.x[6];
+                    let mut reply = ptr::null_mut();
                     if let Ok(slot) = resolve_slot_at_depth::<C>(
                         (*thread).cap(TcbSlot::CSpace),
                         reply_address,
@@ -103,9 +105,14 @@ impl KernelState {
                         true,
                     ) && let Some(cap) = ReplyCap::checked_from(&(*slot).cap)
                     {
-                        self.send_reply::<C>(thread, cap.reply::<C>(), cap.rights(), None);
+                        let target = cap.reply::<C>();
+                        // 附带能力可能写入共享 CSpace，接收时须按最新布局查找。
+                        if MessageInfo::from((*thread).frame.user.x[1]).extra_caps() == 0 {
+                            reply = target;
+                        }
+                        self.send_reply::<C>(thread, target, cap.rights(), None);
                     }
-                    self.invoke_receive::<C>(thread, source, true, true);
+                    self.invoke_receive::<C>(thread, source, true, true, reply);
                 },
                 Syscall::TrySendRecv | Syscall::TrySendRecvCall => {
                     self.invoke_send::<C>(thread, (*thread).frame.user.x[7], syscall);
@@ -115,6 +122,7 @@ impl KernelState {
                             source,
                             true,
                             syscall == Syscall::TrySendRecvCall,
+                            ptr::null_mut(),
                         );
                     }
                 },
@@ -124,6 +132,7 @@ impl KernelState {
                         source,
                         matches!(syscall, Syscall::Recv | Syscall::RecvCall),
                         matches!(syscall, Syscall::RecvCall | Syscall::TryRecvCall),
+                        ptr::null_mut(),
                     );
                 },
                 Syscall::YieldBudget => self.yield_budget(thread),
@@ -160,26 +169,31 @@ impl KernelState {
         }
     }
 
-    /// 使用入口找到的槽继续接收。缺失的槽按完整查找规则处理。
+    /// 使用入口解析的对象继续接收。查找失败时生成完整的能力故障。
     pub(crate) unsafe fn handle_receive<C: KernelConfig>(
         &mut self,
         thread: *mut Tcb,
-        slot: *mut CapabilitySlot,
-        reply_slot: *mut CapabilitySlot,
+        target: &ReceiveTarget,
         syscall: Syscall,
         now: Tick,
     ) {
-        // SAFETY: 入口保活线程和能力槽，只在记账允许系统调用继续时使用槽。
+        // SAFETY: 入口保活线程和接收对象，记账允许继续时这些对象仍然有效。
         unsafe {
             if self.begin_syscall::<C>(thread, now) {
-                self.receive_from_slot::<C>(
-                    thread,
-                    (*thread).frame.user.x[0],
-                    slot,
-                    reply_slot,
-                    matches!(syscall, Syscall::Recv | Syscall::RecvCall),
-                    matches!(syscall, Syscall::RecvCall | Syscall::TryRecvCall),
-                );
+                let blocking = matches!(syscall, Syscall::Recv | Syscall::RecvCall);
+                match *target {
+                    ReceiveTarget::LookupFailed(address) => {
+                        // 本次记账未改变 CSpace，只重查失败地址以取得故障详情。
+                        self.receive_slot::<C>(thread, address);
+                    },
+                    ReceiveTarget::Invalid(address) => self.receive_invalid::<C>(thread, address),
+                    ReceiveTarget::Endpoint { endpoint, reply } => {
+                        self.receive_ipc::<C>(thread, endpoint, blocking, reply);
+                    },
+                    ReceiveTarget::Notification(notification) => {
+                        self.receive_signal(thread, notification, blocking);
+                    },
+                }
                 self.restart_if_preempted(thread);
             }
         }
@@ -401,14 +415,13 @@ impl KernelState {
     ) {
         // SAFETY: 所有目标均已验证，count 取自消息头。
         unsafe {
-            let buffer = (*thread).ipc_buffer(false);
-            if buffer.is_null() {
+            let Some(source) = NonNull::new((*thread).ipc_buffer(false)) else {
                 self.dispatch_ipc::<C>(thread, cap, syscall, reply, None);
                 return;
-            }
-            let mut extra = ExtraCaps::default();
+            };
+            let mut extra = ResolvedExtraCaps { slots: ExtraCaps::default(), source };
             if let Err((address, error)) =
-                Invocation::resolve_caps::<C>(thread, buffer, &mut extra[..count])
+                Invocation::resolve_caps::<C>(thread, source.as_ptr(), &mut extra.slots[..count])
             {
                 if matches!(syscall, Syscall::Send | Syscall::Call) {
                     self.capability_fault::<C>(thread, address, false, error);
@@ -426,7 +439,7 @@ impl KernelState {
         cap: &RawCap,
         syscall: Syscall,
         reply: bool,
-        extra: Option<&ExtraCaps>,
+        extra: Option<&ResolvedExtraCaps>,
     ) {
         // SAFETY: cap 是已验证的 Reply 或可发送 Endpoint，附带槽只供即时交付使用。
         unsafe {
@@ -510,32 +523,11 @@ impl KernelState {
         address: u64,
         blocking: bool,
         with_reply: bool,
-    ) {
-        // SAFETY: 组合调用的接收槽须在发送结束后重新定位。
-        unsafe {
-            self.receive_from_slot::<C>(
-                thread,
-                address,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                blocking,
-                with_reply,
-            );
-        }
-    }
-
-    unsafe fn receive_from_slot<C: KernelConfig>(
-        &mut self,
-        thread: *mut Tcb,
-        address: u64,
-        slot: *mut CapabilitySlot,
-        reply_slot: *mut CapabilitySlot,
-        blocking: bool,
-        with_reply: bool,
+        mut reply: *mut Reply,
     ) {
         // SAFETY: thread 和 CSpace 有效；失败在修改接收队列前转为能力故障。
         unsafe {
-            let slot = if slot.is_null() { self.receive_slot::<C>(thread, address) } else { slot };
+            let slot = self.receive_slot::<C>(thread, address);
             if slot.is_null() {
                 return;
             }
@@ -546,13 +538,9 @@ impl KernelState {
             }
             match cap.kind() {
                 Some(CapabilityKind::Endpoint) => {
-                    let reply = if with_reply {
+                    if with_reply && reply.is_null() {
                         let address = (*thread).frame.user.x[6];
-                        let slot = if reply_slot.is_null() {
-                            self.receive_slot::<C>(thread, address)
-                        } else {
-                            reply_slot
-                        };
+                        let slot = self.receive_slot::<C>(thread, address);
                         if slot.is_null() {
                             return;
                         }
@@ -560,10 +548,8 @@ impl KernelState {
                             self.receive_invalid::<C>(thread, address);
                             return;
                         };
-                        cap.reply::<C>()
-                    } else {
-                        ptr::null_mut()
-                    };
+                        reply = cap.reply::<C>();
+                    }
                     self.receive_ipc::<C>(
                         thread,
                         EndpointCap::unchecked_from(cap).endpoint::<C>(),
@@ -602,6 +588,8 @@ impl KernelState {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     unsafe fn receive_invalid<C: KernelConfig>(&mut self, thread: *mut Tcb, address: u64) {
         // SAFETY: 同 receive_slot；类型和权限错误采用缺失能力故障布局。
         unsafe {

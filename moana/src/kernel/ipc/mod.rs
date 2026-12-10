@@ -9,4 +9,4 @@ mod transfer;
 mod wait;
 
 pub(crate) use endpoint::PendingSend;
-pub(crate) use transfer::ExtraCaps;
+pub(crate) use transfer::{ExtraCaps, ResolvedExtraCaps};

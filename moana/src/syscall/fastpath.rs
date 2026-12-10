@@ -11,8 +11,8 @@ use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{CSpaceLookup, CapabilityKind, CapabilitySlot, KernelState, RawCap};
 use crate::object::{
-    Endpoint, EndpointCap, FrameCap, IpiSignalCap, IrqHandlerCap, NotificationCap, Reply, ReplyCap,
-    SchedContext, Tcb, TcbSlot, ThreadState, VSpaceCap,
+    Endpoint, EndpointCap, FrameCap, IpiSignalCap, IrqHandlerCap, Notification, NotificationCap,
+    Reply, ReplyCap, SchedContext, Tcb, TcbSlot, ThreadState, VSpaceCap,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -32,9 +32,11 @@ pub(crate) enum IpcPath {
     Handoff(IpcHandoff),
 }
 
-pub(crate) enum ReceivePath {
-    Resume,
-    Invoke { slot: *mut CapabilitySlot, reply_slot: *mut CapabilitySlot },
+pub(crate) enum ReceiveTarget {
+    LookupFailed(u64),
+    Invalid(u64),
+    Endpoint { endpoint: *mut Endpoint, reply: *mut Reply },
+    Notification(*mut Notification),
 }
 
 impl KernelState {
@@ -172,56 +174,61 @@ impl KernelState {
     }
 
     /// 通知可立即消费或非阻塞轮询为空时，当前线程继续使用同一个 SC。
-    /// 需要排队、取消旧回复或唤醒发送者时，交给完整 IPC 路径。
+    /// 需要排队、取消旧回复或唤醒发送者时，返回完整 IPC 路径所需的目标。
     #[inline(always)]
     pub(crate) unsafe fn fast_receive<C: KernelConfig>(
         &mut self,
         thread: *mut Tcb,
         address: u64,
         syscall: Syscall,
-    ) -> ReceivePath {
+    ) -> Option<ReceiveTarget> {
         // SAFETY: 当前运行线程独占寄存器现场。修改前核对能力与等待对象状态。
         unsafe {
             let cspace = CSpaceLookup::<C>::new((*thread).cap(TcbSlot::CSpace));
             let slot = cspace.find_slot(address);
-            let mut reply_slot = ptr::null_mut();
             if slot.is_null() {
-                return ReceivePath::Invoke { slot, reply_slot };
+                return Some(ReceiveTarget::LookupFailed(address));
             }
             let cap = &(*slot).cap;
             let poll = matches!(syscall, Syscall::TryRecv | Syscall::TryRecvCall);
+            let mut reply = ptr::null_mut();
             let (notification, endpoint) = if cap.permits(CapabilityKind::Endpoint, CapRights::READ)
             {
+                let endpoint = EndpointCap::unchecked_from(cap).endpoint::<C>();
                 if matches!(syscall, Syscall::RecvCall | Syscall::TryRecvCall) {
-                    reply_slot = cspace.find_slot((*thread).frame.user.x[6]);
+                    let reply_address = (*thread).frame.user.x[6];
+                    let reply_slot = cspace.find_slot(reply_address);
                     if reply_slot.is_null() {
-                        return ReceivePath::Invoke { slot, reply_slot };
+                        return Some(ReceiveTarget::LookupFailed(reply_address));
                     }
-                    let Some(reply) = ReplyCap::checked_from(&(*reply_slot).cap) else {
-                        return ReceivePath::Invoke { slot, reply_slot };
+                    let Some(cap) = ReplyCap::checked_from(&(*reply_slot).cap) else {
+                        return Some(ReceiveTarget::Invalid(reply_address));
                     };
-                    if !(*reply.reply::<C>()).thread.is_null() {
-                        return ReceivePath::Invoke { slot, reply_slot };
+                    reply = cap.reply::<C>();
+                    if !(*reply).thread.is_null() {
+                        return Some(ReceiveTarget::Endpoint { endpoint, reply });
                     }
                 }
-                ((*thread).notification, EndpointCap::unchecked_from(cap).endpoint::<C>())
+                ((*thread).notification, endpoint)
             } else if cap.permits(CapabilityKind::Notification, CapRights::READ) {
                 let notification = NotificationCap::unchecked_from(cap).notification::<C>();
                 if !(*notification).bound.is_null() && (*notification).bound != thread {
-                    return ReceivePath::Invoke { slot, reply_slot };
+                    return Some(ReceiveTarget::Invalid(address));
                 }
                 (notification, ptr::null_mut())
             } else {
-                return ReceivePath::Invoke { slot, reply_slot };
+                return Some(ReceiveTarget::Invalid(address));
             };
             if !notification.is_null() && (*notification).pending {
                 self.take_signal(thread, notification);
-                ReceivePath::Resume
+                None
             } else if poll && (endpoint.is_null() || !(*endpoint).sending) {
                 (*thread).frame.user.x[0] = 0;
-                ReceivePath::Resume
+                None
+            } else if endpoint.is_null() {
+                Some(ReceiveTarget::Notification(notification))
             } else {
-                ReceivePath::Invoke { slot, reply_slot }
+                Some(ReceiveTarget::Endpoint { endpoint, reply })
             }
         }
     }

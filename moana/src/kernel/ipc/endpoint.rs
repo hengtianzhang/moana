@@ -3,8 +3,9 @@
 
 use moa_uapi::CapRights;
 
+use super::ResolvedExtraCaps;
 use crate::config::KernelConfig;
-use crate::kernel::{ExtraCaps, KernelState, RawCap};
+use crate::kernel::{KernelState, RawCap};
 use crate::object::{Endpoint, EndpointCap, Reply, Tcb, ThreadState};
 
 /// 线程阻塞在 Endpoint 发送队列时保留的参数。
@@ -35,7 +36,7 @@ impl KernelState {
         blocking: bool,
         call: bool,
         donate: bool,
-        extra: Option<&ExtraCaps>,
+        extra: Option<&ResolvedExtraCaps>,
     ) {
         // SAFETY: 调用方已验证 Endpoint 能力及写权限，队列和线程由本核独占。
         unsafe {

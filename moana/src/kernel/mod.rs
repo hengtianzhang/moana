@@ -15,7 +15,7 @@ pub(crate) use cap::{
     resolve_slot_at_depth, update_data,
 };
 pub(crate) use fault::FaultState;
-pub(crate) use ipc::{ExtraCaps, PendingSend};
+pub(crate) use ipc::{ExtraCaps, PendingSend, ResolvedExtraCaps};
 pub(crate) use irq::spi_is_routed;
 pub(crate) use queue::{Badge, Ring, ThreadLinks, WaitQueue};
 pub(crate) use sched::{DomainEntry, ReadyDomain, ReadyQueues};

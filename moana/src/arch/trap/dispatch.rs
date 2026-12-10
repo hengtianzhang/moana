@@ -22,7 +22,7 @@ pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(current: *mut Tcb) ->
         if !next.is_null() && current == next {
             exit::return_to_current(next)
         }
-        dispatch::<C>(&mut kernel, next)
+        dispatch::<C>(&mut kernel, current, next)
     }
 }
 
@@ -39,7 +39,7 @@ pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
         irq::irqchip_unmask::<C>(kernel.cpuid, u32::from(C::TIMER_INTID));
         let deadline = kernel.next_deadline(thread);
         kernel.context.timer.update(deadline);
-        dispatch::<C>(&mut kernel, thread)
+        dispatch::<C>(&mut kernel, ptr::null_mut(), thread)
     }
 }
 
@@ -106,7 +106,7 @@ pub(super) unsafe fn finish_syscall<C: KernelConfig>(
             if !kernel.syscall.restore_registers {
                 exit::return_to_current(thread)
             }
-            dispatch::<C>(kernel, thread);
+            dispatch::<C>(kernel, thread, thread);
         }
         finish::<C>(kernel, thread)
     }
@@ -116,15 +116,23 @@ pub(super) unsafe fn finish<C: KernelConfig>(kernel: &mut KernelState, current: 
     unsafe {
         let (next, deadline) = kernel.finish_schedule::<C>(current, timer::counter());
         kernel.context.timer.update(deadline);
-        dispatch::<C>(kernel, next)
+        dispatch::<C>(kernel, current, next)
     }
 }
 
 /// 无可运行线程时等待中断，然后安装所选线程及其地址空间。
-unsafe fn dispatch<C: KernelConfig>(kernel: &mut KernelState, mut next: *mut Tcb) -> ! {
+unsafe fn dispatch<C: KernelConfig>(
+    kernel: &mut KernelState,
+    mut current: *mut Tcb,
+    mut next: *mut Tcb,
+) -> ! {
+    // SAFETY: current 是调用方在入口取得的线程，进入空闲后本核不再持有当前线程。
     unsafe {
         if next.is_null() {
-            Tcb::set_current(ptr::null_mut());
+            if !current.is_null() {
+                current = ptr::null_mut();
+                Tcb::set_current(current);
+            }
             while next.is_null() {
                 wait_irq();
                 next = interrupt::<C>(kernel, ptr::null_mut());
@@ -132,7 +140,7 @@ unsafe fn dispatch<C: KernelConfig>(kernel: &mut KernelState, mut next: *mut Tcb
         }
         let ttbr =
             kernel.validated_mmu::<C>((*next).cap(TcbSlot::VSpace)).unwrap_or(kernel.vm.empty_mmu);
-        if Tcb::current() != next {
+        if current != next {
             Tcb::set_current(next);
         }
         exit::return_to_user(&mut kernel.context, next, ttbr)

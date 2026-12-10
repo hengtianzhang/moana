@@ -99,8 +99,7 @@ impl KernelState {
         unsafe {
             let sc = (*thread).sc;
             if !sc.is_null() && !(*sc).notification.is_null() && (*(*sc).notification).sc == sc {
-                self.remove_release(thread);
-                self.dequeue_ready(thread);
+                self.dequeue_scheduled(thread);
                 (*sc).owner = ptr::null_mut();
                 (*thread).sc = ptr::null_mut();
             }

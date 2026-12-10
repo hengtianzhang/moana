@@ -9,7 +9,7 @@ use crate::arch::timer;
 use crate::config::KernelConfig;
 use crate::kernel::{KERNEL, KernelState};
 use crate::object::Tcb;
-use crate::syscall::{IpcHandoff, IpcPath, ReceivePath};
+use crate::syscall::{IpcHandoff, IpcPath};
 
 #[moa_sec_macros::trap]
 pub(super) extern "C" fn handle_call<C: KernelConfig>(cap: Cap<AnyObject>, info: MessageInfo) -> ! {
@@ -84,12 +84,12 @@ pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
         match Syscall::try_from(number) {
             Some(
                 op @ (Syscall::Recv | Syscall::TryRecv | Syscall::RecvCall | Syscall::TryRecvCall),
-            ) => match kernel.fast_receive::<C>(current, cap.value(), op) {
-                ReceivePath::Resume => exit::return_to_current(current),
-                ReceivePath::Invoke { slot, reply_slot } => {
-                    kernel.handle_receive::<C>(current, slot, reply_slot, op, timer::counter());
-                    finish_syscall::<C>(&mut kernel, current)
-                },
+            ) => {
+                let Some(target) = kernel.fast_receive::<C>(current, cap.value(), op) else {
+                    exit::return_to_current(current)
+                };
+                kernel.handle_receive::<C>(current, &target, op, timer::counter());
+                finish_syscall::<C>(&mut kernel, current)
             },
             Some(Syscall::TrySend) => {
                 let path = KernelState::fast_try_send::<C>(current, cap.value());

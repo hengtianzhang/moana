@@ -5,8 +5,9 @@ use core::ptr;
 
 use moa_uapi::CapRights;
 
+use super::ResolvedExtraCaps;
 use crate::config::KernelConfig;
-use crate::kernel::{ExtraCaps, KernelState};
+use crate::kernel::KernelState;
 use crate::object::{Reply, SchedContext, Tcb, ThreadState};
 
 impl KernelState {
@@ -38,8 +39,7 @@ impl KernelState {
             }
             let sc = (*sender).sc;
             if donate && !sc.is_null() && (*receiver).sc.is_null() {
-                self.remove_release(sender);
-                self.dequeue_ready(sender);
+                self.dequeue_scheduled(sender);
                 if can_reply {
                     Reply::push(reply, sc);
                 }
@@ -53,7 +53,7 @@ impl KernelState {
         sender: *mut Tcb,
         reply: *mut Reply,
         rights: CapRights,
-        extra: Option<&ExtraCaps>,
+        extra: Option<&ResolvedExtraCaps>,
     ) {
         // SAFETY: cap 已被检查为有效 Reply 能力，其调用链由本核独占维护。
         unsafe {
@@ -100,8 +100,7 @@ impl KernelState {
             if return_sc && !sc.is_null() && (*thread).sc.is_null() {
                 let owner = (*sc).owner;
                 if !owner.is_null() {
-                    self.remove_release(owner);
-                    self.dequeue_ready(owner);
+                    self.dequeue_scheduled(owner);
                 }
                 SchedContext::handoff(sc, owner, thread);
             }

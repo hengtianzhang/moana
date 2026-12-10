@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 消息字与附带能力传递，保持寄存器前缀和单接收槽语义。
 
-use core::ptr;
+use core::ptr::{self, NonNull};
 
 use moa_uapi::{Badge, CapRights, IpcBuffer, MessageInfo};
 
@@ -11,6 +11,13 @@ use crate::kernel::{CSpaceLookup, CapabilitySlot, KernelState, resolve_slot_at_d
 use crate::object::{Endpoint, EndpointCap, Tcb, TcbSlot};
 
 pub(crate) type ExtraCaps = [*mut CapabilitySlot; arch::word_to_usize(MessageInfo::MAX_EXTRA_CAPS)];
+
+/// 发送入口读到的 IPC buffer 及其中已解析的槽，只供同次调用即时交付。
+#[repr(C)]
+pub(crate) struct ResolvedExtraCaps {
+    pub(crate) slots: ExtraCaps,
+    pub(crate) source: NonNull<IpcBuffer>,
+}
 
 impl KernelState {
     /// 只覆盖接收方实际收到的寄存器消息字，保留剩余的寄存器现场。
@@ -82,7 +89,7 @@ impl KernelState {
         endpoint: *mut Endpoint,
         badge: u64,
         rights: CapRights,
-        mut extra: Option<&ExtraCaps>,
+        mut extra: Option<&ResolvedExtraCaps>,
     ) {
         // SAFETY: 发送方与接收方是有效线程，后备 Frame 能力由内核保活。
         unsafe {
@@ -104,7 +111,11 @@ impl KernelState {
                 (*receiver).frame.user.x[1] = delivered.value();
                 return;
             }
-            let source = (*sender).ipc_buffer(false);
+            let source = if let Some(extra) = extra {
+                extra.source.as_ptr()
+            } else {
+                (*sender).ipc_buffer(false)
+            };
             let target = (*receiver).ipc_buffer(true);
             let has_buffers = !source.is_null() && !target.is_null();
             let length = if requested <= 4 {
@@ -120,8 +131,8 @@ impl KernelState {
             if has_buffers && rights.contains(CapRights::GRANT) {
                 let mut cspace = None;
                 for index in 0..arch::word_to_usize(info.extra_caps()) {
-                    let slot = if let Some(slots) = extra {
-                        slots[index]
+                    let slot = if let Some(extra) = extra {
+                        extra.slots[index]
                     } else {
                         cspace
                             .get_or_insert_with(|| {
