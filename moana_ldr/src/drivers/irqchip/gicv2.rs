@@ -7,7 +7,7 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use moa_boot::{FIRST_SPI, GicV2Config, MAX_GIC_IRQS, MmioRanges};
+use moa_boot::{FIRST_PPI, FIRST_SPI, GicV2Config, MAX_GIC_IRQS, MmioRanges};
 use moa_mmio::{readl_relaxed, writel, writel_relaxed};
 use moa_sync::InitOnce;
 use moa_uapi::PhysRange;
@@ -33,7 +33,8 @@ const GIC_DIST_SGI_PENDING_CLEAR: usize = 0xf10;
 const GICD_ENABLE: u32 = 1;
 const GICD_TYPER_LINES_MASK: u32 = 0x1f;
 const GICD_TYPER_CPU_NUMBER_MASK: u32 = 0xe0;
-const GICD_INT_DEF_PRI_X4: u32 = 0xa0a0_a0a0;
+const GICD_INT_DEF_PRI_X4: u32 = u32::from_le_bytes([GicV2Config::DEFAULT_PRIORITY; 4]);
+const GICD_SGI_MASKED_PRI_X4: u32 = u32::from_le_bytes([GicV2Config::MASKED_SGI_PRIORITY; 4]);
 const GICD_INT_EN_SET_SGI: u32 = 0x0000_ffff;
 const GICD_INT_EN_CLR_PPI: u32 = 0xffff_0000;
 
@@ -45,6 +46,7 @@ const GIC_CPU_IDENT: usize = 0x0fc;
 const GICC_ENABLE: u32 = 1;
 const GICC_INT_PRI_THRESHOLD: u32 = 0xf0;
 const GICC_DIS_BYPASS_MASK: u32 = 0x1e0;
+const GICC_EOIMODE: u32 = 1 << 9;
 const GICC_IIDR_ARCH_SHIFT: u32 = 16;
 const GICC_IIDR_ARCH_MASK: u32 = 0xf << GICC_IIDR_ARCH_SHIFT;
 const GICC_IIDR_MASK: u32 = 0x00ff_0fff;
@@ -130,7 +132,7 @@ impl Irqchip for GicV2 {
         irq_count
     }
 
-    /// 配置本核接口和优先级，启用 SGI，并记录硬件目标位。
+    /// 配置本核接口和优先级，记录硬件目标位。
     ///
     /// # Safety
     /// 全局初始化须已完成并对本核可见。须在本核 IRQ 屏蔽时调用，
@@ -156,12 +158,10 @@ impl Irqchip for GicV2 {
                 }
             }
 
-            // GICC_PMR 只允许数值小于 0xf0 的优先级通过，默认值 0xa0 可以通过。
             writel_relaxed(cpu + GIC_CPU_PRIMASK, GICC_INT_PRI_THRESHOLD);
-            // GICC_CTLR 仅保留已有的 bypass 禁用位并置使能位。
-            // EOImode 清零后，写 GICC_EOIR 同时降低运行优先级和清除该中断的 active。
+            // 保留 bypass 禁用位，将降优先级和去激活分开。
             let bypass = readl_relaxed(cpu + GIC_CPU_CTRL) & GICC_DIS_BYPASS_MASK;
-            writel(cpu + GIC_CPU_CTRL, bypass | GICC_ENABLE);
+            writel(cpu + GIC_CPU_CTRL, bypass | GICC_ENABLE | GICC_EOIMODE);
         }
     }
 
@@ -302,13 +302,16 @@ unsafe fn gic_cpu_config(dist: usize) {
 
         // CPENDSGIR 每条 SGI 有一个来源字节。写 0xff 清除所有来源核的 pending，
         // 再通过 ISENABLER 启用 SGI 0 至 15。
-        for offset in (0..16).step_by(4) {
+        for offset in (0..FIRST_PPI).step_by(4) {
             writel_relaxed(dist + GIC_DIST_SGI_PENDING_CLEAR + offset, u32::MAX);
         }
         writel_relaxed(dist + GIC_DIST_ENABLE_SET, GICD_INT_EN_SET_SGI);
 
-        // 给本核的 SGI 和 PPI 设置默认优先级 0xa0。
-        for intid in (0..FIRST_SPI).step_by(4) {
+        // 部分实现的 SGI 始终启用，通过优先级屏蔽，首次用户 Ack 时恢复。
+        for intid in (0..FIRST_PPI).step_by(4) {
+            writel_relaxed(dist + GIC_DIST_PRI + intid, GICD_SGI_MASKED_PRI_X4);
+        }
+        for intid in (FIRST_PPI..FIRST_SPI).step_by(4) {
             writel_relaxed(dist + GIC_DIST_PRI + intid, GICD_INT_DEF_PRI_X4);
         }
     }

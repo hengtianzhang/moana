@@ -9,9 +9,9 @@ use moa_sizes::Sizes;
 use moa_time::Tick;
 use moa_uapi::IpiNumber;
 
-use super::common::{self, MaskWait};
+use super::common::{self, ICENABLER, wait_rwp};
 use super::dispatch::{IrqAck, Irqchip};
-use super::power::{self, LocalBank, SpiBank};
+use super::power::{self, IrqchipPower, LocalBank, SpiBank};
 use crate::arch;
 
 const GICD_IROUTER: usize = 0x6000;
@@ -70,16 +70,6 @@ impl GicV3 {
 impl Irqchip for GicV3 {
     type Config = GicV3Config;
     type IpiTarget = SgiTarget;
-    type LocalSnapshot = LocalSnapshot;
-    type SpiRoutes = [u64; 32];
-
-    const DISTRIBUTOR_RWP: u32 = GICD_RWP;
-    const DISTRIBUTOR_GROUPS: u32 = 0b111;
-
-    #[inline(always)]
-    fn distributor(config: &Self::Config) -> usize {
-        arch::phys_to_device(config.distributor())
-    }
 
     #[inline(always)]
     unsafe fn acknowledge(_: &Self::Config) -> IrqAck {
@@ -98,13 +88,12 @@ impl Irqchip for GicV3 {
     }
 
     #[inline(always)]
-    unsafe fn end(_: &Self::Config, ack: IrqAck) {
+    unsafe fn handoff(_: &Self::Config, ack: IrqAck) {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 use core::arch::asm;
 
-                moa_barrier::system_complete();
-                // SAFETY: token 来自本次确认操作，EOImode=0。
+                // SAFETY: token 来自本次确认操作，EOImode=1 时只降低优先级。
                 unsafe {
                     asm!("msr icc_eoir1_el1, {irq}", "isb", irq = in(reg) u64::from(ack.token), options(nostack));
                 }
@@ -114,33 +103,59 @@ impl Irqchip for GicV3 {
     }
 
     #[inline(always)]
-    unsafe fn pending(_: &Self::Config) -> bool {
+    unsafe fn end(_: &Self::Config, token: u32) {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 use core::arch::asm;
 
-                use moa_boot::MAX_GIC_IRQS;
+                // SAFETY: 此令牌对应已降优先级的本核 active 中断。
+                unsafe {
+                    asm!("msr icc_dir_el1, {irq}", "isb", irq = in(reg) u64::from(token), options(nostack));
+                }
+            }
+            _ => { let _ = token; unreachable!() },
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn pending(_: &Self::Config) -> u32 {
+        cfg_select! {
+            all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+                use core::arch::asm;
 
                 let irq: u64;
                 // SAFETY: 系统寄存器接口已启用，HPPIR 只查询待处理状态。
                 unsafe { asm!("mrs {}, icc_hppir1_el1", out(reg) irq, options(nostack)) };
-                (irq & 0xff_ffff) < u64::from(MAX_GIC_IRQS)
+                (irq & 0xff_ffff) as u32
             }
             _ => unreachable!(),
         }
     }
 
     #[inline(always)]
-    unsafe fn mask(config: &Self::Config, cpuid: usize, intid: u32) -> Option<MaskWait> {
-        let (base, wait) = irq_registers(config, cpuid, intid);
+    unsafe fn mask(config: &Self::Config, cpuid: usize, intid: u32, timeout: Tick) {
         // SAFETY: 调用方保证中断号有效，SGI/PPI 使用本核独占的重分发器。
-        unsafe { common::set_masked(base, intid, true) };
-        Some(wait)
+        unsafe {
+            if (intid as usize) < FIRST_SPI {
+                let rd = redistributor(config, cpuid);
+                common::set_masked(rd + GICR_SGI_OFFSET, intid, true);
+                wait_rwp(rd, GICR_RWP, timeout);
+            } else {
+                let dist = Self::distributor(config);
+                common::set_masked(dist, intid, true);
+                wait_rwp(dist, GICD_RWP, timeout);
+            }
+        }
+        moa_barrier::system_complete();
     }
 
     #[inline(always)]
     unsafe fn unmask(config: &Self::Config, cpuid: usize, intid: u32) {
-        let (base, _) = irq_registers(config, cpuid, intid);
+        let base = if (intid as usize) < FIRST_SPI {
+            redistributor(config, cpuid) + GICR_SGI_OFFSET
+        } else {
+            Self::distributor(config)
+        };
         // SAFETY: 调用方保证中断号有效，SGI/PPI 使用本核独占的重分发器。
         unsafe { common::set_masked(base, intid, false) };
     }
@@ -180,6 +195,28 @@ impl Irqchip for GicV3 {
         moa_barrier::context_sync();
         if !local_only {
             moa_barrier::system_complete();
+        }
+    }
+}
+
+impl IrqchipPower for GicV3 {
+    type LocalSnapshot = LocalSnapshot;
+    type SpiRoutes = [u64; 32];
+
+    const DISTRIBUTOR_RWP: u32 = GICD_RWP;
+    const DISTRIBUTOR_GROUPS: u32 = 0b111;
+
+    #[inline(always)]
+    fn distributor(config: &Self::Config) -> usize {
+        arch::phys_to_device(config.distributor())
+    }
+
+    unsafe fn mask_local(config: &Self::Config, cpuid: usize, mask: u32, timeout: Tick) {
+        let rd = redistributor(config, cpuid);
+        // SAFETY: 当前核独占本地重分发器。
+        unsafe {
+            writel_relaxed(rd + GICR_SGI_OFFSET + ICENABLER, mask);
+            wait_rwp(rd, GICR_RWP, timeout);
         }
     }
 
@@ -240,7 +277,7 @@ impl Irqchip for GicV3 {
                     writel_relaxed(sgi + common::ISPENDR, pending);
                 }
             });
-            MaskWait { status: rd, rwp: GICR_RWP }.complete(timeout);
+            wait_rwp(rd, GICR_RWP, timeout);
             restore_cpu_interface(saved);
         }
         moa_barrier::system_complete();
@@ -286,17 +323,6 @@ impl Irqchip for GicV3 {
                 },
             );
         }
-    }
-}
-
-#[inline(always)]
-fn irq_registers(config: &GicV3Config, cpuid: usize, intid: u32) -> (usize, MaskWait) {
-    if (intid as usize) < FIRST_SPI {
-        let rd = redistributor(config, cpuid);
-        (rd + GICR_SGI_OFFSET, MaskWait { status: rd, rwp: GICR_RWP })
-    } else {
-        let dist = GicV3::distributor(config);
-        (dist, MaskWait { status: dist, rwp: GICD_RWP })
     }
 }
 

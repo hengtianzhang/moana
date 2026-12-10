@@ -13,9 +13,18 @@ use crate::kernel::{Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap, sp
 use crate::syscall::{Invocation, InvocationError, Result};
 
 #[derive(Debug)]
+#[repr(u32)]
+pub(crate) enum IrqStatus {
+    /// 首次启用前，或电源转换将中断转为屏蔽后。Retype 清零得到此状态。
+    Disabled = 0,
+    Enabled,
+    /// 已降优先级，保留 IAR 原始令牌供用户 Ack 时去激活。
+    AwaitingAck(u32),
+}
+
+#[derive(Debug)]
 pub(crate) struct IrqState {
-    /// 自上次交付以来，handler 已经请求 GIC 使能此中断。
-    pub(crate) enabled_by_ack: bool,
+    pub(crate) status: IrqStatus,
     pub(crate) notification: CapabilitySlot,
 }
 
@@ -130,11 +139,17 @@ impl KernelState {
     pub(crate) unsafe fn ack_irq<C: KernelConfig>(&mut self, handler: &IrqHandlerCap) {
         // SAFETY: 当前核独占由 handler 保活的 IRQ 状态和对应的 GIC 路由。
         unsafe {
-            let state = handler.state();
-            if !(*state).enabled_by_ack {
-                arch::irqchip_unmask::<C>(self.cpuid, handler.intid());
-                (*state).enabled_by_ack = true;
+            let state = &mut *handler.state();
+            match state.status {
+                IrqStatus::Disabled => arch::irqchip_unmask::<C>(self.cpuid, handler.intid()),
+                IrqStatus::Enabled => return,
+                IrqStatus::AwaitingAck(token) => {
+                    // 设备侧中断源的清除写须先于 DIR 完成。
+                    moa_barrier::system_complete();
+                    arch::irqchip_end::<C>(token);
+                },
             }
+            state.status = IrqStatus::Enabled;
         }
     }
 
@@ -143,13 +158,19 @@ impl KernelState {
         current: *mut Tcb,
         handler: &IrqHandlerCap,
     ) -> Result<()> {
-        let irq = handler.intid();
+        let intid = handler.intid();
         // SAFETY: 最后一份 handler 删除时，本核独占归属表和对应的通知槽。
         unsafe {
-            arch::irqchip_mask_sync::<C>(self.cpuid, irq);
-            let state = handler.state();
-            self.delete_slot::<C>(current, &raw mut (*state).notification)?;
-            self.irq.lines[irq as usize] = ptr::null_mut();
+            let state = &mut *handler.state();
+            if !matches!(state.status, IrqStatus::Disabled) {
+                arch::irqchip_mask::<C>(self.cpuid, intid);
+                if let IrqStatus::AwaitingAck(token) = state.status {
+                    arch::irqchip_end::<C>(token);
+                }
+                state.status = IrqStatus::Disabled;
+            }
+            self.delete_slot::<C>(current, &raw mut state.notification)?;
+            self.irq.lines[intid as usize] = ptr::null_mut();
         }
         Ok(())
     }

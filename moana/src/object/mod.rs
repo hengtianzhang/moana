@@ -32,7 +32,7 @@ pub(crate) use fp_context::{FpContext, FpContextCap};
 pub(crate) use frame::FrameCap;
 pub(crate) use ipi_signal::IpiSignalCap;
 pub(crate) use irq_control::IrqControlCap;
-pub(crate) use irq_handler::{IrqHandlerCap, IrqState};
+pub(crate) use irq_handler::{IrqHandlerCap, IrqState, IrqStatus};
 pub(crate) use notification::{Notification, NotificationCap};
 pub(crate) use page_table::{PageTableCap, PageTableMapping};
 pub(crate) use power_control::PowerControlCap;

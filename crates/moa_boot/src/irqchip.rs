@@ -6,6 +6,9 @@ use moa_uapi::{PhysAddr, PhysRange};
 
 use crate::{MmioRanges, const_mmio_table};
 
+/// 首个私有外设中断（PPI）的 INTID。更小的编号属于 SGI。
+pub const FIRST_PPI: usize = 16;
+
 /// 首个共享外设中断（SPI）的 INTID。
 pub const FIRST_SPI: usize = 32;
 
@@ -22,6 +25,12 @@ pub struct GicV2Config {
 impl GicV2Config {
     /// `GICD_ITARGETSR` 为每条 SPI 提供的 CPU 目标位数。
     pub const MAX_CPUS: usize = 8;
+
+    /// 已启用中断的优先级。
+    pub const DEFAULT_PRIORITY: u8 = 0xa0;
+
+    /// 挂起的 SGI 保持在控制器中，直到恢复其默认优先级。
+    pub const MASKED_SGI_PRIORITY: u8 = u8::MAX;
 
     /// 以 4 KiB 的 `GICD` 和 8 KiB 的 `GICC` 窗口基址构造配置。
     pub const fn new(distributor: PhysAddr, cpu_interface: PhysAddr) -> Self {

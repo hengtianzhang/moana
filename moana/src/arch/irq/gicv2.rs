@@ -3,14 +3,14 @@
 
 use core::array;
 
-use moa_boot::{GicV2Config, MAX_GIC_IRQS};
-use moa_mmio::{readl_relaxed, writel_relaxed};
+use moa_boot::{FIRST_PPI, GicV2Config};
+use moa_mmio::{readl_relaxed, writeb_relaxed, writel_relaxed};
 use moa_time::Tick;
 use moa_uapi::IpiNumber;
 
-use super::common::{self, MaskWait};
+use super::common::{self, ICENABLER, IPRIORITYR};
 use super::dispatch::{IrqAck, Irqchip};
-use super::power::{self, LocalBank, SpiBank};
+use super::power::{self, IrqchipPower, LocalBank, SpiBank};
 use crate::arch;
 
 const GICD_ITARGETSR: usize = 0x800;
@@ -23,6 +23,7 @@ const GICC_BPR: usize = 0x008;
 const GICC_IAR: usize = 0x00c;
 const GICC_EOIR: usize = 0x010;
 const GICC_HPPIR: usize = 0x018;
+const GICC_DIR: usize = 0x1000;
 
 const GICC_ENABLE_GROUPS: u32 = 0b11;
 const GICC_INTID_MASK: u32 = 0x3ff;
@@ -31,7 +32,7 @@ const SGIR_TARGET_SHIFT: u32 = 16;
 
 pub(super) struct LocalSnapshot {
     bank: LocalBank,
-    sgi_sources: [u32; 4],
+    sgi_sources: [u32; FIRST_PPI / size_of::<u32>()],
     control: u32,
     mask: u32,
     binary_point: u32,
@@ -42,16 +43,8 @@ pub(super) struct GicV2;
 impl Irqchip for GicV2 {
     type Config = GicV2Config;
     type IpiTarget = u8;
-    type LocalSnapshot = LocalSnapshot;
-    type SpiRoutes = [u32; 8];
 
-    const DISTRIBUTOR_RWP: u32 = 0;
-    const DISTRIBUTOR_GROUPS: u32 = 0b11;
-
-    #[inline(always)]
-    fn distributor(config: &Self::Config) -> usize {
-        arch::phys_to_device(config.distributor())
-    }
+    const MASKS_SGI_BY_PRIORITY: bool = true;
 
     #[inline(always)]
     unsafe fn acknowledge(config: &Self::Config) -> IrqAck {
@@ -61,30 +54,51 @@ impl Irqchip for GicV2 {
     }
 
     #[inline(always)]
-    unsafe fn end(config: &Self::Config, ack: IrqAck) {
-        moa_barrier::system_complete();
-        // SAFETY: token 来自本次确认操作，EOImode=0。
+    unsafe fn handoff(config: &Self::Config, ack: IrqAck) {
+        // SAFETY: token 来自本次确认操作，EOImode=1 时只降低优先级。
         unsafe { writel_relaxed(cpu_interface(config) + GICC_EOIR, ack.token) };
     }
 
     #[inline(always)]
-    unsafe fn pending(config: &Self::Config) -> bool {
-        // SAFETY: 启动已映射本地 CPU 接口，HPPIR 只读。
-        let intid = unsafe { readl_relaxed(cpu_interface(config) + GICC_HPPIR) } & GICC_INTID_MASK;
-        intid < MAX_GIC_IRQS
+    unsafe fn end(config: &Self::Config, token: u32) {
+        // SAFETY: 此令牌对应已降优先级的本核 active 中断。
+        unsafe { writel_relaxed(cpu_interface(config) + GICC_DIR, token) };
     }
 
     #[inline(always)]
-    unsafe fn mask(config: &Self::Config, _: usize, intid: u32) -> Option<MaskWait> {
+    unsafe fn pending(config: &Self::Config) -> u32 {
+        // SAFETY: 启动已映射本地 CPU 接口。
+        (unsafe { readl_relaxed(cpu_interface(config) + GICC_HPPIR) }) & GICC_INTID_MASK
+    }
+
+    #[inline(always)]
+    unsafe fn mask(config: &Self::Config, _: usize, intid: u32, _: Tick) {
+        let base = Self::distributor(config);
         // SAFETY: 本核的银行化分发器寄存器有效，中断号已校验。
-        unsafe { common::set_masked(Self::distributor(config), intid, true) };
-        None
+        unsafe {
+            if (intid as usize) < FIRST_PPI {
+                writeb_relaxed(
+                    base + IPRIORITYR + intid as usize,
+                    GicV2Config::MASKED_SGI_PRIORITY,
+                );
+            } else {
+                common::set_masked(base, intid, true);
+            }
+        }
+        moa_barrier::system_complete();
     }
 
     #[inline(always)]
     unsafe fn unmask(config: &Self::Config, _: usize, intid: u32) {
+        let base = Self::distributor(config);
         // SAFETY: 本核的银行化分发器寄存器有效，中断号已校验。
-        unsafe { common::set_masked(Self::distributor(config), intid, false) };
+        unsafe {
+            if (intid as usize) < FIRST_PPI {
+                writeb_relaxed(base + IPRIORITYR + intid as usize, GicV2Config::DEFAULT_PRIORITY);
+            } else {
+                common::set_masked(base, intid, false);
+            }
+        }
         moa_barrier::system_complete();
     }
 
@@ -107,6 +121,37 @@ impl Irqchip for GicV2 {
         // SAFETY: 编码已经包含 SGI 编号和硬件目标掩码。
         unsafe { writel_relaxed(Self::distributor(config) + GICD_SGIR, encoded_sgi.truncate()) };
         moa_barrier::system_complete();
+    }
+}
+
+impl IrqchipPower for GicV2 {
+    type LocalSnapshot = LocalSnapshot;
+    type SpiRoutes = [u32; 8];
+
+    const DISTRIBUTOR_RWP: u32 = 0;
+    const DISTRIBUTOR_GROUPS: u32 = 0b11;
+
+    #[inline(always)]
+    fn distributor(config: &Self::Config) -> usize {
+        arch::phys_to_device(config.distributor())
+    }
+
+    unsafe fn mask_local(config: &Self::Config, _: usize, mask: u32, _: Tick) {
+        let base = Self::distributor(config);
+        let sgi_mask = (1 << FIRST_PPI) - 1;
+        let mut sgi = mask & sgi_mask;
+        let ppi = mask & !sgi_mask;
+        // SAFETY: 当前核独占银行化 SGI/PPI 寄存器。
+        unsafe {
+            while sgi != 0 {
+                let intid = sgi.trailing_zeros() as usize;
+                writeb_relaxed(base + IPRIORITYR + intid, GicV2Config::MASKED_SGI_PRIORITY);
+                sgi &= sgi - 1;
+            }
+            if ppi != 0 {
+                writel_relaxed(base + ICENABLER, ppi);
+            }
+        }
     }
 
     unsafe fn save_local(config: &Self::Config, _: usize) -> Self::LocalSnapshot {
@@ -144,8 +189,12 @@ impl Irqchip for GicV2 {
         unsafe {
             saved.bank.restore(local, |pending| {
                 for (word, &sources) in saved.sgi_sources.iter().enumerate() {
-                    if sources != 0 {
-                        writel_relaxed(local + GICD_SPENDSGIR + word * 4, sources);
+                    let base = local + GICD_SPENDSGIR + word * size_of::<u32>();
+                    // 只重放有来源的 SGI。QEMU 会把零字节写也标为挂起。
+                    for (offset, mask) in sources.to_le_bytes().into_iter().enumerate() {
+                        if mask != 0 {
+                            writeb_relaxed(base + offset, mask);
+                        }
                     }
                 }
                 let ppis = pending & 0xffff_0000;

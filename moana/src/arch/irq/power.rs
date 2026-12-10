@@ -3,18 +3,21 @@
 
 use core::{array, slice};
 
-use moa_boot::{FIRST_SPI, MAX_GIC_IRQS};
+use moa_boot::{FIRST_SPI, IrqchipConfig, MAX_GIC_IRQS};
 use moa_mmio::{readl_relaxed, writel_relaxed};
 use moa_time::Tick;
 use moa_uapi::ErrorCode;
 
 use super::common::{
-    ICENABLER, ICFGR, IGROUPR, IPRIORITYR, ISENABLER, ISPENDR, MaskWait, wait_timeout,
+    ICENABLER, ICFGR, IGROUPR, IPRIORITYR, ISENABLER, ISPENDR, wait_rwp, wait_timeout,
 };
-use super::dispatch::Irqchip;
+use super::dispatch::{Irqchip, pending_with};
+use super::gicv2::GicV2;
+use super::gicv3::GicV3;
 use crate::arch::timer;
 use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
+use crate::object::IrqStatus;
 use crate::syscall::{InvocationError, Result};
 
 /// 一组 SPI 的分发器快照。
@@ -34,6 +37,49 @@ impl<R> SpiBank<R> {
         let banks = (irq_count - FIRST_SPI).div_ceil(32);
         (banks * size_of::<Self>(), align_of::<Self>())
     }
+}
+
+pub(super) trait IrqchipPower: Irqchip {
+    type LocalSnapshot;
+    type SpiRoutes;
+
+    const DISTRIBUTOR_RWP: u32;
+    const DISTRIBUTOR_GROUPS: u32;
+
+    fn distributor(config: &Self::Config) -> usize;
+
+    /// 按位图屏蔽本核 SGI/PPI，等待本地窗口的屏蔽写生效。
+    unsafe fn mask_local(config: &Self::Config, cpuid: usize, mask: u32, timeout: Tick);
+
+    unsafe fn save_local(config: &Self::Config, cpuid: usize) -> Self::LocalSnapshot;
+
+    unsafe fn quiesce_local(
+        config: &Self::Config,
+        cpuid: usize,
+        saved: &Self::LocalSnapshot,
+        timeout: Tick,
+    ) -> bool;
+
+    unsafe fn restore_local(
+        config: &Self::Config,
+        cpuid: usize,
+        saved: &Self::LocalSnapshot,
+        timeout: Tick,
+    );
+
+    unsafe fn save_distributor_config(
+        config: &Self::Config,
+        irq_count: usize,
+        banks: &mut [SpiBank<Self::SpiRoutes>],
+    );
+
+    unsafe fn restore_distributor(
+        config: &Self::Config,
+        irq_count: usize,
+        banks: &[SpiBank<Self::SpiRoutes>],
+        control: u32,
+        timeout: Tick,
+    );
 }
 
 /// 两种控制器的本核 SGI/PPI 寄存器使用相同的偏移。
@@ -76,6 +122,54 @@ impl LocalBank {
     }
 }
 
+pub(crate) const fn irqchip_spi_snapshot_layout<C: KernelConfig>(
+    irq_count: usize,
+) -> (usize, usize) {
+    match &C::IRQCHIP {
+        IrqchipConfig::GicV2(_) => SpiBank::<<GicV2 as IrqchipPower>::SpiRoutes>::layout(irq_count),
+        IrqchipConfig::GicV3(_) => SpiBank::<<GicV3 as IrqchipPower>::SpiRoutes>::layout(irq_count),
+    }
+}
+
+/// 在加载器完成中断路由后，记录运行期间固定的 SPI 配置。
+#[moa_sec_macros::init]
+pub(crate) unsafe fn irqchip_init_spi_snapshot<C: KernelConfig>(
+    irq_count: usize,
+    storage: &mut [u8],
+) {
+    // SAFETY: 存储按控制器布局分配，MMIO 窗口已安装。
+    unsafe {
+        match &C::IRQCHIP {
+            IrqchipConfig::GicV2(config) => {
+                GicV2::save_distributor_config(config, irq_count, spi_snapshot::<GicV2>(storage));
+            },
+            IrqchipConfig::GicV3(config) => {
+                GicV3::save_distributor_config(config, irq_count, spi_snapshot::<GicV3>(storage));
+            },
+        }
+    }
+}
+
+pub(crate) unsafe fn irqchip_suspend<C: KernelConfig>(
+    kernel: &mut KernelState,
+    state: &SuspendState,
+    offline: bool,
+    alarm: Option<&Tick>,
+    enter: impl FnOnce(&mut KernelState) -> Result<i32>,
+) -> Result<i32> {
+    // SAFETY: 调用方在屏蔽 IRQ 的情况下独占内核和本地接口。
+    unsafe {
+        match &C::IRQCHIP {
+            IrqchipConfig::GicV2(config) => {
+                suspend_with::<GicV2, C>(config, kernel, state, offline, alarm, enter)
+            },
+            IrqchipConfig::GicV3(config) => {
+                suspend_with::<GicV3, C>(config, kernel, state, offline, alarm, enter)
+            },
+        }
+    }
+}
+
 #[moa_sec_macros::init]
 pub(super) unsafe fn save_distributor_config<R>(
     base: usize,
@@ -107,7 +201,7 @@ unsafe fn save_distributor_state<R>(base: usize, banks: &mut [SpiBank<R>]) -> u3
     }
 }
 
-pub(super) unsafe fn restore_distributor<I: Irqchip>(
+pub(super) unsafe fn restore_distributor<I: IrqchipPower>(
     base: usize,
     irq_count: usize,
     banks: &[SpiBank<I::SpiRoutes>],
@@ -118,12 +212,12 @@ pub(super) unsafe fn restore_distributor<I: Irqchip>(
     // SAFETY: 当前核独占分发器，恢复顺序与本控制器的 RWP 规则一致。
     unsafe {
         let groups = I::DISTRIBUTOR_GROUPS;
-        let wait = MaskWait { status: base, rwp: I::DISTRIBUTOR_RWP };
+        let rwp = I::DISTRIBUTOR_RWP;
         writel_relaxed(base, readl_relaxed(base) & !groups);
-        if I::DISTRIBUTOR_RWP != 0 {
-            wait.complete(timeout);
+        if rwp != 0 {
+            wait_rwp(base, rwp, timeout);
             writel_relaxed(base, control & !groups);
-            wait.complete(timeout);
+            wait_rwp(base, rwp, timeout);
         }
         for (i, bank) in banks.iter().enumerate() {
             let irq = (i + 1) * 32;
@@ -145,43 +239,84 @@ pub(super) unsafe fn restore_distributor<I: Irqchip>(
         }
         moa_barrier::system_complete();
         writel_relaxed(base, control);
-        if I::DISTRIBUTOR_RWP != 0 {
-            wait.complete(timeout);
+        if rwp != 0 {
+            wait_rwp(base, rwp, timeout);
         }
         moa_barrier::system_complete();
     }
 }
 
-unsafe fn mask_spis(
-    base: usize,
-    routed: &[u32],
+unsafe fn mask_for_suspend<I: IrqchipPower>(
+    config: &I::Config,
+    kernel: &KernelState,
+    offline: bool,
     masked: &mut [u32],
-    rwp: u32,
     timeout: Tick,
 ) -> bool {
-    let mut changed = false;
-    // SAFETY: 调用方独占这些 SPI 的路由，寄存器写一清零，其他 SPI 的状态不变。
+    let base = I::distributor(config);
+    let lines = &*kernel.irq.lines;
+    let mut awaiting = [0_u32; (MAX_GIC_IRQS as usize).div_ceil(32)];
+    let mut spis_written = false;
+    let mut restore_spis = false;
+    // SAFETY: 本核 IRQ 已屏蔽。只访问本核的 SGI/PPI 和路由至本核的 SPI。
     unsafe {
-        for (bank, (&routes, saved)) in routed.iter().zip(masked).enumerate().skip(1) {
-            if routes == 0 {
+        for (bank, &routes) in kernel.irq.routed_spis.iter().enumerate() {
+            // 第 0 组是本核 SGI/PPI，其余组按启动路由筛选。
+            let mut candidates = if bank == 0 { u32::MAX } else { routes };
+            let mut mask = 0;
+            while candidates != 0 {
+                let bit = candidates.trailing_zeros();
+                let intid = bank * 32 + bit as usize;
+                if lines[intid]
+                    .as_ref()
+                    .is_some_and(|state| matches!(state.status, IrqStatus::AwaitingAck(_)))
+                {
+                    mask |= 1 << bit;
+                }
+                candidates &= candidates - 1;
+            }
+            awaiting[bank] = mask;
+            if bank == 0 {
                 continue;
             }
             let offset = bank * size_of::<u32>();
-            let enabled = readl_relaxed(base + ISENABLER + offset) & routes;
-            if enabled != 0 {
-                writel_relaxed(base + ICENABLER + offset, enabled);
-                *saved = enabled;
-                changed = true;
+            if offline && routes != 0 {
+                let enabled = readl_relaxed(base + ISENABLER + offset) & routes;
+                // 待确认线路保留屏蔽，恢复时只重新开启因下线临时关闭的 SPI。
+                let saved = enabled & !mask;
+                masked[bank] = saved;
+                restore_spis |= saved != 0;
+                mask |= enabled;
+            }
+            if mask != 0 {
+                writel_relaxed(base + ICENABLER + offset, mask);
+                spis_written = true;
             }
         }
-        if changed {
-            if rwp != 0 {
-                MaskWait { status: base, rwp }.complete(timeout);
-            }
+        let local = awaiting[0];
+        if local != 0 {
+            I::mask_local(config, kernel.cpuid, local, timeout);
+        }
+        if spis_written && I::DISTRIBUTOR_RWP != 0 {
+            wait_rwp(base, I::DISTRIBUTOR_RWP, timeout);
+        }
+        if spis_written || local != 0 {
+            // 所有屏蔽写先于 DIR，避免待确认的 IRQ 在快照期间重新交付。
             moa_barrier::system_complete();
+            for (bank, &mask) in awaiting[..kernel.irq.routed_spis.len()].iter().enumerate() {
+                let mut mask = mask;
+                while mask != 0 {
+                    let bit = mask.trailing_zeros() as usize;
+                    let state = &mut *lines[bank * 32 + bit];
+                    let IrqStatus::AwaitingAck(token) = state.status else { unreachable!() };
+                    I::end(config, token);
+                    state.status = IrqStatus::Disabled;
+                    mask &= mask - 1;
+                }
+            }
         }
     }
-    changed
+    restore_spis
 }
 
 unsafe fn unmask_spis(base: usize, masked: &[u32]) {
@@ -197,7 +332,7 @@ unsafe fn unmask_spis(base: usize, masked: &[u32]) {
     moa_barrier::system_complete();
 }
 
-pub(super) unsafe fn suspend_with<I: Irqchip, C: KernelConfig>(
+unsafe fn suspend_with<I: IrqchipPower, C: KernelConfig>(
     config: &I::Config,
     kernel: &mut KernelState,
     state: &SuspendState,
@@ -212,18 +347,21 @@ pub(super) unsafe fn suspend_with<I: Irqchip, C: KernelConfig>(
     let timeout = const { wait_timeout::<C>() };
     // SAFETY: IRQ 已屏蔽。关停的 SPI 属于本核，返回前恢复原启用状态。
     unsafe {
-        let interrupted = || I::pending(config) || alarm.is_some_and(|d| *d <= timer::counter());
-        if interrupted() {
+        let interrupted = |kernel: &KernelState| {
+            pending_with::<I>(config, kernel.irq.lines)
+                || alarm.is_some_and(|d| *d <= timer::counter())
+        };
+        if interrupted(kernel) {
             return if offline { Err(busy) } else { Ok(0) };
         }
+        // 掉电前把待确认的 IRQ 转为可随快照保存的屏蔽状态。
         let mut masked = [0u32; (MAX_GIC_IRQS as usize).div_ceil(32)];
-        let spis_masked = offline
-            && mask_spis(base, kernel.irq.routed_spis, &mut masked, I::DISTRIBUTOR_RWP, timeout);
+        let spis_masked = mask_for_suspend::<I>(config, kernel, offline, &mut masked, timeout);
         let saved = I::save_local(config, cpuid);
         let distributor = state
             .save_distributor
             .then(|| save_distributor_state(base, spi_snapshot::<I>(kernel.power.spi_save)));
-        let interrupted = interrupted();
+        let interrupted = interrupted(kernel);
         let quiesce = state.quiesce_gic && !interrupted;
         let result = if interrupted {
             if offline { Err(busy) } else { Ok(0) }
@@ -253,9 +391,7 @@ pub(super) unsafe fn suspend_with<I: Irqchip, C: KernelConfig>(
     }
 }
 
-pub(super) const unsafe fn spi_snapshot<I: Irqchip>(
-    storage: &mut [u8],
-) -> &mut [SpiBank<I::SpiRoutes>] {
+const unsafe fn spi_snapshot<I: IrqchipPower>(storage: &mut [u8]) -> &mut [SpiBank<I::SpiRoutes>] {
     if storage.is_empty() {
         return &mut [];
     }

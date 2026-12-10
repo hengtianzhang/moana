@@ -347,10 +347,10 @@ unsafe fn cpu_interface_init(needs_rss: bool) {
                     "GICv3: topology requires RSS but CPU interface does not support it"
                 );
 
-                // EOImode 为零，写 EOIR1 同时降低运行优先级和清除中断的 active。
+                // 将降优先级和去激活分开。
                 asm!(
                     "msr icc_ctlr_el1, {ctlr}",
-                    ctlr = in(reg) ctlr & !ICC_CTLR_EOIMODE,
+                    ctlr = in(reg) ctlr | ICC_CTLR_EOIMODE,
                     options(nomem, nostack, preserves_flags),
                 );
                 context_sync();

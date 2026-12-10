@@ -3,7 +3,7 @@
 
 use core::ptr;
 
-use moa_boot::MAX_GIC_IRQS;
+use moa_boot::{IrqchipConfig, MAX_GIC_IRQS};
 use moa_time::Tick;
 
 use super::exit;
@@ -41,10 +41,12 @@ pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
 }
 
 pub(crate) fn preemption_pending<C: KernelConfig>(kernel: &KernelState, current: *mut Tcb) -> bool {
-    irq::irqchip_pending::<C>() || {
-        // SAFETY: 系统调用期间，当前线程及调度队列由本核独占并保持有效。
-        let deadline = unsafe { kernel.next_deadline(current) };
-        deadline != Tick::MAX && timer::counter() >= deadline
+    // SAFETY: 启动已初始化中断接口，当前线程和 IRQ 表由本核独占。
+    unsafe {
+        irq::irqchip_pending::<C>(kernel.irq.lines) || {
+            let deadline = kernel.next_deadline(current);
+            deadline != Tick::MAX && timer::counter() >= deadline
+        }
     }
 }
 
@@ -57,15 +59,17 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
             return current;
         }
         let now = timer::counter();
+        irq::irqchip_handoff::<C>(ack);
         kernel.account::<C>(current, now);
-        let masked = if ack.intid != u32::from(C::TIMER_INTID)
-            && let Some(&state) = kernel.irq.lines.get(ack.intid as usize)
+        let timer_irq = ack.intid == u32::from(C::TIMER_INTID);
+        let awaiting_ack = if !timer_irq
+            && let Some(&line) = kernel.irq.lines.get(ack.intid as usize)
+            && let Some(state) = line.as_mut()
         {
-            let masked = irq::irqchip_mask::<C>(kernel.cpuid, ack.intid);
-            kernel.notify_irq(state);
-            masked
+            kernel.notify_irq(state, ack.token);
+            true
         } else {
-            None
+            false
         };
         let (next, deadline) = if let Some(thread) = current.as_ref()
             && let Some(deadline) = kernel.continuation_deadline(thread)
@@ -75,10 +79,15 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
             let next = kernel.schedule_accounted::<C>(current, now);
             (next, kernel.next_deadline(next))
         };
-        // 定时器中断是电平触发。在 EOI 前移走已到期的比较值或关闭定时器。
+        // 定时器中断是电平触发。去激活前移走已到期的比较值或关闭定时器。
         kernel.context.timer.update(deadline);
-        // 屏蔽写与通知和调度重叠。在 EOI 前确认屏蔽完成。
-        irq::irqchip_end::<C>(ack, masked.as_ref());
+        if !awaiting_ack {
+            // CNTV 更新已完成指令同步，GICv3 通过系统寄存器去激活。
+            if !timer_irq || matches!(C::IRQCHIP, IrqchipConfig::GicV2(_)) {
+                moa_barrier::system_complete();
+            }
+            irq::irqchip_end::<C>(ack.token);
+        }
         next
     }
 }

@@ -70,7 +70,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
     unsafe {
         let alarm = wake_deadline(k, state)?;
         let wake = (*current).notification;
-        if (!wake.is_null() && (*wake).pending) || irq::irqchip_pending::<C>() {
+        if (!wake.is_null() && (*wake).pending) || irq::irqchip_pending::<C>(k.irq.lines) {
             return if offline { Err(busy) } else { Ok(()) };
         }
         k.context.timer.update(alarm.unwrap_or(Tick::MAX));
@@ -101,7 +101,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
             Ok(status)
         };
         let result = if light {
-            if irq::irqchip_pending::<C>()
+            if irq::irqchip_pending::<C>(k.irq.lines)
                 || alarm.is_some_and(|deadline| deadline <= timer::counter())
             {
                 Ok(0)

@@ -3,7 +3,7 @@
 
 use super::KernelState;
 use crate::arch::SgiTarget;
-use crate::object::{IrqState, NotificationCap};
+use crate::object::{IrqState, IrqStatus, NotificationCap};
 
 /// 本核中断控制器及各中断号的交付状态。
 #[derive(Debug)]
@@ -39,16 +39,14 @@ impl KernelState {
     ///
     /// # Safety
     ///
-    /// 异常入口已保存现场。状态非空时已发出屏蔽写，且由本核独占。
+    /// 本核已对中断降优先级，并独占仍处于 active 的中断及其状态。
     #[inline]
-    pub(crate) unsafe fn notify_irq(&mut self, state: *mut IrqState) {
+    pub(crate) unsafe fn notify_irq(&mut self, state: &mut IrqState, token: u32) {
+        state.status = IrqStatus::AwaitingAck(token);
         // SAFETY: 入口保证对象有效，通知能力的 MDB 关系保持对象存活。
         unsafe {
-            if let Some(state) = state.as_mut() {
-                state.enabled_by_ack = false;
-                if let Some(cap) = NotificationCap::checked_from(&state.notification.cap) {
-                    self.send_signal(cap.notification(), cap.badge());
-                }
+            if let Some(cap) = NotificationCap::checked_from(&state.notification.cap) {
+                self.send_signal(cap.notification(), cap.badge());
             }
         }
     }

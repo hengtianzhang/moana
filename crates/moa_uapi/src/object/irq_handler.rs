@@ -29,6 +29,7 @@ repr_enum! {
         /// `pub fn irq_handler_ack(handler: Cap<IrqHandler>) -> ErrorCode;`
         ///
         /// 请求为 `MessageInfo::new(2, 0)`。
+        /// 首次 Ack 启用中断，后续 Ack 允许同一中断再次交付。
         /// 驱动应先处理并清除设备侧中断源，再确认 handler；持续有效的电平可能立即重触发。
         /// 内核负责对应 GIC 的解除屏蔽或去激活操作，不访问设备的状态寄存器。
         Ack,
