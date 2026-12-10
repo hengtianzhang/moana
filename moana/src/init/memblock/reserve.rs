@@ -65,11 +65,13 @@ pub(crate) unsafe fn init_memblock<C: KernelConfig>(
     Ok(())
 }
 
+#[moa_sec_macros::init]
 fn contains(table: &MemBlockType, range: &PhysRange) -> bool {
     !range.is_empty()
         && table.find(range.start).is_some_and(|i| range.end <= table.regions()[i].end)
 }
 
+#[moa_sec_macros::init]
 fn reserve_pages(memblock: &mut Memblock, start: u64, end: u64) -> Result<()> {
     if end > u64::MAX - (u64::SZ_4K - 1) {
         return Err(MemBlockError::InvalidRange);

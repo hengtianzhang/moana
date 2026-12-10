@@ -9,7 +9,7 @@ use crate::config::KernelConfig;
 
 /// # Safety
 /// 启动块及 SPI 尾表须符合加载器交接协议。
-#[inline(always)]
+#[moa_sec_macros::init]
 pub(super) unsafe fn check<C: KernelConfig>(bootinfo: &BootInfo) -> Result<()> {
     // SAFETY: 调用方保证 SPI 尾表有效。
     let spis = unsafe { bootinfo.spi_intids() };

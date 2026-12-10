@@ -69,19 +69,32 @@ pub(crate) unsafe fn init_root_vspace<C: KernelConfig>(
     memblock: &mut Memblock,
     boot: &BootInfo,
 ) -> Result<RootPages> {
+    const READ_WRITE: CapRights = CapRights::READ.union(CapRights::WRITE);
+    const TEXT: Descriptor =
+        Descriptor::user(0, PAGE_SIZE.ilog2(), CapRights::READ, VmAttributes::DEFAULT).unwrap();
+    const RODATA: Descriptor =
+        Descriptor::user(0, PAGE_SIZE.ilog2(), CapRights::READ, VmAttributes::UXN).unwrap();
+    const DATA: Descriptor =
+        Descriptor::user(0, PAGE_SIZE.ilog2(), READ_WRITE, VmAttributes::UXN).unwrap();
+    const EXECUTABLE_STACK: Descriptor =
+        Descriptor::user(0, PAGE_SIZE.ilog2(), READ_WRITE, VmAttributes::DEFAULT).unwrap();
+
     let root = &boot.root_task;
-    let read_write = CapRights::READ.union(CapRights::WRITE);
-    let text = Descriptor::user(0, 12, CapRights::READ, VmAttributes::DEFAULT).unwrap();
-    let rodata = Descriptor::user(0, 12, CapRights::READ, VmAttributes::UXN).unwrap();
-    let data = Descriptor::user(0, 12, read_write, VmAttributes::UXN).unwrap();
     let mut segments =
-        [(&root.text, text), (&root.rodata, rodata), (&root.data, data), (&root.bss, data)];
+        [(&root.text, TEXT), (&root.rodata, RODATA), (&root.data, DATA), (&root.bss, DATA)];
     // SAFETY: 本次启动分配均只使用已由 RAM 窗口映射的空闲物理页。
     let pgd = unsafe { alloc_table::<C>(memblock)? };
     let mut tables = PageTables::<C>::new(pgd, memblock);
     // 从零页之后选取第一张空闲虚拟页作为 IPC buffer。
     let mut ipc_address = PAGE_SIZE;
-    segments.sort_unstable_by_key(|(segment, _)| segment.vaddr);
+    // 段表固定四项，直接排序使代码随根任务建表一并回收。
+    for index in 1..segments.len() {
+        let mut slot = index;
+        while slot > 0 && segments[slot - 1].0.vaddr > segments[slot].0.vaddr {
+            segments.swap(slot - 1, slot);
+            slot -= 1;
+        }
+    }
     for (segment, page) in segments {
         tables.user_segment(segment, page)?;
         if segment.len != 0 && moa_align::align_down(segment.vaddr, PAGE_SIZE) <= ipc_address {
@@ -94,12 +107,9 @@ pub(crate) unsafe fn init_root_vspace<C: KernelConfig>(
     }
     // SAFETY: IPC 页由本核独占，映射给用户前清零。
     let ipc_page = unsafe { alloc_table::<C>(tables.memblock)? };
-    tables.user_page(ipc_address, ipc_page, data)?;
-    let stack = if root.stack.flags.contains(SegmentFlags::EXECUTE) {
-        Descriptor::user(0, 12, read_write, VmAttributes::DEFAULT).unwrap()
-    } else {
-        data
-    };
+    tables.user_page(ipc_address, ipc_page, DATA)?;
+    let stack =
+        if root.stack.flags.contains(SegmentFlags::EXECUTE) { EXECUTABLE_STACK } else { DATA };
     let mut va = root.stack.base;
     let last_page = root.stack.top - PAGE_SIZE;
     while va < last_page {
@@ -110,6 +120,6 @@ pub(crate) unsafe fn init_root_vspace<C: KernelConfig>(
     }
     // SAFETY: 最高页来自本核独占分配，启动信息发布前保持清零。
     let stack_page = unsafe { alloc_table::<C>(tables.memblock)? };
-    tables.user_page(last_page, stack_page, data)?;
+    tables.user_page(last_page, stack_page, DATA)?;
     Ok(RootPages { pgd, stack_page, ipc_page, ipc_address })
 }

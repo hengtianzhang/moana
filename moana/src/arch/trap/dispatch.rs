@@ -12,6 +12,7 @@ use crate::config::KernelConfig;
 use crate::kernel::{KERNEL, KernelState};
 use crate::object::{Tcb, TcbSlot};
 
+#[moa_sec_macros::trap]
 pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(current: *mut Tcb) -> ! {
     // SAFETY: IRQ 入口已屏蔽异常，本核独占中断控制器和调度状态。
     unsafe {

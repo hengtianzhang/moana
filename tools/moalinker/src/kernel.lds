@@ -66,10 +66,13 @@ SECTIONS
     .text : {
         __text_start = .;
         KEEP(*(.trap.head))
+        HIDDEN(__trap_head_end = .);
         *(.trap.text .trap.text.*)
         *(.text .text.*)
         __text_end = .;
     } :text
+    ASSERT((__text_start % (16 * 128)) == 0 && __trap_head_end - __text_start == 16 * 128,
+           "AArch64 exception vectors must occupy 16 aligned 128-byte slots")
     ASSERT(__resume >= __text_start && __resume < __text_end && (__resume % 4) == 0,
            "PSCI resume entry must be in resident text")
     .rodata : {
@@ -97,3 +100,10 @@ SECTIONS
     __kernel_end = ALIGN(@PAGE_SIZE@);
     ASSERT(__kernel_end >= __kernel_start, "kernel image wraps the virtual address space")
 }
+
+/* 常驻段不得引用交付给根任务后可复用的启动区。 */
+NOCROSSREFS_TO(.init.text.entry .text .rodata .data .stack .bss)
+NOCROSSREFS_TO(.init.text .text .rodata .data .stack .bss)
+NOCROSSREFS_TO(.init.rodata .text .rodata .data .stack .bss)
+NOCROSSREFS_TO(.init.data .text .rodata .data .stack .bss)
+NOCROSSREFS_TO(.init.bss .text .rodata .data .stack .bss)

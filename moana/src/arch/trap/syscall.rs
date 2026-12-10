@@ -71,6 +71,7 @@ pub(super) extern "C" fn handle_reply_recv_call<C: KernelConfig>(
     }
 }
 
+#[moa_sec_macros::trap]
 pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
     cap: Cap<AnyObject>,
     _info: MessageInfo,

@@ -55,6 +55,7 @@ impl MemBlockType {
     }
 
     /// 判断给定物理区间是否与已登记区间相交。空区间和仅端点相接的区间返回 `false`。
+    #[moa_sec_macros::init]
     pub(crate) fn overlaps(&self, range: &PhysRange) -> bool {
         if range.is_empty() {
             return false;

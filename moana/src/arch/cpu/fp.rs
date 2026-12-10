@@ -32,6 +32,7 @@ impl FpRegisterState {
     }
 
     /// 启动时只启用 EL1 的 FP 访问，供内核保存和恢复现场。
+    #[moa_sec_macros::init]
     pub(crate) unsafe fn init_fp(&mut self) {
         // SAFETY: 本核独占初始化，内核使用 softfloat，在 ISB 后才允许访问 Q 寄存器。
         unsafe {

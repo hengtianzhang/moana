@@ -40,6 +40,7 @@ fn handle_non_vm_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
     }
 }
 
+#[moa_sec_macros::trap]
 pub(super) extern "C" fn handle_user_serror() -> ! {
     if !status::serror_can_resume() {
         arch::__halt();
@@ -48,7 +49,6 @@ pub(super) extern "C" fn handle_user_serror() -> ! {
     unsafe { exit::return_to_current(Tcb::current()) }
 }
 
-#[moa_sec_macros::trap]
 unsafe fn fault<C: KernelConfig>(label: FaultLabel, details: &[u64; 3]) -> ! {
     unsafe {
         let mut k = KERNEL.fake_lock();
