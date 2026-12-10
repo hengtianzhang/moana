@@ -224,7 +224,7 @@ impl KernelState {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             if !(*sc).yield_from.is_null() {
-                self.complete_yield::<C>((*sc).yield_from);
+                Self::complete_yield::<C>((*sc).yield_from);
             }
             self.refresh_sc(request.thread, sc);
             if (*target).state == ThreadState::Runnable
@@ -235,7 +235,6 @@ impl KernelState {
                 (*caller).yield_to = sc;
                 (*caller).yield_reply = (*caller).frame.user.x[8] == Syscall::Call.value();
                 (*sc).yield_from = caller;
-                self.sched.pending_yields += 1;
                 self.dequeue_ready(target);
                 self.enqueue_front(target);
                 self.sched.reschedule = true;
@@ -292,10 +291,12 @@ mod tests {
             }
             assert_eq!(threads[2].frame.user.x[2], 7);
             assert!(threads[2].yield_to.is_null());
-            assert_eq!(kernel.sched.pending_yields, 2);
-            kernel.cancel_yield(&raw mut threads[3]);
+            assert_eq!(threads[3].yield_to, &raw mut contexts[1]);
+            assert_eq!(threads[4].yield_to, &raw mut contexts[0]);
+            KernelState::cancel_yield(&raw mut threads[3]);
             kernel.forget_sc::<TestBoard>(&raw mut contexts[0]);
-            assert_eq!(kernel.sched.pending_yields, 0);
+            assert!(threads[3].yield_to.is_null());
+            assert!(threads[4].yield_to.is_null());
             assert!(contexts.iter().all(|sc| sc.yield_from.is_null()));
         }
     }

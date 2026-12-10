@@ -53,7 +53,7 @@ impl KernelState {
         // SAFETY: thread 及其队列、Reply 链由本核维护，取消不解引用已经释放的对象。
         unsafe {
             self.dequeue_scheduled(thread);
-            self.cancel_yield(thread);
+            Self::cancel_yield(thread);
             let reply = (*thread).reply;
             if reply.is_null() {
                 Self::remove_waiter(thread);

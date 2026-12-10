@@ -78,8 +78,7 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
         {
             (current, deadline)
         } else {
-            let next = kernel.schedule_accounted::<C>(current, now);
-            (next, kernel.next_deadline(next))
+            kernel.schedule_accounted::<C>(current, now)
         };
         // 定时器中断是电平触发。去激活前移走已到期的比较值或关闭定时器。
         kernel.context.timer.update(deadline);
@@ -114,8 +113,8 @@ pub(super) unsafe fn finish_syscall<C: KernelConfig>(
 
 pub(super) unsafe fn finish<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb) -> ! {
     unsafe {
-        let next = kernel.finish_schedule::<C>(current, timer::counter());
-        kernel.context.timer.update(kernel.next_deadline(next));
+        let (next, deadline) = kernel.finish_schedule::<C>(current, timer::counter());
+        kernel.context.timer.update(deadline);
         dispatch::<C>(kernel, next)
     }
 }

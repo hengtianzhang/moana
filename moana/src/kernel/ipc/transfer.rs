@@ -44,21 +44,22 @@ impl KernelState {
                 return 4;
             }
             let target = (*receiver).ipc_buffer(true);
+            if target.is_null() {
+                return 4;
+            }
             Self::copy_buffer_words(source, target, requested)
         }
     }
 
     /// 复制长消息的尾部，返回含寄存器的实际交付长度。
     /// 两个按完整缓冲区大小对齐的线性地址相同或互不重叠。
+    /// 调用方须传入两个有效缓冲区以及大于四的请求长度。
     #[inline]
     unsafe fn copy_buffer_words(
         source: *mut IpcBuffer,
         target: *mut IpcBuffer,
         requested: u64,
     ) -> u64 {
-        if source.is_null() || target.is_null() {
-            return 4;
-        }
         let length = requested.min(MessageInfo::MAX_MRS);
         if source != target {
             // SAFETY: 两端消息范围有效。不同的对齐缓冲区互不重叠。
@@ -105,21 +106,28 @@ impl KernelState {
             }
             let source = (*sender).ipc_buffer(false);
             let target = (*receiver).ipc_buffer(true);
-            let length = if requested > 4 {
+            let has_buffers = !source.is_null() && !target.is_null();
+            let length = if requested <= 4 {
+                requested
+            } else if has_buffers {
                 Self::copy_buffer_words(source, target, requested)
             } else {
-                requested
+                4
             };
             let mut unwrapped = 0;
             let mut processed = 0;
             let mut installed = false;
-            if !source.is_null() && !target.is_null() && rights.contains(CapRights::GRANT) {
-                let cspace = CSpaceLookup::<C>::new((*sender).cap(TcbSlot::CSpace));
+            if has_buffers && rights.contains(CapRights::GRANT) {
+                let mut cspace = None;
                 for index in 0..arch::word_to_usize(info.extra_caps()) {
                     let slot = if let Some(slots) = extra {
                         slots[index]
                     } else {
-                        cspace.find_slot((*source).cap(index).value())
+                        cspace
+                            .get_or_insert_with(|| {
+                                CSpaceLookup::<C>::new((*sender).cap(TcbSlot::CSpace))
+                            })
+                            .find_slot((*source).cap(index).value())
                     };
                     if slot.is_null() {
                         break;

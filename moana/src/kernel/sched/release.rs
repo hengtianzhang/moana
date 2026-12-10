@@ -385,9 +385,8 @@ mod tests {
             kernel.unbind_sc_thread(&raw mut sc[32]);
             assert_eq!(
                 kernel.finish_schedule::<TestBoard>(ptr::null_mut(), Tick::from(50)),
-                &raw mut threads[66]
+                (&raw mut threads[66], Tick::from(51))
             );
-            assert_eq!(kernel.next_deadline(&raw mut threads[66]), Tick::from(51));
             assert_eq!(kernel.sched.ready.domains[1].queues[4].head, &raw mut threads[65]);
             assert_eq!(kernel.sched.ready.domains[0].queues[5].head, &raw mut threads[2]);
             for i in (0..65).filter(|i| ![1, 2, 32].contains(i)) {
@@ -396,7 +395,7 @@ mod tests {
             }
             assert!(kernel.sched.ready.domains[0].queues[4].tail.is_null());
             assert_eq!(
-                kernel.finish_schedule::<TestBoard>(&raw mut threads[66], Tick::from(51)),
+                kernel.finish_schedule::<TestBoard>(&raw mut threads[66], Tick::from(51)).0,
                 &raw mut threads[66]
             );
             assert_eq!(kernel.sched.release.first, ptr::null_mut());

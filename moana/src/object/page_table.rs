@@ -83,7 +83,9 @@ impl KernelState {
                 if !Self::final_cap(request.slot) {
                     return Err(InvocationError::new(ErrorCode::RevokeFirst));
                 }
-                self.unmap_page_table::<C>(cap, mapping);
+                let physical = cap.as_raw().physical_address();
+                self.detach_page_table::<C>(physical, mapping);
+                arch::clear_page(arch::phys_to_virt_ptr::<C, _>(physical));
                 (*request.slot).cap = cap.with_mapping(PageTableMapping::NONE);
                 return Ok(());
             }
@@ -112,16 +114,17 @@ impl KernelState {
         }
     }
 
+    /// 摘除父项并失效 TLB。
+    ///
     /// # Safety
     /// 调用方持有页表的最后一份能力。mapping 是该能力中记录的非零 ASID 映射。
-    pub(crate) unsafe fn unmap_page_table<C: KernelConfig>(
+    pub(crate) unsafe fn detach_page_table<C: KernelConfig>(
         &self,
-        cap: &PageTableCap,
+        physical: PhysAddr,
         mapping: PageTableMapping,
     ) {
         let asid = mapping.asid();
-        let physical = cap.as_raw().physical_address();
-        // SAFETY: cap 保活表存储，只有匹配物理地址的表描述符才会断开。
+        // SAFETY: 调用方保活表存储，只有匹配物理地址的表描述符才会断开。
         unsafe {
             let root = self.vm.asids.lookup_root(asid);
             if !root.is_null() {
@@ -133,8 +136,6 @@ impl KernelState {
                     arch::tlb_invalidate_table::<C>(asid, address, parent_bits);
                 }
             }
-            // 根表或父项可能已被移除，但这张表仍可能留有旧表项。
-            arch::clear_page(arch::phys_to_virt_ptr::<C, _>(physical));
         }
     }
 }

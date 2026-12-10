@@ -181,20 +181,21 @@ impl KernelState {
         }
     }
 
-    pub(crate) unsafe fn cancel_yield(&mut self, thread: *mut Tcb) {
+    #[inline]
+    pub(crate) unsafe fn cancel_yield(thread: *mut Tcb) {
         // SAFETY: 延期读取的两端在拆除引用前均有效。
         unsafe {
-            if (*thread).yield_to.is_null() {
+            let sc = (*thread).yield_to;
+            if sc.is_null() {
                 return;
             }
-            (*(*thread).yield_to).yield_from = ptr::null_mut();
-            self.sched.pending_yields -= 1;
+            (*sc).yield_from = ptr::null_mut();
             (*thread).yield_to = ptr::null_mut();
             (*thread).yield_reply = false;
         }
     }
 
-    pub(crate) unsafe fn complete_yield<C: KernelConfig>(&mut self, thread: *mut Tcb) {
+    pub(crate) unsafe fn complete_yield<C: KernelConfig>(thread: *mut Tcb) {
         // SAFETY: 读取用量后先写回复，再移除延期引用。
         unsafe {
             let sc = (*thread).yield_to;
@@ -207,7 +208,7 @@ impl KernelState {
                 (*thread).frame.user.x[1] = MessageInfo::new(0, 1).value();
                 (*thread).frame.user.x[2] = consumed.value();
             }
-            self.cancel_yield(thread);
+            Self::cancel_yield(thread);
         }
     }
 
@@ -221,7 +222,7 @@ impl KernelState {
             }
             Reply::clear_sc(sc);
             if !(*sc).yield_from.is_null() {
-                self.complete_yield::<C>((*sc).yield_from);
+                Self::complete_yield::<C>((*sc).yield_from);
             }
         }
     }
@@ -293,13 +294,18 @@ mod tests {
             thread.state = ThreadState::Runnable;
             kernel.account::<TestBoard>(&raw mut thread, Tick::from(3));
             kernel.yield_budget(&raw mut thread);
-            assert!(kernel.finish_schedule::<TestBoard>(&raw mut thread, Tick::from(3)).is_null());
+            assert_eq!(
+                kernel.finish_schedule::<TestBoard>(&raw mut thread, Tick::from(3)),
+                (ptr::null_mut(), Tick::from(100))
+            );
             assert_eq!(sc.consumed, Tick::from(3));
-            assert_eq!(kernel.next_deadline(ptr::null_mut()), Tick::from(100));
-            assert!(kernel.finish_schedule::<TestBoard>(ptr::null_mut(), Tick::from(99)).is_null());
+            assert_eq!(
+                kernel.finish_schedule::<TestBoard>(ptr::null_mut(), Tick::from(99)),
+                (ptr::null_mut(), Tick::from(100))
+            );
             assert_eq!(
                 kernel.finish_schedule::<TestBoard>(ptr::null_mut(), Tick::from(100)),
-                &raw mut thread
+                (&raw mut thread, Tick::from(110))
             );
         }
     }
@@ -328,14 +334,13 @@ mod tests {
             waiter.yield_to = &raw mut sc;
             waiter.yield_reply = true;
             sc.yield_from = &raw mut waiter;
-            kernel.sched.pending_yields = 1;
             kernel.forget_sc::<TestBoard>(&raw mut sc);
             assert!(owner.sc.is_null());
             assert!(notification.sc.is_null());
             assert!(sc.reply.is_null());
             assert!(Reply::unlink(&raw mut reply, true).is_null());
             assert!(waiter.yield_to.is_null());
-            assert_eq!(kernel.sched.pending_yields, 0);
+            assert!(sc.yield_from.is_null());
             assert_eq!(waiter.frame.user.x[2], 7);
         }
     }

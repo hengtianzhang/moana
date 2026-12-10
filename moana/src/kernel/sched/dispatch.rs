@@ -18,8 +18,6 @@ pub(crate) struct Scheduler {
     pub(crate) accounted_at: Tick,
     /// 是否需要重新选择运行线程。
     pub(crate) reschedule: bool,
-    /// 本核待完成的延期 `YieldTo` 请求数。
-    pub(crate) pending_yields: usize,
     /// 各域的就绪队列及其优先级位图。
     pub(crate) ready: ReadyQueues,
     /// 等待补充 CPU 预算的线程组及到期处理进度。
@@ -33,7 +31,6 @@ impl Scheduler {
         Self {
             accounted_at: Tick::ZERO,
             reschedule: false,
-            pending_yields: 0,
             ready: ReadyQueues::new(),
             release: ReleaseQueue::new(),
             domains: DomainSchedule::new(),
@@ -53,7 +50,7 @@ impl Scheduler {
 }
 
 impl KernelState {
-    /// 结算实际运行量并选择下一线程。
+    /// 结算实际运行量，返回下一线程及定时器截止点。
     ///
     /// # Safety
     ///
@@ -62,7 +59,7 @@ impl KernelState {
         &mut self,
         current: *mut Tcb,
         now: Tick,
-    ) -> *mut Tcb {
+    ) -> (*mut Tcb, Tick) {
         // SAFETY: 先结算本次运行量，再推进队列并选取线程。
         unsafe {
             self.account::<C>(current, now);
@@ -70,12 +67,12 @@ impl KernelState {
         }
     }
 
-    /// 已按 `now` 结算运行量后，推进域和预算释放队列并选取线程。
+    /// 已按 `now` 结算运行量后，返回选中的线程及定时器截止点。
     pub(crate) unsafe fn schedule_accounted<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
         now: Tick,
-    ) -> *mut Tcb {
+    ) -> (*mut Tcb, Tick) {
         // SAFETY: 统一调度出口串行维护运行、释放和域队列。
         unsafe {
             if self.sched.domains.deadline != Tick::MAX && now >= self.sched.domains.deadline {
@@ -85,14 +82,16 @@ impl KernelState {
                 self.sched.release.release_due(&mut self.sched.ready, now);
             }
             let selected = self.schedule(current);
-            if !selected.is_null() {
-                let sc = (*selected).sc;
-                if selected != current && !(*sc).refills.sporadic() {
-                    (*sc).refills.unblock(now);
-                }
-                self.complete_yield::<C>(selected);
+            if selected.is_null() {
+                return (selected, self.sched.wall_deadline());
             }
-            selected
+            // 调度器只选择持有已配置且到期预算的线程。
+            let sc = (*selected).sc;
+            if selected != current && !(*sc).refills.sporadic() {
+                (*sc).refills.unblock(now);
+            }
+            Self::complete_yield::<C>(selected);
+            (selected, self.sched.deadline_with_budget((*sc).refills.front().amount))
         }
     }
 
@@ -106,7 +105,6 @@ impl KernelState {
             || thread.state != ThreadState::Runnable
             || thread.queued
             || !thread.yield_to.is_null()
-            || self.sched.pending_yields != 0
             || thread.domain != self.sched.domains.current
             || !self.highest_priority(thread.priority)
         {
@@ -330,14 +328,35 @@ mod tests {
             kernel.make_ready(&raw mut second);
             assert_eq!(
                 kernel.finish_schedule::<TestBoard>(&raw mut first, Tick::from(3)),
-                &raw mut first
+                (&raw mut first, Tick::from(10))
             );
             assert_eq!(
                 kernel.finish_schedule::<TestBoard>(&raw mut first, Tick::from(10)),
-                &raw mut second
+                (&raw mut second, Tick::from(20))
             );
             assert_eq!(first_sc.consumed, Tick::from(10));
             assert_eq!(second_sc.consumed, Tick::ZERO);
+        }
+    }
+
+    #[test]
+    fn unrelated_yield_allows_current_thread_to_continue() {
+        let mut current = Tcb::new();
+        let mut waiter = Tcb::new();
+        let mut current_refills = [Refill::EMPTY; 2];
+        let mut target_refills = [Refill::EMPTY; 2];
+        let mut kernel = KernelState::test_storage();
+        // SAFETY: 线程、SC 和延期读取链接在检查期间有效。
+        unsafe {
+            let mut running = SchedContext::new(current_refills.as_mut_ptr(), 2);
+            running.refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false, false);
+            kernel.bind_sc(&raw mut current, &raw mut running, &raw mut current);
+            current.state = ThreadState::Runnable;
+            let mut target = SchedContext::new(target_refills.as_mut_ptr(), 2);
+            waiter.yield_to = &raw mut target;
+            target.yield_from = &raw mut waiter;
+            assert_eq!(kernel.continuation_deadline(&current), Some(Tick::from(10)));
+            assert_eq!(target.yield_from, &raw mut waiter);
         }
     }
 }
