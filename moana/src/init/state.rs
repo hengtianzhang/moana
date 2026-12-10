@@ -3,9 +3,8 @@
 
 use core::slice;
 
-use moa_boot::{BootCpu, BootInfo, FIRST_SPI, IrqchipConfig, MAX_GIC_IRQS};
+use moa_boot::{BootInfo, FIRST_SPI, IrqchipConfig, MAX_GIC_IRQS};
 
-use super::boot;
 use super::memblock::{Memblock, allocate, copy_boot_table};
 use crate::arch::{self, SgiTarget};
 use crate::config::KernelConfig;
@@ -23,7 +22,7 @@ pub(super) unsafe fn init_runtime<C: KernelConfig>(
 ) {
     // SAFETY: 调用方保活启动信息，本核独占分配器及其返回的存储。
     unsafe {
-        k.topology.cpus = copy_boot_table(memblock, boot::boot_table::<BootCpu>(boot, boot.cpus));
+        k.topology.cpus = copy_boot_table(memblock, boot.cpus());
 
         let domains = boot.domain_count as usize;
         let ready = allocate::<ReadyDomain>(
@@ -62,7 +61,7 @@ pub(super) unsafe fn init_runtime<C: KernelConfig>(
         }
         k.irq.routed_spis = routes;
 
-        let irqchip_data = boot::boot_table::<u8>(boot, boot.irqchip_data);
+        let irqchip_data = boot.irqchip_data();
         let cpus = k.topology.cpus;
         let targets = if matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)) {
             let storage = allocate::<SgiTarget>(

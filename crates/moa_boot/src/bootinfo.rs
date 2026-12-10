@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 加载器传给内核的启动信息。
 
-use core::fmt;
 use core::sync::atomic::{AtomicU32, Ordering};
+use core::{fmt, ptr, slice};
 
 use moa_elf::SegmentFlags;
 use moa_types::newtype;
@@ -169,5 +169,74 @@ impl BootInfo {
     /// 从核在交接完成或启动失败时调用一次，以 `Release` 发布最终状态。
     pub fn report_kernel_status(&self, status: KernelBootStatus) {
         self.kernel_status.store(status.value(), Ordering::Release);
+    }
+
+    /// 按逻辑核号排列的 CPU 拓扑。
+    ///
+    /// # Safety
+    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    #[inline(always)]
+    pub unsafe fn cpus(&self) -> &[BootCpu] {
+        // SAFETY: 交接协议规定此表的元素为 BootCpu。
+        unsafe { self.table(self.cpus) }
+    }
+
+    /// 本核私有 RAM 区间。
+    ///
+    /// # Safety
+    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    #[inline(always)]
+    pub unsafe fn private_ram(&self) -> &[PhysRange] {
+        // SAFETY: 交接协议规定此表的元素为 PhysRange。
+        unsafe { self.table(self.private_ram) }
+    }
+
+    /// 所有内核共用的共享 RAM 区间。
+    ///
+    /// # Safety
+    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    #[inline(always)]
+    pub unsafe fn shared_ram(&self) -> &[PhysRange] {
+        // SAFETY: 交接协议规定此表的元素为 PhysRange。
+        unsafe { self.table(self.shared_ram) }
+    }
+
+    /// 本核可使用的设备 MMIO 区间。
+    ///
+    /// # Safety
+    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    #[inline(always)]
+    pub unsafe fn devices(&self) -> &[PhysRange] {
+        // SAFETY: 交接协议规定此表的元素为 PhysRange。
+        unsafe { self.table(self.devices) }
+    }
+
+    /// 本核可领取的 SPI INTID。
+    ///
+    /// # Safety
+    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    #[inline(always)]
+    pub unsafe fn spi_intids(&self) -> &[u16] {
+        // SAFETY: 交接协议规定此表的元素为 u16。
+        unsafe { self.table(self.spi_intids) }
+    }
+
+    /// 加载器交接的中断控制器私有数据。
+    ///
+    /// # Safety
+    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    #[inline(always)]
+    pub unsafe fn irqchip_data(&self) -> &[u8] {
+        // SAFETY: 交接协议规定此表按字节读取。
+        unsafe { self.table(self.irqchip_data) }
+    }
+
+    #[inline(always)]
+    unsafe fn table<T>(&self, table: BootTable) -> &[T] {
+        let address = ptr::from_ref(self).addr() + table.offset as usize;
+        // SAFETY: 调用方保证尾表在启动块内对齐且可按 T 读取。
+        unsafe {
+            slice::from_raw_parts(ptr::with_exposed_provenance(address), table.count as usize)
+        }
     }
 }

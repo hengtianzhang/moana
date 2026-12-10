@@ -17,7 +17,7 @@ pub const fn __validate<C: KernelConfig>() {
     assert!(matches!(C::TIMER_INTID, 16..=31), "TIMER_INTID must be a GIC PPI (16..=31)");
 }
 
-/// 核对本核的硬件和固件配置，向加载器报告首个错误并停机。
+/// 核对本核的硬件、固件和启动配置，向加载器报告首个错误并停机。
 #[moa_sec_macros::init]
 pub(crate) fn check_kernel_config<C: KernelConfig>(bootinfo: &BootInfo) {
     let status = if validate_counter_frequency::<C>().is_err() {
@@ -26,6 +26,8 @@ pub(crate) fn check_kernel_config<C: KernelConfig>(bootinfo: &BootInfo) {
         status
     } else if !cpu::check::<C>() {
         KernelBootStatus::CPU_CAP_MISMATCH
+    } else if !(1..=BootInfo::MAX_DOMAINS).contains(&bootinfo.domain_count) {
+        KernelBootStatus::INVALID_DOMAIN_COUNT
     } else {
         return;
     };

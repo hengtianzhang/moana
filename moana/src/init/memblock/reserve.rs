@@ -10,7 +10,6 @@ use moa_uapi::PhysRange;
 use super::{MemBlockError, MemBlockType, Memblock, Result};
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::init::boot;
 
 /// 登记本核内存和启动占用区间，返回从 `BootInfo` 到内核镜像末尾的物理区间。
 ///
@@ -21,23 +20,24 @@ pub(crate) unsafe fn init_memblock<C: KernelConfig>(
     memblock: &mut Memblock,
     info: &BootInfo,
 ) -> Result<PhysRange> {
-    // SAFETY: 加载器将这三张表初始化为 PhysRange 数组，启动期间保持只读。
-    let ranges = |table| unsafe { boot::boot_table::<PhysRange>(info, table) };
-    for range in ranges(info.private_ram) {
+    // SAFETY: 加载器提供的私有 RAM 区间表在启动期间有效且只读。
+    for range in unsafe { info.private_ram() } {
         // RAM 线性窗口覆盖前 64 TiB，启动对象和用户普通页均从窗口内授予。
         let end = range.end.value().min(u64::SZ_64T);
         if range.start.value() < end {
             memblock.add_memory(&PhysRange::new(range.start.value(), end))?;
         }
     }
-    for range in ranges(info.shared_ram) {
+    // SAFETY: 加载器提供的共享 RAM 区间表在启动期间有效且只读。
+    for range in unsafe { info.shared_ram() } {
         memblock.add_share(range)?;
     }
     let app = &info.app_package;
     if app.start != app.end && !contains(memblock.share(), app) {
         return Err(MemBlockError::InvalidRange);
     }
-    for range in ranges(info.devices) {
+    // SAFETY: 加载器提供的设备区间表在启动期间有效且只读。
+    for range in unsafe { info.devices() } {
         memblock.add_device(range)?;
     }
     let devices = memblock.device();
