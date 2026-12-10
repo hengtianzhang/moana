@@ -12,7 +12,8 @@ pub(crate) unsafe fn enter_kernel(launch: &KernelLaunch) -> ! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::arch::asm;
 
-            use super::regs::TCR_EPD1;
+            use moa_boot::TCR_EPD1;
+
             use super::trap::disable_exceptions;
 
             disable_exceptions();

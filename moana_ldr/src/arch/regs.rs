@@ -2,6 +2,8 @@
 
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+        use moa_boot::TCR_EPD1;
+
         pub(super) const MDSCR_EL1_TDCC: u64 = 1 << 12;
 
         pub(super) const ID_AA64DFR0_PMUVER_SHIFT: u64 = 8;
@@ -31,7 +33,6 @@ cfg_select! {
         const TCR_T1SZ_SHIFT: u64 = 16;
         const TCR_CACHE_FLAGS: u64 = (1 << 8) | (1 << 10);
         const TCR_SHARED: u64 = 3 << 12;
-        pub(super) const TCR_EPD1: u64 = 1 << 23;
         const TCR_TTBR1_CACHE_FLAGS: u64 = (1 << 24) | (1 << 26) | (3 << 28);
         // TG0 的 4 KiB 编码为 0，TG1 为 2。
         const TCR_GRANULE_4K: u64 = 2 << 30;

@@ -23,9 +23,8 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
             use core::mem::offset_of;
             use core::ptr;
 
-            use moa_boot::{BootInfo, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus};
+            use moa_boot::{BootInfo, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus, TCR_EPD0};
 
-            use super::regs;
             use crate::arch;
 
             #[moa_sec_macros::init]
@@ -47,7 +46,6 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
                 "msr daifset, #0xf",
                 "msr tpidr_el1, xzr",
                 "mov x29, #0",
-                "mov x30, #0",
 
                 "adrp x9, __stack_top",
                 "add sp, x9, :lo12:__stack_top",
@@ -81,7 +79,7 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
                 "b {start_kernel}",
 
                 IDMAP_PGD = const offset_of!(BootInfo, idmap_pgd),
-                TCR_EPD0 = const regs::TCR_EPD0,
+                TCR_EPD0 = const TCR_EPD0,
                 vector = sym vector::<C>,
                 validate_bootinfo = sym validate_bootinfo,
                 start_kernel = sym start_kernel::<C>,

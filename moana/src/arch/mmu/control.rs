@@ -22,7 +22,7 @@ pub(crate) const fn mmu_value(root: PhysAddr, asid: u16) -> u64 {
 pub(crate) unsafe fn install_root_mmu<C: KernelConfig>(pgd: PhysAddr) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use crate::arch::regs::TCR_EPD0;
+            use moa_boot::TCR_EPD0;
 
             // SAFETY: ASID 1 尚未使用，高地址栈和异常向量由 TTBR1 映射。
             unsafe {
@@ -66,7 +66,7 @@ pub(crate) unsafe fn install_root_mmu<C: KernelConfig>(pgd: PhysAddr) {
 pub(crate) unsafe fn install_kernel_mmu(pgd: PhysAddr, offset: u64) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use crate::arch::regs::{TCR_EPD0, TCR_EPD1};
+            use moa_boot::{TCR_EPD0, TCR_EPD1};
 
             // SAFETY: 暂停高地址遍历期间仅在恒等映射中取指，不使用栈或高地址数据。
             unsafe {

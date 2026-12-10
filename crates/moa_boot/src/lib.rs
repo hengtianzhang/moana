@@ -161,5 +161,7 @@ pub use layout::{
 };
 pub use mmio::{MmioRanges, const_mmio_table};
 pub use moa_elf::SegmentFlags;
-pub use paging::{PAGE_SIZE, PGD_SIZE, PMD_CONT_SIZE, PMD_SIZE, PT_ENTRIES, PUD_SIZE};
+pub use paging::{
+    PAGE_SIZE, PGD_SIZE, PMD_CONT_SIZE, PMD_SIZE, PT_ENTRIES, PUD_SIZE, TCR_EPD0, TCR_EPD1,
+};
 pub use psci::{PSCI_0_2, PsciConduit, PsciFunction};
