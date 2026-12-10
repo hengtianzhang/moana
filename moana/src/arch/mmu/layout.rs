@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 内核 TTBR1 的镜像窗口、RAM 线性映射窗口和设备窗口。
-//! 镜像按本核启动时保存的虚实地址偏移换算。
+//! 内核 TTBR1 的 RAM 线性映射窗口和设备窗口。
 
 use moa_boot::PAGE_SIZE;
 use moa_uapi::PhysAddr;
 
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::KERNEL;
 
 /// 板级物理基址在 Device 窗口中的虚拟地址。
 pub(crate) const DEVICE_VIRT_BASE: u64 = 0xffff_4000_0000_0000;
@@ -18,20 +16,6 @@ pub(crate) const RAM_VIRT_BASE: u64 = 0xffff_8000_0000_0000;
 pub(crate) const DEVICE_WINDOW_SIZE: u64 = RAM_VIRT_BASE - DEVICE_VIRT_BASE;
 /// RAM 窗口的可用字节数。预留末页，使区间的虚拟结束地址可表示。
 pub(crate) const RAM_WINDOW_SIZE: u64 = u64::MAX - RAM_VIRT_BASE + 1 - PAGE_SIZE;
-
-/// 将本核镜像窗口覆盖的物理地址换算为内核虚拟地址，包括镜像前的启动信息。
-#[inline]
-pub(crate) fn phys_to_kernel(phys: PhysAddr) -> u64 {
-    // SAFETY: 本核已初始化偏移并结束对 KERNEL 的独占借用。
-    phys.value() + unsafe { KERNEL.get().kimage_voffset }
-}
-
-/// 将本核镜像窗口内的虚拟地址还原为物理地址。
-#[inline]
-pub(crate) fn kernel_to_phys(virt: u64) -> PhysAddr {
-    // SAFETY: 本核已初始化偏移并结束对 KERNEL 的独占借用。
-    PhysAddr::from(virt - unsafe { KERNEL.get().kimage_voffset })
-}
 
 /// 将 RAM 物理地址换算为线性映射虚拟地址。
 #[inline]

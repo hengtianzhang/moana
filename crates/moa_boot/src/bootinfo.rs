@@ -74,7 +74,7 @@ impl KernelBootStatus {
     pub const INVALID_DOMAIN_COUNT: Self = Self::from(7);
     /// 中断号范围、SPI 归属或 GIC 启动数据不符合交接协议。
     pub const INVALID_IRQ_CONFIG: Self = Self::from(8);
-    /// 内核无法登记启动内存、保留在用区间或创建内核页表。
+    /// 内核无法登记启动内存、保留在用区间或建立内核及恢复页表。
     pub const MEMBLOCK_FAILED: Self = Self::from(9);
     /// 加载器已读到 ACK 并结束对本核启动信息的访问。
     pub const RELEASED: Self = Self::from(u32::MAX - 1);
@@ -94,7 +94,7 @@ impl fmt::Display for KernelBootStatus {
             Self::CPU_CAP_MISMATCH => f.write_str("CPU capability mismatch"),
             Self::INVALID_DOMAIN_COUNT => f.write_str("invalid scheduling domain count"),
             Self::INVALID_IRQ_CONFIG => f.write_str("invalid interrupt configuration"),
-            Self::MEMBLOCK_FAILED => f.write_str("memblock initialization failed"),
+            Self::MEMBLOCK_FAILED => f.write_str("boot memory setup failed"),
             Self::RELEASED => f.write_str("Released"),
             Self::PENDING => f.write_str("Pending"),
             code => write!(f, "error {}", code.value()),

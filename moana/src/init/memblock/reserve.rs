@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 从加载器交接的信息登记本核内存和启动占用区间。
 
-use core::ptr;
+use core::sync::atomic::Ordering;
 
-use moa_boot::BootInfo;
+use moa_barrier::cpu_relax;
+use moa_boot::{BootInfo, KernelBootStatus, Result as BootResult};
 use moa_sizes::Sizes;
-use moa_uapi::PhysRange;
+use moa_uapi::{PhysAddr, PhysRange};
 
 use super::{MemBlockError, MemBlockType, Memblock, Result};
 use crate::arch;
 use crate::config::KernelConfig;
+use crate::init::layout;
 
-/// 登记本核内存和启动占用区间，返回从 `BootInfo` 到内核镜像末尾的物理区间。
+/// 登记本核内存和启动占用区间。
 ///
 /// # Safety
 /// 加载器须按交接协议映射启动信息块及内核入口窗口，各尾随表在调用期间须有效且只读。
@@ -19,13 +21,14 @@ use crate::config::KernelConfig;
 pub(crate) unsafe fn init_memblock<C: KernelConfig>(
     memblock: &mut Memblock,
     info: &BootInfo,
-) -> Result<PhysRange> {
+) -> BootResult<()> {
+    let ram_end = PhysAddr::from(C::PHYS_BASE.value() + arch::RAM_WINDOW_SIZE);
     // SAFETY: 加载器提供的私有 RAM 区间表在启动期间有效且只读。
     for range in unsafe { info.private_ram() } {
-        // RAM 线性窗口覆盖前 64 TiB，启动对象和用户普通页均从窗口内授予。
-        let end = range.end.value().min(u64::SZ_64T);
-        if range.start.value() < end {
-            memblock.add_memory(&PhysRange::new(range.start.value(), end))?;
+        // 启动对象和普通页均从 RAM 线性窗口覆盖的物理内存分配。
+        let end = range.end.min(ram_end);
+        if range.start < end {
+            memblock.add_memory(&PhysRange { start: range.start, end })?;
         }
     }
     // SAFETY: 加载器提供的共享 RAM 区间表在启动期间有效且只读。
@@ -34,7 +37,7 @@ pub(crate) unsafe fn init_memblock<C: KernelConfig>(
     }
     let app = &info.app_package;
     if app.start != app.end && !contains(memblock.share(), app) {
-        return Err(MemBlockError::InvalidRange);
+        return Err(KernelBootStatus::MEMBLOCK_FAILED);
     }
     // SAFETY: 加载器提供的设备区间表在启动期间有效且只读。
     for range in unsafe { info.devices() } {
@@ -42,13 +45,15 @@ pub(crate) unsafe fn init_memblock<C: KernelConfig>(
     }
     let devices = memblock.device();
     if arch::irqchip_mmio_ranges::<C>().iter().any(|range| devices.overlaps(range)) {
-        return Err(MemBlockError::InvalidRange);
+        return Err(KernelBootStatus::MEMBLOCK_FAILED);
     }
 
-    // BootInfo 和两套仍在使用的页表紧接内核映像之前。
-    let bootinfo_phys = arch::kernel_to_phys(ptr::from_ref(info).addr() as u64);
-    let kernel_end = arch::kernel_to_phys(kernel_end_virt());
-    reserve_pages(memblock, bootinfo_phys.value(), kernel_end.value())?;
+    for range in [layout::bootinfo_range(info), layout::kernel_image(info)] {
+        if !contains(memblock.memory(), &range) {
+            return Err(KernelBootStatus::MEMBLOCK_FAILED);
+        }
+        memblock.reserve(&range)?;
+    }
     let root = &info.root_task;
     for segment in [&root.text, &root.rodata, &root.data, &root.bss] {
         if segment.len != 0 {
@@ -57,7 +62,7 @@ pub(crate) unsafe fn init_memblock<C: KernelConfig>(
             reserve_pages(memblock, start, end)?;
         }
     }
-    Ok(PhysRange { start: bootinfo_phys, end: kernel_end })
+    Ok(())
 }
 
 fn contains(table: &MemBlockType, range: &PhysRange) -> bool {
@@ -79,14 +84,19 @@ fn reserve_pages(memblock: &mut Memblock, start: u64, end: u64) -> Result<()> {
     memblock.reserve(&pages)
 }
 
-fn kernel_end_virt() -> u64 {
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            unsafe extern "C" {
-                static __kernel_end: u8;
-            }
-            (&raw const __kernel_end).addr() as u64
+/// 等待加载器结束对启动块的访问，再回收启动块和内核初始化段。
+#[moa_sec_macros::init]
+pub(crate) fn reclaim_boot_memory(memblock: &mut Memblock, info: &BootInfo) -> BootResult<()> {
+    let released = KernelBootStatus::RELEASED.value();
+    if info.kernel_status.load(Ordering::Acquire) != released {
+        info.report_kernel_status(KernelBootStatus::ACK);
+        while info.kernel_status.load(Ordering::Acquire) != released {
+            cpu_relax();
         }
-        _ => unreachable!(),
     }
+
+    let init = layout::kernel_init(info);
+    memblock.free(&layout::bootinfo_range(info))?;
+    memblock.free(&init)?;
+    Ok(())
 }

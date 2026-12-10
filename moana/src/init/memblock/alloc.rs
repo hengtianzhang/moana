@@ -6,7 +6,7 @@ use moa_uapi::{PhysAddr, PhysRange};
 use super::error::{MemBlockError, Result};
 use super::region::MemBlockType;
 
-/// 本核的启动内存分配器。分配范围为 `memory` 扣除 `reserved`。
+/// 本核的启动内存分配器。空闲内存为私有 RAM 扣除保留区。
 #[derive(Debug)]
 pub(crate) struct Memblock {
     memory: MemBlockType,
@@ -88,7 +88,16 @@ impl Memblock {
         self.reserved.add_range(range)
     }
 
-    /// 在启动段回收前，按物理地址升序遍历私有 RAM 扣除保留区后的全部字节区间。
+    /// 撤销与给定物理区间重叠的保留记录，可以只释放原保留区间的一部分。
+    ///
+    /// # Errors
+    /// 区间为空，或保留表已满且需要把一段拆成两段时返回错误。
+    #[moa_sec_macros::init]
+    pub(crate) fn free(&mut self, range: &PhysRange) -> Result<()> {
+        self.reserved.remove_range(range)
+    }
+
+    /// 按物理地址升序遍历私有 RAM 中可交付的全部字节区间。
     #[moa_sec_macros::init]
     pub(crate) fn free_ranges(&self) -> impl DoubleEndedIterator<Item = PhysRange> {
         self.gaps().map(|(gap, _)| gap)
@@ -203,6 +212,30 @@ mod tests {
         let free: Vec<_> = mb.free_ranges().map(|r| (r.start.value(), r.end.value())).collect();
         assert_eq!(free, [(16, 32), (64, 80), (96, 128), (192, 224)]);
         assert_eq!(total_size(&mb.reserved), 64);
+    }
+
+    #[test]
+    fn releases_boot_pages_before_enumerating_free_ram() {
+        let page = u64::SZ_4K;
+        let mut mb = Memblock::new();
+        mb.add_memory(&PhysRange::new(0, 10 * page)).unwrap();
+        mb.add_memory(&PhysRange::new(12 * page, 14 * page)).unwrap();
+        mb.reserve(&PhysRange::new(2 * page, 7 * page)).unwrap();
+        assert_eq!(mb.alloc(2 * page, page), Ok(PhysAddr::from(0)));
+        assert_eq!(mb.alloc(page, page), Ok(PhysAddr::from(7 * page)));
+
+        let free: Vec<_> = mb.free_ranges().collect();
+        assert_eq!(free, [
+            PhysRange::new(8 * page, 10 * page),
+            PhysRange::new(12 * page, 14 * page)
+        ]);
+        mb.free(&PhysRange::new(2 * page, 5 * page)).unwrap();
+        let free: Vec<_> = mb.free_ranges().collect();
+        assert_eq!(free, [
+            PhysRange::new(2 * page, 5 * page),
+            PhysRange::new(8 * page, 10 * page),
+            PhysRange::new(12 * page, 14 * page),
+        ]);
     }
 
     #[test]

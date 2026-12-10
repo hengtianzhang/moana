@@ -4,4 +4,4 @@ mod bootinfo;
 mod cap;
 mod task;
 
-pub(super) use task::{RootTask, prepare};
+pub(super) use task::{init_root, prepare_root};

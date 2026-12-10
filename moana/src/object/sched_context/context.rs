@@ -100,7 +100,7 @@ pub(crate) type SchedContextCap = Cap<{ CapabilityKind::SchedContext }>;
 
 impl SchedContextCap {
     /// # Safety
-    /// 地址须指向存活的 SC，capacity 须等于其补充环容量。
+    /// 地址须指向存活的 SC，`capacity` 须等于后备存储可容纳的补充项数。
     pub(crate) const unsafe fn new_sched_context(physical: PhysAddr, capacity: u64) -> Self {
         // SAFETY: 调用方保证对象和容量有效。
         unsafe { Self::new(CapRights::ALL, 0, physical, capacity) }

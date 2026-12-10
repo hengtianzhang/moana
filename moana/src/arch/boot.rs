@@ -25,19 +25,17 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
 
             use moa_boot::{BootInfo, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus, TCR_EPD0};
 
-            use crate::arch;
+            use crate::init::boot_panic;
 
             #[moa_sec_macros::init]
             extern "C" fn validate_bootinfo(bootinfo: &BootInfo) -> &BootInfo {
                 if bootinfo.magic != BootInfo::MAGIC {
-                    bootinfo.report_kernel_status(KernelBootStatus::INVALID_BOOTINFO_MAGIC);
-                    arch::__halt();
+                    boot_panic(bootinfo, KernelBootStatus::INVALID_BOOTINFO_MAGIC);
                 }
                 let len = u64::from(bootinfo.byte_len);
                 let addr = ptr::from_ref(bootinfo).addr() as u64;
                 if len > KERNEL_OFFSET || addr != KERNEL_LINK_BASE - len {
-                    bootinfo.report_kernel_status(KernelBootStatus::INVALID_BOOTINFO_LAYOUT);
-                    arch::__halt();
+                    boot_panic(bootinfo, KernelBootStatus::INVALID_BOOTINFO_LAYOUT);
                 }
                 bootinfo
             }

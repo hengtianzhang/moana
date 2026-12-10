@@ -6,6 +6,7 @@ use moa_boot::{BootInfo, counter_frequency, validate_boot_config, validate_count
 use super::{cpu, irq, psci};
 use crate::arch;
 use crate::config::KernelConfig;
+use crate::init::boot_panic;
 
 /// 由 `#[moana::runtime]` 在绑定板型时校验内核静态配置。
 #[doc(hidden)]
@@ -15,28 +16,37 @@ pub const fn __validate<C: KernelConfig>() {
     }
     validate_boot_config::<C>();
     assert!(matches!(C::TIMER_INTID, 16..=31), "TIMER_INTID must be a GIC PPI (16..=31)");
+    let base = C::PHYS_BASE.value();
+    let mut mmio = arch::irqchip_mmio_ranges::<C>();
+    while let Some((range, remaining)) = mmio.split_first() {
+        assert!(
+            range.start.value() >= base && range.end.value() <= base + arch::DEVICE_WINDOW_SIZE,
+            "GIC MMIO exceeds the kernel Device window"
+        );
+        mmio = remaining;
+    }
 }
 
 /// 按启动顺序校验本核的硬件、固件和启动配置。失败时上报状态并停机。
+///
+/// # Safety
+/// 启动块及 SPI 尾表须符合加载器交接协议。
 #[moa_sec_macros::init]
-pub(crate) fn check_kernel_config<C: KernelConfig>(bootinfo: &BootInfo, spis: &[u16]) {
-    let fail = |status| -> ! {
-        bootinfo.report_kernel_status(status);
-        arch::__halt()
-    };
+pub(crate) unsafe fn check_kernel_config<C: KernelConfig>(bootinfo: &BootInfo) {
     if let Err(status) = validate_counter_frequency::<C>(counter_frequency()) {
-        fail(status);
+        boot_panic(bootinfo, status);
     }
     if let Err(status) = psci::check::<C>() {
-        fail(status);
+        boot_panic(bootinfo, status);
     }
     if let Err(status) = cpu::check::<C>() {
-        fail(status);
+        boot_panic(bootinfo, status);
     }
     if let Err(status) = BootInfo::validate_domain_count(bootinfo.domain_count) {
-        fail(status);
+        boot_panic(bootinfo, status);
     }
-    if let Err(status) = irq::check::<C>(bootinfo, spis) {
-        fail(status);
+    // SAFETY: 调用方保证 SPI 尾表有效。
+    if let Err(status) = unsafe { irq::check::<C>(bootinfo) } {
+        boot_panic(bootinfo, status);
     }
 }

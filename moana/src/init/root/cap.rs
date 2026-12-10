@@ -8,7 +8,8 @@ use moa_uapi::{
 };
 
 use crate::arch;
-use crate::init::memblock::{Memblock, allocate};
+use crate::config::KernelConfig;
+use crate::init::memblock::{Memblock, Result, allocate};
 use crate::init::paging::RootPages;
 use crate::kernel::{CapabilitySlot, KernelState, Mapping};
 use crate::object::{
@@ -22,7 +23,7 @@ const FIRST_DYNAMIC_SLOT: u64 = InitialCap::ALL.last().unwrap().value() + 1;
 pub(super) const ROOT_ASID: u16 = 1;
 
 pub(super) const ROOT_SC_BYTES: u64 = u64::SZ_256;
-const ROOT_SC_CAPACITY: u64 =
+pub(super) const ROOT_SC_CAPACITY: u64 =
     (ROOT_SC_BYTES - size_of::<SchedContext>() as u64) / size_of::<Refill>() as u64;
 
 pub(super) struct MappingSlots {
@@ -33,13 +34,13 @@ pub(super) struct MappingSlots {
 
 impl MappingSlots {
     #[moa_sec_macros::init]
-    pub(super) unsafe fn new(pages: &RootPages, stack_base: u64) -> Self {
+    pub(super) unsafe fn new<C: KernelConfig>(pages: &RootPages, stack_base: u64) -> Self {
         let mut image_end = FIRST_DYNAMIC_SLOT;
         let mut stack_pages = 0;
         let mut table_pages = 0;
         // SAFETY: 内核 RAM 窗口已安装，根任务页表尚未启用。
         unsafe {
-            pages.visit_mappings(|_, address, bits| {
+            pages.visit_mappings::<C>(|_, address, bits| {
                 if bits > PAGE_SIZE.ilog2() {
                     table_pages += 1;
                 } else if address >= stack_base {
@@ -58,7 +59,7 @@ impl MappingSlots {
     }
 
     #[moa_sec_macros::init]
-    pub(super) unsafe fn install(
+    pub(super) unsafe fn install<C: KernelConfig>(
         &self,
         pages: &RootPages,
         stack_base: u64,
@@ -69,7 +70,7 @@ impl MappingSlots {
         let mut tables = self.page_tables.start;
         // SAFETY: 根任务页表未改变，各目标槽均由同一次遍历计数预留。
         unsafe {
-            pages.visit_mappings(|physical, address, bits| {
+            pages.visit_mappings::<C>(|physical, address, bits| {
                 let (slot, cap) = if bits > PAGE_SIZE.ilog2() {
                     let mapping = PageTableMapping::new(ROOT_ASID, address, bits);
                     let cap = PageTableCap::new_page_table(physical, mapping).into_raw();
@@ -94,14 +95,14 @@ impl MappingSlots {
 }
 
 #[moa_sec_macros::init]
-pub(super) unsafe fn root_cnode(
+pub(super) unsafe fn root_cnode<C: KernelConfig>(
     memblock: &mut Memblock,
     pages: &RootPages,
     mappings: &MappingSlots,
     tcb: *mut Tcb,
     sc: *mut SchedContext,
     pool: *mut AsidPool,
-) -> (*mut CapabilitySlot, u8) {
+) -> Result<(*mut CapabilitySlot, u8)> {
     // SAFETY: 传入的对象来自本核独占启动分配，目标槽刚刚清零。
     unsafe {
         let first_slot = mappings.page_tables.end;
@@ -109,10 +110,10 @@ pub(super) unsafe fn root_cnode(
         let grants = (usize::SZ_4K - size_of::<RootBootInfo>()) / size_of::<BootMemory>();
         let slots = (arch::word_to_usize(first_slot) + grants + 256).next_power_of_two();
         let bytes = (slots * size_of::<CapabilitySlot>()) as u64;
-        let cnode = allocate::<CapabilitySlot>(memblock, bytes, bytes);
+        let cnode = allocate::<C, CapabilitySlot>(memblock, bytes, bytes)?;
         let radix = moa_align::floor_log2(slots).truncate();
         let root_cap = CNodeCap::new_cnode(
-            arch::virt_to_phys(cnode as u64),
+            arch::virt_to_phys::<C>(cnode as u64),
             CapData::cnode(0, CAP_ADDRESS_BITS - u64::from(radix)),
             CapRights::ALL,
             radix,
@@ -121,11 +122,11 @@ pub(super) unsafe fn root_cnode(
             .add(arch::word_to_usize(InitialCap::RootCNode.value()))
             .write(CapabilitySlot::new(root_cap.into_raw()));
         for (slot, cap) in [
-            (InitialCap::RootTcb, TcbCap::new_tcb(arch::virt_to_phys(tcb as u64)).into_raw()),
+            (InitialCap::RootTcb, TcbCap::new_tcb(arch::virt_to_phys::<C>(tcb as u64)).into_raw()),
             (InitialCap::RootVSpace, VSpaceCap::new_vspace(pages.pgd, ROOT_ASID).into_raw()),
             (
                 InitialCap::AsidPool,
-                AsidPoolCap::new_registered(arch::virt_to_phys(pool as u64), 0).into_raw(),
+                AsidPoolCap::new_registered(arch::virt_to_phys::<C>(pool as u64), 0).into_raw(),
             ),
             (
                 InitialCap::IpcBufferFrame,
@@ -146,14 +147,17 @@ pub(super) unsafe fn root_cnode(
                 InitialCap::RootFpContext,
                 FpContextCap::new_with_rights_phys(
                     CapRights::ALL,
-                    arch::virt_to_phys((*tcb).fp as u64),
+                    arch::virt_to_phys::<C>((*tcb).fp as u64),
                 )
                 .into_raw(),
             ),
             (
                 InitialCap::RootSchedContext,
-                SchedContextCap::new_sched_context(arch::virt_to_phys(sc as u64), ROOT_SC_CAPACITY)
-                    .into_raw(),
+                SchedContextCap::new_sched_context(
+                    arch::virt_to_phys::<C>(sc as u64),
+                    ROOT_SC_CAPACITY,
+                )
+                .into_raw(),
             ),
             (InitialCap::SchedControl, SchedControlCap::new_with_rights(CapRights::ALL).into_raw()),
             (InitialCap::IrqControl, IrqControlCap::new_with_rights(CapRights::ALL).into_raw()),
@@ -176,6 +180,6 @@ pub(super) unsafe fn root_cnode(
             KernelState::insert_cap(source, dest, cap);
         }
 
-        (cnode, radix)
+        Ok((cnode, radix))
     }
 }

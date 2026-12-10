@@ -34,3 +34,4 @@ read_register!(ctr_el0, pub(super));
 read_register!(clidr_el1, pub(super));
 read_register!(esr_el1, pub(super));
 read_register!(far_el1, pub(super));
+read_register!(tcr_el1, pub(super));

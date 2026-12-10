@@ -4,8 +4,8 @@
 use moa_boot::BootInfo;
 use moa_sizes::Sizes;
 use moa_uapi::{
-    BootMemory, BootMemoryKind, BootTable, HwCap, IpcBuffer, ObjectType, PhysRange, RootBootInfo,
-    UntypedOp,
+    BootMemory, BootMemoryKind, BootTable, HwCap, IpcBuffer, ObjectType, PhysAddr, PhysRange,
+    RootBootInfo, UntypedOp,
 };
 
 use super::cap::MappingSlots;
@@ -19,12 +19,13 @@ use crate::object::UntypedCap;
 #[moa_sec_macros::init]
 fn memory_regions(
     memblock: &Memblock,
+    ram_end: u64,
     mut visit: impl FnMut(usize, &PhysRange, BootMemoryKind),
 ) -> usize {
     let mut count = 0;
     let mut region = |range: &PhysRange, kind| {
         let mut start = moa_align::align_up(range.start.value(), u64::SZ_4K);
-        let limit = if kind == BootMemoryKind::Device { 1 << 48 } else { u64::SZ_64T };
+        let limit = if kind == BootMemoryKind::Device { 1 << 48 } else { ram_end };
         let end = moa_align::align_down(range.end.value().min(limit), u64::SZ_4K);
         while start < end {
             let size = end - start;
@@ -68,62 +69,74 @@ fn bootinfo_offset(bytes: usize) -> Option<usize> {
     Some(moa_align::align_down(usize::SZ_4K.checked_sub(bytes)?, usize::SZ_16))
 }
 
+/// 保存根任务需要的启动信息，在栈顶固定位置复制 SPI 表。
 #[moa_sec_macros::init]
-pub(super) unsafe fn publish_regions<C: KernelConfig>(
-    memblock: &Memblock,
+pub(super) unsafe fn prepare_bootinfo<C: KernelConfig>(
     boot: &BootInfo,
     pages: &RootPages,
     mappings: &MappingSlots,
-    cnode: *mut CapabilitySlot,
     radix: u8,
-    spis: &[u16],
-) -> u64 {
-    let regions = memory_regions(memblock, |_, _, _| {});
-    let bytes = size_of::<RootBootInfo>() + regions * size_of::<BootMemory>() + size_of_val(spis);
-    let offset = bootinfo_offset(bytes).unwrap() as u64;
-    let info_address = boot.root_task.stack.top - u64::SZ_4K + offset;
-    assert!(info_address > boot.root_task.stack.base);
-    // SAFETY: 已按最终表项数检查容量，最高栈页由本核独占写入。
+) -> RootBootInfo {
+    let stack = arch::phys_to_virt_ptr::<C, u16>(pages.stack_page);
+    // SAFETY: SPI 尾表有效，根任务栈顶页由本核独占且与尾表不重叠。
     unsafe {
-        let info = (arch::phys_to_virt(pages.stack_page) + offset) as *mut RootBootInfo;
+        let spis = boot.spi_intids();
+        let spi_index = usize::SZ_4K / size_of::<u16>() - spis.len();
+        stack.add(spi_index).copy_from_nonoverlapping(spis.as_ptr(), spis.len());
+    }
+    RootBootInfo {
+        cpuid: boot.cpuid,
+        cnode_radix: u32::from(radix),
+        first_free_slot: mappings.page_tables.end,
+        ipc_buffer: pages.ipc_address as *mut IpcBuffer,
+        stack_base: boot.root_task.stack.base,
+        memory: BootTable { offset: (size_of::<RootBootInfo>() as u64).truncate(), count: 0 },
+        spi_intids: BootTable { offset: 0, count: boot.spi_intids.count },
+        cpu_count: u64::from(boot.cpus.count),
+        app_package: boot.app_package,
+        dma_cache_alignment: C::DMA_CACHE_ALIGNMENT,
+        hwcap: const { user_hwcap(&C::CPU_CAP) },
+        image_frames: mappings.image_frames,
+        stack_frames: mappings.stack_frames,
+        page_tables: mappings.page_tables,
+        domain_count: boot.domain_count,
+    }
+}
+
+/// 按最后一次分配和回收后的内存布局，发布 Untyped 能力及对照表。
+#[moa_sec_macros::init]
+pub(super) unsafe fn publish_regions<C: KernelConfig>(
+    memblock: &Memblock,
+    stack_page: PhysAddr,
+    cnode: *mut CapabilitySlot,
+    header: &mut RootBootInfo,
+) -> u64 {
+    let ram_end = const { C::PHYS_BASE.value() + arch::RAM_WINDOW_SIZE };
+    let regions = memory_regions(memblock, ram_end, |_, _, _| {});
+    let spi_bytes = header.spi_intids.count as usize * size_of::<u16>();
+    let spi_offset = usize::SZ_4K - spi_bytes;
+    let bytes = size_of::<RootBootInfo>() + regions * size_of::<BootMemory>() + spi_bytes;
+    let offset = bootinfo_offset(bytes).unwrap();
+    header.memory.count = (regions as u64).truncate();
+    header.spi_intids.offset = ((spi_offset - offset) as u64).truncate();
+    // SAFETY: 已按最终表项数检查容量，根 CNode 和最高栈页仍由本核独占。
+    unsafe {
+        let info = (arch::phys_to_virt::<C>(stack_page) + offset as u64) as *mut RootBootInfo;
         let records = info.add(1).cast::<BootMemory>();
-        let mut next = mappings.page_tables.end;
-        memory_regions(memblock, |index, range, kind| {
+        let mut next = header.first_free_slot;
+        memory_regions(memblock, ram_end, |index, range, kind| {
             records.add(index).write(BootMemory { range: *range, slot: next, kind });
-            assert!(next < 1 << radix);
+            assert!(next < 1 << header.cnode_radix);
             cnode.add(arch::word_to_usize(next)).write(CapabilitySlot::new(
                 UntypedCap::new_untyped(range.start, range.end.value() - range.start.value(), kind)
                     .into_raw(),
             ));
             next += 1;
         });
-        let spi = records.add(regions).cast::<u16>();
-        spi.copy_from_nonoverlapping(spis.as_ptr(), spis.len());
-        info.write(RootBootInfo {
-            cpuid: boot.cpuid,
-            cnode_radix: u32::from(radix),
-            first_free_slot: next,
-            ipc_buffer: pages.ipc_address as *mut IpcBuffer,
-            stack_base: boot.root_task.stack.base,
-            memory: BootTable {
-                offset: (size_of::<RootBootInfo>() as u64).truncate(),
-                count: (regions as u64).truncate(),
-            },
-            spi_intids: BootTable {
-                offset: ((spi.addr() - info.addr()) as u64).truncate(),
-                count: boot.spi_intids.count,
-            },
-            cpu_count: u64::from(boot.cpus.count),
-            app_package: boot.app_package,
-            dma_cache_alignment: C::DMA_CACHE_ALIGNMENT,
-            hwcap: const { user_hwcap(&C::CPU_CAP) },
-            image_frames: mappings.image_frames,
-            stack_frames: mappings.stack_frames,
-            page_tables: mappings.page_tables,
-            domain_count: boot.domain_count,
-        });
+        header.first_free_slot = next;
+        info.copy_from_nonoverlapping(header, 1);
     }
-    info_address
+    offset as u64
 }
 
 #[cfg(test)]
@@ -132,6 +145,7 @@ mod tests {
     use moa_uapi::{BootMemoryKind, PhysRange};
 
     use super::{CpuCap, Memblock, bootinfo_offset, memory_regions, user_hwcap};
+    use crate::arch::RAM_WINDOW_SIZE;
 
     #[test]
     fn bootinfo_fits_in_top_stack_page_or_is_rejected() {
@@ -150,7 +164,7 @@ mod tests {
             let end = start + chunks.iter().sum::<u64>();
             memblock.add_memory(&PhysRange::new(start, end)).unwrap();
             let mut next = start;
-            let count = memory_regions(&memblock, |index, range, kind| {
+            let count = memory_regions(&memblock, RAM_WINDOW_SIZE, |index, range, kind| {
                 assert_eq!(kind, BootMemoryKind::Private);
                 assert_eq!(range.start.value(), next);
                 next += chunks[index];
@@ -158,6 +172,20 @@ mod tests {
             });
             assert_eq!(count, chunks.len());
         }
+    }
+
+    #[test]
+    fn publishes_ram_above_the_device_window_size() {
+        let mut memblock = Memblock::new();
+        let end = u64::SZ_128T - u64::SZ_4K;
+        let page = end - u64::SZ_4K;
+        memblock.add_memory(&PhysRange::new(page, end)).unwrap();
+        let count = memory_regions(&memblock, RAM_WINDOW_SIZE, |index, range, kind| {
+            assert_eq!(index, 0);
+            assert_eq!(*range, PhysRange::new(page, end));
+            assert_eq!(kind, BootMemoryKind::Private);
+        });
+        assert_eq!(count, 1);
     }
 
     #[test]

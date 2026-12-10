@@ -23,9 +23,9 @@ pub(crate) use irq::{
 };
 pub(crate) use mmu::{
     DEVICE_VIRT_BASE, DEVICE_WINDOW_SIZE, Descriptor, RAM_VIRT_BASE, RAM_WINDOW_SIZE, clear_page,
-    install_kernel_mmu, install_root_mmu, kernel_to_phys, mmu_value, phys_to_device,
-    phys_to_kernel, phys_to_virt, phys_to_virt_ptr, pte_sync, switch_mmu, tlb_invalidate_asid,
-    tlb_invalidate_asids, tlb_invalidate_leaf, tlb_invalidate_table, virt_to_phys,
+    install_kernel_mmu, install_root_mmu, mmu_value, phys_to_device, phys_to_virt,
+    phys_to_virt_ptr, pte_sync, switch_mmu, tlb_invalidate_asid, tlb_invalidate_asids,
+    tlb_invalidate_leaf, tlb_invalidate_table, virt_to_phys,
 };
 pub use power::__resume;
 pub(crate) use power::{PowerState, SleepMode, sleep};

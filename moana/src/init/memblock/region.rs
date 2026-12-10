@@ -101,6 +101,55 @@ impl MemBlockType {
         self.total_size += range.end.value() - range.start.value() - merged_bytes;
         Ok(())
     }
+
+    /// 移除与给定区间重叠的部分，保留两侧的剩余区间。没有交集时直接成功。
+    ///
+    /// # Errors
+    /// 区间为空，或表已满且需要把一个区间拆成两段时返回错误。
+    #[moa_sec_macros::init]
+    pub(super) fn remove_range(&mut self, range: &PhysRange) -> Result<()> {
+        if range.is_empty() {
+            return Err(MemBlockError::InvalidRange);
+        }
+
+        let regions = self.regions();
+        let first = regions.partition_point(|r| r.end <= range.start);
+        let mut next = first;
+        let mut removed_bytes = 0;
+        for old in &regions[first..] {
+            if old.start >= range.end {
+                break;
+            }
+            let start = old.start.max(range.start);
+            let end = old.end.min(range.end);
+            removed_bytes += end.value() - start.value();
+            next += 1;
+        }
+        if first == next {
+            return Ok(());
+        }
+
+        let left = PhysRange { start: regions[first].start, end: range.start };
+        let right = PhysRange { start: range.end, end: regions[next - 1].end };
+        // 用两侧非空的剩余区间替换已命中的表项，然后接上原表尾部。
+        let tail = first + usize::from(!left.is_empty()) + usize::from(!right.is_empty());
+        let new_cnt = tail + (self.cnt - next);
+        if new_cnt > self.regions.len() {
+            return Err(MemBlockError::RegionsFull);
+        }
+        if tail != next {
+            self.regions.copy_within(next..self.cnt, tail);
+        }
+        if !left.is_empty() {
+            self.regions[first] = left;
+        }
+        if !right.is_empty() {
+            self.regions[tail - 1] = right;
+        }
+        self.cnt = new_cnt;
+        self.total_size -= removed_bytes;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -181,6 +230,49 @@ mod tests {
         table.add_range(&PhysRange::new(65, 66)).unwrap();
         assert_eq!(table.cnt(), 32);
         assert_eq!(table.total_size, 34);
+    }
+
+    #[test]
+    fn subtracts_a_range_and_preserves_surviving_reservations() {
+        let mut table = MemBlockType::new();
+        for (start, end) in [(10, 20), (30, 40), (50, 60)] {
+            table.add_range(&PhysRange::new(start, end)).unwrap();
+        }
+
+        table.remove_range(&PhysRange::new(12, 16)).unwrap();
+        assert_eq!(table.regions(), [
+            PhysRange::new(10, 12),
+            PhysRange::new(16, 20),
+            PhysRange::new(30, 40),
+            PhysRange::new(50, 60),
+        ]);
+        assert_eq!(table.total_size, 26);
+
+        table.remove_range(&PhysRange::new(18, 55)).unwrap();
+        assert_eq!(table.regions(), [
+            PhysRange::new(10, 12),
+            PhysRange::new(16, 18),
+            PhysRange::new(55, 60),
+        ]);
+        assert_eq!(table.total_size, 9);
+    }
+
+    #[test]
+    fn full_table_keeps_its_contents_if_removal_would_split_a_region() {
+        let mut table = MemBlockType::new();
+        for i in 0..32 {
+            table.add_range(&PhysRange::new(8 * i, 8 * i + 4)).unwrap();
+        }
+        assert_eq!(table.remove_range(&PhysRange::new(1, 2)), Err(MemBlockError::RegionsFull));
+        assert_eq!(table.cnt(), 32);
+        assert_eq!(table.total_size, 128);
+        for (i, range) in table.regions().iter().enumerate() {
+            let base = i as u64 * 8;
+            assert_eq!(*range, PhysRange::new(base, base + 4));
+        }
+        table.remove_range(&PhysRange::new(0, 1)).unwrap();
+        assert_eq!(table.regions()[0], PhysRange::new(1, 4));
+        assert_eq!(table.total_size, 127);
     }
 
     #[test]

@@ -7,8 +7,12 @@ use moa_boot::{
 
 use crate::config::KernelConfig;
 
+/// # Safety
+/// 启动块及 SPI 尾表须符合加载器交接协议。
 #[inline(always)]
-pub(super) fn check<C: KernelConfig>(bootinfo: &BootInfo, spis: &[u16]) -> Result<()> {
+pub(super) unsafe fn check<C: KernelConfig>(bootinfo: &BootInfo) -> Result<()> {
+    // SAFETY: 调用方保证 SPI 尾表有效。
+    let spis = unsafe { bootinfo.spi_intids() };
     let count = bootinfo.irq_count as usize;
     let valid_count = (FIRST_SPI..MAX_GIC_IRQS as usize).contains(&count)
         && count.is_multiple_of(32)

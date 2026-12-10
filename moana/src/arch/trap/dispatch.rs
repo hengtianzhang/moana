@@ -25,6 +25,8 @@ pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(current: *mut Tcb) ->
     }
 }
 
+/// 初始化调度定时器，开始运行首个线程。
+#[moa_sec_macros::init]
 pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
     let mut kernel = unsafe { KERNEL.fake_lock() };
     unsafe {

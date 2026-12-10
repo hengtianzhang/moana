@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 本核的地址翻译控制。
 
+use moa_boot::TCR_EPD0;
 use moa_uapi::PhysAddr;
 
+use crate::arch::regs;
 use crate::config::KernelConfig;
+
+const TCR_AS: u64 = 1 << 36;
 
 /// 返回用户态时沿用当前地址空间。实际 `TTBR0` 值的 `CnP` 位为零，最低位可用作标记。
 pub(crate) const KEEP_VSPACE: u64 = 1;
@@ -13,6 +17,13 @@ pub(crate) const fn mmu_value(root: PhysAddr, asid: u16) -> u64 {
     root.value() | ((asid as u64) << 48)
 }
 
+/// 根据本核当前的翻译配置生成启用低地址遍历后的 `TCR_EL1` 值。
+#[inline(always)]
+pub(crate) fn root_tcr<C: KernelConfig>() -> u64 {
+    let asid = const { if C::ASID_BITS == 16 { TCR_AS } else { 0 } };
+    (regs::tcr_el1() & !(TCR_EPD0 | TCR_AS)) | asid
+}
+
 /// 启用首个用户空间的低地址翻译，使用本核首个用户 ASID。
 ///
 /// # Safety
@@ -20,38 +31,29 @@ pub(crate) const fn mmu_value(root: PhysAddr, asid: u16) -> u64 {
 /// pgd 指向已完整构建、在任务运行期间有效的页表。
 #[moa_sec_macros::init]
 pub(crate) unsafe fn install_root_mmu<C: KernelConfig>(pgd: PhysAddr) {
+    let tcr = root_tcr::<C>();
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use moa_boot::TCR_EPD0;
-
             // SAFETY: ASID 1 尚未使用，高地址栈和异常向量由 TTBR1 映射。
             unsafe {
                 core::arch::asm!(
                     "dsb ishst",
                     "msr ttbr0_el1, {base}",
                     "isb",
-                    "mrs {tmp}, tcr_el1",
-                    "bic {tmp}, {tmp}, #{EPD0}",
-                    ".if {ASID_BITS} == 16",
-                    "orr {tmp}, {tmp}, #(1 << 36)",
-                    ".else",
-                    "bic {tmp}, {tmp}, #(1 << 36)",
-                    ".endif",
-                    "msr tcr_el1, {tmp}",
+                    "msr tcr_el1, {tcr}",
                     "mrs {tmp}, cntkctl_el1",
                     "orr {tmp}, {tmp}, #3",
                     "msr cntkctl_el1, {tmp}",
                     "isb",
-                    ASID_BITS = const C::ASID_BITS,
                     base = in(reg) mmu_value(pgd, 1),
+                    tcr = in(reg) tcr,
                     tmp = out(reg) _,
-                    EPD0 = const TCR_EPD0,
                     options(nostack, preserves_flags),
                 );
             }
         }
         _ => {
-            let _ = (pgd, C::ASID_BITS);
+            let _ = (pgd, tcr);
             unreachable!()
         }
     }
@@ -66,7 +68,7 @@ pub(crate) unsafe fn install_root_mmu<C: KernelConfig>(pgd: PhysAddr) {
 pub(crate) unsafe fn install_kernel_mmu(pgd: PhysAddr, offset: u64) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use moa_boot::{TCR_EPD0, TCR_EPD1};
+            use moa_boot::TCR_EPD1;
 
             // SAFETY: 暂停高地址遍历期间仅在恒等映射中取指，不使用栈或高地址数据。
             unsafe {

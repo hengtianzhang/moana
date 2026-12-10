@@ -6,6 +6,7 @@ use moa_uapi::{CapRights, PhysAddr, VmAttributes};
 
 use super::builder::{PageTables, alloc_table};
 use crate::arch::{self, Descriptor};
+use crate::config::KernelConfig;
 use crate::init::memblock::{MemBlockError, Memblock, Result};
 
 pub(crate) struct RootPages {
@@ -21,14 +22,17 @@ impl RootPages {
     /// # Safety
     /// 内核 RAM 窗口须覆盖所有页表页，遍历期间根任务页表须保持有效且不变。
     #[moa_sec_macros::init]
-    pub(crate) unsafe fn visit_mappings(&self, mut visit: impl FnMut(PhysAddr, u64, u32)) {
+    pub(crate) unsafe fn visit_mappings<C: KernelConfig>(
+        &self,
+        mut visit: impl FnMut(PhysAddr, u64, u32),
+    ) {
         // SAFETY: 根表来自已完成的建表，调用者保证其页表可经 RAM 窗口读取。
-        unsafe { visit_user_table(self.pgd, 0, PGD_SIZE.ilog2(), &mut visit) }
+        unsafe { visit_user_table::<C>(self.pgd, 0, PGD_SIZE.ilog2(), &mut visit) }
     }
 }
 
 #[moa_sec_macros::init]
-unsafe fn visit_user_table(
+unsafe fn visit_user_table<C: KernelConfig>(
     table: PhysAddr,
     base: u64,
     bits: u32,
@@ -36,7 +40,7 @@ unsafe fn visit_user_table(
 ) {
     // SAFETY: 表页已初始化并由启动代码独占，下一级地址来自建表时写入的描述符。
     unsafe {
-        let entries = arch::phys_to_virt(table) as *const u64;
+        let entries = arch::phys_to_virt::<C>(table) as *const u64;
         for index in 0..PT_ENTRIES {
             let entry = Descriptor::from(entries.add(index).read_volatile());
             if !entry.valid() {
@@ -50,7 +54,7 @@ unsafe fn visit_user_table(
             }
             visit(physical, address, bits);
             if is_table {
-                visit_user_table(physical, address, bits - PT_ENTRIES.ilog2(), visit);
+                visit_user_table::<C>(physical, address, bits - PT_ENTRIES.ilog2(), visit);
             }
         }
     }
@@ -59,9 +63,9 @@ unsafe fn visit_user_table(
 /// 建立根任务页表，分别映射用户栈与 IPC buffer 后备页。
 ///
 /// # Safety
-/// 私有 RAM 由本核恒等映射并独占，所有镜像和在用页表都已预留。
+/// 内核 RAM 窗口覆盖本核私有 RAM，所有镜像和在用页表都已预留。
 #[moa_sec_macros::init]
-pub(crate) unsafe fn init_root_vspace(
+pub(crate) unsafe fn init_root_vspace<C: KernelConfig>(
     memblock: &mut Memblock,
     boot: &BootInfo,
 ) -> Result<RootPages> {
@@ -72,9 +76,9 @@ pub(crate) unsafe fn init_root_vspace(
     let data = Descriptor::user(0, 12, read_write, VmAttributes::UXN).unwrap();
     let mut segments =
         [(&root.text, text), (&root.rodata, rodata), (&root.data, data), (&root.bss, data)];
-    // SAFETY: 本次启动分配均只使用已恒等映射的空闲物理页。
-    let pgd = unsafe { alloc_table(memblock)? };
-    let mut tables = PageTables { pgd, memblock };
+    // SAFETY: 本次启动分配均只使用已由 RAM 窗口映射的空闲物理页。
+    let pgd = unsafe { alloc_table::<C>(memblock)? };
+    let mut tables = PageTables::<C>::new(pgd, memblock);
     // 从零页之后选取第一张空闲虚拟页作为 IPC buffer。
     let mut ipc_address = PAGE_SIZE;
     segments.sort_unstable_by_key(|(segment, _)| segment.vaddr);
@@ -89,7 +93,7 @@ pub(crate) unsafe fn init_root_vspace(
         return Err(MemBlockError::NoMemory);
     }
     // SAFETY: IPC 页由本核独占，映射给用户前清零。
-    let ipc_page = unsafe { alloc_table(tables.memblock)? };
+    let ipc_page = unsafe { alloc_table::<C>(tables.memblock)? };
     tables.user_page(ipc_address, ipc_page, data)?;
     let stack = if root.stack.flags.contains(SegmentFlags::EXECUTE) {
         Descriptor::user(0, 12, read_write, VmAttributes::DEFAULT).unwrap()
@@ -100,12 +104,12 @@ pub(crate) unsafe fn init_root_vspace(
     let last_page = root.stack.top - PAGE_SIZE;
     while va < last_page {
         // SAFETY: 新的栈页清零后仅映射给本核根任务。
-        let pa = unsafe { alloc_table(tables.memblock)? };
+        let pa = unsafe { alloc_table::<C>(tables.memblock)? };
         tables.user_page(va, pa, stack)?;
         va += PAGE_SIZE;
     }
     // SAFETY: 最高页来自本核独占分配，启动信息发布前保持清零。
-    let stack_page = unsafe { alloc_table(tables.memblock)? };
+    let stack_page = unsafe { alloc_table::<C>(tables.memblock)? };
     tables.user_page(last_page, stack_page, data)?;
     Ok(RootPages { pgd, stack_page, ipc_page, ipc_address })
 }

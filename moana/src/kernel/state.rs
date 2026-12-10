@@ -57,7 +57,6 @@ pub(crate) struct KernelState {
     pub(crate) power: PowerState,
     pub(crate) topology: CpuTopology,
     pub(crate) cpuid: usize,
-    pub(crate) kimage_voffset: u64,
 }
 
 impl KernelState {
@@ -71,7 +70,6 @@ impl KernelState {
             power: PowerState::new(),
             topology: CpuTopology::new(),
             cpuid: 0,
-            kimage_voffset: 0,
         }
     }
 }

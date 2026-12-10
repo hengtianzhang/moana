@@ -4,6 +4,7 @@
 use moa_boot::PsciFunction;
 use moa_uapi::PhysAddr;
 
+use crate::arch::mmu::root_tcr;
 use crate::config::KernelConfig;
 
 /// 物理入口启用 MMU 前需要的五个字，其余现场保存在原内核栈中。
@@ -23,17 +24,18 @@ impl Resume {
         Self { idmap: 0, tcr: 0, ttbr1: 0, sctlr: 0, stack: 0 }
     }
 
-    /// 首个用户地址空间就绪后，记录掉电恢复时要重建的固定 EL1 配置。
+    /// 内核页表安装后，记录掉电恢复时要重建的固定 EL1 配置。
     #[moa_sec_macros::init]
-    pub(crate) fn init(&mut self, idmap: PhysAddr) {
+    pub(crate) fn init<C: KernelConfig>(&mut self, idmap: PhysAddr) {
         self.idmap = idmap.value();
+        self.tcr = root_tcr::<C>();
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                // SAFETY: 启动阶段已完成本核 TTBR1 和 ASID 配置，只读取 EL1 寄存器。
+                // SAFETY: 本核 TTBR1 已安装，只读取 EL1 寄存器。
                 unsafe {
                     core::arch::asm!(
-                        "mrs {tcr}, tcr_el1", "mrs {ttbr1}, ttbr1_el1", "mrs {sctlr}, sctlr_el1",
-                        tcr = out(reg) self.tcr, ttbr1 = out(reg) self.ttbr1,
+                        "mrs {ttbr1}, ttbr1_el1", "mrs {sctlr}, sctlr_el1",
+                        ttbr1 = out(reg) self.ttbr1,
                         sctlr = out(reg) self.sctlr, options(nomem, nostack, preserves_flags),
                     );
                 }
@@ -70,7 +72,7 @@ cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         use core::mem::offset_of;
 
-        use moa_boot::{CURRENT_EL_EL2, MAIR_ATTR, PSR_EL1H_MASKED, SCTLR_EL2_INITIAL};
+        use moa_boot::{CURRENT_EL_EL2, MAIR_ATTR, PSR_EL1H_MASKED, SCTLR_EL2_INITIAL, TCR_EPD0};
 
         use crate::config::IrqchipConfig;
         use crate::kernel::{KERNEL, KernelState};
@@ -207,7 +209,7 @@ cfg_select! {
                 5:  .quad 6f
                 // 来自恒等映射入口，x9 为原内核栈，x12 保留 TCR。
                 6:  mov sp, x9
-                    orr x11, x12, #(1 << 7)
+                    orr x11, x12, #{TCR_EPD0}
                     msr tcr_el1, x11
                     isb
                     tlbi vmalle1
@@ -251,6 +253,7 @@ cfg_select! {
                     EL2_SCTLR = const SCTLR_EL2_INITIAL,
                     EL2_GICV3 = const matches!(<$config>::IRQCHIP, IrqchipConfig::GicV3(_)) as u8,
                     MAIR_ATTR = const MAIR_ATTR,
+                    TCR_EPD0 = const TCR_EPD0,
                     TTBR1 = const offset_of!(Resume, ttbr1),
                     SCTLR = const offset_of!(Resume, sctlr),
                     STACK = const offset_of!(Resume, stack),

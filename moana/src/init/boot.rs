@@ -1,48 +1,56 @@
-use moa_boot::{BootInfo, KERNEL_LINK_BASE, KernelBootStatus};
+// SPDX-License-Identifier: Apache-2.0
+//! 内核启动顺序及与加载器的交接。
+
+use moa_boot::{BootInfo, KernelBootStatus};
 
 use super::memblock::{self, Memblock};
 use super::{paging, root, state};
 use crate::config::KernelConfig;
-use crate::kernel::KERNEL;
 use crate::{arch, config};
 
-/// 本核的 Rust 启动入口，接收加载器通过 `x0` 传入的启动信息。
+/// 向加载器上报内核启动错误并停驻本核。
+#[cold]
+#[moa_sec_macros::init]
+pub(crate) fn boot_panic(bootinfo: &BootInfo, status: KernelBootStatus) -> ! {
+    bootinfo.report_kernel_status(status);
+    arch::__halt()
+}
+
+/// 本核的 Rust 启动入口，完成初始化后移交根任务。
+///
+/// # Safety
+/// 汇编入口须校验启动块头部、安装恒等映射并屏蔽异常。
+/// 加载器须保活完整启动块及尾表，直至内核完成读取。
 #[doc(hidden)]
 #[moa_sec_macros::init]
-pub(crate) extern "Rust" fn start_kernel<C: KernelConfig>(bootinfo: &BootInfo) -> ! {
-    config::check_kernel_config::<C>(bootinfo);
-
-    // SAFETY: 本核独占启动入口，且全局状态尚未借用。
-    let mut kernel = unsafe { KERNEL.fake_lock() };
-    kernel.kimage_voffset = KERNEL_LINK_BASE - bootinfo.kernel_phys_base.value();
-    kernel.cpuid = bootinfo.cpuid as usize;
-    kernel.context.debug.slot_counts = arch::read_debug_slots();
-    // SAFETY: 本核仍在 EL1 启动阶段，异常已屏蔽。
-    unsafe { kernel.context.debug.reset() };
+pub(crate) unsafe extern "Rust" fn start_kernel<C: KernelConfig>(bootinfo: &BootInfo) -> ! {
+    // SAFETY: 加载器按交接协议构造并保活启动块及尾表。
+    unsafe { config::check_kernel_config::<C>(bootinfo) };
 
     let mut memblock = Memblock::new();
-    // SAFETY: 汇编入口传入加载器的启动信息，尾随表在初始化期间保持有效。
-    let Ok(image) = (unsafe { memblock::init_memblock::<C>(&mut memblock, bootinfo) }) else {
-        bootinfo.report_kernel_status(KernelBootStatus::MEMBLOCK_FAILED);
-        arch::__halt();
-    };
-    bootinfo.report_kernel_status(KernelBootStatus::ACK);
 
-    // SAFETY: 启动 RAM 中所有在用区间已经登记，本核独占内存、页表和运行状态。
-    let thread = unsafe {
-        let spis = bootinfo.spi_intids();
-        let pages = paging::init_root_vspace(&mut memblock, bootinfo).unwrap();
-        let resume_idmap = (bootinfo.cpus.count > 1 || C::SUSPEND.deep.is_some())
-            .then(|| paging::init_resume_idmap(&mut memblock).unwrap());
-        paging::init_paging::<C>(&mut memblock, &image).unwrap();
-        let mut kernel = KERNEL.fake_lock();
-        state::init_runtime::<C>(&mut kernel, &mut memblock, bootinfo, spis);
-        let thread = root::create::<C>(&mut kernel, &mut memblock, bootinfo, &pages, spis);
-        if let Some(idmap) = resume_idmap {
-            kernel.power.resume.init(idmap);
-        }
-        thread
-    };
-    // SAFETY: 已结束对内核状态的独占借用，根线程和返回现场均已就绪。
+    // SAFETY: 加载器提供的启动块和内存区间表有效。
+    unsafe { memblock::init_memblock::<C>(&mut memblock, bootinfo) }
+        .unwrap_or_else(|status| boot_panic(bootinfo, status));
+
+    // SAFETY: 在用物理页已预留，异常已屏蔽，启动恒等映射仍有效。
+    unsafe { paging::init_paging::<C>(&mut memblock, bootinfo) }
+        .unwrap_or_else(|status| boot_panic(bootinfo, status));
+
+    // SAFETY: RAM 窗口已安装，在用区间已登记，运行期存储由本核独占。
+    unsafe { state::init_runtime::<C>(&mut memblock, bootinfo) }
+        .unwrap_or_else(|status| boot_panic(bootinfo, status));
+
+    // SAFETY: 根任务镜像已预留，本核独占分配器和内核状态。
+    let mut task = unsafe { root::prepare_root::<C>(&mut memblock, bootinfo) }
+        .unwrap_or_else(|status| boot_panic(bootinfo, status));
+
+    memblock::reclaim_boot_memory(&mut memblock, bootinfo)
+        .unwrap_or_else(|status| boot_panic(bootinfo, status));
+
+    // SAFETY: 分配和回收已完成，根线程、能力槽和栈页均由本核独占。
+    let thread = unsafe { root::init_root::<C>(&mut task, &memblock) };
+
+    // SAFETY: 根线程现场和运行期状态均已就绪，没有持有内核状态借用。
     unsafe { arch::begin::<C>(thread) }
 }

@@ -31,7 +31,7 @@ fn reserved_status_words_and_error_codes() {
         "invalid scheduling domain count"
     );
     assert_eq!(KernelBootStatus::INVALID_IRQ_CONFIG.to_string(), "invalid interrupt configuration");
-    assert_eq!(KernelBootStatus::MEMBLOCK_FAILED.to_string(), "memblock initialization failed");
+    assert_eq!(KernelBootStatus::MEMBLOCK_FAILED.to_string(), "boot memory setup failed");
     assert_eq!(KernelBootStatus::RELEASED.to_string(), "Released");
     assert_eq!(KernelBootStatus::PENDING.to_string(), "Pending");
 
