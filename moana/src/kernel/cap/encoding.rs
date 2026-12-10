@@ -410,7 +410,7 @@ mod tests {
             )
         };
         assert!(configured.as_raw().same_kind(unconfigured.as_raw()));
-        assert!(IpiSignalCap::try_from_configured(unconfigured.as_raw()).is_none());
+        assert!(!unconfigured.is_configured());
         assert!(IrqHandlerCap::try_from_configured(configured.as_raw()).is_none());
         assert_eq!(configured.as_raw().physical_address(), physical);
         assert_eq!(configured.as_raw().data(), 1 << 16);
@@ -421,7 +421,7 @@ mod tests {
         assert_eq!((meta >> 55) & 0xf, 0);
         assert_eq!((meta >> 48) & 0x7f, 1 << 6);
         let restricted = configured.as_raw().with_masked_rights(CapRights::NONE);
-        assert!(IpiSignalCap::try_from_configured(&restricted).is_some());
+        assert!(IpiSignalCap::checked_from(&restricted).is_some_and(IpiSignalCap::is_configured));
     }
 
     #[test]

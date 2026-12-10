@@ -48,15 +48,17 @@ impl IrqHandlerCap {
     }
 
     #[inline(always)]
-    const fn is_configured(&self) -> bool {
+    pub(crate) const fn is_configured(&self) -> bool {
         self.meta_private() & Self::CONFIGURED_BIT != 0
     }
 
     #[inline(always)]
     pub(crate) const fn try_from_configured(raw: &RawCap) -> Option<&Self> {
-        match Self::checked_from(raw) {
-            Some(cap) if cap.is_configured() => Some(cap),
-            _ => None,
+        if raw.has_kind_flag(CapabilityKind::IrqHandler, Self::CONFIGURED_BIT) {
+            // SAFETY: 掩码比较已确认类型和配置位。
+            Some(unsafe { Self::unchecked_from(raw) })
+        } else {
+            None
         }
     }
 

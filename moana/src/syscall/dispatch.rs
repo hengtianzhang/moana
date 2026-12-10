@@ -16,8 +16,8 @@ use crate::kernel::{
     resolve_slot_at_depth,
 };
 use crate::object::{
-    EndpointCap, IpiSignalCap, IrqHandlerCap, NotificationCap, ReplyCap, Tcb, TcbSlot, ThreadState,
-    VSpaceCap,
+    AsidPoolCap, EndpointCap, IpiSignalCap, IrqHandlerCap, NotificationCap, ReplyCap, Tcb, TcbSlot,
+    ThreadState, VSpaceCap,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -62,19 +62,24 @@ impl SyscallState {
 }
 
 impl KernelState {
-    /// 处理已经保存现场的系统调用，调度出口由目标入口用最新时间完成。
+    /// 处理已经保存现场并解码的系统调用，未知调用由 `None` 表示。
     ///
     /// # Safety
     ///
     /// 当前线程、能力图和调度链接必须有效且由本核独占；now 为单调硬件时间。
-    pub(crate) unsafe fn handle_syscall<C: KernelConfig>(&mut self, current: *mut Tcb, now: Tick) {
+    pub(crate) unsafe fn handle_syscall<C: KernelConfig>(
+        &mut self,
+        current: *mut Tcb,
+        now: Tick,
+        syscall: Option<Syscall>,
+    ) {
         // SAFETY: 入口保证完整现场和全部内核对象有效，参数在各操作提交前验证。
         unsafe {
             if !self.begin_syscall::<C>(current, now) {
                 return;
             }
             let thread = current;
-            let Some(syscall) = Syscall::try_from((*thread).frame.user.x[8]) else {
+            let Some(syscall) = syscall else {
                 self.raise_exception::<C>(
                     current,
                     FaultLabel::UnknownSyscall,
@@ -344,7 +349,8 @@ impl KernelState {
                 },
                 Some(CapabilityKind::PageTable) => self.invoke_page_table::<C>(&invocation),
                 Some(CapabilityKind::AsidControl) => self.invoke_asid_control::<C>(&invocation),
-                Some(CapabilityKind::AsidPool) => self.invoke_asid_pool::<C>(&invocation),
+                Some(CapabilityKind::AsidPool) => self
+                    .invoke_asid_pool::<C>(&invocation, AsidPoolCap::unchecked_from(&(*slot).cap)),
                 Some(CapabilityKind::IrqControl) => self.invoke_irq_control::<C>(&invocation),
                 Some(CapabilityKind::IrqHandler) => self.invoke_irq_handler::<C>(
                     &invocation,

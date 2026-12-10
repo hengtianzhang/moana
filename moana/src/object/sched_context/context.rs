@@ -233,8 +233,7 @@ impl KernelState {
                 && (*target).priority >= (*caller).priority
             {
                 (*caller).yield_to = sc;
-                (*caller).yield_reply =
-                    Syscall::try_from((*caller).frame.user.x[8]) == Some(Syscall::Call);
+                (*caller).yield_reply = (*caller).frame.user.x[8] == Syscall::Call.value();
                 (*sc).yield_from = caller;
                 self.sched.pending_yields += 1;
                 self.dequeue_ready(target);

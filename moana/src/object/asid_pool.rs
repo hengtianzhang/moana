@@ -8,7 +8,7 @@ use moa_uapi::{AsidControlOp, AsidPoolOp, CapRights, ErrorCode, PhysAddr};
 use super::VSpaceCap;
 use crate::arch;
 use crate::config::KernelConfig;
-use crate::kernel::{Cap, CapabilityKind, KernelState, RawCap};
+use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result, failed_lookup, invalid_cap};
 
 const ROOTS_PER_POOL: usize = arch::word_to_usize(AsidControlOp::POOL_SIZE) / size_of::<*mut u64>();
@@ -54,16 +54,8 @@ impl AsidPoolCap {
     }
 
     #[inline(always)]
-    const fn is_configured(&self) -> bool {
+    pub(crate) const fn is_registered(&self) -> bool {
         self.meta_private() & Self::CONFIGURED_BIT != 0
-    }
-
-    #[inline(always)]
-    pub(crate) const fn checked_from_registered(raw: &RawCap) -> Option<&Self> {
-        match Self::checked_from(raw) {
-            Some(cap) if cap.is_configured() => Some(cap),
-            _ => None,
-        }
     }
 
     const fn pool<C: KernelConfig>(&self) -> *mut AsidPool {
@@ -172,7 +164,7 @@ impl AsidTable {
     }
 
     fn register<C: KernelConfig>(&mut self, cap: &AsidPoolCap) -> Result<u64> {
-        if cap.is_configured() {
+        if cap.is_registered() {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
         let pool_index = self
@@ -302,12 +294,9 @@ impl KernelState {
     pub(crate) unsafe fn invoke_asid_pool<C: KernelConfig>(
         &mut self,
         request: &Invocation,
+        cap: &AsidPoolCap,
     ) -> Result<()> {
-        // SAFETY: dispatch 保证调用槽有效。
-        let raw = unsafe { &(*request.slot).cap };
-        let cap = AsidPoolCap::checked_from_registered(raw)
-            .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
-        if AsidPoolOp::try_from(request.label) != Some(AsidPoolOp::Assign) {
+        if !cap.is_registered() || request.label != AsidPoolOp::Assign.value() {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
         request.require(0, 1)?;

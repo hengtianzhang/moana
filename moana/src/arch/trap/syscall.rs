@@ -49,7 +49,7 @@ unsafe fn finish_ipc<C: KernelConfig>(
                 kernel.handle_invocation::<C>(current, slot, op, timer::counter());
                 finish_syscall::<C>(kernel, current)
             },
-            IpcPath::Slow => slow::<C>(kernel, current),
+            IpcPath::Slow => slow::<C>(kernel, current, Some(op)),
         }
     }
 }
@@ -67,7 +67,7 @@ pub(super) extern "C" fn handle_reply_recv_call<C: KernelConfig>(
         {
             handoff(&mut k, &ipc)
         }
-        slow::<C>(&mut k, current)
+        slow::<C>(&mut k, current, Some(Syscall::ReplyRecvCall))
     }
 }
 
@@ -94,14 +94,14 @@ pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
                 let path = KernelState::fast_try_send::<C>(current, cap.value());
                 finish_ipc::<C>(&mut kernel, current, &path, Syscall::TrySend)
             },
-            _ => slow::<C>(&mut kernel, current),
+            op => slow::<C>(&mut kernel, current, op),
         }
     }
 }
 
-unsafe fn slow<C: KernelConfig>(k: &mut KernelState, current: *mut Tcb) -> ! {
+unsafe fn slow<C: KernelConfig>(k: &mut KernelState, current: *mut Tcb, op: Option<Syscall>) -> ! {
     unsafe {
-        k.handle_syscall::<C>(current, timer::counter());
+        k.handle_syscall::<C>(current, timer::counter(), op);
         finish_syscall::<C>(k, current)
     }
 }

@@ -30,17 +30,17 @@ impl KernelState {
                     | CapabilityKind::IpcCleanup,
                 ) => Err(illegal),
                 Some(CapabilityKind::IrqHandler)
-                    if IrqHandlerCap::try_from_configured(cap).is_none() =>
+                    if !IrqHandlerCap::unchecked_from(cap).is_configured() =>
                 {
                     Err(illegal)
                 },
                 Some(CapabilityKind::IpiSignal)
-                    if IpiSignalCap::try_from_configured(cap).is_none() =>
+                    if !IpiSignalCap::unchecked_from(cap).is_configured() =>
                 {
                     Err(illegal)
                 },
                 Some(CapabilityKind::AsidPool)
-                    if AsidPoolCap::checked_from_registered(cap).is_none() =>
+                    if !AsidPoolCap::unchecked_from(cap).is_registered() =>
                 {
                     Err(illegal)
                 },
@@ -432,14 +432,14 @@ impl KernelState {
                     );
                 },
                 Some(CapabilityKind::AsidPool) => {
-                    if let Some(pool) = AsidPoolCap::checked_from_registered(cap) {
+                    let pool = AsidPoolCap::unchecked_from(cap);
+                    if pool.is_registered() {
                         self.finalise_asid_pool::<C>(pool, Self::final_cap(slot));
                     }
                 },
                 Some(CapabilityKind::IrqHandler) => {
-                    if let Some(handler) = IrqHandlerCap::try_from_configured(cap)
-                        && Self::final_cap(slot)
-                    {
+                    let handler = IrqHandlerCap::unchecked_from(cap);
+                    if handler.is_configured() && Self::final_cap(slot) {
                         self.finalise_irq_handler::<C>(current, handler)?;
                     }
                 },

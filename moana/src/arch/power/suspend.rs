@@ -90,7 +90,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
             if status < 0 {
                 return Err(denied);
             }
-            paused = timer::counter().saturating_sub(before);
+            paused = timer::counter() - before;
             if status == 1 {
                 // 恢复入口已关闭 CNTV，与软件记录同步。
                 k.context.timer = Timer::new();
@@ -111,7 +111,8 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
         } else {
             irq::irqchip_suspend::<C>(k, state, offline, alarm.as_ref(), enter)
         };
-        k.sched.accounted_at = k.sched.accounted_at.saturating_add(paused);
+        // 上次记账不晚于进入固件的时刻，加上暂停时长后至多等于退出时刻。
+        k.sched.accounted_at += paused;
         k.syscall.restore_registers = true;
         k.sched.reschedule = true;
         result.map(|_| ())

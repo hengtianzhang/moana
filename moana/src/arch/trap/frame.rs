@@ -22,10 +22,10 @@ impl TrapFrame {
     pub(super) const PC: usize = mem::offset_of!(Self, user.pc);
     pub(super) const TPIDR_EL0: usize = mem::offset_of!(Self, user.tpidr_el0);
 
-    /// SVC 入口保存的 ELR 指向下一条指令，返回此次系统调用的指令地址。
+    /// SVC 入口保存的 ELR 指向用户指令的下一条指令，至少为一条指令的长度。
     #[inline(always)]
     pub(crate) const fn syscall_pc(&self) -> u64 {
-        self.user.pc.wrapping_sub(INSTRUCTION_BYTES)
+        self.user.pc - INSTRUCTION_BYTES
     }
 
     /// 只保留用户提供的 NZCV，按内核的单步设置返回 `AArch64` `EL0t`。

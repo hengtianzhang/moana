@@ -7,7 +7,7 @@ use moa_uapi::{CapRights, ErrorCode, IpiNumber, PhysAddr};
 
 use crate::arch;
 use crate::config::{IrqchipConfig, KernelConfig};
-use crate::kernel::{Cap, CapabilityKind, KernelState, RawCap};
+use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
 
 /// 向已校验的 CPU 集合发送指定 SGI 的能力。
@@ -54,14 +54,6 @@ impl IpiSignalCap {
     #[inline(always)]
     pub(crate) const fn is_configured(&self) -> bool {
         self.meta_private() & Self::CONFIGURED_BIT != 0
-    }
-
-    #[inline(always)]
-    pub(crate) const fn try_from_configured(raw: &RawCap) -> Option<&Self> {
-        match Self::checked_from(raw) {
-            Some(cap) if cap.is_configured() => Some(cap),
-            _ => None,
-        }
     }
 
     #[inline(always)]

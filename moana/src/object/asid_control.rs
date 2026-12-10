@@ -14,7 +14,7 @@ impl KernelState {
         &mut self,
         request: &Invocation,
     ) -> Result<()> {
-        if AsidControlOp::try_from(request.label) != Some(AsidControlOp::ConfigurePool) {
+        if request.label != AsidControlOp::ConfigurePool.value() {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
         // SAFETY: 分发已验证调用槽，配置时校验附带的池能力。

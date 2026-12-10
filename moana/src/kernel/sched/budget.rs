@@ -31,9 +31,10 @@ impl KernelState {
         }
     }
 
+    /// `now` 取自本核单调计数器，且不早于上次记账时刻。
     #[inline(always)]
     pub(crate) unsafe fn account<C: KernelConfig>(&mut self, current: *mut Tcb, now: Tick) -> bool {
-        let elapsed = now.saturating_sub(self.sched.accounted_at);
+        let elapsed = now - self.sched.accounted_at;
         self.sched.accounted_at = now;
         if current.is_null() || elapsed == Tick::ZERO {
             return false;
