@@ -4,7 +4,7 @@
 use moa_uapi::FaultLabel;
 
 use super::dispatch::finish;
-use super::{TrapFrame, exit, status};
+use super::{exit, status};
 use crate::arch::cpu::DebugException;
 use crate::arch::{self, cpu, regs, timer};
 use crate::config::KernelConfig;
@@ -13,10 +13,9 @@ use crate::object::{Tcb, ThreadState};
 
 #[moa_sec_macros::trap]
 pub(super) extern "C" fn handle_user_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
-    // SAFETY: 异常入口已保存通用寄存器，系统寄存器仍属于当前线程。
+    // SAFETY: 异常入口已保存当前线程的现场，FAR 和 ESR 来自同一次中止。
     unsafe {
         let current = Tcb::current();
-        TrapFrame::save_user_system(&raw mut (*current).frame);
         if matches!(class, status::ESR_EC_LEL_DABT | status::ESR_EC_LEL_IABT) {
             let instruction = u64::from(class == status::ESR_EC_LEL_IABT);
             fault::<C>(current, FaultLabel::Vm, &[regs::far_el1(), esr, instruction])
@@ -48,7 +47,7 @@ pub(super) extern "C" fn handle_user_serror() -> ! {
     if !status::serror_can_resume() {
         arch::__halt();
     }
-    // SAFETY: EL0 异常入口已屏蔽异常并保存当前线程的通用寄存器。
+    // SAFETY: EL0 异常入口已屏蔽异常并保存当前线程的现场。
     unsafe { exit::return_to_current(Tcb::current()) }
 }
 

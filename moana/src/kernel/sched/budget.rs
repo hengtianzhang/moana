@@ -34,17 +34,6 @@ impl KernelState {
     /// `now` 取自本核单调计数器，且不早于上次记账时刻。
     #[inline(always)]
     pub(crate) unsafe fn account<C: KernelConfig>(&mut self, current: *mut Tcb, now: Tick) -> bool {
-        unsafe { self.account_with::<C>(current, now, || {}) }
-    }
-
-    /// 在预算耗尽处理可以访问异常现场之前补齐现场。
-    #[inline(always)]
-    pub(crate) unsafe fn account_with<C: KernelConfig>(
-        &mut self,
-        current: *mut Tcb,
-        now: Tick,
-        before_exhausted: impl FnOnce(),
-    ) -> bool {
         let elapsed = now - self.sched.accounted_at;
         self.sched.accounted_at = now;
         if current.is_null() || elapsed == Tick::ZERO {
@@ -54,7 +43,6 @@ impl KernelState {
         unsafe {
             let sc = (*current).sc;
             if !sc.is_null() && (*sc).charge(elapsed) {
-                before_exhausted();
                 self.budget_exhausted::<C>(current, sc, now);
                 return true;
             }
