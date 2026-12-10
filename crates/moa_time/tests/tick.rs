@@ -59,11 +59,11 @@ fn conversions_match_wide_arithmetic() {
                 );
                 assert_eq!(
                     rate.saturating_ticks_to_nanos_floor(Tick::from(input)),
-                    TimeNs::from((value * second / hz).min(max) as u64)
+                    TimeNs::from(u64::try_from(value * second / hz).unwrap_or(u64::MAX))
                 );
                 assert_eq!(
                     rate.saturating_ticks_to_nanos_ceil(Tick::from(input)),
-                    TimeNs::from((value * second).div_ceil(hz).min(max) as u64)
+                    TimeNs::from(u64::try_from((value * second).div_ceil(hz)).unwrap_or(u64::MAX))
                 );
             }
         }

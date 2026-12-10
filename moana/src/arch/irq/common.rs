@@ -5,7 +5,7 @@ use moa_boot::FIRST_PPI;
 use moa_mmio::{readl_relaxed, writel_relaxed};
 use moa_time::{NSEC_PER_MSEC, Tick, TickRate, TimeNs};
 
-use crate::arch::timer;
+use crate::arch::{__halt, timer};
 use crate::config::KernelConfig;
 
 pub(super) const IGROUPR: usize = 0x080;
@@ -18,7 +18,9 @@ pub(super) const ICFGR: usize = 0xc00;
 #[inline(always)]
 pub(super) unsafe fn wait_rwp(status: usize, rwp: u32, timeout: Tick) {
     // SAFETY: 寄存器写已发出，状态窗口在等待期间仍然有效。
-    assert!(unsafe { wait_bits(status, rwp, 0, timeout) }, "GIC RWP timeout");
+    if !unsafe { wait_bits(status, rwp, 0, timeout) } {
+        __halt();
+    }
 }
 
 pub(super) const fn wait_timeout<C: KernelConfig>() -> Tick {

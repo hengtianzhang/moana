@@ -272,10 +272,9 @@ impl<C: KernelConfig> IrqchipPower for GicV3<C> {
         let sgi = rd + GICR_SGI_OFFSET;
         // SAFETY: 本核独占重分发器。唤醒完成后恢复本地中断和 CPU 接口。
         unsafe {
-            assert!(
-                redist_sleep::<C>(config, rd, false, timeout),
-                "GIC redistributor wake timeout"
-            );
+            if !redist_sleep::<C>(config, rd, false, timeout) {
+                arch::__halt();
+            }
             enable_system_registers();
             saved.bank.restore(sgi, |pending| {
                 if pending != 0 {
