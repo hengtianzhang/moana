@@ -107,8 +107,8 @@ impl SchedContextCap {
     }
 
     #[inline(always)]
-    pub(crate) const fn context(&self) -> *mut SchedContext {
-        self.as_raw().pointer()
+    pub(crate) const fn context<C: KernelConfig>(&self) -> *mut SchedContext {
+        self.as_raw().pointer::<C, _>()
     }
 
     #[inline(always)]
@@ -126,19 +126,20 @@ impl KernelState {
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 目标种类由外层分发保证，附带能力在使用前检查。
         unsafe {
-            let sc = SchedContextCap::unchecked_from(&(*request.slot).cap).context();
+            let sc = SchedContextCap::unchecked_from(&(*request.slot).cap).context::<C>();
             match operation {
                 SchedContextOp::Bind => {
                     request.require(0, 1)?;
                     let cap = request.cap(0);
                     match cap.kind() {
                         Some(CapabilityKind::Tcb) => {
-                            let thread = cap.pointer::<Tcb>();
+                            let thread = cap.pointer::<C, Tcb>();
                             self.check_sc_bind(sc, thread)?;
                             self.bind_sc(request.thread, sc, thread);
                         },
                         Some(CapabilityKind::Notification) => {
-                            let notification = NotificationCap::unchecked_from(cap).notification();
+                            let notification =
+                                NotificationCap::unchecked_from(cap).notification::<C>();
                             if !(*sc).notification.is_null() || !(*notification).sc.is_null() {
                                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
                             }
@@ -166,14 +167,15 @@ impl KernelState {
                     let cap = request.cap(0);
                     match cap.kind() {
                         Some(CapabilityKind::Tcb) => {
-                            let thread = cap.pointer::<Tcb>();
+                            let thread = cap.pointer::<C, Tcb>();
                             if (*sc).owner != thread || thread == request.thread {
                                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
                             }
                             self.unbind_sc_thread(sc);
                         },
                         Some(CapabilityKind::Notification) => {
-                            let notification = NotificationCap::unchecked_from(cap).notification();
+                            let notification =
+                                NotificationCap::unchecked_from(cap).notification::<C>();
                             if (*sc).notification != notification {
                                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
                             }
@@ -284,7 +286,8 @@ mod tests {
             for (caller, target) in [(2, 0), (3, 1), (4, 0)] {
                 threads[caller].frame.user.x[8] = Syscall::Call.value();
                 let request =
-                    Invocation::decode(&raw mut threads[caller], ptr::null_mut()).unwrap();
+                    Invocation::decode::<TestBoard>(&raw mut threads[caller], ptr::null_mut())
+                        .unwrap();
                 contexts[target].consumed = Tick::from(7);
                 kernel.yield_to::<TestBoard>(&request, &raw mut contexts[target]).unwrap();
             }

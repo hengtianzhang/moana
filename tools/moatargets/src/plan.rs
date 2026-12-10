@@ -5,6 +5,7 @@ use std::fmt;
 
 use moa_boot::{IrqchipConfig, PsciConduit};
 use moa_cpucap::CpuCap;
+use moa_uapi::PhysAddr;
 
 use crate::{
     BuildConfig, Capability, Codegen, ConfigError, CoreGroup, CoreParameters, Parameter, Scope,
@@ -24,6 +25,8 @@ pub enum ConstValue {
     U64(u64),
     /// `usize`。
     Usize(usize),
+    /// `PhysAddr`。
+    PhysAddr(PhysAddr),
     /// `PsciConduit`。
     PsciConduit(PsciConduit),
     /// `CpuCap`。单独存放完整配置，保持其他常量紧凑。
@@ -41,6 +44,7 @@ impl ConstValue {
             Self::U32(_) => "u32",
             Self::U64(_) => "u64",
             Self::Usize(_) => "usize",
+            Self::PhysAddr(_) => "PhysAddr",
             Self::PsciConduit(_) => "PsciConduit",
             Self::CpuCap(_) => "CpuCap",
             Self::Irqchip(_) => "IrqchipConfig",
@@ -57,6 +61,7 @@ impl fmt::Display for ConstValue {
             Self::U32(value) => value.fmt(f),
             Self::U64(value) => value.fmt(f),
             Self::Usize(value) => value.fmt(f),
+            Self::PhysAddr(value) => write!(f, "PhysAddr::from({:#x})", value.value()),
             Self::PsciConduit(value) => write!(f, "PsciConduit::{value:?}"),
             Self::CpuCap(value) => write!(f, "{value:?}"),
             Self::Irqchip(IrqchipConfig::GicV2(config)) => write!(
@@ -392,6 +397,7 @@ fn boot_constants(
         ..CpuCap::NONE
     };
     vec![
+        ConstItem { name: "PHYS_BASE", value: ConstValue::PhysAddr(platform.phys_base) },
         ConstItem { name: "PA_BITS", value: ConstValue::U8(core.pa_bits) },
         ConstItem { name: "VA_BITS", value: ConstValue::U8(platform.va_bits) },
         ConstItem {

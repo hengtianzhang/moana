@@ -12,7 +12,7 @@ use super::serial::SerialConfig;
 /// 由加载器二进制程序实现的静态配置。
 ///
 /// 加载器从 [`Self::SERIAL`] 和 [`BootConfig::IRQCHIP`] 推导设备寄存器区间，
-/// 这些区间须与 [`Self::LOADER_RAM`] 互不重叠。各设备使用同一虚实地址差，
+/// 这些区间须与 [`Self::LOADER_RAM`] 互不重叠。设备窗口使用 [`BootConfig::PHYS_BASE`]，
 /// 以 Device 属性映射到 RAM 恒等映射之后。1 GiB 块可能覆盖区间边缘的空洞，
 /// 设备须经 Device 虚拟地址访问。
 pub trait LoaderConfig: BootConfig {

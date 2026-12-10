@@ -3,6 +3,7 @@
 
 use moa_uapi::CapRights;
 
+use crate::config::KernelConfig;
 use crate::kernel::{ExtraCaps, KernelState, RawCap};
 use crate::object::{Endpoint, EndpointCap, Reply, Tcb, ThreadState};
 
@@ -27,7 +28,7 @@ const _: () = assert!(CapRights::ALL.value() <= u8::MAX as u64);
 
 impl KernelState {
     /// 投递附带能力时可能更新发送能力所在槽的派生链，进入队列操作前保存能力。
-    pub(crate) unsafe fn send_ipc(
+    pub(crate) unsafe fn send_ipc<C: KernelConfig>(
         &mut self,
         sender: *mut Tcb,
         cap: RawCap,
@@ -39,14 +40,14 @@ impl KernelState {
         // SAFETY: 调用方已验证 Endpoint 能力及写权限，队列和线程由本核独占。
         unsafe {
             let cap = EndpointCap::unchecked_from(&cap);
-            let endpoint = cap.endpoint();
+            let endpoint = cap.endpoint::<C>();
             let queue = Endpoint::wait_queue(endpoint);
             let receiver = (*queue).head;
             if !receiver.is_null() && !(*endpoint).sending {
                 let reply = (*receiver).reply;
                 let rights = cap.rights();
                 Self::unlink_waiter_head(queue, receiver);
-                Self::deliver(sender, receiver, endpoint, cap.badge(), rights, extra);
+                Self::deliver::<C>(sender, receiver, endpoint, cap.badge(), rights, extra);
                 self.establish_call(sender, receiver, reply, call, donate, rights);
                 (*receiver).state = ThreadState::Runnable;
                 self.enqueue_ready(receiver);
@@ -64,7 +65,7 @@ impl KernelState {
         }
     }
 
-    pub(crate) unsafe fn receive_ipc(
+    pub(crate) unsafe fn receive_ipc<C: KernelConfig>(
         &mut self,
         receiver: *mut Tcb,
         endpoint: *mut Endpoint,
@@ -90,7 +91,7 @@ impl KernelState {
                 let rights = CapRights::from(u64::from((*sender).pending_send.rights));
                 Self::unlink_waiter_head(queue, sender);
                 Endpoint::sender_dequeued(queue, sender);
-                Self::deliver(
+                Self::deliver::<C>(
                     sender,
                     receiver,
                     endpoint,

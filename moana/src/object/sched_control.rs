@@ -47,7 +47,7 @@ impl KernelState {
             if extra > max_extra {
                 return Err(InvocationError::range(0, max_extra));
             }
-            let sc = cap.context();
+            let sc = cap.context::<C>();
             let owner = (*sc).owner;
             let preserve = (*sc).refills.is_configured()
                 && (!owner.is_null() || !(*sc).notification.is_null() || !(*sc).reply.is_null());

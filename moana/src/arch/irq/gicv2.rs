@@ -2,6 +2,7 @@
 //! 内核的 `GICv2` MMIO 操作。
 
 use core::array;
+use core::marker::PhantomData;
 
 use moa_boot::{FIRST_PPI, GicV2Config};
 use moa_mmio::{readl_relaxed, writeb_relaxed, writel_relaxed};
@@ -12,6 +13,7 @@ use super::common::{self, ICENABLER, IPRIORITYR};
 use super::dispatch::{IrqAck, Irqchip};
 use super::power::{self, IrqchipPower, LocalBank, SpiBank};
 use crate::arch;
+use crate::config::KernelConfig;
 
 const GICD_ITARGETSR: usize = 0x800;
 const GICD_SGIR: usize = 0xf00;
@@ -38,9 +40,9 @@ pub(super) struct LocalSnapshot {
     binary_point: u32,
 }
 
-pub(super) struct GicV2;
+pub(super) struct GicV2<C>(PhantomData<C>);
 
-impl Irqchip for GicV2 {
+impl<C: KernelConfig> Irqchip for GicV2<C> {
     type Config = GicV2Config;
     type IpiTarget = u8;
 
@@ -49,26 +51,26 @@ impl Irqchip for GicV2 {
     #[inline(always)]
     unsafe fn acknowledge(config: &Self::Config) -> IrqAck {
         // SAFETY: 启动已映射本核 CPU 接口，调用时本核 IRQ 已屏蔽。
-        let token = unsafe { readl_relaxed(cpu_interface(config) + GICC_IAR) };
+        let token = unsafe { readl_relaxed(cpu_interface::<C>(config) + GICC_IAR) };
         IrqAck { intid: token & GICC_INTID_MASK, token }
     }
 
     #[inline(always)]
     unsafe fn handoff(config: &Self::Config, ack: IrqAck) {
         // SAFETY: token 来自本次确认操作，EOImode=1 时只降低优先级。
-        unsafe { writel_relaxed(cpu_interface(config) + GICC_EOIR, ack.token) };
+        unsafe { writel_relaxed(cpu_interface::<C>(config) + GICC_EOIR, ack.token) };
     }
 
     #[inline(always)]
     unsafe fn end(config: &Self::Config, token: u32) {
         // SAFETY: 此令牌对应已降优先级的本核 active 中断。
-        unsafe { writel_relaxed(cpu_interface(config) + GICC_DIR, token) };
+        unsafe { writel_relaxed(cpu_interface::<C>(config) + GICC_DIR, token) };
     }
 
     #[inline(always)]
     unsafe fn pending(config: &Self::Config) -> u32 {
         // SAFETY: 启动已映射本地 CPU 接口。
-        (unsafe { readl_relaxed(cpu_interface(config) + GICC_HPPIR) }) & GICC_INTID_MASK
+        (unsafe { readl_relaxed(cpu_interface::<C>(config) + GICC_HPPIR) }) & GICC_INTID_MASK
     }
 
     #[inline(always)]
@@ -124,7 +126,7 @@ impl Irqchip for GicV2 {
     }
 }
 
-impl IrqchipPower for GicV2 {
+impl<C: KernelConfig> IrqchipPower for GicV2<C> {
     type LocalSnapshot = LocalSnapshot;
     type SpiRoutes = [u32; 8];
 
@@ -133,7 +135,7 @@ impl IrqchipPower for GicV2 {
 
     #[inline(always)]
     fn distributor(config: &Self::Config) -> usize {
-        arch::phys_to_device(config.distributor())
+        arch::phys_to_device::<C>(config.distributor())
     }
 
     unsafe fn mask_local(config: &Self::Config, _: usize, mask: u32, _: Tick) {
@@ -156,7 +158,7 @@ impl IrqchipPower for GicV2 {
 
     unsafe fn save_local(config: &Self::Config, _: usize) -> Self::LocalSnapshot {
         let local = Self::distributor(config);
-        let interface = cpu_interface(config);
+        let interface = cpu_interface::<C>(config);
         // SAFETY: 当前核独占本地中断接口。
         unsafe {
             let control = readl_relaxed(interface + GICC_CTLR);
@@ -177,7 +179,10 @@ impl IrqchipPower for GicV2 {
     ) -> bool {
         // SAFETY: 当前核已保存接口配置，并且 IRQ 已屏蔽。
         unsafe {
-            writel_relaxed(cpu_interface(config) + GICC_CTLR, saved.control & !GICC_ENABLE_GROUPS);
+            writel_relaxed(
+                cpu_interface::<C>(config) + GICC_CTLR,
+                saved.control & !GICC_ENABLE_GROUPS,
+            );
         };
         moa_barrier::system_complete();
         true
@@ -202,7 +207,7 @@ impl IrqchipPower for GicV2 {
                     writel_relaxed(local + common::ISPENDR, ppis);
                 }
             });
-            let interface = cpu_interface(config);
+            let interface = cpu_interface::<C>(config);
             writel_relaxed(interface + GICC_PMR, saved.mask);
             writel_relaxed(interface + GICC_BPR, saved.binary_point);
             writel_relaxed(interface + GICC_CTLR, saved.control);
@@ -253,6 +258,6 @@ impl IrqchipPower for GicV2 {
     }
 }
 
-const fn cpu_interface(config: &GicV2Config) -> usize {
-    arch::phys_to_device(config.cpu_interface())
+const fn cpu_interface<C: KernelConfig>(config: &GicV2Config) -> usize {
+    arch::phys_to_device::<C>(config.cpu_interface())
 }

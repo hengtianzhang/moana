@@ -5,6 +5,7 @@ use moa_time::TimeNs;
 use moa_uapi::{FaultLabel, LookupError, MessageInfo};
 
 use super::{KernelState, RawCap};
+use crate::config::KernelConfig;
 use crate::object::{Tcb, TcbSlot, ThreadState};
 use crate::{arch, syscall};
 
@@ -88,7 +89,7 @@ impl Tcb {
 
 impl KernelState {
     /// 记录查找失败的能力地址和具体原因，并投递能力故障。
-    pub(crate) unsafe fn capability_fault(
+    pub(crate) unsafe fn capability_fault<C: KernelConfig>(
         &mut self,
         thread: *mut Tcb,
         address: u64,
@@ -99,7 +100,7 @@ impl KernelState {
         unsafe {
             (*thread).fault =
                 FaultState::capability((*thread).frame.syscall_pc(), address, receive, lookup);
-            self.send_fault(thread, FaultLabel::Capability);
+            self.send_fault::<C>(thread, FaultLabel::Capability);
         }
     }
 
@@ -108,7 +109,7 @@ impl KernelState {
     /// # Safety
     ///
     /// 当前线程和全部内核对象必须有效且独占，现场须已保存。
-    pub(crate) unsafe fn raise_exception(
+    pub(crate) unsafe fn raise_exception<C: KernelConfig>(
         &mut self,
         thread: *mut Tcb,
         label: FaultLabel,
@@ -118,12 +119,12 @@ impl KernelState {
         // SAFETY: 调用方保证当前线程有效，故障发送只使用已安装并保活的能力。
         unsafe {
             (*thread).fault = FaultState::exception(pc, label, details);
-            self.send_fault(thread, label);
+            self.send_fault::<C>(thread, label);
         }
     }
 
     /// 记录预算耗尽时的 SC badge 和已消耗时间，并投递超时故障。
-    pub(crate) unsafe fn raise_timeout(
+    pub(crate) unsafe fn raise_timeout<C: KernelConfig>(
         &mut self,
         thread: *mut Tcb,
         endpoint: &RawCap,
@@ -138,12 +139,12 @@ impl KernelState {
                     consumed_ns.value(),
                     0,
                 ]);
-            self.send_ipc(thread, *endpoint, true, true, false, None);
+            self.send_ipc::<C>(thread, *endpoint, true, true, false, None);
         }
     }
 
     /// 按故障类型选择端点并发起故障 IPC。没有可调用的端点时停止故障线程。
-    unsafe fn send_fault(&mut self, thread: *mut Tcb, label: FaultLabel) {
+    unsafe fn send_fault<C: KernelConfig>(&mut self, thread: *mut Tcb, label: FaultLabel) {
         // SAFETY: 内部端点能力已在能力派生链中保活。
         unsafe {
             let Some(cap) = (*thread).fault_endpoint(label) else {
@@ -151,7 +152,7 @@ impl KernelState {
                 self.dequeue_ready(thread);
                 return;
             };
-            self.send_ipc(thread, *cap, true, true, label != FaultLabel::Timeout, None);
+            self.send_ipc::<C>(thread, *cap, true, true, label != FaultLabel::Timeout, None);
             self.sched.reschedule = true;
         }
     }

@@ -9,6 +9,7 @@ use moa_types::repr_enum;
 use moa_uapi::{CapRights, PhysAddr};
 
 use crate::arch;
+use crate::config::KernelConfig;
 
 macro_rules! kernel_cap_kinds {
     ($($(#[$doc:meta])* $name:ident,)+) => {
@@ -246,8 +247,8 @@ impl RawCap {
 
     /// 还原内核对象指针。解引用前须确认能力对应的对象类型和生命周期。
     #[inline(always)]
-    pub(crate) const fn pointer<T>(&self) -> *mut T {
-        arch::phys_to_virt_ptr(self.physical_address())
+    pub(crate) const fn pointer<C: KernelConfig, T>(&self) -> *mut T {
+        arch::phys_to_virt_ptr::<C, _>(self.physical_address())
     }
 
     /// 读取完整的 badge 或其他类型专用数据。

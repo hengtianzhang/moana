@@ -8,6 +8,7 @@ use crate::config::{IrqchipConfig, KernelConfig};
 pub(super) struct TestBoard<const HZ: u32 = 1_000_000_000>;
 
 impl<const HZ: u32> BootConfig for TestBoard<HZ> {
+    const PHYS_BASE: PhysAddr = PhysAddr::from(0);
     const PA_BITS: u8 = 48;
     const VA_BITS: u8 = 48;
     const COUNTER_FREQUENCY_HZ: u32 = HZ;

@@ -163,8 +163,8 @@ pub(crate) type EndpointCap = Cap<{ CapabilityKind::Endpoint }>;
 
 impl EndpointCap {
     #[inline(always)]
-    pub(crate) const fn endpoint(&self) -> *mut Endpoint {
-        self.as_raw().pointer()
+    pub(crate) const fn endpoint<C: KernelConfig>(&self) -> *mut Endpoint {
+        self.as_raw().pointer::<C, _>()
     }
 
     #[inline(always)]

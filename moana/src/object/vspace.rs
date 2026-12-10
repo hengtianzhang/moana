@@ -51,23 +51,27 @@ const fn check_range(start: u64, end: u64) -> Result<()> {
 
 impl KernelState {
     #[inline(always)]
-    pub(crate) fn validated_mmu(&self, cap: &RawCap) -> Option<u64> {
+    pub(crate) fn validated_mmu<C: KernelConfig>(&self, cap: &RawCap) -> Option<u64> {
         let vspace = VSpaceCap::checked_from(cap)?;
         let asid = vspace.asid();
-        if asid == 0 || self.vm.asids.lookup_root(asid) != cap.pointer::<u64>() {
+        if asid == 0 || self.vm.asids.lookup_root(asid) != cap.pointer::<C, u64>() {
             return None;
         }
         Some(arch::mmu_value(cap.physical_address(), asid))
     }
 
     #[inline(always)]
-    pub(super) fn validate_vspace(&self, cap: &VSpaceCap, index: u64) -> Result<*mut u64> {
+    pub(super) fn validate_vspace<C: KernelConfig>(
+        &self,
+        cap: &VSpaceCap,
+        index: u64,
+    ) -> Result<*mut u64> {
         let asid = cap.asid();
         if asid == 0 {
             return Err(invalid_cap(index));
         }
         let root = self.root_for_asid(asid)?;
-        if root != cap.as_raw().pointer::<u64>() {
+        if root != cap.as_raw().pointer::<C, u64>() {
             return Err(invalid_cap(index));
         }
         Ok(root)
@@ -104,10 +108,10 @@ impl KernelState {
         end: u64,
     ) -> Result<()> {
         check_range(start, end)?;
-        let root = self.validate_vspace(cap, 0)?;
+        let root = self.validate_vspace::<C>(cap, 0)?;
         // SAFETY: 已验证范围和根表登记，维护范围须落在同一个有效叶项中。
         unsafe {
-            let found = walk(root, start, PAGE_SIZE.ilog2());
+            let found = walk::<C>(root, start, PAGE_SIZE.ilog2());
             // 遍历已沿所有表项下探，有效的停止项就是叶项。
             if !found.entry.valid() {
                 return if !SINGLE_LINE && (*thread).cache_progress.pending() {
@@ -143,7 +147,7 @@ impl KernelState {
         }
     }
 
-    pub(crate) unsafe fn finalise_vspace(
+    pub(crate) unsafe fn finalise_vspace<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
         slot: *mut CapabilitySlot,
@@ -156,7 +160,7 @@ impl KernelState {
             let current_slot = !current.is_null()
                 && ptr::eq(slot, &raw const (*current).slots[TcbSlot::VSpace.value()]);
             let removed =
-                final_cap && self.vm.asids.remove_root(cap.asid(), cap.as_raw().pointer());
+                final_cap && self.vm.asids.remove_root(cap.asid(), cap.as_raw().pointer::<C, _>());
             self.syscall.restore_registers |=
                 current_slot || (removed && self.context.active_mmu == cap.mmu_value());
         }

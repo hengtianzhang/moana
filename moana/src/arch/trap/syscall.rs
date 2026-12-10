@@ -63,7 +63,8 @@ pub(super) extern "C" fn handle_reply_recv_call<C: KernelConfig>(
     unsafe {
         let mut k = KERNEL.fake_lock();
         let current = Tcb::current();
-        if let Some(ipc) = k.fast_reply_recv(current, src.value(), info.value(), reply.value()) {
+        if let Some(ipc) = k.fast_reply_recv::<C>(current, src.value(), info.value(), reply.value())
+        {
             handoff(&mut k, &ipc)
         }
         slow::<C>(&mut k, current)
@@ -82,7 +83,7 @@ pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
         match Syscall::try_from(number) {
             Some(
                 op @ (Syscall::Recv | Syscall::TryRecv | Syscall::RecvCall | Syscall::TryRecvCall),
-            ) => match kernel.fast_receive(current, cap.value(), op) {
+            ) => match kernel.fast_receive::<C>(current, cap.value(), op) {
                 ReceivePath::Resume => exit::return_to_current(current),
                 ReceivePath::Invoke { slot, reply_slot } => {
                     kernel.handle_receive::<C>(current, slot, reply_slot, op, timer::counter());
@@ -90,7 +91,7 @@ pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
                 },
             },
             Some(Syscall::TrySend) => {
-                let path = KernelState::fast_try_send(current, cap.value());
+                let path = KernelState::fast_try_send::<C>(current, cap.value());
                 finish_ipc::<C>(&mut kernel, current, &path, Syscall::TrySend)
             },
             _ => slow::<C>(&mut kernel, current),

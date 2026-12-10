@@ -2,6 +2,7 @@
 
 use moa_boot::PsciConduit;
 use moa_sizes::Sizes;
+use moa_uapi::PhysAddr;
 
 use crate::catalog::catalog;
 use crate::{Capability, ConfigError, Scope};
@@ -31,6 +32,8 @@ impl TranslationMode {
 /// 部署目标中所有核心组共用的平台参数。
 #[derive(Clone, Copy, Debug)]
 pub struct TargetParameters {
+    /// RAM 和 MMIO 窗口共用的板级物理基址。
+    pub phys_base: PhysAddr,
     /// `TTBR0`/`TTBR1` 虚拟地址位宽。
     pub va_bits: u8,
     /// 基础页字节数。

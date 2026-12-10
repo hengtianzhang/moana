@@ -66,8 +66,8 @@ impl AsidPoolCap {
         }
     }
 
-    const fn pool(&self) -> *mut AsidPool {
-        self.as_raw().pointer()
+    const fn pool<C: KernelConfig>(&self) -> *mut AsidPool {
+        self.as_raw().pointer::<C, _>()
     }
 
     const fn asid_base<C: KernelConfig>(&self) -> usize {
@@ -181,7 +181,7 @@ impl AsidTable {
             .position(|entry| entry.pool.is_null())
             .ok_or(InvocationError::new(ErrorCode::DeleteFirst))?;
         self.0[pool_index] =
-            AsidPoolEntry::new(cap.pool(), const { asid_pool_words::<C>() }, pool_index == 0);
+            AsidPoolEntry::new(cap.pool::<C>(), const { asid_pool_words::<C>() }, pool_index == 0);
         Ok((pool_index * ROOTS_PER_POOL) as u64)
     }
 
@@ -194,7 +194,7 @@ impl AsidTable {
         let pool_index = base / ROOTS_PER_POOL;
         // SAFETY: 能力的 base 由本表登记时写入，对应的表项下标始终有效。
         let entry = unsafe { self.0.get_unchecked_mut(pool_index) };
-        if entry.pool != cap.pool() {
+        if entry.pool != cap.pool::<C>() {
             return false;
         }
         let mut asids = entry.free_slots[..const { asid_pool_words::<C>() }]
@@ -248,7 +248,7 @@ impl AsidTable {
         if entry.pool.is_null() {
             return Err(failed_lookup(0));
         }
-        if entry.pool != cap.pool() {
+        if entry.pool != cap.pool::<C>() {
             return Err(invalid_cap(0));
         }
         // SAFETY: 已核对池的身份，位图只标记本池可分配的槽。
@@ -317,7 +317,7 @@ impl KernelState {
             if vspace.asid() != 0 {
                 return Err(invalid_cap(1));
             }
-            let asid = self.vm.asids.assign_root::<C>(cap, vspace.as_raw().pointer())?;
+            let asid = self.vm.asids.assign_root::<C>(cap, vspace.as_raw().pointer::<C, _>())?;
             (*request.extra[0]).cap = vspace.with_asid(asid);
         }
         Ok(())

@@ -6,6 +6,7 @@ use core::ptr;
 use moa_uapi::{Badge, CapRights, IpcBuffer, MessageInfo};
 
 use crate::arch;
+use crate::config::KernelConfig;
 use crate::kernel::{CSpaceLookup, CapabilitySlot, KernelState, resolve_slot_at_depth};
 use crate::object::{Endpoint, EndpointCap, Tcb, TcbSlot};
 
@@ -74,7 +75,7 @@ impl KernelState {
         length
     }
 
-    pub(super) unsafe fn deliver(
+    pub(super) unsafe fn deliver<C: KernelConfig>(
         sender: *mut Tcb,
         receiver: *mut Tcb,
         endpoint: *mut Endpoint,
@@ -113,7 +114,7 @@ impl KernelState {
             let mut processed = 0;
             let mut installed = false;
             if !source.is_null() && !target.is_null() && rights.contains(CapRights::GRANT) {
-                let cspace = CSpaceLookup::new((*sender).cap(TcbSlot::CSpace));
+                let cspace = CSpaceLookup::<C>::new((*sender).cap(TcbSlot::CSpace));
                 for index in 0..arch::word_to_usize(info.extra_caps()) {
                     let slot = if let Some(slots) = extra {
                         slots[index]
@@ -126,7 +127,7 @@ impl KernelState {
                     let cap = &(*slot).cap;
                     if !endpoint.is_null()
                         && let Some(cap) = EndpointCap::checked_from(cap)
-                        && cap.endpoint() == endpoint
+                        && cap.endpoint::<C>() == endpoint
                     {
                         (*target).set_badge(index, Badge::from(cap.badge()));
                         unwrapped |= 1 << index;
@@ -135,14 +136,19 @@ impl KernelState {
                             break;
                         }
                         let (root, index, depth) = (*target).receive_path();
-                        let receiver_space = CSpaceLookup::new((*receiver).cap(TcbSlot::CSpace));
+                        let receiver_space =
+                            CSpaceLookup::<C>::new((*receiver).cap(TcbSlot::CSpace));
                         let root_slot = receiver_space.find_slot(root.value());
                         if root_slot.is_null() {
                             break;
                         }
-                        let Ok(dest) =
-                            resolve_slot_at_depth(&(*root_slot).cap, index, depth, true, false)
-                        else {
+                        let Ok(dest) = resolve_slot_at_depth::<C>(
+                            &(*root_slot).cap,
+                            index,
+                            depth,
+                            true,
+                            false,
+                        ) else {
                             break;
                         };
                         if !(*dest).cap.is_empty() {

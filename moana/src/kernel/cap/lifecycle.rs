@@ -319,13 +319,13 @@ impl KernelState {
                     (*slot).cap = cap;
                 }
                 if cap.is_kind(CapabilityKind::IpcCleanup) {
-                    self.cancel_waiters::<C>(current, cap.pointer::<WaitQueue>())?;
+                    self.cancel_waiters::<C>(current, cap.pointer::<C, WaitQueue>())?;
                     Self::empty_slot(slot);
                     return Ok(());
                 }
                 // 递归删除可能改写同一槽，返回后须与旧能力比较。
                 let zombie = cap;
-                let base = zombie.pointer::<CapabilitySlot>();
+                let base = zombie.pointer::<C, CapabilitySlot>();
                 let count = zombie.data();
                 if count == 0 || (count == 1 && base == slot) {
                     Self::empty_slot(slot);
@@ -380,28 +380,31 @@ impl KernelState {
 
             match kind {
                 Some(CapabilityKind::Endpoint) => {
-                    let endpoint = EndpointCap::unchecked_from(cap).endpoint();
+                    let endpoint = EndpointCap::unchecked_from(cap).endpoint::<C>();
                     return Ok(Self::ipc_cleanup(cap, Endpoint::wait_queue(endpoint)));
                 },
                 Some(CapabilityKind::Notification) => {
-                    let notification = NotificationCap::unchecked_from(cap).notification();
+                    let notification = NotificationCap::unchecked_from(cap).notification::<C>();
                     Self::detach_notification(notification);
                     return Ok(Self::ipc_cleanup(cap, Notification::wait_queue(notification)));
                 },
                 Some(CapabilityKind::Reply) => {
-                    self.cancel_reply(ReplyCap::unchecked_from(cap).reply(), true);
+                    self.cancel_reply(ReplyCap::unchecked_from(cap).reply::<C>(), true);
                 },
                 Some(CapabilityKind::SchedContext) => {
-                    self.forget_sc::<C>(SchedContextCap::unchecked_from(cap).context());
+                    self.forget_sc::<C>(SchedContextCap::unchecked_from(cap).context::<C>());
                 },
                 Some(CapabilityKind::FpContext) => {
-                    self.detach_fp_context(current, FpContextCap::unchecked_from(cap).context());
+                    self.detach_fp_context(
+                        current,
+                        FpContextCap::unchecked_from(cap).context::<C>(),
+                    );
                 },
                 Some(CapabilityKind::DebugContext) => {
-                    self.detach_debug(current, DebugContextCap::unchecked_from(cap).context());
+                    self.detach_debug(current, DebugContextCap::unchecked_from(cap).context::<C>());
                 },
                 Some(CapabilityKind::Tcb) => {
-                    return Ok(self.finalise_tcb(current, cap));
+                    return Ok(self.finalise_tcb::<C>(current, cap));
                 },
                 Some(CapabilityKind::CNode) => {
                     return Ok(RawCap::new_with_phys_data(
@@ -411,7 +414,7 @@ impl KernelState {
                     ));
                 },
                 Some(CapabilityKind::Frame) => {
-                    self.unmap_frame(FrameCap::unchecked_from(cap));
+                    self.unmap_frame::<C>(FrameCap::unchecked_from(cap));
                 },
                 Some(CapabilityKind::PageTable) => {
                     let table = PageTableCap::unchecked_from(cap);
@@ -421,7 +424,7 @@ impl KernelState {
                     }
                 },
                 Some(CapabilityKind::VSpace) => {
-                    self.finalise_vspace(
+                    self.finalise_vspace::<C>(
                         current,
                         slot,
                         VSpaceCap::unchecked_from(cap),

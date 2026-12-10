@@ -30,7 +30,7 @@ impl KernelState {
                     if domain >= domain_count || !cap.is_kind(CapabilityKind::Tcb) {
                         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
                     }
-                    let thread = cap.pointer::<Tcb>();
+                    let thread = cap.pointer::<C, Tcb>();
                     self.set_thread_domain(request.thread, thread, domain.truncate());
                 },
                 DomainControlOp::ScheduleConfigure => {

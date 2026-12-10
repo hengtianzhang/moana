@@ -14,6 +14,7 @@ pub(crate) const A53: TargetSpec = TargetSpec {
     name: "qemu-virt-cortex-a53",
     build: AARCH64,
     parameters: TargetParameters {
+        phys_base: PhysAddr::from(0),
         va_bits: 48,
         page_size: u64::SZ_4K,
         translation_mode: TranslationMode::Standard,

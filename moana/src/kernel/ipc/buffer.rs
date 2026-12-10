@@ -6,14 +6,15 @@ use core::ptr;
 use moa_uapi::{CapRights, IpcBuffer, PhysAddr};
 
 use crate::arch;
+use crate::config::KernelConfig;
 use crate::kernel::CapabilityKind;
 use crate::object::{FrameCap, Tcb, TcbSlot};
 
 impl FrameCap {
     /// 将 IPC buffer 的帧内偏移换算为内核线性地址。
-    pub(crate) const fn ipc_buffer_at(&self, address: u64) -> *mut IpcBuffer {
+    pub(crate) const fn ipc_buffer_at<C: KernelConfig>(&self, address: u64) -> *mut IpcBuffer {
         let offset = address & ((1 << self.size_bits()) - 1);
-        arch::phys_to_virt_ptr(PhysAddr::from(self.physical() + offset))
+        arch::phys_to_virt_ptr::<C, _>(PhysAddr::from(self.physical() + offset))
     }
 }
 

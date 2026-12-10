@@ -60,8 +60,8 @@ impl IrqHandlerCap {
         }
     }
 
-    const fn state(&self) -> *mut IrqState {
-        self.as_raw().pointer()
+    const fn state<C: KernelConfig>(&self) -> *mut IrqState {
+        self.as_raw().pointer::<C, _>()
     }
 
     const fn intid(&self) -> u32 {
@@ -93,7 +93,7 @@ impl KernelState {
             {
                 return Err(InvocationError::new(ErrorCode::RevokeFirst));
             }
-            *line = handler.state();
+            *line = handler.state::<C>();
             (*request.extra[0]).cap =
                 IrqHandlerCap::new_configured(handler.as_raw().physical_address(), number)
                     .into_raw();
@@ -113,7 +113,7 @@ impl KernelState {
             .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 能力保活后备对象，内部通知槽在对象存续期间地址稳定。
         unsafe {
-            let state = handler.state();
+            let state = handler.state::<C>();
             let destination = &raw mut (*state).notification;
             match operation {
                 IrqHandlerOp::SetNotification => {
@@ -139,7 +139,7 @@ impl KernelState {
     pub(crate) unsafe fn ack_irq<C: KernelConfig>(&mut self, handler: &IrqHandlerCap) {
         // SAFETY: 当前核独占由 handler 保活的 IRQ 状态和对应的 GIC 路由。
         unsafe {
-            let state = &mut *handler.state();
+            let state = &mut *handler.state::<C>();
             match state.status {
                 IrqStatus::Disabled => arch::irqchip_unmask::<C>(self.cpuid, handler.intid()),
                 IrqStatus::Enabled => return,
@@ -161,7 +161,7 @@ impl KernelState {
         let intid = handler.intid();
         // SAFETY: 最后一份 handler 删除时，本核独占归属表和对应的通知槽。
         unsafe {
-            let state = &mut *handler.state();
+            let state = &mut *handler.state::<C>();
             if !matches!(state.status, IrqStatus::Disabled) {
                 arch::irqchip_mask::<C>(self.cpuid, intid);
                 if let IrqStatus::AwaitingAck(token) = state.status {

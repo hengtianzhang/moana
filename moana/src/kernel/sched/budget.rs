@@ -72,7 +72,7 @@ impl KernelState {
                     Self::reply_nanos::<C>(ticks)
                 };
                 self.dequeue_scheduled(current);
-                self.raise_timeout(current, endpoint, (*sc).badge, nanos);
+                self.raise_timeout::<C>(current, endpoint, (*sc).badge, nanos);
                 return;
             }
             self.refresh_sc_owner(current, current, deadline);

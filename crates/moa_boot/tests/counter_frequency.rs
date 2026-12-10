@@ -8,6 +8,7 @@ use moa_uapi::PhysAddr;
 struct Board<const HZ: u32>;
 
 impl<const HZ: u32> BootConfig for Board<HZ> {
+    const PHYS_BASE: PhysAddr = PhysAddr::from(0);
     const PA_BITS: u8 = 48;
     const VA_BITS: u8 = 48;
     const COUNTER_FREQUENCY_HZ: u32 = HZ;

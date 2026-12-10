@@ -8,6 +8,7 @@ use moa_uapi::{BreakpointAccess, BreakpointSize, BreakpointType, DebugContextOp,
 
 use super::Tcb;
 use crate::arch::{self, DebugControl, INSTRUCTION_BYTES};
+use crate::config::KernelConfig;
 use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
 
@@ -213,8 +214,8 @@ pub(crate) type DebugContextCap = Cap<{ CapabilityKind::DebugContext }>;
 
 impl DebugContextCap {
     #[inline(always)]
-    pub(crate) const fn context(&self) -> *mut DebugContext {
-        self.as_raw().pointer()
+    pub(crate) const fn context<C: KernelConfig>(&self) -> *mut DebugContext {
+        self.as_raw().pointer::<C, _>()
     }
 }
 
@@ -237,13 +238,16 @@ impl KernelState {
         }
     }
 
-    pub(crate) unsafe fn invoke_debug(&mut self, request: &Invocation) -> Result<()> {
+    pub(crate) unsafe fn invoke_debug<C: KernelConfig>(
+        &mut self,
+        request: &Invocation,
+    ) -> Result<()> {
         let illegal = InvocationError::new(ErrorCode::IllegalOperation);
         let op = DebugContextOp::try_from(request.label).ok_or(illegal)?;
         let breaks = usize::from(self.context.debug.slot_counts.breakpoint_count);
         // SAFETY: 分发器和能力派生链保活调试对象，绑定期间目标线程由本核独占。
         unsafe {
-            let context = DebugContextCap::unchecked_from(&(*request.slot).cap).context();
+            let context = DebugContextCap::unchecked_from(&(*request.slot).cap).context::<C>();
             let state = &mut *context;
             let sync_inactive_step = match op {
                 DebugContextOp::Bind => {
@@ -252,7 +256,7 @@ impl KernelState {
                     if !cap.is_kind(CapabilityKind::Tcb) {
                         return Err(InvocationError::argument(ErrorCode::InvalidCapability, 1));
                     }
-                    let thread = cap.pointer::<Tcb>();
+                    let thread = cap.pointer::<C, Tcb>();
                     if !state.bound_thread.is_null() || !(*thread).debug.is_null() {
                         return Err(illegal);
                     }

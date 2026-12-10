@@ -28,6 +28,7 @@ pub(crate) const RK3399: TargetSpec = TargetSpec {
     name: "rk3399",
     build: AARCH64,
     parameters: TargetParameters {
+        phys_base: PhysAddr::from(0),
         va_bits: 48,
         page_size: u64::SZ_4K,
         translation_mode: TranslationMode::Standard,

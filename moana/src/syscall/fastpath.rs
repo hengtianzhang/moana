@@ -97,7 +97,7 @@ impl KernelState {
             if (*current).cache_progress.pending() {
                 return IpcPath::Slow;
             }
-            let cspace = CSpaceLookup::new((*current).cap(TcbSlot::CSpace));
+            let cspace = CSpaceLookup::<C>::new((*current).cap(TcbSlot::CSpace));
             let slot = cspace.find_slot(address);
             if slot.is_null() {
                 return IpcPath::Slow;
@@ -127,7 +127,7 @@ impl KernelState {
                 return IpcPath::Invoke(slot);
             }
             let cap = NotificationCap::unchecked_from(cap);
-            let notification = &mut *cap.notification();
+            let notification = &mut *cap.notification::<C>();
             if notification.pending {
                 notification.badge |= cap.badge();
                 return IpcPath::Resume;
@@ -146,20 +146,23 @@ impl KernelState {
 
     /// 端点没有等待中的接收者时，非阻塞发送可在原线程直接结束。
     #[inline(always)]
-    pub(crate) unsafe fn fast_try_send(current: *mut Tcb, address: u64) -> IpcPath {
+    pub(crate) unsafe fn fast_try_send<C: KernelConfig>(
+        current: *mut Tcb,
+        address: u64,
+    ) -> IpcPath {
         // SAFETY: 本核独占已验证的端点，无接收者时没有消息传递或队列更新。
         unsafe {
             if (*current).cache_progress.pending() {
                 return IpcPath::Slow;
             }
-            let cspace = CSpaceLookup::new((*current).cap(TcbSlot::CSpace));
+            let cspace = CSpaceLookup::<C>::new((*current).cap(TcbSlot::CSpace));
             let slot = cspace.find_slot(address);
             if slot.is_null() {
                 return IpcPath::Slow;
             }
             let cap = &(*slot).cap;
             if cap.permits(CapabilityKind::Endpoint, CapRights::WRITE) {
-                let endpoint = EndpointCap::unchecked_from(cap).endpoint();
+                let endpoint = EndpointCap::unchecked_from(cap).endpoint::<C>();
                 if (*endpoint).waiters.head.is_null() || (*endpoint).sending {
                     return IpcPath::Resume;
                 }
@@ -171,7 +174,7 @@ impl KernelState {
     /// 通知可立即消费或非阻塞轮询为空时，当前线程继续使用同一个 SC。
     /// 需要排队、取消旧回复或唤醒发送者时，交给完整 IPC 路径。
     #[inline(always)]
-    pub(crate) unsafe fn fast_receive(
+    pub(crate) unsafe fn fast_receive<C: KernelConfig>(
         &mut self,
         thread: *mut Tcb,
         address: u64,
@@ -179,7 +182,7 @@ impl KernelState {
     ) -> ReceivePath {
         // SAFETY: 当前运行线程独占寄存器现场。修改前核对能力与等待对象状态。
         unsafe {
-            let cspace = CSpaceLookup::new((*thread).cap(TcbSlot::CSpace));
+            let cspace = CSpaceLookup::<C>::new((*thread).cap(TcbSlot::CSpace));
             let slot = cspace.find_slot(address);
             let mut reply_slot = ptr::null_mut();
             if slot.is_null() {
@@ -197,13 +200,13 @@ impl KernelState {
                     let Some(reply) = ReplyCap::checked_from(&(*reply_slot).cap) else {
                         return ReceivePath::Invoke { slot, reply_slot };
                     };
-                    if !(*reply.reply()).thread.is_null() {
+                    if !(*reply.reply::<C>()).thread.is_null() {
                         return ReceivePath::Invoke { slot, reply_slot };
                     }
                 }
-                ((*thread).notification, EndpointCap::unchecked_from(cap).endpoint())
+                ((*thread).notification, EndpointCap::unchecked_from(cap).endpoint::<C>())
             } else if cap.permits(CapabilityKind::Notification, CapRights::READ) {
-                let notification = NotificationCap::unchecked_from(cap).notification();
+                let notification = NotificationCap::unchecked_from(cap).notification::<C>();
                 if !(*notification).bound.is_null() && (*notification).bound != thread {
                     return ReceivePath::Invoke { slot, reply_slot };
                 }
@@ -244,7 +247,7 @@ impl KernelState {
             if (*sender).fault.is_pending() || (*sender).cache_progress.pending() {
                 return IpcPath::Slow;
             }
-            let cspace = CSpaceLookup::new((*sender).cap(TcbSlot::CSpace));
+            let cspace = CSpaceLookup::<C>::new((*sender).cap(TcbSlot::CSpace));
             let slot = cspace.find_slot(cap);
             if slot.is_null() {
                 return IpcPath::Slow;
@@ -287,7 +290,7 @@ impl KernelState {
             }
             let target = EndpointCap::unchecked_from(target);
             let badge = target.badge();
-            let endpoint = target.endpoint();
+            let endpoint = target.endpoint::<C>();
             let receiver = (*endpoint).waiters.head;
             if (*endpoint).sending || receiver.is_null() {
                 return IpcPath::Invoke(slot);
@@ -299,7 +302,7 @@ impl KernelState {
             {
                 return IpcPath::Invoke(slot);
             }
-            let Some(ttbr) = self.validated_mmu((*receiver).cap(TcbSlot::VSpace)) else {
+            let Some(ttbr) = self.validated_mmu::<C>((*receiver).cap(TcbSlot::VSpace)) else {
                 return IpcPath::Invoke(slot);
             };
             let reply = (*receiver).reply;
@@ -333,7 +336,7 @@ impl KernelState {
     /// 当前线程的用户现场须已保存，调度上下文有效且预算定时器已设置。
     /// 参数来自当前线程的 x0、x1 和 x6。
     #[inline(always)]
-    pub(crate) unsafe fn fast_reply_recv(
+    pub(crate) unsafe fn fast_reply_recv<C: KernelConfig>(
         &mut self,
         server: *mut Tcb,
         cap: u64,
@@ -353,7 +356,7 @@ impl KernelState {
             if reply.is_null() {
                 return None;
             }
-            let cspace = CSpaceLookup::new((*server).cap(TcbSlot::CSpace));
+            let cspace = CSpaceLookup::<C>::new((*server).cap(TcbSlot::CSpace));
             let (endpoint_slot, reply_slot) = cspace.find_slot_pair(cap, reply_cap);
             if reply_slot.is_null() {
                 return None;
@@ -362,14 +365,14 @@ impl KernelState {
             let reply_cap = &(*reply_slot).cap;
             if !endpoint_cap.permits(CapabilityKind::Endpoint, CapRights::READ)
                 || !reply_cap.is_kind(CapabilityKind::Reply)
-                || ReplyCap::unchecked_from(reply_cap).reply() != reply
+                || ReplyCap::unchecked_from(reply_cap).reply::<C>() != reply
             {
                 return None;
             }
             if !(*server).notification.is_null() && (*(*server).notification).pending {
                 return None;
             }
-            let endpoint = EndpointCap::unchecked_from(endpoint_cap).endpoint();
+            let endpoint = EndpointCap::unchecked_from(endpoint_cap).endpoint::<C>();
             if (*endpoint).sending {
                 return None;
             }
@@ -388,7 +391,7 @@ impl KernelState {
             {
                 return None;
             }
-            let ttbr = self.validated_mmu((*caller).cap(TcbSlot::VSpace))?;
+            let ttbr = self.validated_mmu::<C>((*caller).cap(TcbSlot::VSpace))?;
 
             // 所有回退条件已检查，开始提交回复和再次接收。
             (*caller).reply = ptr::null_mut();

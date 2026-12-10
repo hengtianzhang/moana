@@ -4,6 +4,7 @@
 use core::ptr;
 
 use super::{SchedContext, Tcb};
+use crate::config::KernelConfig;
 use crate::kernel::{Cap, CapabilityKind};
 
 /// MCS 回复对象及双向 SC 调用链。
@@ -107,7 +108,7 @@ pub(crate) type ReplyCap = Cap<{ CapabilityKind::Reply }>;
 
 impl ReplyCap {
     #[inline(always)]
-    pub(crate) const fn reply(&self) -> *mut Reply {
-        self.as_raw().pointer()
+    pub(crate) const fn reply<C: KernelConfig>(&self) -> *mut Reply {
+        self.as_raw().pointer::<C, _>()
     }
 }

@@ -66,7 +66,7 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
             && let Some(&line) = kernel.irq.lines.get(ack.intid as usize)
             && let Some(state) = line.as_mut()
         {
-            kernel.notify_irq(state, ack.token);
+            kernel.notify_irq::<C>(state, ack.token);
             true
         } else {
             false
@@ -129,7 +129,7 @@ unsafe fn dispatch<C: KernelConfig>(kernel: &mut KernelState, mut next: *mut Tcb
             }
         }
         let ttbr =
-            kernel.validated_mmu((*next).cap(TcbSlot::VSpace)).unwrap_or(kernel.vm.empty_mmu);
+            kernel.validated_mmu::<C>((*next).cap(TcbSlot::VSpace)).unwrap_or(kernel.vm.empty_mmu);
         if Tcb::current() != next {
             Tcb::set_current(next);
         }

@@ -23,6 +23,6 @@ pub(crate) fn irqchip_init_ipi<C: KernelConfig>(
 ) -> usize {
     match &C::IRQCHIP {
         IrqchipConfig::GicV2(_) => 1,
-        IrqchipConfig::GicV3(_) => GicV3::init_ipi(cpus, sgi_targets),
+        IrqchipConfig::GicV3(_) => GicV3::<C>::init_ipi(cpus, sgi_targets),
     }
 }

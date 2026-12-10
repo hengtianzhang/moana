@@ -56,7 +56,7 @@ unsafe fn fault<C: KernelConfig>(label: FaultLabel, details: &[u64; 3]) -> ! {
         let pc = (*current).frame.user.pc;
         k.account::<C>(current, timer::counter());
         if (*current).state == ThreadState::Runnable {
-            k.raise_exception(current, label, pc, details);
+            k.raise_exception::<C>(current, label, pc, details);
         }
         finish::<C>(&mut k, current)
     }

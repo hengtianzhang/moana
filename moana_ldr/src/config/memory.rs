@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 加载器页表的编译期布局计算和校验。
 
-use moa_align::{align_down, align_up, is_aligned};
+use moa_align::{align_up, is_aligned};
 use moa_boot::{PAGE_SIZE, PT_ENTRIES, PUD_SIZE};
 use moa_uapi::PhysRange;
 
@@ -22,19 +22,19 @@ impl LoaderLayout {
         const {
             let pa_bits = if C::PA_BITS < C::VA_BITS { C::PA_BITS } else { C::VA_BITS };
             let pa_limit = 1u64 << pa_bits;
+            let physical_base = C::PHYS_BASE.value();
             let ram = C::LOADER_RAM;
             let mmio = drivers::devices_ranges::<C>();
             assert!(!ram.is_empty(), "LOADER_RAM must contain RAM");
-            let (_, ram_end) = checked_bounds(ram, pa_limit, &[]);
-            let (device_start, device_end) = checked_bounds(mmio, pa_limit, ram);
-            let device_start = align_down(device_start, PUD_SIZE);
+            let ram_end = checked_end(ram, physical_base, pa_limit, &[]);
+            let device_end = checked_end(mmio, physical_base, pa_limit, ram);
             let virtual_start = align_up(ram_end, PUD_SIZE);
-            let span = align_up(device_end, PUD_SIZE) - device_start;
+            let span = align_up(device_end, PUD_SIZE) - physical_base;
             assert!(
                 virtual_start + span <= 1u64 << C::VA_BITS,
                 "loader Device mapping exceeds the TTBR0 address width"
             );
-            let device_offset = virtual_start.wrapping_sub(device_start);
+            let device_offset = virtual_start.wrapping_sub(physical_base);
 
             let area = C::LOADER_ALLOC_RAM;
             assert!(!area.is_empty(), "LOADER_ALLOC_RAM is empty");
@@ -58,29 +58,26 @@ impl LoaderLayout {
     }
 }
 
-/// 校验各区间并返回整体边界。检查 MMIO 时排除板型 RAM。
-const fn checked_bounds(
+/// 校验各区间并返回最高物理末端。检查 MMIO 时排除板型 RAM。
+const fn checked_end(
     mut ranges: &[PhysRange],
+    physical_base: u64,
     limit: u64,
     excluded_ram: &[PhysRange],
-) -> (u64, u64) {
-    let mut first = u64::MAX;
-    let mut end = 0;
+) -> u64 {
+    let mut end = physical_base;
     while let Some((range, remaining)) = ranges.split_first() {
         assert!(
-            !range.is_empty() && range.end.value() <= limit,
+            !range.is_empty() && range.start.value() >= physical_base && range.end.value() <= limit,
             "invalid loader RAM or device physical range"
         );
         assert!(!overlaps_any(range, excluded_ram), "device MMIO overlaps LOADER_RAM");
-        if range.start.value() < first {
-            first = range.start.value();
-        }
         if range.end.value() > end {
             end = range.end.value();
         }
         ranges = remaining;
     }
-    (first, end)
+    end
 }
 
 /// 校验 RAM 和设备区间的归属，返回页表分配区归属核的逻辑编号。
@@ -109,7 +106,7 @@ const fn validate_assignments<C: LoaderConfig>() -> usize {
             }
             ranges = rest;
         }
-        checked_bounds(cpu.devices(), 1u64 << C::PA_BITS, board_ram);
+        checked_end(cpu.devices(), C::PHYS_BASE.value(), 1u64 << C::PA_BITS, board_ram);
         if contiguous_end(rams, area.start).value() >= area.end.value() {
             owner = Some(cpuid);
         }

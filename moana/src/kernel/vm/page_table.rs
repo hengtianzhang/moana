@@ -8,6 +8,7 @@ use moa_types::newtype;
 use moa_uapi::PhysAddr;
 
 use crate::arch::{self, Descriptor};
+use crate::config::KernelConfig;
 
 const LEVELS: [u32; 4] = [PGD_SIZE.ilog2(), PUD_SIZE.ilog2(), PMD_SIZE.ilog2(), PAGE_SIZE.ilog2()];
 
@@ -53,7 +54,7 @@ impl Walk {
 }
 
 #[inline(always)]
-pub(crate) unsafe fn walk(root: *mut u64, address: u64, stop: u32) -> Walk {
+pub(crate) unsafe fn walk<C: KernelConfig>(root: *mut u64, address: u64, stop: u32) -> Walk {
     let mut table = root;
     for bits in LEVELS {
         // SAFETY: 根表由 ASID 登记保证有效，表描述符仅由内核建立且指向完整页表。
@@ -61,14 +62,18 @@ pub(crate) unsafe fn walk(root: *mut u64, address: u64, stop: u32) -> Walk {
         if bits <= stop || !found.entry.is_table(bits) {
             return found;
         }
-        table = arch::phys_to_virt_ptr(PhysAddr::from(found.entry.output()));
+        table = arch::phys_to_virt_ptr::<C, _>(PhysAddr::from(found.entry.output()));
     }
     unreachable!()
 }
 
 /// 查找到指定层级的槽。祖先缺失或被叶映射占用时返回空。
 #[inline(always)]
-pub(crate) unsafe fn walk_to_level(root: *mut u64, address: u64, stop: u32) -> Option<Walk> {
+pub(crate) unsafe fn walk_to_level<C: KernelConfig>(
+    root: *mut u64,
+    address: u64,
+    stop: u32,
+) -> Option<Walk> {
     let mut table = root;
     for bits in LEVELS {
         // SAFETY: 调用方保证根表有效，后续只沿有效的表描述符下探。
@@ -79,14 +84,14 @@ pub(crate) unsafe fn walk_to_level(root: *mut u64, address: u64, stop: u32) -> O
         if !found.entry.is_table(bits) {
             return None;
         }
-        table = arch::phys_to_virt_ptr(PhysAddr::from(found.entry.output()));
+        table = arch::phys_to_virt_ptr::<C, _>(PhysAddr::from(found.entry.output()));
     }
     None
 }
 
 /// 查找记录层级上的父项，只有它仍指向同一张页表时才返回槽。
 #[inline(always)]
-pub(crate) unsafe fn find_table_slot(
+pub(crate) unsafe fn find_table_slot<C: KernelConfig>(
     root: *mut u64,
     address: u64,
     parent_bits: u32,
@@ -104,7 +109,7 @@ pub(crate) unsafe fn find_table_slot(
             if !found.entry.is_table(bits) {
                 return ptr::null_mut();
             }
-            table = arch::phys_to_virt_ptr(PhysAddr::from(found.entry.output()));
+            table = arch::phys_to_virt_ptr::<C, _>(PhysAddr::from(found.entry.output()));
         }
         let found = Walk::read(table, address, parent_bits);
         if found.entry == Descriptor::table(physical.value()) {

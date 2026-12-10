@@ -59,8 +59,8 @@ pub(crate) unsafe fn irqchip_acknowledge<C: KernelConfig>() -> IrqAck {
     // SAFETY: IRQ 入口独占本核的确认寄存器。
     unsafe {
         match &C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => GicV2::acknowledge(config),
-            IrqchipConfig::GicV3(config) => GicV3::acknowledge(config),
+            IrqchipConfig::GicV2(config) => GicV2::<C>::acknowledge(config),
+            IrqchipConfig::GicV3(config) => GicV3::<C>::acknowledge(config),
         }
     }
 }
@@ -70,8 +70,8 @@ pub(crate) unsafe fn irqchip_handoff<C: KernelConfig>(ack: IrqAck) {
     // SAFETY: ack 来自本次 IRQ 入口的确认操作。
     unsafe {
         match &C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => GicV2::handoff(config, ack),
-            IrqchipConfig::GicV3(config) => GicV3::handoff(config, ack),
+            IrqchipConfig::GicV2(config) => GicV2::<C>::handoff(config, ack),
+            IrqchipConfig::GicV3(config) => GicV3::<C>::handoff(config, ack),
         }
     }
 }
@@ -81,8 +81,8 @@ pub(crate) unsafe fn irqchip_end<C: KernelConfig>(token: u32) {
     // SAFETY: 本核已对这个 IRQ 降低优先级，IRQ 仍处于 active 状态。
     unsafe {
         match &C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => GicV2::end(config, token),
-            IrqchipConfig::GicV3(config) => GicV3::end(config, token),
+            IrqchipConfig::GicV2(config) => GicV2::<C>::end(config, token),
+            IrqchipConfig::GicV3(config) => GicV3::<C>::end(config, token),
         }
     }
 }
@@ -92,8 +92,8 @@ pub(crate) unsafe fn irqchip_pending<C: KernelConfig>(lines: &[*mut IrqState]) -
     // SAFETY: 调用方保证传入本核的 IRQ 表，中断接口已初始化。
     unsafe {
         match &C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => pending_with::<GicV2>(config, lines),
-            IrqchipConfig::GicV3(config) => pending_with::<GicV3>(config, lines),
+            IrqchipConfig::GicV2(config) => pending_with::<GicV2<C>>(config, lines),
+            IrqchipConfig::GicV3(config) => pending_with::<GicV3<C>>(config, lines),
         }
     }
 }
@@ -119,8 +119,8 @@ pub(crate) unsafe fn irqchip_mask<C: KernelConfig>(cpuid: usize, intid: u32) {
     // SAFETY: 调用方验证了 INTID 的归属，返回前确认屏蔽生效。
     unsafe {
         match &C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => GicV2::mask(config, cpuid, intid, timeout),
-            IrqchipConfig::GicV3(config) => GicV3::mask(config, cpuid, intid, timeout),
+            IrqchipConfig::GicV2(config) => GicV2::<C>::mask(config, cpuid, intid, timeout),
+            IrqchipConfig::GicV3(config) => GicV3::<C>::mask(config, cpuid, intid, timeout),
         }
     }
 }
@@ -130,8 +130,8 @@ pub(crate) unsafe fn irqchip_unmask<C: KernelConfig>(cpuid: usize, intid: u32) {
     // SAFETY: 调用方传入本核编号并已验证 INTID 的归属。
     unsafe {
         match &C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => GicV2::unmask(config, cpuid, intid),
-            IrqchipConfig::GicV3(config) => GicV3::unmask(config, cpuid, intid),
+            IrqchipConfig::GicV2(config) => GicV2::<C>::unmask(config, cpuid, intid),
+            IrqchipConfig::GicV3(config) => GicV3::<C>::unmask(config, cpuid, intid),
         }
     }
 }
@@ -145,10 +145,10 @@ pub(crate) fn irqchip_encode_ipi<C: KernelConfig>(
 ) -> usize {
     match &C::IRQCHIP {
         IrqchipConfig::GicV2(_) => {
-            GicV2::encode_ipi(number, selected.map(|cpu| &irqchip_data[cpu]), operands)
+            GicV2::<C>::encode_ipi(number, selected.map(|cpu| &irqchip_data[cpu]), operands)
         },
         IrqchipConfig::GicV3(_) => {
-            GicV3::encode_ipi(number, selected.map(|cpu| &sgi_targets[cpu]), operands)
+            GicV3::<C>::encode_ipi(number, selected.map(|cpu| &sgi_targets[cpu]), operands)
         },
     }
 }
@@ -161,8 +161,8 @@ pub(crate) unsafe fn irqchip_send_ipi<C: KernelConfig>(operands: &[u64], local_o
     // SAFETY: 调用方持有按本控制器编码并校验过的 SGI 操作数。
     unsafe {
         match &C::IRQCHIP {
-            IrqchipConfig::GicV2(config) => GicV2::send_ipi(config, operands, local_only),
-            IrqchipConfig::GicV3(config) => GicV3::send_ipi(config, operands, local_only),
+            IrqchipConfig::GicV2(config) => GicV2::<C>::send_ipi(config, operands, local_only),
+            IrqchipConfig::GicV3(config) => GicV3::<C>::send_ipi(config, operands, local_only),
         }
     }
 }

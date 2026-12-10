@@ -126,8 +126,12 @@ pub(crate) const fn irqchip_spi_snapshot_layout<C: KernelConfig>(
     irq_count: usize,
 ) -> (usize, usize) {
     match &C::IRQCHIP {
-        IrqchipConfig::GicV2(_) => SpiBank::<<GicV2 as IrqchipPower>::SpiRoutes>::layout(irq_count),
-        IrqchipConfig::GicV3(_) => SpiBank::<<GicV3 as IrqchipPower>::SpiRoutes>::layout(irq_count),
+        IrqchipConfig::GicV2(_) => {
+            SpiBank::<<GicV2<C> as IrqchipPower>::SpiRoutes>::layout(irq_count)
+        },
+        IrqchipConfig::GicV3(_) => {
+            SpiBank::<<GicV3<C> as IrqchipPower>::SpiRoutes>::layout(irq_count)
+        },
     }
 }
 
@@ -141,10 +145,18 @@ pub(crate) unsafe fn irqchip_init_spi_snapshot<C: KernelConfig>(
     unsafe {
         match &C::IRQCHIP {
             IrqchipConfig::GicV2(config) => {
-                GicV2::save_distributor_config(config, irq_count, spi_snapshot::<GicV2>(storage));
+                GicV2::<C>::save_distributor_config(
+                    config,
+                    irq_count,
+                    spi_snapshot::<GicV2<C>>(storage),
+                );
             },
             IrqchipConfig::GicV3(config) => {
-                GicV3::save_distributor_config(config, irq_count, spi_snapshot::<GicV3>(storage));
+                GicV3::<C>::save_distributor_config(
+                    config,
+                    irq_count,
+                    spi_snapshot::<GicV3<C>>(storage),
+                );
             },
         }
     }
@@ -161,10 +173,10 @@ pub(crate) unsafe fn irqchip_suspend<C: KernelConfig>(
     unsafe {
         match &C::IRQCHIP {
             IrqchipConfig::GicV2(config) => {
-                suspend_with::<GicV2, C>(config, kernel, state, offline, alarm, enter)
+                suspend_with::<GicV2<C>, C>(config, kernel, state, offline, alarm, enter)
             },
             IrqchipConfig::GicV3(config) => {
-                suspend_with::<GicV3, C>(config, kernel, state, offline, alarm, enter)
+                suspend_with::<GicV3<C>, C>(config, kernel, state, offline, alarm, enter)
             },
         }
     }

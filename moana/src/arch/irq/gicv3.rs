@@ -2,6 +2,7 @@
 //! 内核的 `GICv3` 分发器、重分发器和系统寄存器操作。
 
 use core::iter;
+use core::marker::PhantomData;
 
 use moa_boot::{BootCpu, FIRST_SPI, GicV3Config};
 use moa_mmio::{readl_relaxed, readq_relaxed, writel_relaxed, writeq_relaxed};
@@ -13,6 +14,7 @@ use super::common::{self, ICENABLER, wait_rwp};
 use super::dispatch::{IrqAck, Irqchip};
 use super::power::{self, IrqchipPower, LocalBank, SpiBank};
 use crate::arch;
+use crate::config::KernelConfig;
 
 const GICD_IROUTER: usize = 0x6000;
 const GICD_RWP: u32 = 1 << 31;
@@ -42,9 +44,9 @@ pub(super) struct LocalSnapshot {
     group0_enable: Option<u64>,
 }
 
-pub(super) struct GicV3;
+pub(super) struct GicV3<C>(PhantomData<C>);
 
-impl GicV3 {
+impl<C: KernelConfig> GicV3<C> {
     #[moa_sec_macros::init]
     pub(super) fn init_ipi(cpus: &[BootCpu], targets: &mut [SgiTarget]) -> usize {
         let mut count = 0;
@@ -67,7 +69,7 @@ impl GicV3 {
     }
 }
 
-impl Irqchip for GicV3 {
+impl<C: KernelConfig> Irqchip for GicV3<C> {
     type Config = GicV3Config;
     type IpiTarget = SgiTarget;
 
@@ -137,7 +139,7 @@ impl Irqchip for GicV3 {
         // SAFETY: 调用方保证中断号有效，SGI/PPI 使用本核独占的重分发器。
         unsafe {
             if (intid as usize) < FIRST_SPI {
-                let rd = redistributor(config, cpuid);
+                let rd = redistributor::<C>(config, cpuid);
                 common::set_masked(rd + GICR_SGI_OFFSET, intid, true);
                 wait_rwp(rd, GICR_RWP, timeout);
             } else {
@@ -152,7 +154,7 @@ impl Irqchip for GicV3 {
     #[inline(always)]
     unsafe fn unmask(config: &Self::Config, cpuid: usize, intid: u32) {
         let base = if (intid as usize) < FIRST_SPI {
-            redistributor(config, cpuid) + GICR_SGI_OFFSET
+            redistributor::<C>(config, cpuid) + GICR_SGI_OFFSET
         } else {
             Self::distributor(config)
         };
@@ -199,7 +201,7 @@ impl Irqchip for GicV3 {
     }
 }
 
-impl IrqchipPower for GicV3 {
+impl<C: KernelConfig> IrqchipPower for GicV3<C> {
     type LocalSnapshot = LocalSnapshot;
     type SpiRoutes = [u64; 32];
 
@@ -208,11 +210,11 @@ impl IrqchipPower for GicV3 {
 
     #[inline(always)]
     fn distributor(config: &Self::Config) -> usize {
-        arch::phys_to_device(config.distributor())
+        arch::phys_to_device::<C>(config.distributor())
     }
 
     unsafe fn mask_local(config: &Self::Config, cpuid: usize, mask: u32, timeout: Tick) {
-        let rd = redistributor(config, cpuid);
+        let rd = redistributor::<C>(config, cpuid);
         // SAFETY: 当前核独占本地重分发器。
         unsafe {
             writel_relaxed(rd + GICR_SGI_OFFSET + ICENABLER, mask);
@@ -231,7 +233,7 @@ impl IrqchipPower for GicV3 {
                     asm!("mrs {:x}, icc_ctlr_el1", "mrs {:x}, icc_pmr_el1", "mrs {:x}, icc_bpr1_el1",
                          "mrs {}, icc_igrpen1_el1", out(reg) control, out(reg) mask,
                          out(reg) binary_point, out(reg) group1_enable, options(nostack));
-                    let sgi = redistributor(config, cpuid) + GICR_SGI_OFFSET;
+                    let sgi = redistributor::<C>(config, cpuid) + GICR_SGI_OFFSET;
                     let bank = LocalBank::save(sgi);
                     let group0_enable = if readl_relaxed(Self::distributor(config)) & GICD_DS != 0 {
                         let enabled: u64;
@@ -256,7 +258,7 @@ impl IrqchipPower for GicV3 {
         // SAFETY: 已保存本核接口。双安全状态的 Group 0 由固件管理。
         unsafe {
             quiesce_cpu_interface(saved.group0_enable.is_some());
-            redist_sleep(config, redistributor(config, cpuid), true, timeout)
+            redist_sleep::<C>(config, redistributor::<C>(config, cpuid), true, timeout)
         }
     }
 
@@ -266,11 +268,14 @@ impl IrqchipPower for GicV3 {
         saved: &Self::LocalSnapshot,
         timeout: Tick,
     ) {
-        let rd = redistributor(config, cpuid);
+        let rd = redistributor::<C>(config, cpuid);
         let sgi = rd + GICR_SGI_OFFSET;
         // SAFETY: 本核独占重分发器。唤醒完成后恢复本地中断和 CPU 接口。
         unsafe {
-            assert!(redist_sleep(config, rd, false, timeout), "GIC redistributor wake timeout");
+            assert!(
+                redist_sleep::<C>(config, rd, false, timeout),
+                "GIC redistributor wake timeout"
+            );
             enable_system_registers();
             saved.bank.restore(sgi, |pending| {
                 if pending != 0 {
@@ -326,14 +331,19 @@ impl IrqchipPower for GicV3 {
     }
 }
 
-const fn redistributor(config: &GicV3Config, cpuid: usize) -> usize {
-    arch::phys_to_device(config.redistributors()[cpuid].start)
+const fn redistributor<C: KernelConfig>(config: &GicV3Config, cpuid: usize) -> usize {
+    arch::phys_to_device::<C>(config.redistributors()[cpuid].start)
 }
 
-unsafe fn redist_sleep(config: &GicV3Config, rd: usize, sleep: bool, timeout: Tick) -> bool {
+unsafe fn redist_sleep<C: KernelConfig>(
+    config: &GicV3Config,
+    rd: usize,
+    sleep: bool,
+    timeout: Tick,
+) -> bool {
     // SAFETY: 当前核独占 GICR_WAKER，双安全状态下由固件管理。
     unsafe {
-        if readl_relaxed(GicV3::distributor(config)) & GICD_DS == 0 {
+        if readl_relaxed(GicV3::<C>::distributor(config)) & GICD_DS == 0 {
             return true;
         }
         let waker = rd + GICR_WAKER;

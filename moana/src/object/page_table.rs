@@ -95,12 +95,12 @@ impl KernelState {
                 return Err(invalid_cap(0));
             }
             let vspace = VSpaceCap::checked_from(request.cap(0)).ok_or(invalid_cap(1))?;
-            let root = self.validate_vspace(vspace, 1)?;
+            let root = self.validate_vspace::<C>(vspace, 1)?;
             let address = request.word(0);
             if address >= USER_TOP {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
             }
-            let found = walk(root, address, PAGE_SIZE.ilog2());
+            let found = walk::<C>(root, address, PAGE_SIZE.ilog2());
             if found.bits == PAGE_SIZE.ilog2() || found.entry.valid() {
                 return Err(InvocationError::new(ErrorCode::DeleteFirst));
             }
@@ -127,14 +127,14 @@ impl KernelState {
             if !root.is_null() {
                 let address = mapping.address();
                 let parent_bits = mapping.parent_bits();
-                let slot = find_table_slot(root, address, parent_bits, physical);
+                let slot = find_table_slot::<C>(root, address, parent_bits, physical);
                 if !slot.is_null() {
                     slot.write_volatile(0);
                     arch::tlb_invalidate_table::<C>(asid, address, parent_bits);
                 }
             }
             // 根表或父项可能已被移除，但这张表仍可能留有旧表项。
-            arch::clear_page(arch::phys_to_virt_ptr(physical));
+            arch::clear_page(arch::phys_to_virt_ptr::<C, _>(physical));
         }
     }
 }

@@ -3,14 +3,18 @@
 
 use moa_cpucap::CpuCap;
 use moa_sizes::Sizes;
+use moa_uapi::PhysAddr;
 
-use crate::{IrqchipConfig, KernelBootStatus, PsciConduit, Result};
+use crate::{IrqchipConfig, KernelBootStatus, PUD_SIZE, PsciConduit, Result};
 
 /// `moatargets` 为启动镜像提供的编译期配置。
 ///
 /// 内核按核心组取值。跨核心组执行的加载器按执行核取地址位宽、缓存行和步长的最小值，
 /// I-cache 的 PIPT 属性和 CPU 能力取执行核的交集。
 pub trait BootConfig {
+    /// 板型 RAM 和 MMIO 共用的物理基址，须按 1 GiB 对齐且不高于任何使用区间的起点。
+    const PHYS_BASE: PhysAddr;
+
     /// 输出物理地址位宽。
     const PA_BITS: u8;
 
@@ -68,6 +72,12 @@ const fn valid_cache_step(bytes: u32) -> bool {
 pub const fn validate_boot_config<C: BootConfig>() {
     let _ = pa_range(C::PA_BITS);
     assert!(C::VA_BITS == 48, "boot page tables require 48-bit VA");
+    let pa_bits = if C::PA_BITS < C::VA_BITS { C::PA_BITS } else { C::VA_BITS };
+    assert!(
+        C::PHYS_BASE.value() < 1 << pa_bits
+            && moa_align::is_aligned(C::PHYS_BASE.value(), PUD_SIZE),
+        "PHYS_BASE must be a 1 GiB aligned physical address"
+    );
     assert!(C::COUNTER_FREQUENCY_HZ != 0, "COUNTER_FREQUENCY_HZ must be nonzero");
     assert!(
         C::DMA_CACHE_ALIGNMENT == 0

@@ -86,7 +86,7 @@ impl IpiSignalCap {
                 arch::irqchip_send_ipi::<C>(slice::from_ref(&data), local_only);
             } else {
                 let operands = slice::from_raw_parts(
-                    self.as_raw().pointer::<u64>(),
+                    self.as_raw().pointer::<C, u64>(),
                     arch::word_to_usize(data),
                 );
                 arch::irqchip_send_ipi::<C>(operands, false);
@@ -153,7 +153,7 @@ impl KernelState {
                 Some(cpu)
             });
             let operands =
-                slice::from_raw_parts_mut(signal.as_raw().pointer::<u64>(), self.irq.sgi_groups);
+                slice::from_raw_parts_mut(signal.as_raw().pointer::<C, u64>(), self.irq.sgi_groups);
             let count = arch::irqchip_encode_ipi::<C>(
                 number,
                 selected,

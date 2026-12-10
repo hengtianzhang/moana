@@ -322,7 +322,7 @@ impl KernelState {
             {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
             }
-            let (destination, count) = Self::retype_slots(invocation)?;
+            let (destination, count) = Self::retype_slots::<C>(invocation)?;
             layout.align = layout.align.max(alignment);
             let stride = moa_align::align_up(layout.size, layout.align);
             let objects = RetypeObjects { destination, layout, kind: ty, stride, count };
@@ -330,7 +330,9 @@ impl KernelState {
         }
     }
 
-    unsafe fn retype_slots(invocation: &Invocation) -> Result<(*mut CapabilitySlot, u64)> {
+    unsafe fn retype_slots<C: KernelConfig>(
+        invocation: &Invocation,
+    ) -> Result<(*mut CapabilitySlot, u64)> {
         // SAFETY: 调用方已确认消息长度及附带能力存在。
         unsafe {
             let depth = invocation.word(3);
@@ -340,7 +342,7 @@ impl KernelState {
             let mut root = invocation.cap(0);
             if depth != 0 {
                 let index = invocation.word(2);
-                root = &(*resolve_slot_at_depth(root, index, depth, true, false)?).cap;
+                root = &(*resolve_slot_at_depth::<C>(root, index, depth, true, false)?).cap;
             }
             let Some(root) = CNodeCap::checked_from(root) else {
                 return Err(InvocationError::Lookup {
@@ -360,7 +362,7 @@ impl KernelState {
             if count > slots - offset {
                 return Err(InvocationError::range(1, slots - offset));
             }
-            Ok((root.slots().add(arch::word_to_usize(offset)), count))
+            Ok((root.slots::<C>().add(arch::word_to_usize(offset)), count))
         }
     }
 
@@ -427,7 +429,7 @@ impl KernelState {
             let clear = if !ObjectLayout::needs_clear(*kind) {
                 Ok(())
             } else if *count == 1 && layout.size <= u64::SZ_4K {
-                let address = arch::phys_to_virt_ptr::<u8>(PhysAddr::from(physical));
+                let address = arch::phys_to_virt_ptr::<C, u8>(PhysAddr::from(physical));
                 address.write_bytes(0, arch::word_to_usize(layout.size));
                 Ok(())
             } else {
@@ -459,7 +461,7 @@ impl KernelState {
             if resumed {
                 Self::empty_slot(*destination);
             }
-            Self::insert_retyped_objects(source, physical, objects, cap);
+            Self::insert_retyped_objects::<C>(source, physical, objects, cap);
             if !resumed {
                 (*source).cap = cap.with_cursor(next);
             }
@@ -468,7 +470,7 @@ impl KernelState {
         }
     }
 
-    unsafe fn insert_retyped_objects(
+    unsafe fn insert_retyped_objects<C: KernelConfig>(
         source: *mut CapabilitySlot,
         physical: u64,
         objects: &RetypeObjects,
@@ -484,12 +486,13 @@ impl KernelState {
             let mut slot = last;
             for index in (1..*count).rev() {
                 let next = slot.sub(1);
-                let cap = Self::create_object(*kind, physical + index * stride, layout, parent);
+                let cap =
+                    Self::create_object::<C>(*kind, physical + index * stride, layout, parent);
                 slot.write(CapabilitySlot { cap, mdb: MdbNode::new(previous, next, true) });
                 previous = slot;
                 slot = next;
             }
-            let cap = Self::create_object(*kind, physical, layout, parent);
+            let cap = Self::create_object::<C>(*kind, physical, layout, parent);
             slot.write(CapabilitySlot { cap, mdb: MdbNode::new(previous, successor, true) });
             (*source).mdb.set_next(last);
             if !successor.is_null() {
@@ -531,7 +534,7 @@ impl KernelState {
                 (cleared / size, cleared % size)
             };
             while index < count {
-                let base = arch::phys_to_virt_ptr::<u8>(PhysAddr::from(start + index * stride));
+                let base = arch::phys_to_virt_ptr::<C, u8>(PhysAddr::from(start + index * stride));
                 while offset < size {
                     let chunk = (size - offset).min(u64::SZ_4K);
                     ptr::write_bytes(
@@ -553,7 +556,7 @@ impl KernelState {
         }
     }
 
-    const unsafe fn create_object(
+    const unsafe fn create_object<C: KernelConfig>(
         ty: ObjectType,
         physical: u64,
         layout: &ObjectLayout,
@@ -568,7 +571,7 @@ impl KernelState {
                     let memory = parent.meta_private() & UntypedCap::MEMORY_MASK;
                     UntypedCap::encode_range(physical, layout.size, memory).into_raw()
                 },
-                ObjectType::Tcb => TcbCap::retype(physical).into_raw(),
+                ObjectType::Tcb => TcbCap::retype::<C>(physical).into_raw(),
                 ObjectType::Endpoint => {
                     EndpointCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
@@ -581,12 +584,12 @@ impl KernelState {
                 ObjectType::SchedContext => {
                     let capacity = (arch::word_to_usize(layout.size) - size_of::<SchedContext>())
                         / size_of::<Refill>();
-                    SchedContext::init_zeroed(arch::phys_to_virt_ptr(physical), capacity);
+                    SchedContext::init_zeroed(arch::phys_to_virt_ptr::<C, _>(physical), capacity);
                     SchedContextCap::new_sched_context(physical, capacity as u64).into_raw()
                 },
                 ObjectType::DebugContext => {
                     DebugContext::init(
-                        arch::phys_to_virt_ptr(physical),
+                        arch::phys_to_virt_ptr::<C, _>(physical),
                         arch::word_to_usize(layout.size),
                     );
                     DebugContextCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()

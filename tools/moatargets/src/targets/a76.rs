@@ -1,5 +1,6 @@
 use moa_boot::PsciConduit;
 use moa_sizes::Sizes;
+use moa_uapi::PhysAddr;
 
 use super::a72::qemu_gicv3;
 use crate::{
@@ -16,6 +17,7 @@ pub(crate) const A76: TargetSpec = TargetSpec {
     name: "qemu-virt-cortex-a76",
     build: AARCH64,
     parameters: TargetParameters {
+        phys_base: PhysAddr::from(0),
         va_bits: 48,
         page_size: u64::SZ_4K,
         translation_mode: TranslationMode::Standard,

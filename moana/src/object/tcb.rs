@@ -227,10 +227,10 @@ impl TcbCap {
 
     /// # Safety
     /// 地址须指向对齐、已清零且由本核独占的 TCB 存储。
-    pub(super) const unsafe fn retype(physical: PhysAddr) -> Self {
+    pub(super) const unsafe fn retype<C: KernelConfig>(physical: PhysAddr) -> Self {
         // SAFETY: Retype 已清零存储，枚举初始化后才发布能力。
         unsafe {
-            let thread = arch::phys_to_virt_ptr::<Tcb>(physical);
+            let thread = arch::phys_to_virt_ptr::<C, Tcb>(physical);
             (&raw mut (*thread).state).write(ThreadState::Inactive);
             FaultState::init_zeroed(&raw mut (*thread).fault);
             Self::new_tcb(physical)
@@ -238,17 +238,21 @@ impl TcbCap {
     }
 
     #[inline(always)]
-    const fn thread(&self) -> *mut Tcb {
-        self.as_raw().pointer()
+    const fn thread<C: KernelConfig>(&self) -> *mut Tcb {
+        self.as_raw().pointer::<C, _>()
     }
 }
 
 impl KernelState {
     /// 解除线程绑定，交给能力槽删除流程逐步清空内部槽。
-    pub(crate) unsafe fn finalise_tcb(&mut self, current: *mut Tcb, cap: &RawCap) -> RawCap {
+    pub(crate) unsafe fn finalise_tcb<C: KernelConfig>(
+        &mut self,
+        current: *mut Tcb,
+        cap: &RawCap,
+    ) -> RawCap {
         // SAFETY: 最后一份 TCB 能力仍保活线程及其内部能力槽。
         unsafe {
-            let thread = cap.pointer::<Tcb>();
+            let thread = cap.pointer::<C, Tcb>();
             Self::cancel_retype(thread);
             if !(*thread).fp.is_null() {
                 self.detach_fp_context(current, (*thread).fp);
@@ -283,7 +287,7 @@ impl KernelState {
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         // SAFETY: 分发保证目标为存活 TCB，方法在写入前验证输入。
         unsafe {
-            let thread = TcbCap::unchecked_from(&(*request.slot).cap).thread();
+            let thread = TcbCap::unchecked_from(&(*request.slot).cap).thread::<C>();
             self.syscall.restore_registers |=
                 needs_context_restore(operation, thread == request.thread);
             match operation {
@@ -304,7 +308,7 @@ impl KernelState {
                 },
                 TcbOp::SetPriority | TcbOp::SetMcPriority => {
                     request.require(1, 1)?;
-                    let priority = Self::authorized_priority(request.cap(0), request.word(0))?;
+                    let priority = Self::authorized_priority::<C>(request.cap(0), request.word(0))?;
                     if operation == TcbOp::SetPriority {
                         self.set_priority(request.thread, thread, priority);
                     } else {
@@ -329,7 +333,7 @@ impl KernelState {
                 },
                 TcbOp::ReadRegisters => self.read_registers(request, thread, call)?,
                 TcbOp::WriteRegisters => self.write_registers(request, thread)?,
-                TcbOp::CopyRegisters => self.copy_registers(request, thread)?,
+                TcbOp::CopyRegisters => self.copy_registers::<C>(request, thread)?,
                 TcbOp::Suspend => self.suspend_thread(thread),
                 TcbOp::Resume => self.resume_thread(request.thread, thread),
                 TcbOp::BindNotification => {
@@ -341,7 +345,7 @@ impl KernelState {
                     {
                         return Err(InvocationError::new(ErrorCode::IllegalOperation));
                     }
-                    let notification = NotificationCap::unchecked_from(cap).notification();
+                    let notification = NotificationCap::unchecked_from(cap).notification::<C>();
                     if !(*notification).bound.is_null() || !(*notification).waiters.head.is_null() {
                         return Err(InvocationError::new(ErrorCode::IllegalOperation));
                     }
@@ -492,7 +496,7 @@ impl KernelState {
             (*thread).ipcbuf = if address == 0 {
                 ptr::null_mut()
             } else {
-                FrameCap::unchecked_from(cap).ipc_buffer_at(address)
+                FrameCap::unchecked_from(cap).ipc_buffer_at::<C>(address)
             };
             Ok(())
         }
@@ -555,12 +559,12 @@ impl KernelState {
         }
     }
 
-    unsafe fn authorized_priority(authority: &RawCap, value: u64) -> Result<u8> {
+    unsafe fn authorized_priority<C: KernelConfig>(authority: &RawCap, value: u64) -> Result<u8> {
         if !authority.is_kind(CapabilityKind::Tcb) {
             return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
         }
         // SAFETY: 类型已验证，TCB 能力保活目标对象。
-        let maximum = unsafe { (*authority.pointer::<Tcb>()).mcp };
+        let maximum = unsafe { (*authority.pointer::<C, Tcb>()).mcp };
         if value > u64::from(maximum) {
             return Err(InvocationError::range(0, u64::from(maximum)));
         }
@@ -658,7 +662,11 @@ impl KernelState {
         }
     }
 
-    unsafe fn copy_registers(&mut self, request: &Invocation, thread: *mut Tcb) -> Result<()> {
+    unsafe fn copy_registers<C: KernelConfig>(
+        &mut self,
+        request: &Invocation,
+        thread: *mut Tcb,
+    ) -> Result<()> {
         // SAFETY: 两个 TCB 均被能力保活。范围经过校验，只在现场不重叠时复制。
         unsafe {
             let range = Self::register_range(request, 1)?;
@@ -666,7 +674,7 @@ impl KernelState {
             if !cap.is_kind(CapabilityKind::Tcb) {
                 return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
             }
-            let source = cap.pointer::<Tcb>();
+            let source = cap.pointer::<C, Tcb>();
             let flags = CopyRegistersFlags::from(request.word(0));
             self.syscall.restore_registers |= thread == request.thread;
             if flags.contains(CopyRegistersFlags::SUSPEND_SOURCE) {

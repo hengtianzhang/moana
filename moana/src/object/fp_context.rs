@@ -7,6 +7,7 @@ use moa_uapi::{ErrorCode, FpContextOp, UserFpContext};
 
 use super::Tcb;
 use crate::arch;
+use crate::config::KernelConfig;
 use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
 
@@ -38,8 +39,8 @@ pub(crate) type FpContextCap = Cap<{ CapabilityKind::FpContext }>;
 
 impl FpContextCap {
     #[inline(always)]
-    pub(crate) const fn context(&self) -> *mut FpContext {
-        self.as_raw().pointer()
+    pub(crate) const fn context<C: KernelConfig>(&self) -> *mut FpContext {
+        self.as_raw().pointer::<C, _>()
     }
 }
 
@@ -65,7 +66,7 @@ impl KernelState {
         true
     }
 
-    pub(crate) unsafe fn invoke_fp_context(
+    pub(crate) unsafe fn invoke_fp_context<C: KernelConfig>(
         &mut self,
         request: &Invocation,
         call: bool,
@@ -73,7 +74,7 @@ impl KernelState {
         let illegal = InvocationError::new(ErrorCode::IllegalOperation);
         // SAFETY: 能力保活 FP 对象和目标 TCB，当前入口独占本核。
         unsafe {
-            let context = FpContextCap::unchecked_from(&(*request.slot).cap).context();
+            let context = FpContextCap::unchecked_from(&(*request.slot).cap).context::<C>();
             match FpContextOp::try_from(request.label).ok_or(illegal)? {
                 FpContextOp::Bind => {
                     request.require(0, 1)?;
@@ -81,7 +82,7 @@ impl KernelState {
                     if !cap.is_kind(CapabilityKind::Tcb) {
                         return Err(InvocationError::argument(ErrorCode::InvalidCapability, 1));
                     }
-                    FpContext::bind(context, cap.pointer())?;
+                    FpContext::bind(context, cap.pointer::<C, _>())?;
                 },
                 FpContextOp::Unbind => {
                     if !self.detach_fp_context(request.thread, context) {

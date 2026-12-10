@@ -66,21 +66,30 @@ impl FrameCap {
     }
 
     #[inline(always)]
-    unsafe fn find_mapping(&self, root: *mut u64, address: u64, bits: u32) -> Option<Walk> {
+    unsafe fn find_mapping<C: KernelConfig>(
+        &self,
+        root: *mut u64,
+        address: u64,
+        bits: u32,
+    ) -> Option<Walk> {
         // SAFETY: 根表已登记。目标层的叶类型和物理地址必须同时匹配。
         unsafe {
             match bits {
-                PAGE_BITS => self.find_leaf::<PAGE_BITS>(root, address),
-                PMD_BITS => self.find_leaf::<PMD_BITS>(root, address),
-                _ => self.find_leaf::<PUD_BITS>(root, address),
+                PAGE_BITS => self.find_leaf::<C, PAGE_BITS>(root, address),
+                PMD_BITS => self.find_leaf::<C, PMD_BITS>(root, address),
+                _ => self.find_leaf::<C, PUD_BITS>(root, address),
             }
         }
     }
 
     #[inline(always)]
-    unsafe fn find_leaf<const BITS: u32>(&self, root: *mut u64, address: u64) -> Option<Walk> {
+    unsafe fn find_leaf<C: KernelConfig, const BITS: u32>(
+        &self,
+        root: *mut u64,
+        address: u64,
+    ) -> Option<Walk> {
         // SAFETY: 根表已登记并由调用方保活。
-        let found = unsafe { walk_to_level(root, address, BITS) }?;
+        let found = unsafe { walk_to_level::<C>(root, address, BITS) }?;
         found.entry.matches_leaf(BITS, self.physical()).then_some(found)
     }
 }
@@ -96,9 +105,9 @@ impl KernelState {
         unsafe {
             let cap = FrameCap::unchecked_from(&(*request.slot).cap);
             match operation {
-                FrameOp::Map => self.map_frame(request, cap),
+                FrameOp::Map => self.map_frame::<C>(request, cap),
                 FrameOp::Unmap => {
-                    if self.unmap_frame(cap) {
+                    if self.unmap_frame::<C>(cap) {
                         (*request.slot).cap = cap.with_mapping(Mapping::NONE);
                     }
                     Ok(())
@@ -122,12 +131,16 @@ impl KernelState {
     }
 
     #[inline]
-    unsafe fn map_frame(&mut self, request: &Invocation, cap: &FrameCap) -> Result<()> {
+    unsafe fn map_frame<C: KernelConfig>(
+        &mut self,
+        request: &Invocation,
+        cap: &FrameCap,
+    ) -> Result<()> {
         request.require(3, 1)?;
         // SAFETY: 长度已验证；页表根必须与 ASID 登记匹配才会执行遍历和修改。
         unsafe {
             let vspace = VSpaceCap::checked_from(request.cap(0)).ok_or(invalid_cap(1))?;
-            let root = self.validate_vspace(vspace, 1)?;
+            let root = self.validate_vspace::<C>(vspace, 1)?;
             let asid = vspace.asid();
             let address = request.word(0);
             let bits = cap.size_bits().truncate::<u32>();
@@ -155,7 +168,7 @@ impl KernelState {
             }
             let descriptor = Descriptor::user(cap.physical(), bits, rights, attributes)
                 .ok_or(InvocationError::argument(ErrorCode::InvalidArgument, 2))?;
-            let found = walk(root, address, bits);
+            let found = walk::<C>(root, address, bits);
             if found.bits != bits || found.entry.is_table(found.bits) {
                 return Err(failed_lookup(found.bits));
             }
@@ -174,7 +187,7 @@ impl KernelState {
 
     /// 尝试移除页表项。返回是否有映射记录需要清除。
     #[inline]
-    pub(crate) unsafe fn unmap_frame(&self, cap: &FrameCap) -> bool {
+    pub(crate) unsafe fn unmap_frame<C: KernelConfig>(&self, cap: &FrameCap) -> bool {
         let mapping = cap.mapping();
         let asid = mapping.asid();
         if asid == 0 {
@@ -184,7 +197,7 @@ impl KernelState {
         unsafe {
             if let Ok(root) = self.root_for_asid(asid)
                 && let Some(found) =
-                    cap.find_mapping(root, mapping.vaddr(), cap.size_bits().truncate::<u32>())
+                    cap.find_mapping::<C>(root, mapping.vaddr(), cap.size_bits().truncate::<u32>())
             {
                 clear_leaf(found.slot, asid, mapping.vaddr());
             }
@@ -215,7 +228,7 @@ impl KernelState {
         let address = mapping.vaddr();
         // SAFETY: ASID 已登记，叶项匹配后整个缓存维护范围都在该映射内。
         unsafe {
-            let found = cap.find_mapping(root, address, bits).ok_or(invalid_cap(0))?;
+            let found = cap.find_mapping::<C>(root, address, bits).ok_or(invalid_cap(0))?;
             self.maintain_cache::<C, SINGLE_LINE>(
                 thread,
                 operation,
@@ -226,7 +239,7 @@ impl KernelState {
                     bits,
                     kind: CapabilityKind::Frame,
                 },
-                || arch::mmu_value(arch::virt_to_phys(root as u64), asid),
+                || arch::mmu_value(arch::virt_to_phys::<C>(root as u64), asid),
             )
         }
     }

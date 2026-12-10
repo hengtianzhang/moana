@@ -66,8 +66,8 @@ impl CNodeCap {
     }
 
     #[inline(always)]
-    pub(crate) const fn slots(&self) -> *mut CapabilitySlot {
-        self.as_raw().pointer()
+    pub(crate) const fn slots<C: KernelConfig>(&self) -> *mut CapabilitySlot {
+        self.as_raw().pointer::<C, _>()
     }
 
     /// 校验并设置该能力的 guard。
@@ -95,7 +95,7 @@ impl KernelState {
             let op = CNodeOp::try_from(invocation.label)
                 .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
             invocation.require(2, 0)?;
-            let dest = resolve_slot_at_depth(
+            let dest = resolve_slot_at_depth::<C>(
                 &(*invocation.slot).cap,
                 invocation.word(0),
                 invocation.word(1),
@@ -123,11 +123,11 @@ impl KernelState {
                     let cap = EndpointCap::unchecked_from(cap);
                     return self.cancel_badged_sends::<C>(
                         invocation.thread,
-                        cap.endpoint(),
+                        cap.endpoint::<C>(),
                         cap.badge(),
                     );
                 },
-                CNodeOp::Rotate => return Self::rotate_invocation(invocation, dest),
+                CNodeOp::Rotate => return Self::rotate_invocation::<C>(invocation, dest),
                 CNodeOp::Move => 4,
                 CNodeOp::Copy | CNodeOp::Mutate => 5,
                 CNodeOp::Mint => 6,
@@ -136,7 +136,7 @@ impl KernelState {
             if !(*dest).cap.is_empty() {
                 return Err(InvocationError::new(ErrorCode::DeleteFirst));
             }
-            let source = resolve_slot_at_depth(
+            let source = resolve_slot_at_depth::<C>(
                 invocation.cap(0),
                 invocation.word(2),
                 invocation.word(3),
@@ -164,18 +164,21 @@ impl KernelState {
         }
     }
 
-    unsafe fn rotate_invocation(invocation: &Invocation, dest: *mut CapabilitySlot) -> Result<()> {
+    unsafe fn rotate_invocation<C: KernelConfig>(
+        invocation: &Invocation,
+        dest: *mut CapabilitySlot,
+    ) -> Result<()> {
         // SAFETY: dest 已验证，另外两个槽在更新数据和 MDB 之前完成查找及别名检查。
         unsafe {
             invocation.require(8, 2)?;
-            let pivot = resolve_slot_at_depth(
+            let pivot = resolve_slot_at_depth::<C>(
                 invocation.cap(0),
                 invocation.word(3),
                 invocation.word(4),
                 true,
                 true,
             )?;
-            let source = resolve_slot_at_depth(
+            let source = resolve_slot_at_depth::<C>(
                 invocation.cap(1),
                 invocation.word(6),
                 invocation.word(7),

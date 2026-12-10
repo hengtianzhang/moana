@@ -7,6 +7,7 @@ use moa_uapi::{ErrorCode, IpcBuffer, LookupError, MessageInfo};
 
 use super::{InvocationError, Result};
 use crate::arch;
+use crate::config::KernelConfig;
 use crate::kernel::{CSpaceLookup, Cap, CapabilityKind, CapabilitySlot, ExtraCaps, RawCap};
 use crate::object::{Tcb, TcbSlot};
 
@@ -23,7 +24,7 @@ pub(crate) struct Invocation {
 
 impl Invocation {
     #[inline(always)]
-    pub(crate) unsafe fn decode(
+    pub(crate) unsafe fn decode<C: KernelConfig>(
         thread: *mut Tcb,
         slot: *mut CapabilitySlot,
     ) -> result::Result<Self, (u64, LookupError)> {
@@ -48,7 +49,7 @@ impl Invocation {
                     request.length =
                         requested.min(arch::word_to_usize(MessageInfo::MAX_MRS)).truncate();
                     if count != 0 {
-                        Self::resolve_caps(thread, buffer, &mut request.extra[..count])?;
+                        Self::resolve_caps::<C>(thread, buffer, &mut request.extra[..count])?;
                         request.extra_count = count.truncate();
                     }
                 }
@@ -59,14 +60,14 @@ impl Invocation {
 
     /// # Safety
     /// 线程的 `CSpace` 和 IPC buffer 须有效，槽数须在消息头限制内。
-    pub(super) unsafe fn resolve_caps(
+    pub(super) unsafe fn resolve_caps<C: KernelConfig>(
         thread: *mut Tcb,
         buffer: *mut IpcBuffer,
         slots: &mut [*mut CapabilitySlot],
     ) -> result::Result<(), (u64, LookupError)> {
         // SAFETY: 调用方保活槽表和 IPC buffer，并校验了附带能力数量。
         unsafe {
-            let cspace = CSpaceLookup::new((*thread).cap(TcbSlot::CSpace));
+            let cspace = CSpaceLookup::<C>::new((*thread).cap(TcbSlot::CSpace));
             for (index, dest) in slots.iter_mut().enumerate() {
                 let address = (*buffer).cap(index).value();
                 *dest = cspace.resolve_cptr(address, false).map_err(|error| (address, error))?;

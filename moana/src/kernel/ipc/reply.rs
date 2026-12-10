@@ -5,6 +5,7 @@ use core::ptr;
 
 use moa_uapi::CapRights;
 
+use crate::config::KernelConfig;
 use crate::kernel::{ExtraCaps, KernelState};
 use crate::object::{Reply, SchedContext, Tcb, ThreadState};
 
@@ -47,7 +48,7 @@ impl KernelState {
         }
     }
 
-    pub(crate) unsafe fn send_reply(
+    pub(crate) unsafe fn send_reply<C: KernelConfig>(
         &mut self,
         sender: *mut Tcb,
         reply: *mut Reply,
@@ -63,7 +64,7 @@ impl KernelState {
             let resume = if let Some(label) = (*receiver).fault.label() {
                 Self::reply_fault(sender, receiver, label)
             } else {
-                Self::deliver(sender, receiver, ptr::null_mut(), 0, rights, extra);
+                Self::deliver::<C>(sender, receiver, ptr::null_mut(), 0, rights, extra);
                 true
             };
             self.detach_reply(reply, receiver, true);
@@ -119,6 +120,12 @@ mod tests {
     use crate::kernel::{FaultState, KernelState};
     use crate::object::{Endpoint, Refill, Reply, SchedContext, Tcb, ThreadState};
 
+    mod config {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/board.rs"));
+    }
+
+    use config::TestBoard;
+
     #[test]
     fn reply_completes_or_cancels_the_bound_wait() {
         let mut kernel = KernelState::test_storage();
@@ -128,7 +135,12 @@ mod tests {
         let mut reply = Reply::new();
         // SAFETY: 测试独占两条线程、端点和回复对象，对象地址保持稳定。
         unsafe {
-            kernel.receive_ipc(&raw mut server, &raw mut endpoint, true, &raw mut reply);
+            kernel.receive_ipc::<TestBoard>(
+                &raw mut server,
+                &raw mut endpoint,
+                true,
+                &raw mut reply,
+            );
             assert_eq!(endpoint.waiters.head, &raw mut server);
             kernel.cancel_ipc(&raw mut server);
             assert!(endpoint.waiters.head.is_null());
@@ -150,7 +162,12 @@ mod tests {
                 );
                 server.frame.user.x[1] = MessageInfo::new(17, 1).value();
                 server.frame.user.x[2] = 42;
-                kernel.send_reply(&raw mut server, &raw mut reply, CapRights::GRANT, None);
+                kernel.send_reply::<TestBoard>(
+                    &raw mut server,
+                    &raw mut reply,
+                    CapRights::GRANT,
+                    None,
+                );
                 assert!(caller.reply.is_null());
                 assert!(reply.thread.is_null());
                 assert_eq!(caller.fault.label(), fault);
