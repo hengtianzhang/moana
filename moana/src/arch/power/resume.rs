@@ -11,7 +11,7 @@ use crate::config::KernelConfig;
 #[derive(Debug)]
 pub(crate) struct Resume {
     /// 内核分配的恢复恒等映射根表物理地址。
-    pub(crate) idmap: u64,
+    idmap: u64,
     tcr: u64,
     ttbr1: u64,
     sctlr: u64,
@@ -21,6 +21,25 @@ pub(crate) struct Resume {
 impl Resume {
     pub(super) const fn new() -> Self {
         Self { idmap: 0, tcr: 0, ttbr1: 0, sctlr: 0, stack: 0 }
+    }
+
+    /// 首个用户地址空间就绪后，记录掉电恢复时要重建的固定 EL1 配置。
+    #[moa_sec_macros::init]
+    pub(crate) fn init(&mut self, idmap: PhysAddr) {
+        self.idmap = idmap.value();
+        cfg_select! {
+            all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+                // SAFETY: 启动阶段已完成本核 TTBR1 和 ASID 配置，只读取 EL1 寄存器。
+                unsafe {
+                    core::arch::asm!(
+                        "mrs {tcr}, tcr_el1", "mrs {ttbr1}, ttbr1_el1", "mrs {sctlr}, sctlr_el1",
+                        tcr = out(reg) self.tcr, ttbr1 = out(reg) self.ttbr1,
+                        sctlr = out(reg) self.sctlr, options(nomem, nostack, preserves_flags),
+                    );
+                }
+            }
+            _ => unreachable!(),
+        }
     }
 }
 
@@ -34,16 +53,13 @@ pub(super) unsafe fn transition<C: KernelConfig>(
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use moa_boot::PsciConduit;
 
+            let entry = if op == PsciFunction::Suspend { entry.value() } else { 0 };
             // SAFETY: 调用方已保存恢复现场，本核独占这些寄存器。
             unsafe {
-                enter(
-                    u64::from(op.value()),
-                    u64::from(state),
-                    if op == PsciFunction::Suspend { entry.value() } else { 0 },
-                    0,
-                    u64::from(C::PSCI_CONDUIT == PsciConduit::Hvc),
-                    context,
-                )
+                match C::PSCI_CONDUIT {
+                    PsciConduit::Hvc => enter::<true>(u64::from(op.value()), u64::from(state), entry, context),
+                    PsciConduit::Smc => enter::<false>(u64::from(op.value()), u64::from(state), entry, context),
+                }
             }
         }
         _ => { let _ = (context, entry, op, state, C::PSCI_CONDUIT); unreachable!() }
@@ -59,64 +75,81 @@ cfg_select! {
         use crate::config::IrqchipConfig;
         use crate::kernel::{KERNEL, KernelState};
 
-        // TTBR1 和 SCTLR 由同一条 STP 保存、同一条 LDP 恢复。
-        const _: () =
+        /// 原内核栈上跨越掉电保存的寄存器，每对对应一条 STP 和 LDP。
+        #[repr(C, align(16))]
+        struct ResumeFrame {
+            x19_x20: [u64; 2],
+            x21_x22: [u64; 2],
+            x23_x24: [u64; 2],
+            x25_x26: [u64; 2],
+            x27_x28: [u64; 2],
+            x29_x30: [u64; 2],
+            ttbr0_vbar: [u64; 2],
+            tpidr_cntkctl: [u64; 2],
+            cpacr_mdscr: [u64; 2],
+        }
+
+        const _: () = {
+            // 首对通用寄存器在调整 SP 的同一条指令中存取。
+            assert!(offset_of!(ResumeFrame, x19_x20) == 0);
+            // TTBR1 和 SCTLR 通过同一条 LDP 恢复。
             assert!(offset_of!(Resume, sctlr) == offset_of!(Resume, ttbr1) + size_of::<u64>());
+        };
 
         /// 现场跨越 CPU reset，按 AAPCS64 保存调用者要求保留的通用寄存器。
         /// 直接返回保留固件状态码，经物理入口恢复则返回 1。
         #[unsafe(naked)]
-        unsafe extern "C" fn enter(
+        unsafe extern "C" fn enter<const HVC: bool>(
             _op: u64,
             _state: u64,
             _entry: u64,
-            _context: u64,
-            _hvc: u64,
             _va: *mut Resume,
         ) -> i32 {
             core::arch::naked_asm!(
                 r"
-                stp x19, x20, [sp, #-160]!
-                stp x21, x22, [sp, #16]
-                stp x23, x24, [sp, #32]
-                stp x25, x26, [sp, #48]
-                stp x27, x28, [sp, #64]
-                stp x29, x30, [sp, #80]
+                stp x19, x20, [sp, #-{FRAME_BYTES}]!
+                stp x21, x22, [sp, #{X21}]
+                stp x23, x24, [sp, #{X23}]
+                stp x25, x26, [sp, #{X25}]
+                stp x27, x28, [sp, #{X27}]
+                stp x29, x30, [sp, #{X29}]
                 mrs x9, ttbr0_el1
                 mrs x10, vbar_el1
-                stp x9, x10, [sp, #96]
+                stp x9, x10, [sp, #{TTBR0}]
                 mrs x9, tpidr_el1
                 mrs x10, cntkctl_el1
-                stp x9, x10, [sp, #112]
+                stp x9, x10, [sp, #{TPIDR}]
                 mrs x9, cpacr_el1
                 mrs x10, mdscr_el1
-                stp x9, x10, [sp, #128]
-                mrs x9, tpidrro_el0
-                str x9, [sp, #144]
-                mrs x9, tcr_el1
-                str x9, [x5, #{TCR}]
-                mrs x9, ttbr1_el1
-                mrs x10, sctlr_el1
-                stp x9, x10, [x5, #{TTBR1}]
+                stp x9, x10, [sp, #{CPACR}]
                 mov x9, sp
-                str x9, [x5, #{STACK}]
+                str x9, [x3, #{STACK}]
                 // PSCI 负责在下电前清理相关缓存，调用前提交内核现场。
                 dsb sy
-                mov x8, x4
+                mov x3, xzr
                 mov x4, xzr
                 mov x5, xzr
                 mov x6, xzr
                 mov x7, xzr
-                cbnz x8, 2f
+                .if {HVC}
+                hvc #0
+                .else
                 smc #0
-                b 3f
-            2:  hvc #0
-            // SMCCC 保留 x19 至 x30，固件直接返回时只需收回栈帧。
-            3:  add sp, sp, #160
+                .endif
+                // SMCCC 保留 x19 至 x30，固件直接返回时只需收回栈帧。
+                add sp, sp, #{FRAME_BYTES}
                 ret
             ",
-                TCR = const offset_of!(Resume, tcr),
-                TTBR1 = const offset_of!(Resume, ttbr1),
+                HVC = const HVC as u8,
+                FRAME_BYTES = const size_of::<ResumeFrame>(),
+                X21 = const offset_of!(ResumeFrame, x21_x22),
+                X23 = const offset_of!(ResumeFrame, x23_x24),
+                X25 = const offset_of!(ResumeFrame, x25_x26),
+                X27 = const offset_of!(ResumeFrame, x27_x28),
+                X29 = const offset_of!(ResumeFrame, x29_x30),
+                TTBR0 = const offset_of!(ResumeFrame, ttbr0_vbar),
+                TPIDR = const offset_of!(ResumeFrame, tpidr_cntkctl),
+                CPACR = const offset_of!(ResumeFrame, cpacr_mdscr),
                 STACK = const offset_of!(Resume, stack),
             );
         }
@@ -180,32 +213,39 @@ cfg_select! {
                     tlbi vmalle1
                     dsb nsh
                     isb
-                    ldp x9, x10, [sp, #96]
+                    ldp x9, x10, [sp, #{TTBR0}]
                     msr ttbr0_el1, x9
                     msr vbar_el1, x10
                     isb
                     msr tcr_el1, x12
-                    ldp x9, x10, [sp, #112]
+                    ldp x9, x10, [sp, #{TPIDR}]
                     msr tpidr_el1, x9
                     msr cntkctl_el1, x10
-                    ldp x9, x10, [sp, #128]
+                    ldp x9, x10, [sp, #{CPACR}]
                     msr cpacr_el1, x9
                     msr mdscr_el1, x10
-                    ldr x9, [sp, #144]
-                    msr tpidrro_el0, x9
                     msr cntv_ctl_el0, xzr
                     isb
                     mov x0, #1
-                    ldp x21, x22, [sp, #16]
-                    ldp x23, x24, [sp, #32]
-                    ldp x25, x26, [sp, #48]
-                    ldp x27, x28, [sp, #64]
-                    ldp x29, x30, [sp, #80]
-                    ldp x19, x20, [sp], #160
+                    ldp x21, x22, [sp, #{X21}]
+                    ldp x23, x24, [sp, #{X23}]
+                    ldp x25, x26, [sp, #{X25}]
+                    ldp x27, x28, [sp, #{X27}]
+                    ldp x29, x30, [sp, #{X29}]
+                    ldp x19, x20, [sp], #{FRAME_BYTES}
                     ret
                 ",
                     context = sym KERNEL,
                     RESUME_OFFSET = const offset_of!(KernelState, power.resume),
+                    FRAME_BYTES = const size_of::<ResumeFrame>(),
+                    X21 = const offset_of!(ResumeFrame, x21_x22),
+                    X23 = const offset_of!(ResumeFrame, x23_x24),
+                    X25 = const offset_of!(ResumeFrame, x25_x26),
+                    X27 = const offset_of!(ResumeFrame, x27_x28),
+                    X29 = const offset_of!(ResumeFrame, x29_x30),
+                    TTBR0 = const offset_of!(ResumeFrame, ttbr0_vbar),
+                    TPIDR = const offset_of!(ResumeFrame, tpidr_cntkctl),
+                    CPACR = const offset_of!(ResumeFrame, cpacr_mdscr),
                     CURRENT_EL_EL2 = const CURRENT_EL_EL2,
                     PSR_EL1H_MASKED = const PSR_EL1H_MASKED,
                     EL2_SCTLR = const SCTLR_EL2_INITIAL,

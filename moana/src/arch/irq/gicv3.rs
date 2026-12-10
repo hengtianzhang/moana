@@ -246,19 +246,20 @@ impl Irqchip for GicV3 {
         moa_barrier::system_complete();
     }
 
-    unsafe fn save_distributor(
+    #[moa_sec_macros::init]
+    unsafe fn save_distributor_config(
         config: &Self::Config,
         irq_count: usize,
         banks: &mut [SpiBank<Self::SpiRoutes>],
-    ) -> u32 {
+    ) {
         let base = Self::distributor(config);
         // SAFETY: 本核独占分发器，GICv3 使用 64 位亲和路由寄存器。
         unsafe {
-            power::save_distributor(base, irq_count, banks, |irq, count, routes| {
+            power::save_distributor_config(base, irq_count, banks, |irq, count, routes| {
                 for (offset, route) in routes[..count].iter_mut().enumerate() {
                     *route = readq_relaxed(base + GICD_IROUTER + (irq + offset) * 8);
                 }
-            })
+            });
         }
     }
 

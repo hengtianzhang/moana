@@ -8,7 +8,7 @@ use moa_uapi::{IpiNumber, PhysRange};
 use super::common::{MaskWait, wait_timeout};
 use super::gicv2::GicV2;
 use super::gicv3::{GicV3, SgiTarget};
-use super::power::{SpiBank, suspend_with};
+use super::power::{SpiBank, spi_snapshot, suspend_with};
 use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
 use crate::syscall::Result;
@@ -71,11 +71,11 @@ pub(super) trait Irqchip {
         timeout: Tick,
     );
 
-    unsafe fn save_distributor(
+    unsafe fn save_distributor_config(
         config: &Self::Config,
         irq_count: usize,
         banks: &mut [SpiBank<Self::SpiRoutes>],
-    ) -> u32;
+    );
 
     unsafe fn restore_distributor(
         config: &Self::Config,
@@ -201,6 +201,25 @@ pub(crate) const fn irqchip_spi_snapshot_layout<C: KernelConfig>(
     match &C::IRQCHIP {
         IrqchipConfig::GicV2(_) => SpiBank::<<GicV2 as Irqchip>::SpiRoutes>::layout(irq_count),
         IrqchipConfig::GicV3(_) => SpiBank::<<GicV3 as Irqchip>::SpiRoutes>::layout(irq_count),
+    }
+}
+
+/// 在加载器完成中断路由后，记录运行期间固定的 SPI 配置。
+#[moa_sec_macros::init]
+pub(crate) unsafe fn irqchip_init_spi_snapshot<C: KernelConfig>(
+    irq_count: usize,
+    storage: &mut [u8],
+) {
+    // SAFETY: 存储按控制器布局分配，MMIO 窗口已安装。
+    unsafe {
+        match &C::IRQCHIP {
+            IrqchipConfig::GicV2(config) => {
+                GicV2::save_distributor_config(config, irq_count, spi_snapshot::<GicV2>(storage));
+            },
+            IrqchipConfig::GicV3(config) => {
+                GicV3::save_distributor_config(config, irq_count, spi_snapshot::<GicV3>(storage));
+            },
+        }
     }
 }
 

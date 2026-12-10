@@ -95,7 +95,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
                 // 恢复入口已关闭 CNTV，与软件记录同步。
                 k.context.timer = Timer::new();
                 k.context.debug.reset();
-            } else {
+            } else if !light {
                 k.context.timer.reset();
             }
             Ok(status)
@@ -112,7 +112,6 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
             irq::irqchip_suspend::<C>(k, state, offline, alarm.as_ref(), enter)
         };
         k.sched.accounted_at = k.sched.accounted_at.saturating_add(paused);
-        k.account::<C>(current, regs::counter());
         k.syscall.restore_registers = true;
         k.sched.reschedule = true;
         result.map(|_| ())

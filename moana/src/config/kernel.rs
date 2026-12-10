@@ -15,13 +15,14 @@ pub struct SuspendState {
     /// 入睡时须由内核静止本核 GIC 接口，唤醒后恢复。
     pub quiesce_gic: bool,
     /// 平台将丢失共享分发器状态，由进入深睡的核负责恢复。
+    /// SPI 路由、优先级、分组和触发方式沿用加载器配置。
     pub save_distributor: bool,
 }
 
 /// 板型支持的 PSCI 休眠状态。
 #[derive(Debug)]
 pub struct SuspendConfig {
-    /// 本核的 standby 状态，由板型按实际唤醒能力选择。
+    /// 本核的 standby 状态，固件直接返回并保留本核虚拟定时器寄存器。
     pub light: Option<SuspendState>,
     /// 最后一个在线核使用的 powerdown 状态，要求保留内核及用户 RAM。
     pub deep: Option<SuspendState>,

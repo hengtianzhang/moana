@@ -82,6 +82,7 @@ pub(super) unsafe fn init_runtime<C: KernelConfig>(
             if bytes != 0 {
                 let storage = allocate::<u8>(memblock, bytes as u64, align as u64);
                 k.power.spi_save = slice::from_raw_parts_mut(storage, bytes);
+                arch::irqchip_init_spi_snapshot::<C>(irq_count, k.power.spi_save);
             }
         }
     }

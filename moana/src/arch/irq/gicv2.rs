@@ -161,19 +161,20 @@ impl Irqchip for GicV2 {
         moa_barrier::system_complete();
     }
 
-    unsafe fn save_distributor(
+    #[moa_sec_macros::init]
+    unsafe fn save_distributor_config(
         config: &Self::Config,
         irq_count: usize,
         banks: &mut [SpiBank<Self::SpiRoutes>],
-    ) -> u32 {
+    ) {
         let base = Self::distributor(config);
         // SAFETY: 本核独占分发器，每个路由寄存器覆盖四条 SPI。
         unsafe {
-            power::save_distributor(base, irq_count, banks, |irq, count, routes| {
+            power::save_distributor_config(base, irq_count, banks, |irq, count, routes| {
                 for (word, route) in routes[..count / 4].iter_mut().enumerate() {
                     *route = readl_relaxed(base + GICD_ITARGETSR + irq + word * 4);
                 }
-            })
+            });
         }
     }
 

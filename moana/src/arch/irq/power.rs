@@ -76,22 +76,32 @@ impl LocalBank {
     }
 }
 
-pub(super) unsafe fn save_distributor<R>(
+#[moa_sec_macros::init]
+pub(super) unsafe fn save_distributor_config<R>(
     base: usize,
     irq_count: usize,
     banks: &mut [SpiBank<R>],
     save_routes: impl Fn(usize, usize, &mut R),
-) -> u32 {
-    // SAFETY: 当前核独占分发器，并为已实现的 SPI 预留了快照。
+) {
+    // SAFETY: 加载器已提交固定的 SPI 配置，当前核独占快照缓冲区。
     unsafe {
         for (i, bank) in banks.iter_mut().enumerate() {
             let irq = (i + 1) * 32;
             bank.group = readl_relaxed(base + IGROUPR + irq / 8);
-            bank.enabled = readl_relaxed(base + ISENABLER + irq / 8);
-            bank.pending = readl_relaxed(base + ISPENDR + irq / 8);
             bank.priorities = array::from_fn(|i| readl_relaxed(base + IPRIORITYR + irq + i * 4));
             bank.config = array::from_fn(|i| readl_relaxed(base + ICFGR + irq / 4 + i * 4));
             save_routes(irq, 32.min(irq_count - irq), &mut bank.routes);
+        }
+    }
+}
+
+unsafe fn save_distributor_state<R>(base: usize, banks: &mut [SpiBank<R>]) -> u32 {
+    // SAFETY: 进入最后一核的深睡路径，分发器由当前核独占。
+    unsafe {
+        for (i, bank) in banks.iter_mut().enumerate() {
+            let offset = (i + 1) * size_of::<u32>();
+            bank.enabled = readl_relaxed(base + ISENABLER + offset);
+            bank.pending = readl_relaxed(base + ISPENDR + offset);
         }
         readl_relaxed(base)
     }
@@ -200,16 +210,20 @@ pub(super) unsafe fn suspend_with<I: Irqchip, C: KernelConfig>(
     let busy = InvocationError::new(ErrorCode::ResourceBusy);
     let base = I::distributor(config);
     let timeout = const { wait_timeout::<C>() };
-    let mut masked = [0u32; (MAX_GIC_IRQS as usize).div_ceil(32)];
     // SAFETY: IRQ 已屏蔽。关停的 SPI 属于本核，返回前恢复原启用状态。
     unsafe {
+        let interrupted = || I::pending(config) || alarm.is_some_and(|d| *d <= regs::counter());
+        if interrupted() {
+            return if offline { Err(busy) } else { Ok(0) };
+        }
+        let mut masked = [0u32; (MAX_GIC_IRQS as usize).div_ceil(32)];
         let spis_masked = offline
             && mask_spis(base, kernel.irq.routed_spis, &mut masked, I::DISTRIBUTOR_RWP, timeout);
         let saved = I::save_local(config, cpuid);
-        let distributor = state.save_distributor.then(|| {
-            I::save_distributor(config, irq_count, spi_snapshot::<I>(kernel.power.spi_save))
-        });
-        let interrupted = I::pending(config) || alarm.is_some_and(|d| *d <= regs::counter());
+        let distributor = state
+            .save_distributor
+            .then(|| save_distributor_state(base, spi_snapshot::<I>(kernel.power.spi_save)));
+        let interrupted = interrupted();
         let quiesce = state.quiesce_gic && !interrupted;
         let result = if interrupted {
             if offline { Err(busy) } else { Ok(0) }
@@ -239,7 +253,9 @@ pub(super) unsafe fn suspend_with<I: Irqchip, C: KernelConfig>(
     }
 }
 
-const unsafe fn spi_snapshot<I: Irqchip>(storage: &mut [u8]) -> &mut [SpiBank<I::SpiRoutes>] {
+pub(super) const unsafe fn spi_snapshot<I: Irqchip>(
+    storage: &mut [u8],
+) -> &mut [SpiBank<I::SpiRoutes>] {
     if storage.is_empty() {
         return &mut [];
     }
