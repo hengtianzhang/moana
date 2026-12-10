@@ -36,9 +36,8 @@ impl KernelState {
                 (*receiver).reply = ptr::null_mut();
             }
             (*receiver).frame.user.x[0] = badge;
-            (*receiver).state = ThreadState::Runnable;
             self.donate_notification_sc(receiver, notification);
-            self.enqueue_ready(receiver);
+            self.make_ready(receiver);
         }
     }
 

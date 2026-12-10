@@ -9,7 +9,7 @@ use moa_uapi::{
     CAP_ADDRESS_BITS, CapRights, ErrorCode, FaultLabel, LookupError, MessageInfo, Syscall,
 };
 
-use super::{Invocation, InvocationError, ReceiveTarget, Result, invalid_cap};
+use super::{Invocation, InvocationError, ReceiveTarget, ReplyReceiveTarget, Result, invalid_cap};
 use crate::arch;
 use crate::config::KernelConfig;
 use crate::kernel::{
@@ -194,6 +194,23 @@ impl KernelState {
                         self.receive_signal(thread, notification, blocking);
                     },
                 }
+                self.restart_if_preempted(thread);
+            }
+        }
+    }
+
+    /// 继续无附带能力的回复和接收，沿用入口已验证的对象。
+    pub(crate) unsafe fn handle_reply_receive<C: KernelConfig>(
+        &mut self,
+        thread: *mut Tcb,
+        target: &ReplyReceiveTarget,
+        now: Tick,
+    ) {
+        // SAFETY: 记账允许继续时已解析的对象仍有效。无附带能力的回复不改变 CSpace。
+        unsafe {
+            if self.begin_syscall::<C>(thread, now) {
+                self.send_reply::<C>(thread, target.reply, target.rights, None);
+                self.receive_ipc::<C>(thread, target.endpoint, true, target.reply);
                 self.restart_if_preempted(thread);
             }
         }

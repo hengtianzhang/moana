@@ -6,7 +6,7 @@ use core::ptr;
 use moa_boot::{IrqchipConfig, MAX_GIC_IRQS};
 use moa_time::Tick;
 
-use super::exit;
+use super::{TrapFrame, exit};
 use crate::arch::{irq, timer};
 use crate::config::KernelConfig;
 use crate::kernel::{KERNEL, KernelState};
@@ -63,7 +63,9 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
         }
         let now = timer::counter();
         irq::irqchip_handoff::<C>(ack);
-        kernel.account::<C>(current, now);
+        let saved = kernel.account_with::<C>(current, now, || {
+            TrapFrame::save_user_system(&raw mut (*current).frame);
+        });
         let timer_irq = ack.intid == u32::from(C::TIMER_INTID);
         let awaiting_ack = if !timer_irq
             && let Some(&line) = kernel.irq.lines.get(ack.intid as usize)
@@ -81,6 +83,9 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
         } else {
             kernel.schedule_accounted::<C>(current, now)
         };
+        if !saved && !current.is_null() && current != next {
+            TrapFrame::save_user_system(&raw mut (*current).frame);
+        }
         // 定时器中断是电平触发。去激活前移走已到期的比较值或关闭定时器。
         kernel.context.timer.update(deadline);
         if !awaiting_ack {
@@ -138,8 +143,9 @@ unsafe fn dispatch<C: KernelConfig>(
                 next = interrupt::<C>(kernel, ptr::null_mut());
             }
         }
-        let ttbr =
-            kernel.validated_mmu::<C>((*next).cap(TcbSlot::VSpace)).unwrap_or(kernel.vm.empty_mmu);
+        let ttbr = kernel
+            .validated_mmu::<C, false>((*next).cap(TcbSlot::VSpace))
+            .unwrap_or(kernel.vm.empty_mmu);
         if current != next {
             Tcb::set_current(next);
         }

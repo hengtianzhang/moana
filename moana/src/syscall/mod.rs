@@ -8,5 +8,5 @@ mod invocation;
 
 pub(crate) use dispatch::SyscallState;
 pub(crate) use error::{InvocationError, Result, failed_lookup, invalid_cap, write_lookup_error};
-pub(crate) use fastpath::{IpcHandoff, IpcPath, ReceiveTarget};
+pub(crate) use fastpath::{IpcHandoff, IpcPath, ReceiveTarget, ReplyReceiveTarget};
 pub(crate) use invocation::Invocation;

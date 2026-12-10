@@ -50,14 +50,22 @@ const fn check_range(start: u64, end: u64) -> Result<()> {
 }
 
 impl KernelState {
+    /// 快路径可复用本次 EL0 入口仍有效的翻译，调用前不得修改 ASID 登记。
     #[inline(always)]
-    pub(crate) fn validated_mmu<C: KernelConfig>(&self, cap: &RawCap) -> Option<u64> {
+    pub(crate) fn validated_mmu<C: KernelConfig, const REUSE_ACTIVE: bool>(
+        &self,
+        cap: &RawCap,
+    ) -> Option<u64> {
         let vspace = VSpaceCap::checked_from(cap)?;
         let asid = vspace.asid();
-        if asid == 0 || self.vm.asids.lookup_root(asid) != cap.pointer::<C, u64>() {
+        if asid == 0 {
             return None;
         }
-        Some(arch::mmu_value(cap.physical_address(), asid))
+        let mmu = vspace.mmu_value();
+        if REUSE_ACTIVE && self.context.active_mmu == mmu {
+            return Some(mmu);
+        }
+        (self.vm.asids.lookup_root(asid) == cap.pointer::<C, u64>()).then_some(mmu)
     }
 
     #[inline(always)]

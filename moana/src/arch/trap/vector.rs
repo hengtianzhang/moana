@@ -44,15 +44,7 @@ cfg_select! {
                 stp x26, x27, [sp, #16 * 13]
                 stp x28, x29, [sp, #16 * 14]
 
-                // 存储线程 spsr, lr 和 sp
-                mrs x21, sp_el0
-                mrs x22, elr_el1
-                mrs x23, spsr_el1
-                stp x30, x21, [sp, #{LR}]
-                stp x22, x23, [sp, #{ELR_EL1}]
-
-                mrs x21, tpidr_el0
-                str x21, [sp, #{TPIDR_EL0}]
+                str x30, [sp, #{LR}]
                 "
             };
         }
@@ -147,8 +139,6 @@ cfg_select! {
             kernel_ventry {invalid_trap}           // EL0 32-bit SError
             "#,
             LR = const TrapFrame::LR,
-            ELR_EL1 = const TrapFrame::PC,
-            TPIDR_EL0 = const TrapFrame::TPIDR_EL0,
             TCB_FRAME = const offset_of!(Tcb, frame),
             ESR_EC_SHIFT = const status::ESR_EC_SHIFT,
             ESR_EC_LEL_SVC64 = const status::ESR_EC_LEL_SVC64,
@@ -210,8 +200,6 @@ cfg_select! {
                 kernel_stack!(),
                 "b   {handle_user_serror}",
                 LR = const TrapFrame::LR,
-                ELR_EL1 = const TrapFrame::PC,
-                TPIDR_EL0 = const TrapFrame::TPIDR_EL0,
                 handle_user_serror = sym fault::handle_user_serror,
             );
         }

@@ -22,6 +22,39 @@ impl TrapFrame {
     pub(super) const PC: usize = mem::offset_of!(Self, user.pc);
     pub(super) const TPIDR_EL0: usize = mem::offset_of!(Self, user.tpidr_el0);
 
+    /// 补存 EL0 现场中仍留在硬件的系统寄存器。
+    ///
+    /// # Safety
+    /// 本核须保持异常屏蔽，寄存器仍属于 frame 对应的线程，且 frame 可写。
+    #[inline(always)]
+    pub(super) unsafe fn save_user_system(frame: *mut Self) {
+        cfg_select! {
+            all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+                // SAFETY: 调用方保证仍在对应线程的同一次异常中，且现场可写。
+                unsafe {
+                    core::arch::asm!(
+                        "mrs {sp_el0}, sp_el0",
+                        "mrs {pc}, elr_el1",
+                        "mrs {spsr}, spsr_el1",
+                        "str {sp_el0}, [{frame}, #{SP}]",
+                        "stp {pc}, {spsr}, [{frame}, #{PC}]",
+                        "mrs {pc}, tpidr_el0",
+                        "str {pc}, [{frame}, #{TPIDR_EL0}]",
+                        frame = in(reg) frame,
+                        sp_el0 = out(reg) _,
+                        pc = out(reg) _,
+                        spsr = out(reg) _,
+                        SP = const mem::offset_of!(Self, user.sp),
+                        PC = const Self::PC,
+                        TPIDR_EL0 = const Self::TPIDR_EL0,
+                        options(nostack, preserves_flags),
+                    );
+                }
+            }
+            _ => { let _ = frame; unreachable!() }
+        }
+    }
+
     /// SVC 入口保存的 ELR 指向用户指令的下一条指令，至少为一条指令的长度。
     #[inline(always)]
     pub(crate) const fn syscall_pc(&self) -> u64 {

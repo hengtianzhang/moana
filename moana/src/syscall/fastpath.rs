@@ -39,6 +39,12 @@ pub(crate) enum ReceiveTarget {
     Notification(*mut Notification),
 }
 
+pub(crate) struct ReplyReceiveTarget {
+    pub(super) endpoint: *mut Endpoint,
+    pub(super) reply: *mut Reply,
+    pub(super) rights: CapRights,
+}
+
 impl KernelState {
     /// 单条缓存行的操作沿用当前预算截止点及完整的页表权限检查。
     #[inline(always)]
@@ -309,7 +315,7 @@ impl KernelState {
             {
                 return IpcPath::Invoke(slot);
             }
-            let Some(ttbr) = self.validated_mmu::<C>((*receiver).cap(TcbSlot::VSpace)) else {
+            let Some(ttbr) = self.validated_mmu::<C, true>((*receiver).cap(TcbSlot::VSpace)) else {
                 return IpcPath::Invoke(slot);
             };
             let reply = (*receiver).reply;
@@ -349,39 +355,43 @@ impl KernelState {
         cap: u64,
         info: u64,
         reply_cap: u64,
-    ) -> Option<IpcHandoff> {
+    ) -> Result<IpcHandoff, Option<ReplyReceiveTarget>> {
         // SAFETY: 入口契约保证对象、ASID 表和队列有效且由本实例独占。
         unsafe {
             if MessageInfo::from(info).extra_caps() != 0 {
-                return None;
+                return Err(None);
             }
             if (*server).fault.is_pending() {
-                return None;
+                return Err(None);
             }
             let sc = (*server).sc;
             let reply = (*sc).reply;
             if reply.is_null() {
-                return None;
+                return Err(None);
             }
             let cspace = CSpaceLookup::<C>::new((*server).cap(TcbSlot::CSpace));
             let (endpoint_slot, reply_slot) = cspace.find_slot_pair(cap, reply_cap);
             if reply_slot.is_null() {
-                return None;
+                return Err(None);
             }
             let endpoint_cap = &(*endpoint_slot).cap;
-            let reply_cap = &(*reply_slot).cap;
-            if !endpoint_cap.permits(CapabilityKind::Endpoint, CapRights::READ)
-                || !reply_cap.is_kind(CapabilityKind::Reply)
-                || ReplyCap::unchecked_from(reply_cap).reply::<C>() != reply
-            {
-                return None;
-            }
-            if !(*server).notification.is_null() && (*(*server).notification).pending {
-                return None;
+            let Some(reply_cap) = ReplyCap::checked_from(&(*reply_slot).cap) else {
+                return Err(None);
+            };
+            if !endpoint_cap.permits(CapabilityKind::Endpoint, CapRights::READ) {
+                return Err(None);
             }
             let endpoint = EndpointCap::unchecked_from(endpoint_cap).endpoint::<C>();
-            if (*endpoint).sending {
-                return None;
+            let target = ReplyReceiveTarget {
+                endpoint,
+                reply: reply_cap.reply::<C>(),
+                rights: reply_cap.rights(),
+            };
+            if target.reply != reply
+                || (!(*server).notification.is_null() && (*(*server).notification).pending)
+                || (*endpoint).sending
+            {
+                return Err(Some(target));
             }
             // SC 的链顶始终关联一个正在等待回复的调用者。
             let caller = (*reply).thread;
@@ -390,15 +400,17 @@ impl KernelState {
                 || !self.highest_priority((*caller).priority)
                 || (*caller).domain != self.sched.domains.current
             {
-                return None;
+                return Err(Some(target));
             }
             // 仅在可以直接追加时使用快速路径，避免在此路径遍历优先级队列。
             if !(*endpoint).waiters.tail.is_null()
                 && (*(*endpoint).waiters.tail).priority < (*server).priority
             {
-                return None;
+                return Err(Some(target));
             }
-            let ttbr = self.validated_mmu::<C>((*caller).cap(TcbSlot::VSpace))?;
+            let Some(ttbr) = self.validated_mmu::<C, true>((*caller).cap(TcbSlot::VSpace)) else {
+                return Err(Some(target));
+            };
 
             // 所有回退条件已检查，开始提交回复和再次接收。
             (*caller).reply = ptr::null_mut();
@@ -416,7 +428,7 @@ impl KernelState {
             SchedContext::handoff(sc, server, caller);
             let (info, registers) = Self::handoff_message(server, caller, MessageInfo::from(info));
             (*caller).state = ThreadState::Runnable;
-            Some(IpcHandoff { thread: caller, badge: 0, info, registers, ttbr })
+            Ok(IpcHandoff { thread: caller, badge: 0, info, registers, ttbr })
         }
     }
 
