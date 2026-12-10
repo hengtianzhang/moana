@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 系统调用慢路径；只在需要时读取消息字。
 
-use core::ptr;
+use core::{hint, ptr};
 
 use moa_time::Tick;
 use moa_uapi::{
@@ -255,6 +255,7 @@ impl KernelState {
             let cap = &(*slot).cap;
             let kind = cap.kind();
             if (*thread).cache_progress.pending() {
+                hint::cold_path();
                 let progress = &mut (*thread).cache_progress;
                 if progress.is_restart(&(*thread).frame) {
                     if kind == Some(progress.kind()) {
@@ -622,6 +623,7 @@ impl KernelState {
         if self.syscall.operation_steps < WORK_UNITS_PER_PREEMPTION {
             return Ok(());
         }
+        hint::cold_path();
         self.syscall.operation_steps = 0;
         check(self)
     }

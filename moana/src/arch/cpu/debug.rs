@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 调试寄存器属于线程；未启用调试时不反复写硬件寄存器。
 
-use core::ptr;
+use core::{hint, ptr};
 
 use moa_types::{newtype, repr_enum};
 use moa_uapi::{BreakpointAccess, BreakpointId, BreakpointSize, BreakpointType};
@@ -165,6 +165,7 @@ impl DebugRegisterState {
             if active == 0 && !step && self.slots == 0 && !self.step {
                 return;
             }
+            hint::cold_path();
             let slots = if ptr::eq(self.owner, context) {
                 let dirty = state.as_deref().map_or(0, |s| s.dirty_slots);
                 (active ^ self.slots) | (active & dirty)
