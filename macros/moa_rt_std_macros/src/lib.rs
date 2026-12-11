@@ -8,7 +8,7 @@ use quote::{format_ident, quote};
 use syn::parse::Nothing;
 use syn::{Error, ItemFn, ReturnType, Type, parse_macro_input};
 
-/// 标记用户程序入口，可接受一个 `usize` 参数。
+/// 标记无参数的用户程序入口。
 ///
 /// 返回类型须实现 `moana_std::Termination`。
 /// 内置实现包括 `()`、`ExitCode`、`Result<T, ExitCode>` 和 `!`。
@@ -16,7 +16,7 @@ use syn::{Error, ItemFn, ReturnType, Type, parse_macro_input};
 /// 随后逆序执行 `.fini_array`，再调用 [`exit`] 标记的函数；
 /// 未定义退出函数时携带退出码进入 panic。
 ///
-/// 可选参数原样接收启动时的 x0，由应用解释；本宏不定义 `BootInfo`。
+/// 启动时的 x0 由运行库保存，应用可通过 `moana_std::boot::bootarg` 读取。
 /// 初始 SP 必须 16 字节对齐，并提供足够的可写栈容纳 TLS 和运行时栈帧。
 /// `_start` 固定从初始栈下方预留 TLS，不依赖初始 `TPIDR_EL0` 的值。
 /// 预留后 SP 仍按 16 字节对齐；TLS 按镜像要求对齐，位于后续执行栈之外。
@@ -42,11 +42,11 @@ pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
         || f.sig.asyncness.is_some()
         || !f.sig.generics.params.is_empty()
         || f.sig.generics.where_clause.is_some()
-        || f.sig.inputs.len() > 1
+        || !f.sig.inputs.is_empty()
     {
         return Error::new_spanned(
             &f.sig,
-            "expected a safe, non-async, non-generic fn with zero or one usize argument",
+            "expected a safe, non-async, non-generic fn without arguments",
         )
         .to_compile_error()
         .into();
@@ -63,14 +63,8 @@ pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
     };
     // 生成的绑定使用定义位置的卫生标识符，避免与调用方同名项冲突。
     let wrapper = format_ident!("__moana_entry_bridge", span = Span::def_site().into());
-    let argument = format_ident!("argument", span = Span::def_site().into());
     let entry = format_ident!("entry", span = Span::def_site().into());
     let report = format_ident!("report", span = Span::def_site().into());
-    let (parameters, arguments) = if f.sig.inputs.is_empty() {
-        (quote!(), quote!())
-    } else {
-        (quote!(usize), quote!(#argument))
-    };
     let user_target = quote!(all(target_arch = "aarch64", target_os = "none", target_abi = ""));
     quote! {
         #f
@@ -101,13 +95,12 @@ pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
             use #runtime::{ExitCode, Termination};
 
             #[cfg_attr(#user_target, unsafe(export_name = "__moana_user_main"))]
-            fn #wrapper(#argument: usize) -> ExitCode {
-                let _ = #argument;
-                let #report = |#entry: fn(#parameters) -> _| Termination::report(#entry(#arguments));
+            fn #wrapper() -> ExitCode {
+                let #report = |#entry: fn() -> _| Termination::report(#entry());
                 #report(#name)
             }
 
-            const _: fn(usize) -> ExitCode = #wrapper;
+            const _: fn() -> ExitCode = #wrapper;
         };
 
         #[cfg(not(any(#user_target, test)))]

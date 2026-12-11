@@ -1,5 +1,6 @@
 //! 用户入口的签名检查与退出状态转换。
 
+use moana_std::boot::bootarg;
 use moana_std::{ExitCode, Termination};
 
 #[moana_std::main]
@@ -8,16 +9,8 @@ fn without_argument() -> ! {
 }
 
 #[moana_std::main]
-fn with_argument(argument: usize) -> ! {
-    panic!("entry argument {argument}")
-}
-
-#[moana_std::main]
 #[allow(non_snake_case)]
 const fn AppMain() {}
-
-#[moana_std::main]
-const fn argument_unit_entry(_argument: usize) {}
 
 #[moana_std::main]
 const fn code_entry() -> ExitCode {
@@ -25,8 +18,8 @@ const fn code_entry() -> ExitCode {
 }
 
 #[moana_std::main]
-fn result_entry(argument: usize) -> Result<ExitCode, ExitCode> {
-    let code = i32::try_from(argument).map_err(|_| ExitCode::from(-7))?;
+fn result_entry() -> Result<ExitCode, ExitCode> {
+    let code = i32::try_from(bootarg()).map_err(|_| ExitCode::from(-7))?;
     Ok(code.into())
 }
 
@@ -50,21 +43,13 @@ fn no_argument_entry_remains_callable() {
 }
 
 #[test]
-#[should_panic(expected = "entry argument 42")]
-fn argument_entry_keeps_its_signature() {
-    with_argument(42);
-}
-
-#[test]
 fn returning_entries_keep_their_signatures() {
     let unit: fn() = AppMain;
-    let argument_unit: fn(usize) = argument_unit_entry;
     unit();
-    argument_unit(42);
     assert_eq!(().report(), ExitCode::SUCCESS);
     assert_eq!(Result::<(), ExitCode>::Ok(()).report(), ExitCode::SUCCESS);
     assert_eq!(code_entry().report().value(), -3);
-    assert_eq!(result_entry(42).report().value(), 42);
-    assert_eq!(result_entry(usize::MAX).report().value(), -7);
+    assert_eq!(result_entry().report(), ExitCode::SUCCESS);
+    assert_eq!(Result::<(), ExitCode>::Err(ExitCode::from(-7)).report().value(), -7);
     assert_eq!(custom_entry().report().value(), 2);
 }

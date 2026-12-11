@@ -5,7 +5,7 @@
 
 use core::{hint, ptr, slice};
 
-use moana_std::boot::{BootMemory, BootMemoryKind, InitialCap, RootBootInfo};
+use moana_std::boot::{BootMemory, BootMemoryKind, InitialCap, RootBootInfo, bootarg};
 use moana_std::cap::{self, Cap, CapPath, CapRights, ObjectType, VmAttributes};
 use moana_std::ipc;
 use moana_std::moa::mmio;
@@ -16,9 +16,9 @@ const UART_BUSY: u32 = 1 << 3;
 const UART_TX_FULL: u32 = 1 << 5;
 
 #[moana_std::main]
-fn main(argument: usize) -> ! {
+fn main() -> ! {
     // SAFETY: 根任务入口的 x0 指向本核的 RootBootInfo 和尾表。
-    let info = unsafe { &*(argument as *const RootBootInfo) };
+    let info = unsafe { &*(bootarg() as *const RootBootInfo) };
     if info.cpuid == 0 {
         // SAFETY: 示例板型把 PL011 页只交给 CPU0，保留 UART 用户虚拟地址。
         unsafe {

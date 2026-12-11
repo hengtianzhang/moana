@@ -1,10 +1,11 @@
 //! 初始化 TLS，依次执行构造、用户入口、析构和退出处理。
 
 use super::termination::ExitCode;
+use crate::boot;
 use crate::tls::{TlsImage, TlsLayout};
 
 unsafe extern "Rust" {
-    fn __moana_user_main(argument: usize) -> ExitCode;
+    fn __moana_user_main() -> ExitCode;
 
     fn __moana_user_exit(code: i32) -> !;
 }
@@ -80,10 +81,11 @@ unsafe fn run_array<const REVERSE: bool>() {
 /// 从进入本函数起，线程须保持 TP 不变。
 #[doc(hidden)]
 pub unsafe extern "C" fn __start(argument: usize) -> ! {
+    boot::set_bootarg(argument);
     // SAFETY: 构造表已由链接器排好序，镜像和 TLS 已就绪。
     unsafe { run_array::<false>() };
     // SAFETY: main 宏生成了正确签名的入口包装，运行时初始化已完成。
-    let code = unsafe { __moana_user_main(argument) }.value();
+    let code = unsafe { __moana_user_main() }.value();
     // SAFETY: 用户入口已正常返回，镜像中的析构表和 TLS 仍有效。
     unsafe { run_array::<true>() };
     // SAFETY: 退出宏导出的强符号或下方默认弱符号均遵循此 ABI，且不返回。
