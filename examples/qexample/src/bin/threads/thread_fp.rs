@@ -14,7 +14,6 @@ use qsupport::{Setup, boot_info};
 const STACK: u64 = u64::SZ_16M;
 const Q16: usize = 16 * 2;
 
-#[repr(C)]
 struct WorkerArgs {
     observed: UnsafeCell<[u64; 4]>,
     done: Cap<Notification>,
@@ -62,13 +61,13 @@ unsafe fn demonstrate() {
             cap::fp_context_write_registers(*fp, Q16 as u64, 2).expect("seed SIMD lanes");
 
             cap::tcb_resume(*worker).expect("run FP worker");
-            cap::wait(done);
+            cap::wait(args[index].done);
             assert_eq!(lane(&args[index], 0), low);
             assert_eq!(lane(&args[index], 1), high);
         }
         for (index, (worker, fp)) in workers.iter().enumerate() {
             cap::signal(args[index].gate);
-            cap::wait(done);
+            cap::wait(args[index].done);
             cap::tcb_suspend(*worker).expect("stop FP worker");
             let low = (index as u64 + 1) * 0x100 + 1;
             let high = low + 32;
@@ -97,38 +96,37 @@ unsafe fn assert_saved(fp: Cap<FpContext>, low: u64, high: u64) {
 fn worker_address() -> u64 {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
-            use moa_uapi::Syscall;
+            unsafe fn run(arg: usize) -> ! {
+                // SAFETY: 参数持续有效，工作线程通过通知交接 Q16 输出的访问权。
+                unsafe {
+                    let args = &*ptr::with_exposed_provenance::<WorkerArgs>(arg);
+                    let observed = args.observed.get();
+                    core::arch::asm!(
+                        "str q16, [{observed}]",
+                        "fmov {lo}, d16",
+                        "umov {hi}, v16.d[1]",
+                        "add {lo}, {lo}, #1",
+                        "add {hi}, {hi}, #1",
+                        "ins v16.d[0], {lo}",
+                        "ins v16.d[1], {hi}",
+                        observed = in(reg) observed,
+                        lo = out(reg) _,
+                        hi = out(reg) _,
+                        out("v16") _,
+                        options(nostack, preserves_flags),
+                    );
 
-            // 工作线程用同一组汇编保存 SIMD 值并发出通知，避免调用约定改写 Q16。
-            #[unsafe(naked)]
-            unsafe extern "C" fn run() -> ! {
-                core::arch::naked_asm!(
-                    "mov x19, x0",
-                    "str q16, [x19]",
-                    "fmov x2, d16",
-                    "umov x3, v16.d[1]",
-                    "add x2, x2, #1",
-                    "add x3, x3, #1",
-                    "ins v16.d[0], x2",
-                    "ins v16.d[1], x3",
-                    "ldr x0, [x19, #{done}]",
-                    "mov x1, xzr",
-                    "mov x8, #{send}",
-                    "svc #0",
-                    "ldr x0, [x19, #{gate}]",
-                    "mov x8, #{recv}",
-                    "svc #0",
-                    "str q16, [x19, #16]",
-                    "ldr x0, [x19, #{done}]",
-                    "mov x1, xzr",
-                    "mov x8, #{send}",
-                    "svc #0",
-                    "1: b 1b",
-                    done = const core::mem::offset_of!(WorkerArgs, done),
-                    gate = const core::mem::offset_of!(WorkerArgs, gate),
-                    send = const Syscall::Send.value(),
-                    recv = const Syscall::Recv.value(),
-                );
+                    // 内联的通知操作只使用通用寄存器，Q16 保持为线程的现场。
+                    cap::signal(args.done);
+                    cap::wait(args.gate);
+                    core::arch::asm!(
+                        "str q16, [{observed}, #16]",
+                        observed = in(reg) observed,
+                        options(nostack, preserves_flags),
+                    );
+                    cap::signal(args.done);
+                }
+                qsupport::park();
             }
             run as *const () as u64
         }

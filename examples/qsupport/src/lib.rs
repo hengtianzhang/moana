@@ -3,14 +3,19 @@
 #![no_std]
 #![feature(macro_metavar_expr_concat)]
 
+mod exit_lifecycle;
 mod machine;
+mod pl031;
 mod register_ipc;
 mod setup;
 mod shared;
+mod suspend;
 mod worker;
 
 pub use machine::{counter, tick_rate};
+pub use pl031::Pl031;
 pub use register_ipc::Packet;
 pub use setup::{Setup, boot_info, millis};
 pub use shared::shared_page;
+pub use suspend::suspend_with_rtc;
 pub use worker::{Worker, park};

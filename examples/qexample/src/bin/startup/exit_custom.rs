@@ -3,9 +3,9 @@
 #![no_std]
 #![cfg_attr(not(test), no_main)]
 
-mod exit_lifecycle;
-
 use moana_std::{ExitCode, Termination};
+
+qsupport::exit_lifecycle!();
 
 struct Status(u8);
 

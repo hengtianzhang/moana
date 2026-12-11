@@ -510,7 +510,6 @@ dependencies = [
 name = "qexample"
 version = "0.9.0"
 dependencies = [
- "moa_uapi",
  "moalinker_std",
  "moana_std",
  "qruntime",

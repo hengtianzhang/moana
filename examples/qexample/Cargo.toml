@@ -10,21 +10,11 @@ description = "Moana 的 QEMU 用户态示例"
 publish = false
 autobins = false
 
-[dependencies]
-moa_uapi.workspace = true
-
-qruntime.workspace = true
-qsupport.workspace = true
-
-moana_std.workspace = true
-
-[build-dependencies]
-moalinker_std.workspace = true
-
-[lints]
-workspace = true
-
 # 启动与运行时
+[[bin]]
+name = "hello"
+path = "src/main.rs"
+
 [[bin]]
 name = "apppkg"
 path = "src/bin/startup/apppkg.rs"
@@ -48,10 +38,6 @@ path = "src/bin/startup/exit_result.rs"
 [[bin]]
 name = "exit_unit"
 path = "src/bin/startup/exit_unit.rs"
-
-[[bin]]
-name = "hello"
-path = "src/bin/startup/hello.rs"
 
 [[bin]]
 name = "layout"
@@ -193,3 +179,15 @@ path = "src/bin/power/system_off.rs"
 [[bin]]
 name = "system_reset"
 path = "src/bin/power/system_reset.rs"
+
+[dependencies]
+qruntime.workspace = true
+qsupport.workspace = true
+
+moana_std.workspace = true
+
+[build-dependencies]
+moalinker_std.workspace = true
+
+[lints]
+workspace = true

@@ -1,63 +1,60 @@
 //! 用 QEMU PL031 的闹钟中断唤醒有相应 PSCI 状态的板型。
 
-use moana_std::boot::{BootMemoryKind, InitialCap};
-use moana_std::cap::{self, Cap, CapRights, Error, ObjectType, SuspendMode, VmAttributes};
-use moana_std::moa::mmio;
+use core::fmt::Arguments;
+
+use moana_std::boot::InitialCap;
+use moana_std::cap::{self, Cap, CapRights, Error, ObjectType, SuspendMode};
 use moana_std::moa::sizes::Sizes;
 use moana_std::sched;
-use qsupport::{Setup, boot_info, counter, millis, tick_rate};
 
-const RTC_PHYS: u64 = 0x0901_0000;
-const RTC_SPI: u64 = 34;
+use crate::{Pl031, Setup, boot_info, counter, millis, tick_rate};
+
 const BASE: usize = usize::SZ_32M;
-const DR: usize = 0;
-const MR: usize = 0x04;
-const CR: usize = 0x0c;
-const IMSC: usize = 0x10;
-const ICR: usize = 0x1c;
 const BADGE: u64 = 0x08;
 
 /// 使用本核的 `PowerControl` 请求指定深度，并从原入口继续执行。
 ///
 /// # Panics
 /// 示例未以单核启动、未获授 RTC 或唤醒检查失败时触发。
-pub fn suspend_with_rtc(mode: SuspendMode) {
-    // SAFETY: 本例的单核启动配置独占 RTC 和 SPI，其余设备保持空闲。
-    let outcome = unsafe { run(mode) };
+///
+/// # Safety
+/// 调用方须独占 RTC、其 SPI、由 `first_free_slot` 起的空槽和根线程 IPC buffer。
+/// 调用方须保留 RTC 映射使用的虚拟页，并保持其余设备空闲。
+pub unsafe fn suspend_with_rtc(
+    mode: SuspendMode,
+    first_free_slot: u64,
+    log: impl Fn(&Arguments<'_>),
+    flush: impl FnOnce(),
+) {
+    // SAFETY: 调用者独占 RTC、SPI 和所需的根线程资源。
+    let outcome = unsafe {
+        run(mode, first_free_slot, || {
+            log(&format_args!("CPU0 requests {mode:?} suspend with a PL031 alarm"));
+            flush();
+        })
+    };
     match outcome {
         Ok((elapsed, pending)) => {
-            qruntime::println!("{mode:?} suspend returned to the caller after {elapsed} ns");
-            qruntime::println!("  RTC notification {BADGE:#x} ({pending})");
+            log(&format_args!("{mode:?} suspend returned to the caller after {elapsed} ns"));
+            log(&format_args!("  RTC notification {BADGE:#x} ({pending})"));
         },
         Err(Error::IllegalOperation) => {
-            qruntime::println!("{mode:?} suspend unavailable in this board/firmware configuration");
+            log(&format_args!("{mode:?} suspend unavailable in this board/firmware configuration"));
         },
         Err(error) => panic!("suspend with RTC: {error}"),
     }
 }
 
-unsafe fn run(mode: SuspendMode) -> Result<(u64, &'static str), Error> {
+unsafe fn run(
+    mode: SuspendMode,
+    first_free_slot: u64,
+    ready: impl FnOnce(),
+) -> Result<(u64, &'static str), Error> {
     // SAFETY: 根线程独占 RTC 和它的 IRQ，只有 RTC 闹钟被配置为唤醒源。
     unsafe {
-        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
+        let mut setup = Setup::new(boot_info(), first_free_slot);
         assert_eq!(setup.info.cpu_count, 1, "RTC suspend example requires one online CPU");
-        let region = setup
-            .memory
-            .iter()
-            .find(|region| {
-                region.kind == BootMemoryKind::Device && region.range.start.value() == RTC_PHYS
-            })
-            .expect("PL031 RTC device page");
-        let slot = setup.slots(1);
-        cap::untyped_retype(Cap::from(region.slot), ObjectType::Page4K, 0, &setup.root, slot, 1, 0)
-            .expect("retype RTC page");
-        setup.map(
-            Cap::from(slot),
-            Setup::vspace(),
-            BASE as u64,
-            CapRights::READ | CapRights::WRITE,
-            VmAttributes::DEVICE,
-        );
+        let mut rtc = Pl031::map(&mut setup, BASE);
         let handler = setup.object(ObjectType::IrqHandler, 0);
         let notification = setup.object(ObjectType::Notification, 0);
         let signal = setup.badge(notification, CapRights::WRITE, BADGE);
@@ -65,22 +62,15 @@ unsafe fn run(mode: SuspendMode) -> Result<(u64, &'static str), Error> {
         cap::irq_control_configure_handler(
             Cap::from(InitialCap::IrqControl.value()),
             handler,
-            RTC_SPI,
+            Pl031::SPI,
         )
         .expect("claim RTC SPI");
         cap::irq_handler_set_notification(handler, signal).expect("bind wake notification");
         cap::tcb_bind_notification(root, notification).expect("bind root wake notification");
         cap::irq_handler_ack(handler).expect("enable RTC IRQ");
         let power = Cap::from(InitialCap::PowerControl.value());
-        qruntime::println!("CPU0 requests {mode:?} suspend with a PL031 alarm");
-        qruntime::flush();
-
-        mmio::writel(BASE + IMSC, 0);
-        mmio::writel(BASE + ICR, 1);
-        mmio::writel(BASE + CR, 1);
-        let seconds = mmio::readl(BASE + DR);
-        mmio::writel(BASE + MR, seconds.wrapping_add(2));
-        mmio::writel(BASE + IMSC, 1);
+        ready();
+        rtc.arm_after(2);
 
         let rate = tick_rate();
         let before = counter();
@@ -104,8 +94,7 @@ unsafe fn run(mode: SuspendMode) -> Result<(u64, &'static str), Error> {
                 (elapsed, "pending when the suspend call returned")
             }
         });
-        mmio::writel(BASE + IMSC, 0);
-        mmio::writel(BASE + ICR, 1);
+        rtc.disarm();
         cap::irq_handler_clear(handler).expect("clear RTC IRQ");
         cap::tcb_unbind_notification(root).expect("unbind wake notification");
         outcome

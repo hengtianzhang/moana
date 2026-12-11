@@ -3,9 +3,9 @@
 #![no_std]
 #![cfg_attr(not(test), no_main)]
 
-mod exit_lifecycle;
-
 use moana_std::ExitCode;
+
+qsupport::exit_lifecycle!();
 
 #[moana_std::main]
 fn main() -> ExitCode {

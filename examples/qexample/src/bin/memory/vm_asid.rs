@@ -2,6 +2,7 @@
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
+#![cfg_attr(all(target_arch = "aarch64", target_os = "none", target_abi = ""), feature(fn_align))]
 
 use core::ptr;
 
@@ -84,29 +85,24 @@ unsafe fn demonstrate() -> (u64, u64) {
     }
 }
 
+// 隔离线程只映射入口所在的代码页，短入口按 64 字节对齐。
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = ""))]
-core::arch::global_asm!(
-    ".pushsection .text.vm_asid_worker, \"ax\"",
-    ".p2align 5",
-    "isolated_worker:",
-    "ldr x1, [x0]",
-    "str x1, [x0, #8]",
-    "ldr x0, [x0, #16]",
-    "mov x1, xzr",
-    "mov x8, #{send}",
-    "svc #0",
-    "1: b 1b",
-    ".popsection",
-    send = const moa_uapi::Syscall::Send.value(),
-);
+#[rustc_align(64)]
+unsafe fn isolated_worker(arg: usize) -> ! {
+    let data = ptr::with_exposed_provenance_mut::<u64>(arg);
+    // SAFETY: 根线程在目标地址空间映射了输入、输出和通知槽号所在的页。
+    unsafe {
+        data.add(1).write_volatile(data.read_volatile());
+        cap::signal(Cap::from(data.add(2).read_volatile()));
+    }
+    loop {
+        core::hint::spin_loop();
+    }
+}
 
 fn worker_address() -> u64 {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
-            unsafe extern "C" {
-                fn isolated_worker();
-            }
-
             isolated_worker as *const () as u64
         }
         _ => { unreachable!() }

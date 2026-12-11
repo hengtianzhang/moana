@@ -7,5 +7,13 @@ use moana_std::cap::SuspendMode;
 
 #[moana_std::main]
 fn main() {
-    qexample::suspend_with_rtc(SuspendMode::Light);
+    // SAFETY: 本例的单核配置独占 RTC、SPI 和根任务启动资源。
+    unsafe {
+        qsupport::suspend_with_rtc(
+            SuspendMode::Light,
+            qruntime::first_free_slot(),
+            |line| qruntime::println!("{line}"),
+            qruntime::flush,
+        );
+    }
 }
