@@ -244,6 +244,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "layout"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

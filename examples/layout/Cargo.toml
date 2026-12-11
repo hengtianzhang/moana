@@ -1,0 +1,22 @@
+[package]
+name = "layout"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "查看 Moana 用户镜像各节边界的 QEMU 示例"
+publish = false
+build = "../build.rs"
+
+[dependencies]
+qruntime.workspace = true
+
+moana_std.workspace = true
+
+[build-dependencies]
+moalinker_std.workspace = true
+
+[lints]
+workspace = true
