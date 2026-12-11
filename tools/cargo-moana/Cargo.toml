@@ -1,0 +1,27 @@
+[package]
+name = "cargo-moana"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Moana 示例工程与项目脚手架"
+include = ["/assets/", "/build.rs", "/README.md", "/src/", "/templates/"]
+publish = false
+
+[dependencies]
+moa_align.workspace = true
+moa_sizes.workspace = true
+
+moaqemu.workspace = true
+moatargets.workspace = true
+
+clap.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+toml.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,64 @@
+//! 生成加载器读取的 CPIO newc 启动包。
+
+use std::io::{self, Write};
+use std::path::Path;
+use std::{fs, process};
+
+use moa_align::align_up;
+
+const FILE: u32 = 0o100644;
+const SYMLINK: u32 = 0o120777;
+const TRAILER: &str = "TRAILER!!!";
+
+pub(crate) fn write_kernel(
+    output: &Path,
+    kernel: &Path,
+    root: &Path,
+    cpus: usize,
+) -> io::Result<()> {
+    let mut archive = Vec::new();
+    entry(&mut archive, "elf/kernel", FILE, &fs::read(kernel)?)?;
+    entry(&mut archive, "elf/root", FILE, &fs::read(root)?)?;
+    for cpu in 0..cpus {
+        entry(&mut archive, &format!("kernel/cpu{cpu}"), SYMLINK, b"../elf/kernel")?;
+        entry(&mut archive, &format!("root_task/cpu{cpu}"), SYMLINK, b"../elf/root")?;
+    }
+    entry(&mut archive, TRAILER, 0, &[])?;
+    write_if_changed(output, &archive)
+}
+
+pub(crate) fn write_app(output: &Path, fixture: &Path) -> io::Result<()> {
+    let mut archive = Vec::new();
+    entry(&mut archive, "message.txt", FILE, &fs::read(fixture)?)?;
+    entry(&mut archive, TRAILER, 0, &[])?;
+    write_if_changed(output, &archive)
+}
+
+pub(crate) fn write_if_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    match fs::read(path) {
+        Ok(previous) if previous == bytes => return Ok(()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {},
+    }
+    let temporary = path.with_extension(format!("tmp-{}", process::id()));
+    let result = fs::write(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
+fn entry(archive: &mut Vec<u8>, name: &str, mode: u32, bytes: &[u8]) -> io::Result<()> {
+    let size = u32::try_from(bytes.len()).map_err(io::Error::other)?;
+    let namesize = u32::try_from(name.len() + 1).map_err(io::Error::other)?;
+    archive.extend_from_slice(b"070701");
+    for field in [0, mode, 0, 0, 1, 0, size, 0, 0, 0, 0, namesize, 0] {
+        write!(archive, "{field:08x}")?;
+    }
+    archive.extend_from_slice(name.as_bytes());
+    archive.push(0);
+    archive.resize(align_up(archive.len(), 4), 0);
+    archive.extend_from_slice(bytes);
+    archive.resize(align_up(archive.len(), 4), 0);
+    Ok(())
+}
