@@ -10,7 +10,7 @@ use moana_std::cap::{self, Cap, CapData, CapRights, ObjectType, TcbConfig, VmAtt
 use moana_std::moa::align::align_down;
 use moana_std::moa::sizes::Sizes;
 use moana_std::section;
-use qsupport::Setup;
+use qsupport::{Setup, boot_info};
 
 const DATA: u64 = u64::SZ_32M;
 const STACK: u64 = u64::SZ_16M;
@@ -28,7 +28,7 @@ fn main() {
 unsafe fn demonstrate() -> (u64, u64) {
     // SAFETY: 两个线程只访问映射的入口、独占栈和数据页。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let pool = setup.object(ObjectType::AsidPool, 0);
         cap::asid_control_configure_pool(Cap::from(InitialCap::AsidControl.value()), pool)
             .expect("configure ASID pool");

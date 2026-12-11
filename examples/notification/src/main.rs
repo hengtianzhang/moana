@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use moana_std::cap::{self, Cap, CapRights, Notification, ObjectType};
 use moana_std::ipc::{self, Endpoint, MessageInfo};
 use moana_std::moa::sizes::Sizes;
-use qsupport::{Setup, Worker, park};
+use qsupport::{Setup, Worker, boot_info, park};
 
 struct Receiver {
     ready: Cap<Notification>,
@@ -34,7 +34,7 @@ fn main() {
 unsafe fn demonstrate() -> (u64, u64, u64) {
     // SAFETY: 参数存活到线程挂起；通知及接收路径由根线程协调。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let notification = setup.object(ObjectType::Notification, 0);
         let first = setup.badge(notification, CapRights::WRITE, 1);
         let second = setup.badge(notification, CapRights::WRITE, 2);

@@ -11,7 +11,7 @@ use moana_std::cap::{self, Cap, CapRights, Notification, ObjectType, Priority};
 use moana_std::ipc::{Endpoint, MessageInfo};
 use moana_std::moa::sizes::Sizes;
 use qsupport::{
-    Setup, Worker, counter, millis, park, receive_registers, send_registers, tick_rate,
+    Setup, Worker, boot_info, counter, millis, park, receive_registers, send_registers, tick_rate,
 };
 
 const WORDS: [u64; 4] = [10, 20, 30, 40];
@@ -40,7 +40,7 @@ fn main() {
 unsafe fn demonstrate() {
     // SAFETY: 每轮只有一个工作线程使用端点，挂起后才更改参数。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let port = setup.object(ObjectType::Endpoint, 0);
         let mut transfer = Transfer {
             sender: setup.badge(port, CapRights::WRITE | CapRights::GRANT_REPLY, BADGE),

@@ -7,7 +7,7 @@ use moana_std::cap::{
     self, CNode, Cap, CapData, CapPath, CapRights, Error, LookupError, Notification, ObjectType,
 };
 use moana_std::ipc::Badge;
-use qsupport::Setup;
+use qsupport::{Setup, boot_info};
 
 #[moana_std::main]
 fn main() {
@@ -19,7 +19,7 @@ fn main() {
 unsafe fn demonstrate() {
     // SAFETY: 每个目标槽均由本根线程保留；路径明确编码 2 位 radix 和 2 位 guard。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let top: Cap<CNode> = setup.object(ObjectType::CNode, 2);
         let leaf: Cap<CNode> = setup.object(ObjectType::CNode, 2);
         let notification: Cap<Notification> = setup.object(ObjectType::Notification, 0);

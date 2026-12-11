@@ -11,7 +11,7 @@ use moana_std::cap::{
 };
 use moana_std::fault::{self, DebugFault};
 use moana_std::moa::sizes::Sizes;
-use qsupport::Setup;
+use qsupport::{Setup, boot_info};
 
 static WATCHED: AtomicU64 = AtomicU64::new(0);
 
@@ -31,13 +31,13 @@ unsafe fn demonstrate() {
     let address = &raw const WATCHED as u64;
     // SAFETY: 指令入口和观察地址由本镜像提供，工作线程只在根线程的监督下运行。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let object = setup.object(ObjectType::DebugContext, 0);
         let thread = setup.object(ObjectType::Tcb, 0);
         let endpoint = setup.object(ObjectType::Endpoint, 0);
         let delivery = setup.badge(endpoint, CapRights::ALL, DEBUG_BADGE);
         let reply = setup.object(ObjectType::Reply, 0);
-        let mut config = setup.thread_config(u64::SZ_16M, code, address);
+        let mut config = setup.thread_config(u64::SZ_16M, 1, code, address);
         setup.bind_timeslice(thread);
         setup.bind_fp(thread);
         cap::tcb_set_debug_endpoint(thread, delivery).expect("set dedicated debug endpoint");

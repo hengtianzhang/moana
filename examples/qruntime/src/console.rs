@@ -3,14 +3,15 @@
 use core::fmt;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use moana_std::boot::{InitialCap, RootBootInfo, bootarg};
+use moana_std::boot::InitialCap;
 use moana_std::cap::{self, Cap, IpiSignal};
 use moana_std::moa::sync::InitOnce;
-use moana_std::sched;
+use moana_std::{ipc, sched};
+use qsupport::{Setup, boot_info};
 
 use super::ring::{Buffer, Ring};
 use super::server;
-use super::setup::{CONSOLE_BASE, Setup, ring_address};
+use super::setup::{self, CONSOLE_BASE, ring_address};
 
 static CLIENT: InitOnce<Client> = InitOnce::uninit();
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
@@ -55,20 +56,26 @@ struct Client {
 /// 由本核根线程在启动时调用一次。入口参数和启动能力须满足 crate 文档中的配置契约。
 unsafe extern "C" fn initialize() {
     // SAFETY: 本核根任务的入口参数指向有效的 RootBootInfo。
-    let info = unsafe { &*(bootarg() as *const RootBootInfo) };
+    let info = unsafe { boot_info() };
     let cpu_count = u32::try_from(info.cpu_count).expect("QEMU CPU count");
     assert!(info.cpuid < cpu_count, "QEMU logical CPU index");
     // SAFETY: 构造函数在根线程上执行，独占初始能力及 IPC buffer。
-    let mut setup = unsafe { Setup::new(info) };
-    setup.map_shared(info.cpuid as usize, cpu_count as usize);
-    let sender = setup.sender(cpu_count as usize);
+    let mut resources = unsafe {
+        ipc::set_ipc_buffer(info.ipc_buffer);
+        Setup::new(info, info.first_free_slot)
+    };
+    // SAFETY: 启动配置保留了输出缓冲区、窗口和串口运行时的 SGI。
+    let sender = unsafe {
+        setup::map_shared(&mut resources, info.cpuid as usize, cpu_count as usize);
+        setup::sender(&mut resources, cpu_count as usize)
+    };
     // SAFETY: 共享区已映射，共享控制区和各环初始为零，依靠原子操作协作。
     let (control, ring) = unsafe {
         (&*(CONSOLE_BASE as *const Control), &*(ring_address(info.cpuid as usize) as *const Ring))
     };
     if info.cpuid == 0 {
         // SAFETY: CPU0 已映射所有记录环，并独占串口和接收端。
-        unsafe { server::start(&mut setup, cpu_count as usize, sender) };
+        unsafe { server::start(&mut resources, cpu_count as usize, sender) };
         control.ready.store(true, Ordering::Release);
     } else {
         while !control.ready.load(Ordering::Acquire) {
@@ -83,7 +90,7 @@ unsafe extern "C" fn initialize() {
             sender,
             cpuid: info.cpuid,
             cpu_count,
-            first_free_slot: setup.next(),
+            first_free_slot: resources.next_slot(),
         });
     }
     INITIALIZED.store(true, Ordering::Release);

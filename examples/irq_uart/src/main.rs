@@ -3,16 +3,15 @@
 #![no_std]
 #![cfg_attr(not(test), no_main)]
 
+use core::fmt;
 use core::fmt::Write;
-use core::{fmt, ptr, slice};
 
-use moana_std::boot::{BootMemory, BootMemoryKind, InitialCap, RootBootInfo, bootarg};
-use moana_std::cap::{
-    self, CAP_ADDRESS_BITS, Cap, CapData, CapPath, CapRights, ObjectType, VmAttributes,
-};
-use moana_std::ipc::{self, Badge};
+use moana_std::boot::{BootMemoryKind, InitialCap, RootBootInfo};
+use moana_std::cap::{self, Cap, CapRights, ObjectType, VmAttributes};
+use moana_std::ipc;
 use moana_std::moa::mmio;
 use moana_std::moa::sizes::Sizes;
+use qsupport::{Setup, boot_info, park};
 
 const UART_PHYS: u64 = 0x0900_0000;
 const UART_SPI: u64 = 33;
@@ -55,65 +54,33 @@ impl Write for Uart {
 #[moana_std::main]
 fn main() -> ! {
     // SAFETY: 根任务入口提供启动信息，只有 CPU0 分得 PL011 和 SPI。
-    let info = unsafe { &*ptr::with_exposed_provenance::<RootBootInfo>(bootarg()) };
+    let info = unsafe { boot_info() };
     if info.cpuid == 0 {
         // SAFETY: QEMU 把 UART 和 SPI 独占授予 CPU0，其他核保持空闲。
         unsafe { demonstrate(info) };
     }
-    loop {
-        core::hint::spin_loop();
-    }
+    park()
 }
 
-unsafe fn demonstrate(info: &RootBootInfo) {
+unsafe fn demonstrate(info: &'static RootBootInfo) {
     // SAFETY: 根线程独占这些授权、空槽、页表与外设寄存器。
     unsafe {
         ipc::set_ipc_buffer(info.ipc_buffer);
         let base = info.ipc_buffer.addr() + usize::SZ_4K;
         let mut uart = Uart(base);
-        let table = ptr::from_ref(info).addr() + info.memory.offset as usize;
-        let regions: &[BootMemory] =
-            slice::from_raw_parts(ptr::with_exposed_provenance(table), info.memory.count as usize);
-        let private = regions
+        let mut setup = Setup::new(info, info.first_free_slot);
+        let device = setup
+            .memory
             .iter()
-            .find(|r| {
-                r.kind == BootMemoryKind::Private
-                    && r.range.end.value() - r.range.start.value() >= u64::SZ_4K
+            .find(|region| {
+                region.kind == BootMemoryKind::Device && region.range.start.value() == UART_PHYS
             })
-            .expect("private Untyped");
-        let device = regions
-            .iter()
-            .find(|r| r.kind == BootMemoryKind::Device && r.range.start.value() == UART_PHYS)
             .expect("PL011 device page");
-        let root = Cap::from(InitialCap::RootCNode.value());
-        let vspace = Cap::from(InitialCap::RootVSpace.value());
-        let direct = CapPath { root, index: 0, depth: 0 };
-        let slot = info.first_free_slot;
-        let create = |source, object, dest| {
-            cap::untyped_retype(Cap::from(source), object, 0, &direct, dest, 1, 0)
-                .expect("retype IRQ example object");
-        };
-        create(device.slot, ObjectType::Page4K, slot);
-        cap::page_map(
-            Cap::from(slot),
-            vspace,
-            base as u64,
-            CapRights::READ | CapRights::WRITE,
-            VmAttributes::DEVICE,
-        )
-        .expect("map PL011");
-        create(private.slot, ObjectType::IrqHandler, slot + 1);
-        create(private.slot, ObjectType::Notification, slot + 2);
-        let handler = Cap::from(slot + 1);
-        let notification = Cap::from(slot + 2);
-        let path = |index| CapPath { root, index, depth: CAP_ADDRESS_BITS };
-        cap::cnode_mint(
-            &path(slot + 3),
-            &path(slot + 2),
-            CapRights::WRITE,
-            CapData::badge(Badge::from(BADGE)),
-        )
-        .expect("mint UART badge");
+        setup.map_pages(Cap::from(device.slot), base as u64, 1, VmAttributes::DEVICE);
+
+        let handler = setup.object(ObjectType::IrqHandler, 0);
+        let notification = setup.object(ObjectType::Notification, 0);
+        let delivery = setup.badge(notification, CapRights::WRITE, BADGE);
 
         mmio::writel(base + IMSC, 0);
         mmio::writel(base + ICR, TX_INTERRUPT);
@@ -123,7 +90,7 @@ unsafe fn demonstrate(info: &RootBootInfo) {
             UART_SPI,
         )
         .expect("claim UART SPI");
-        cap::irq_handler_set_notification(handler, Cap::from(slot + 3)).expect("bind UART IRQ");
+        cap::irq_handler_set_notification(handler, delivery).expect("bind UART IRQ");
         cap::irq_handler_ack(handler).expect("enable UART IRQ");
         mmio::writel(base + IMSC, TX_INTERRUPT);
 

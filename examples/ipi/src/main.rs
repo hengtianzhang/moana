@@ -11,7 +11,7 @@ use moana_std::cap::{self, Cap, CapRights, IpiNumber, IrqHandler, Notification, 
 use moana_std::ipc::MessageInfo;
 use moana_std::moa::sizes::Sizes;
 use moana_std::sched;
-use qsupport::{Setup, shared_page};
+use qsupport::{Setup, boot_info, shared_page};
 
 const SGI: u64 = 13;
 const BADGE: u64 = 0x04;
@@ -31,7 +31,7 @@ fn main() {
 unsafe fn demonstrate() -> (u64, u64) {
     // SAFETY: 每核独占本地处理器和通知，全体核通过单调的轮次计数协调。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let online = &shared_page(&mut setup, usize::SZ_32M)[0];
         let cpu = u64::from(setup.info.cpuid);
         let cpus = setup.info.cpu_count;

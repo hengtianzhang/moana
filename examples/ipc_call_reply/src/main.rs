@@ -9,7 +9,9 @@ use core::ptr;
 use moana_std::cap::{self, Cap, CapRights, ObjectType};
 use moana_std::ipc::{Endpoint, MessageInfo, Reply};
 use moana_std::moa::sizes::Sizes;
-use qsupport::{Setup, Worker, exchange_registers, park, receive_registers, send_registers};
+use qsupport::{
+    Setup, Worker, boot_info, exchange_registers, park, receive_registers, send_registers,
+};
 
 const REQUEST: [u64; 4] = [1, 2, 3, 4];
 const RESPONSE: [u64; 4] = [11, 12, 13, 14];
@@ -42,7 +44,7 @@ fn main() {
 unsafe fn demonstrate() {
     // SAFETY: 服务线程只在当前请求的回复对象有效时回复。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let mut args = Call {
             port: setup.object(ObjectType::Endpoint, 0),
             reply: setup.object(ObjectType::Reply, 0),

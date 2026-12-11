@@ -9,7 +9,7 @@ use core::ptr;
 use moana_std::cap::{self, Cap, CapRights, Notification, ObjectType};
 use moana_std::ipc::{self, Endpoint, MessageInfo, Reply};
 use moana_std::moa::sizes::Sizes;
-use qsupport::{Setup, Worker, exchange_registers, park, send_registers};
+use qsupport::{Setup, Worker, boot_info, exchange_registers, park, send_registers};
 
 const OUT: [u64; 4] = [100, 200, 300, 400];
 const IN: [u64; 4] = [7, 8, 9, 10];
@@ -43,7 +43,7 @@ fn main() {
 unsafe fn demonstrate() {
     // SAFETY: sender 与 incoming 指向同一端点，dropped 始终无接收线程。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let mut args = Exchange {
             dropped: setup.object(ObjectType::Endpoint, 0),
             incoming: setup.object(ObjectType::Endpoint, 0),

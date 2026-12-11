@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use moana_std::cap::{self, Cap, Notification, ObjectType};
 use moana_std::ipc::{self, Endpoint, IpcBuffer, MessageInfo};
 use moana_std::moa::sizes::Sizes;
-use qsupport::Setup;
+use qsupport::{Setup, boot_info};
 
 const STACK: u64 = u64::SZ_16M;
 const BUFFER: u64 = STACK + u64::SZ_4K;
@@ -32,7 +32,7 @@ fn main() {
 unsafe fn demonstrate() {
     // SAFETY: 参数和映射保持有效，直至根线程挂起工作线程。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let args = WorkerArgs {
             ready: setup.object(ObjectType::Notification, 0),
             port: setup.object(ObjectType::Endpoint, 0),
@@ -41,7 +41,7 @@ unsafe fn demonstrate() {
         };
         let arg = ptr::from_ref(&args) as u64;
         let worker = setup.object(ObjectType::Tcb, 0);
-        let config = setup.thread_config(STACK, receive as *const () as u64, arg);
+        let config = setup.thread_config(STACK, 1, receive as *const () as u64, arg);
         let frame = setup.page(BUFFER);
         IpcBuffer::init(BUFFER as *mut IpcBuffer);
 

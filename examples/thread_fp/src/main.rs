@@ -9,7 +9,7 @@ use core::ptr;
 use moana_std::cap::{self, Cap, FpContext, Notification, ObjectType};
 use moana_std::ipc::{self, IpcBuffer};
 use moana_std::moa::sizes::Sizes;
-use qsupport::Setup;
+use qsupport::{Setup, boot_info};
 
 const STACK: u64 = u64::SZ_16M;
 const Q16: usize = 16 * 2;
@@ -33,7 +33,7 @@ fn main() {
 unsafe fn demonstrate() {
     // SAFETY: 参数及栈在工作线程挂起前保活，按每条通知划分结果的读写阶段。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let done = setup.object(ObjectType::Notification, 0);
         let mut workers = [(Cap::from(0), Cap::from(0)); 2];
         let args: [WorkerArgs; 2] = core::array::from_fn(|_| WorkerArgs {
@@ -46,6 +46,7 @@ unsafe fn demonstrate() {
             *worker = setup.object(ObjectType::Tcb, 0);
             let config = setup.thread_config(
                 STACK + index as u64 * u64::SZ_4K,
+                1,
                 worker_address(),
                 ptr::from_ref(&args[index]) as u64,
             );

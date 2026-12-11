@@ -10,7 +10,7 @@ use moana_std::cap::{self, Cap, CpuState, Error, PowerControl};
 use moana_std::moa::sizes::Sizes;
 use moana_std::moa::time::Tick;
 use moana_std::sched;
-use qsupport::{Setup, counter, millis, shared_page, tick_rate};
+use qsupport::{Setup, boot_info, counter, millis, shared_page, tick_rate};
 
 const TARGET: u64 = 1;
 
@@ -30,7 +30,7 @@ fn main() {
 unsafe fn demonstrate() {
     // SAFETY: 各核协调后 CPU1 才下线，期间没有设备和其他线程使用 CPU1。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         assert!(setup.info.cpu_count > TARGET, "cpu_hotplug requires CPU1");
         let page = shared_page(&mut setup, usize::SZ_32M);
         let phase = &page[0];

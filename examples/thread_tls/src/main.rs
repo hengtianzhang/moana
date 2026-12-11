@@ -11,7 +11,7 @@ use moana_std::cap::{self, Cap, ObjectType, UserContext, WriteRegistersFlags};
 use moana_std::ipc::{self, IpcBuffer};
 use moana_std::moa::sizes::Sizes;
 use moana_std::tls::{TlsImage, thread_rodata};
-use qsupport::Setup;
+use qsupport::{Setup, boot_info};
 
 const STACK: u64 = u64::SZ_16M;
 const STORAGE: usize = usize::SZ_32M;
@@ -36,7 +36,7 @@ fn main() {
 
     // SAFETY: 所有 TLS 页和栈均单独映射，各工作线程独占自身 TLS。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let done = setup.object(ObjectType::Notification, 0);
         DONE.store(done.value(), Ordering::Relaxed);
         for index in 0..2 {
@@ -48,6 +48,7 @@ fn main() {
             let worker = setup.object(ObjectType::Tcb, 0);
             let config = setup.thread_config(
                 STACK + index as u64 * u64::SZ_4K,
+                1,
                 check_tls as *const () as u64,
                 index as u64 + 1,
             );

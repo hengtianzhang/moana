@@ -12,7 +12,7 @@ use moana_std::cap::{
 use moana_std::ipc::{self, IpcBuffer};
 use moana_std::moa::sizes::Sizes;
 use moana_std::tls::thread_rodata;
-use qsupport::Setup;
+use qsupport::{Setup, boot_info};
 
 const X0: u64 = offset_of!(UserContext, x) as u64 / size_of::<u64>() as u64;
 const THREAD_TAG: u64 = offset_of!(UserContext, tpidrro_el0) as u64 / size_of::<u64>() as u64;
@@ -23,7 +23,7 @@ static DONE_SLOT: AtomicU64 = AtomicU64::new(0);
 fn main() {
     // SAFETY: 根线程独占两个 TCB，配置完现场后才允许目标线程执行。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let source = setup.object(ObjectType::Tcb, 0);
         let target = setup.object(ObjectType::Tcb, 0);
         let ipc = ipc::ipc_buffer();
@@ -59,7 +59,7 @@ fn main() {
 
         let done = setup.object(ObjectType::Notification, 0);
         DONE_SLOT.store(done.value(), Ordering::Relaxed);
-        let config = setup.thread_config(u64::SZ_16M, verify_running as *const () as u64, 0);
+        let config = setup.thread_config(u64::SZ_16M, 1, verify_running as *const () as u64, 0);
         cap::tcb_configure(target, &config).expect("configure copy target");
         setup.bind_fp(target);
         setup.bind_timeslice(target);

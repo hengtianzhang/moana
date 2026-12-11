@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use moana_std::boot::InitialCap;
 use moana_std::cap::{self, Cap, Error, Notification, ObjectType, Priority};
 use moana_std::moa::sizes::Sizes;
-use qsupport::Setup;
+use qsupport::{Setup, boot_info};
 
 static ORDER: AtomicU64 = AtomicU64::new(0);
 
@@ -31,7 +31,7 @@ fn main() {
 unsafe fn demonstrate() {
     // SAFETY: 根线程优先级最高，能在让出 CPU 前配置两个就绪线程的优先级。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let done = setup.object(ObjectType::Notification, 0);
         let authority = Cap::from(InitialCap::RootTcb.value());
         let limited = setup.object(ObjectType::Tcb, 0);
@@ -44,6 +44,7 @@ unsafe fn demonstrate() {
             let thread = setup.object(ObjectType::Tcb, 0);
             let config = setup.thread_config(
                 u64::SZ_16M + index as u64 * u64::SZ_4K,
+                1,
                 record as *const () as u64,
                 ptr::from_ref(&args[index]) as u64,
             );

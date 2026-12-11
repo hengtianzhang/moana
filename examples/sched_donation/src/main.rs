@@ -9,7 +9,7 @@ use moana_std::boot::InitialCap;
 use moana_std::cap::{self, Cap, Error, Notification, ObjectType, SchedContext};
 use moana_std::ipc::{self, Endpoint, MessageInfo, Reply};
 use moana_std::moa::sizes::Sizes;
-use qsupport::Setup;
+use qsupport::{Setup, boot_info};
 
 const READY: MessageInfo = MessageInfo::new(0, 0);
 const REQUEST: MessageInfo = MessageInfo::new(1, 1);
@@ -32,7 +32,7 @@ struct WaiterArgs {
 fn main() {
     // SAFETY: 本核独占示例的 IPC 对象、线程及调度能力。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         call_server(&mut setup);
         notify_waiter(&mut setup);
     }
@@ -53,6 +53,7 @@ unsafe fn call_server(setup: &mut Setup) {
         let server = setup.object(ObjectType::Tcb, 0);
         let config = setup.thread_config(
             u64::SZ_16M,
+            1,
             serve as *const () as u64,
             ptr::from_ref(&args) as u64,
         );
@@ -98,6 +99,7 @@ unsafe fn notify_waiter(setup: &mut Setup) {
         let waiter = setup.object(ObjectType::Tcb, 0);
         let config = setup.thread_config(
             u64::SZ_16M + u64::SZ_4K,
+            1,
             wait_twice as *const () as u64,
             ptr::from_ref(&args) as u64,
         );

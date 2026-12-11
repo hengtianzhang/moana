@@ -10,6 +10,8 @@ description = "Moana QEMU 根任务的共享串口运行时"
 publish = false
 
 [dependencies]
+qsupport.workspace = true
+
 moana_std.workspace = true
 
 [lints]

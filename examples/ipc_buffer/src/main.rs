@@ -9,7 +9,7 @@ use moana_std::cap::{self, Cap, ObjectType, UserContext, WriteRegistersFlags};
 use moana_std::ipc::{self, Endpoint, IpcBuffer, MessageInfo};
 use moana_std::moa::sizes::Sizes;
 use moana_std::tls::TlsImage;
-use qsupport::{Setup, park};
+use qsupport::{Setup, boot_info, park};
 
 const STACK: u64 = u64::SZ_16M;
 const BUFFER: usize = usize::SZ_32M;
@@ -22,11 +22,11 @@ const TP: usize = mem::offset_of!(UserContext, tpidr_el0) / size_of::<u64>();
 fn main() {
     // SAFETY: 每个线程独占自己的可写 IPC buffer；映射与 TLS 均由根线程保活。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let endpoint: Cap<Endpoint> = setup.object(ObjectType::Endpoint, 0);
         let tcb = setup.object(ObjectType::Tcb, 0);
         let mut config =
-            setup.thread_config(STACK, send_long as *const () as u64, endpoint.value());
+            setup.thread_config(STACK, 1, send_long as *const () as u64, endpoint.value());
         config.buffer_frame = setup.page(BUFFER as u64);
         config.ipc_buffer = BUFFER as u64;
         IpcBuffer::init(ptr::with_exposed_provenance_mut(BUFFER));

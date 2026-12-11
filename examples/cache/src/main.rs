@@ -10,7 +10,7 @@ use core::ptr;
 
 use moana_std::cap::{self, CapRights, VmAttributes};
 use moana_std::moa::sizes::Sizes;
-use qsupport::Setup;
+use qsupport::{Setup, boot_info};
 
 const BASE: usize = usize::SZ_32M;
 
@@ -25,7 +25,7 @@ fn main() {
         if qruntime::cpuid() == 0 {
             // SAFETY: 核心独占代码测试页、设备和 DMA 缓冲区。
             unsafe {
-                let mut setup = Setup::new();
+                let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
                 demonstrate(&mut setup);
                 dma::demonstrate(&mut setup);
             }

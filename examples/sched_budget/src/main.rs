@@ -14,7 +14,7 @@ use moana_std::ipc::Badge;
 use moana_std::moa::sizes::Sizes;
 use moana_std::moa::time::{Tick, TickRate, TimeNs};
 use moana_std::sched;
-use qsupport::{Setup, counter, millis, tick_rate};
+use qsupport::{Setup, boot_info, counter, millis, tick_rate};
 
 struct Work {
     done: Cap<Notification>,
@@ -34,7 +34,7 @@ fn main() {
 unsafe fn demonstrate() {
     // SAFETY: 每个工作线程只访问独占栈和运行期间有效的参数。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let rate = tick_rate();
         let budget = millis(1);
         let ticks = rate.nanos_to_ticks_floor(budget).expect("budget ticks");
@@ -86,6 +86,7 @@ unsafe fn run(
         let thread = setup.object(ObjectType::Tcb, 0);
         let config = setup.thread_config(
             u64::SZ_16M + index as u64 * u64::SZ_4K,
+            1,
             work_for_window as *const () as u64,
             ptr::from_ref(&work) as u64,
         );

@@ -2,12 +2,13 @@
 
 use core::slice;
 
-use moana_std::cap::{self, Cap, IpiSignal, IrqHandler, Notification};
+use moana_std::cap::{self, Cap, IpiSignal, IrqHandler, Notification, ObjectType};
 use moana_std::moa::sync::InitOnce;
 use moana_std::sched;
+use qsupport::Setup;
 
 use super::ring::Ring;
-use super::setup::{SGI_BADGE, Setup, UART_BADGE, UART_BASE, UART_INTID, ring_address};
+use super::setup::{self, SGI, SGI_BADGE, UART_BADGE, UART_BASE, UART_INTID, ring_address};
 use super::uart::Pl011;
 
 static SERVER: InitOnce<Server> = InitOnce::uninit();
@@ -74,13 +75,13 @@ impl Reader {
 }
 
 /// CPU0 调用一次，须已映射所有记录环并独占串口与中断。
-pub(super) unsafe fn start(setup: &mut Setup<'_>, cpu_count: usize, sender: Cap<IpiSignal>) {
-    setup.map_uart();
-    let notification = setup.notification();
-    let sgi = setup.sgi_receiver(notification);
-    let tx = setup.receiver(notification, UART_INTID, UART_BADGE);
+pub(super) unsafe fn start(resources: &mut Setup, cpu_count: usize, sender: Cap<IpiSignal>) {
     // SAFETY: CPU0 映射了全部环并独占 UART，恢复线程前只发布一次 SERVER。
     unsafe {
+        setup::map_uart(resources);
+        let notification = resources.object(ObjectType::Notification, 0);
+        let sgi = setup::receiver(resources, notification, SGI, SGI_BADGE);
+        let tx = setup::receiver(resources, notification, UART_INTID, UART_BADGE);
         SERVER.set(Server {
             rings: slice::from_raw_parts(ring_address(0) as *const Ring, cpu_count),
             uart: Pl011::new(UART_BASE),
@@ -89,8 +90,8 @@ pub(super) unsafe fn start(setup: &mut Setup<'_>, cpu_count: usize, sender: Cap<
             tx,
             sender,
         });
+        setup::start_worker(resources, serve);
     }
-    setup.start_worker(serve);
 }
 
 fn serve() -> ! {

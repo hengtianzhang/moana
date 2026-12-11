@@ -13,7 +13,7 @@ use moana_std::cap::{self, Cap, CapData, CapRights, IpiNumber, ObjectType, VmAtt
 use moana_std::ipc::{Badge, MessageInfo};
 use moana_std::moa::sizes::Sizes;
 use moana_std::sched;
-use qsupport::Setup;
+use qsupport::{Setup, boot_info};
 
 const BASE: usize = usize::SZ_32M;
 const SGI: u64 = 14;
@@ -35,7 +35,7 @@ fn main() {
 unsafe fn exchange() -> (u64, u64, u64) {
     // SAFETY: 根线程独占本核的能力槽和页表。共享协议只经原子字访问共同映射。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let cpus = setup.info.cpu_count;
         assert!(cpus >= 2, "shared_memory requires at least two CPUs");
         let cpu = u64::from(setup.info.cpuid);

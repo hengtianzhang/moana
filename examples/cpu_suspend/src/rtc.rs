@@ -5,7 +5,7 @@ use moana_std::cap::{self, Cap, CapRights, Error, ObjectType, SuspendMode, VmAtt
 use moana_std::moa::mmio;
 use moana_std::moa::sizes::Sizes;
 use moana_std::sched;
-use qsupport::{Setup, counter, millis, tick_rate};
+use qsupport::{Setup, boot_info, counter, millis, tick_rate};
 
 const RTC_PHYS: u64 = 0x0901_0000;
 const RTC_SPI: u64 = 34;
@@ -39,7 +39,7 @@ pub fn suspend_with_rtc(mode: SuspendMode) {
 unsafe fn run(mode: SuspendMode) -> Result<(u64, &'static str), Error> {
     // SAFETY: 根线程独占 RTC 和它的 IRQ，只有 RTC 闹钟被配置为唤醒源。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         assert_eq!(setup.info.cpu_count, 1, "RTC suspend example requires one online CPU");
         let region = setup
             .memory

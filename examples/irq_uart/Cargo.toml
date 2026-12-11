@@ -11,6 +11,8 @@ publish = false
 build = "../build.rs"
 
 [dependencies]
+qsupport.workspace = true
+
 moana_std.workspace = true
 
 [build-dependencies]

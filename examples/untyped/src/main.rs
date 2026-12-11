@@ -7,7 +7,7 @@
 use moana_std::boot::BootMemoryKind;
 use moana_std::cap::{self, Cap, Error, ObjectType, Untyped};
 use moana_std::moa::sizes::Sizes;
-use qsupport::Setup;
+use qsupport::{Setup, boot_info};
 
 #[moana_std::main]
 fn main() {
@@ -15,7 +15,7 @@ fn main() {
         if qruntime::cpuid() == 0 {
             // SAFETY: CPU0 根线程独占 Untyped、目标能力槽和 IPC buffer。
             unsafe {
-                let mut setup = Setup::new();
+                let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
                 private(&mut setup);
                 restricted(&mut setup, BootMemoryKind::Shared, u64::SZ_64K);
                 restricted(&mut setup, BootMemoryKind::Device, 0x0902_0000);

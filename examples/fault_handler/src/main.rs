@@ -7,7 +7,7 @@ use moana_std::cap::{self, Cap, CapRights, ObjectType};
 use moana_std::fault::{self, Fault};
 use moana_std::ipc::{self, IpcBuffer, MessageInfo};
 use moana_std::moa::sizes::Sizes;
-use qsupport::{Setup, Worker, park};
+use qsupport::{Setup, Worker, boot_info, park};
 
 const MISSING_CAP: u64 = u64::MAX;
 const UNKNOWN_SYSCALL: u64 = 0x1234;
@@ -27,7 +27,7 @@ fn main() {
 unsafe fn demonstrate() {
     // SAFETY: 只将故障和业务请求发送到此根线程负责接收的端点。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let port = setup.object(ObjectType::Endpoint, 0);
         let reply = setup.object(ObjectType::Reply, 0);
         let dedicated = setup.badge(port, CapRights::ALL, DEDICATED);

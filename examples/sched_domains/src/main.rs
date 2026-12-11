@@ -11,7 +11,7 @@ use moana_std::cap::{self, Cap, ObjectType};
 use moana_std::moa::sizes::Sizes;
 use moana_std::moa::time::Tick;
 use moana_std::sched;
-use qsupport::{Setup, counter, millis, tick_rate};
+use qsupport::{Setup, boot_info, counter, millis, tick_rate};
 
 static REQUESTED: AtomicU64 = AtomicU64::new(1);
 static START: AtomicU64 = AtomicU64::new(0);
@@ -30,11 +30,11 @@ fn main() {
 unsafe fn demonstrate() {
     // SAFETY: 工作线程使用独占栈，跨域记录通过原子字发布。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         assert!(setup.info.domain_count >= 2, "sched_domains requires two boot domains");
         let control = Cap::from(InitialCap::DomainControl.value());
         let thread = setup.object(ObjectType::Tcb, 0);
-        let config = setup.thread_config(u64::SZ_16M, observe as *const () as u64, 0);
+        let config = setup.thread_config(u64::SZ_16M, 1, observe as *const () as u64, 0);
         cap::tcb_configure(thread, &config).expect("configure domain worker");
         setup.bind_timeslice(thread);
         setup.bind_fp(thread);

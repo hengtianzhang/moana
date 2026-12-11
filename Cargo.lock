@@ -375,6 +375,7 @@ version = "0.9.0"
 dependencies = [
  "moalinker_std",
  "moana_std",
+ "qsupport",
 ]
 
 [[package]]
@@ -723,6 +724,7 @@ name = "qruntime"
 version = "0.9.0"
 dependencies = [
  "moana_std",
+ "qsupport",
 ]
 
 [[package]]
@@ -730,7 +732,6 @@ name = "qsupport"
 version = "0.9.0"
 dependencies = [
  "moana_std",
- "qruntime",
 ]
 
 [[package]]

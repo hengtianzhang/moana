@@ -8,7 +8,7 @@ use core::ptr;
 use moana_std::cap::{self, Cap, CapRights, Notification, ObjectType};
 use moana_std::ipc::{self, Endpoint, IpcBuffer, MessageInfo};
 use moana_std::moa::sizes::Sizes;
-use qsupport::{Setup, park};
+use qsupport::{Setup, boot_info, park};
 
 const BUFFER: usize = usize::SZ_32M;
 const SENDER_BADGE: u64 = 0x10;
@@ -37,7 +37,7 @@ fn main() {
 unsafe fn demonstrate() -> (u64, u64, u64) {
     // SAFETY: 每个线程使用独立缓冲区；能力接收槽由根任务保留。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let port = setup.object(ObjectType::Endpoint, 0);
         let notification = setup.object(ObjectType::Notification, 0);
         let args = Transfer {
@@ -54,6 +54,7 @@ unsafe fn demonstrate() -> (u64, u64, u64) {
         let tcb = setup.object(ObjectType::Tcb, 0);
         let mut config = setup.thread_config(
             u64::SZ_16M,
+            1,
             send_caps as *const () as u64,
             ptr::from_ref(&args) as u64,
         );

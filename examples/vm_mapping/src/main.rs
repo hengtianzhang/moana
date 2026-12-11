@@ -11,7 +11,7 @@ use moana_std::boot::{BootMemory, BootMemoryKind};
 use moana_std::cap::{self, Cap, CapRights, Error, Frame, ObjectType, VmAttributes};
 use moana_std::fault::{self, Fault};
 use moana_std::moa::sizes::Sizes;
-use qsupport::Setup;
+use qsupport::{Setup, boot_info};
 
 const BASE: u64 = u64::SZ_512G;
 
@@ -32,7 +32,7 @@ fn main() {
 unsafe fn demonstrate() {
     // SAFETY: 安装的映射只供根线程读取，拆除前已完成所有访问。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let space = Setup::vspace();
         let small = setup.object(ObjectType::Page4K, 0);
         let rw = CapRights::READ | CapRights::WRITE;
@@ -121,7 +121,7 @@ unsafe fn check_permissions(setup: &mut Setup) {
         let thread = setup.object(ObjectType::Tcb, 0);
         let endpoint = setup.object(ObjectType::Endpoint, 0);
         let reply = setup.object(ObjectType::Reply, 0);
-        let mut config = setup.thread_config(u64::SZ_16M, try_write as *const () as u64, BASE);
+        let mut config = setup.thread_config(u64::SZ_16M, 1, try_write as *const () as u64, BASE);
         cap::tcb_set_fault_endpoint(thread, endpoint).expect("set protection fault endpoint");
         setup.bind_timeslice(thread);
         setup.bind_fp(thread);

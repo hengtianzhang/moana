@@ -8,7 +8,7 @@ use core::ptr;
 use moana_std::cap::{self, Cap, CapRights, Notification, ObjectType};
 use moana_std::ipc::{self, Endpoint, MessageInfo};
 use moana_std::moa::sizes::Sizes;
-use qsupport::{Setup, Worker, park};
+use qsupport::{Setup, Worker, boot_info, park};
 
 const CANCEL: u64 = 0x11;
 const KEEP: u64 = 0x22;
@@ -32,7 +32,7 @@ fn main() {
 unsafe fn demonstrate() -> u64 {
     // SAFETY: 参数保持有效直到三条线程均已从发送返回并挂起。
     unsafe {
-        let mut setup = Setup::new();
+        let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let endpoint = setup.object(ObjectType::Endpoint, 0);
         let cancel = setup.badge(endpoint, CapRights::ALL, CANCEL);
         let keep = setup.badge(endpoint, CapRights::ALL, KEEP);

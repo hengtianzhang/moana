@@ -1,15 +1,25 @@
-//! 使用 qruntime 留下的能力槽和启动内存。
+//! 使用根任务启动信息和调用者持有的空槽准备对象、映射和线程。
 
 use core::{ptr, slice};
 
 use moana_std::boot::{BootMemory, BootMemoryKind, InitialCap, RootBootInfo, bootarg};
 use moana_std::cap::{
     self, CAP_ADDRESS_BITS, Cap, CapData, CapPath, CapRights, Error, FpContext, Frame, ObjectType,
-    SchedContext, SchedContextFlags, SchedParams, Tcb, TcbConfig, Untyped, VSpace, VmAttributes,
+    SchedContext, SchedContextFlags, SchedParams, Tcb, TcbConfig, Untyped, UntypedOp, VSpace,
+    VmAttributes,
 };
 use moana_std::ipc::Badge;
 use moana_std::moa::sizes::Sizes;
 use moana_std::moa::time::{NSEC_PER_MSEC, TimeNs};
+
+/// 读取本核根任务的启动信息。
+///
+/// # Safety
+/// 启动参数须指向内核交付的 `RootBootInfo`，且头部和尾表在程序整个运行期内有效。
+pub unsafe fn boot_info() -> &'static RootBootInfo {
+    // SAFETY: 调用者保证启动参数是本根任务收到的有效 BootInfo 指针。
+    unsafe { &*ptr::with_exposed_provenance(bootarg()) }
+}
 
 /// 把毫秒转换为调度配置使用的纳秒。
 pub const fn millis(value: u64) -> TimeNs {
@@ -31,20 +41,21 @@ pub struct Setup {
 }
 
 impl Setup {
-    /// 使用构造函数执行后仍为空的能力槽。
+    /// 从调用者交付的首个空槽开始分配。
     ///
     /// # Panics
     /// 启动信息中没有私有 RAM 时触发。
     ///
     /// # Safety
-    /// 须由 qruntime 初始化后的根线程调用一次，并独占其能力槽及 IPC buffer。
-    pub unsafe fn new() -> Self {
-        let address = bootarg();
-        // SAFETY: 调用者是已启动的根线程，启动内存尾表与头部在整个示例中有效。
-        let (info, memory) = unsafe {
-            let info = &*ptr::with_exposed_provenance::<RootBootInfo>(address);
-            let table = ptr::with_exposed_provenance(address + info.memory.offset as usize);
-            (info, slice::from_raw_parts::<BootMemory>(table, info.memory.count as usize))
+    /// `info` 须包含本根任务的有效启动尾表。调用者须独占指定槽及 `IPC buffer`。
+    pub unsafe fn new(info: &'static RootBootInfo, first_free_slot: u64) -> Self {
+        let address = ptr::from_ref(info).addr() + info.memory.offset as usize;
+        // SAFETY: 调用者保证启动内存尾表与头部在整个示例中有效。
+        let memory = unsafe {
+            slice::from_raw_parts::<BootMemory>(
+                ptr::with_exposed_provenance(address),
+                info.memory.count as usize,
+            )
         };
         let private = memory
             .iter()
@@ -56,13 +67,26 @@ impl Setup {
             memory,
             private: Cap::from(private.slot),
             root: CapPath { root: Cap::from(InitialCap::RootCNode.value()), index: 0, depth: 0 },
-            next: qruntime::first_free_slot(),
+            next: first_free_slot,
         }
     }
 
+    /// 返回分配结束后的首个空槽。
+    pub const fn next_slot(&self) -> u64 {
+        self.next
+    }
+
     /// 保留连续的空槽并返回第一个槽号。
+    ///
+    /// # Panics
+    /// 能力槽不足时触发。
     pub const fn slots(&mut self, count: u64) -> u64 {
         let first = self.next;
+        let limit = 1 << self.info.cnode_radix;
+        assert!(
+            first <= limit && count <= limit - first,
+            "QEMU example ran out of capability slots"
+        );
         self.next += count;
         first
     }
@@ -107,11 +131,60 @@ impl Setup {
     /// # Safety
     /// 调用者须独占本 Setup 管理的槽、内存能力及根线程 IPC buffer。
     pub unsafe fn object<T>(&mut self, kind: ObjectType, argument: u64) -> Cap<T> {
-        let slot = self.slots(1);
         // SAFETY: 调用者独占源能力和目标空槽。
-        unsafe { cap::untyped_retype(self.private, kind, argument, &self.root, slot, 1, 0) }
-            .expect("allocate object");
+        let slot = unsafe { self.retype(self.private, kind, argument, 1) };
         Cap::from(slot)
+    }
+
+    /// 从指定的 Untyped 批量创建对象并返回首个槽号。
+    ///
+    /// # Panics
+    /// 槽位不足或 Retype 失败时触发。
+    ///
+    /// # Safety
+    /// 根线程须独占源 Untyped、目标空槽及 IPC buffer。
+    pub unsafe fn retype(
+        &mut self,
+        source: Cap<Untyped>,
+        kind: ObjectType,
+        argument: u64,
+        count: u64,
+    ) -> u64 {
+        let slot = self.slots(count);
+        // SAFETY: 调用者保活源能力，目标槽从本 Setup 保留。
+        unsafe { cap::untyped_retype(source, kind, argument, &self.root, slot, count, 0) }
+            .expect("allocate object");
+        slot
+    }
+
+    /// 从 Untyped 派生并映射连续的 4 KiB 可写页。
+    ///
+    /// # Panics
+    /// 分配、安装页表或映射失败时触发。
+    ///
+    /// # Safety
+    /// 目标地址区间须为空，调用者须独占源能力、槽位和 IPC buffer。
+    pub unsafe fn map_pages(
+        &mut self,
+        source: Cap<Untyped>,
+        mut address: u64,
+        mut count: u64,
+        attrs: VmAttributes,
+    ) {
+        let vspace = Self::vspace();
+        let rights = CapRights::READ | CapRights::WRITE;
+        // SAFETY: 调用者保留了完整的地址区间，源 Untyped 和能力槽由本线程管理。
+        unsafe {
+            while count != 0 {
+                let batch = count.min(UntypedOp::MAX_OBJECTS);
+                let first = self.retype(source, ObjectType::Page4K, 0, batch);
+                for slot in first..first + batch {
+                    self.map(Cap::from(slot), vspace, address, rights, attrs);
+                    address += u64::SZ_4K;
+                }
+                count -= batch;
+            }
+        }
     }
 
     /// 映射 Frame，按需安装缺少的下级页表。
@@ -172,17 +245,23 @@ impl Setup {
     /// 分配或映射栈失败时触发。
     ///
     /// # Safety
-    /// 栈页须为空，入口须遵循 Rust ABI 并接受 x0 中的一个参数。
-    pub unsafe fn thread_config(&mut self, stack: u64, entry: u64, arg0: u64) -> TcbConfig {
+    /// 栈区须为空且至少一页，入口须遵循 Rust ABI，参数通过 x0 传入。
+    pub unsafe fn thread_config(
+        &mut self,
+        stack: u64,
+        pages: u64,
+        entry: u64,
+        arg0: u64,
+    ) -> TcbConfig {
         // SAFETY: 调用者为该线程保留了独占的栈页。
-        unsafe { self.page(stack) };
+        unsafe { self.map_pages(self.private, stack, pages, VmAttributes::UXN) };
         TcbConfig {
             cnode: self.root.root,
             cnode_data: CapData::from(0),
             vspace: Self::vspace(),
             ipc_buffer: 0,
             buffer_frame: Cap::from(InitialCap::IpcBufferFrame.value()),
-            sp: stack + u64::SZ_4K,
+            sp: stack + pages * u64::SZ_4K,
             pc: entry,
             arg0,
         }

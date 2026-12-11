@@ -26,7 +26,7 @@ impl Worker {
         // SAFETY: 调用者为新线程保留了栈页及有效入口。
         unsafe {
             let tcb = setup.object(ObjectType::Tcb, 0);
-            let config = setup.thread_config(stack, entry as *const () as u64, 0);
+            let config = setup.thread_config(stack, 1, entry as *const () as u64, 0);
             let sc = setup.bind_timeslice(tcb);
             setup.bind_fp(tcb);
             Self { tcb, sc, config }
