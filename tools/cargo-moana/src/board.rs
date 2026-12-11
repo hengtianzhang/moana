@@ -13,15 +13,6 @@ const UART: u64 = 0x0900_0000;
 const RTC: u64 = 0x0901_0000;
 const FW_CFG: u64 = 0x0902_0000;
 
-/// 导出示例未固定目标时，按示例要求选择 QEMU 配置。
-pub(crate) const fn default_target(example: &str) -> TargetId {
-    match example.as_bytes() {
-        b"cpu_suspend_light" | b"cpu_suspend_deep" | b"irq_uart" => TargetId::QemuVirtCortexA53Up,
-        b"shared_memory" | b"cpu_hotplug" => TargetId::QemuVirtCortexA53,
-        _ => TargetId::DEFAULT,
-    }
-}
-
 pub(crate) struct Board {
     pub(crate) qemu: Qemu,
     pub(crate) core: CorePlan,

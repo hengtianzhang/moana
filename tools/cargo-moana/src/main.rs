@@ -44,12 +44,13 @@ enum Task {
         #[arg(short = 'x', long)]
         example: bool,
         /// 部署目标
-        #[arg(short, long, value_parser = target_parser(), required_unless_present = "example")]
-        target: Option<TargetId>,
+        #[arg(short, long, value_parser = target_parser(), default_value = DEFAULT_TARGET)]
+        target: TargetId,
     },
 }
 
 const QEMU_PREFIX: &str = "qemu-virt-cortex-";
+const DEFAULT_TARGET: &str = "a53-up";
 
 fn target_parser() -> impl TypedValueParser<Value = TargetId> {
     let values = TargetId::ALL.iter().copied().map(|target| {
@@ -96,8 +97,8 @@ fn localize_arg_help(arg: Arg) -> Arg {
                 .collect::<Vec<_>>()
                 .join("、");
             let help = arg.get_help().expect("target help");
-            let help = format!("{help} [可选值：{values}]");
-            arg.help(help).hide_possible_values(true)
+            let help = format!("{help} [默认：{DEFAULT_TARGET}] [可选值：{values}]");
+            arg.help(help).hide_default_value(true).hide_possible_values(true)
         },
         _ => arg,
     }
@@ -109,11 +110,7 @@ fn run() -> io::Result<()> {
     let matches = localize_help(command).get_matches();
     let Cargo::Moana(args) = Cargo::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     let Task::New { path, example, target } = args.task;
-    let kind = if example {
-        Kind::Examples(target)
-    } else {
-        Kind::Project(target.expect("clap requires a project target"))
-    };
+    let kind = if example { Kind::Examples(target) } else { Kind::Project(target) };
     generate::create(&path, kind, args.local.as_deref(), !args.no_git)
 }
 

@@ -8,5 +8,5 @@ cargo xtask run
 cargo xtask run --example bootinfo
 ```
 
-`run` 默认执行 `hello`。未指定目标生成工程时，运行命令按示例选择 QEMU 目标。
+`run` 默认执行 `hello`，使用生成工程时选定的 QEMU 目标。默认目标为 `a53-up`。
 构建始终使用 Release。请安装 QEMU 10.2 或更新版本及 `llvm-objcopy`。

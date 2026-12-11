@@ -9,7 +9,7 @@ use std::process::Command;
 use moaqemu::Qemu;
 use moatargets::{AARCH64, Scope, TargetId};
 
-use crate::board::{Board, default_target};
+use crate::board::Board;
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
@@ -23,21 +23,20 @@ const PACKAGE: &str = include_str!("../templates/package.rs");
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
-    Examples(Option<TargetId>),
+    Examples(TargetId),
     Project(TargetId),
 }
 
 impl Kind {
-    const fn target(self) -> Option<TargetId> {
+    const fn target(self) -> TargetId {
         match self {
-            Self::Examples(target) => target,
-            Self::Project(target) => Some(target),
+            Self::Examples(target) | Self::Project(target) => target,
         }
     }
 }
 
 pub(crate) fn create(path: &Path, kind: Kind, local: Option<&Path>, git: bool) -> io::Result<()> {
-    let target = kind.target().unwrap_or_else(|| default_target("hello"));
+    let target = kind.target();
     if matches!(kind, Kind::Examples(_)) && Qemu::for_target(target).is_none() {
         return Err(io::Error::other(format!("{} is not a QEMU example target", target.name())));
     }
@@ -165,7 +164,7 @@ fn member(name: &str, deps: &str, build: &str) -> String {
     )
 }
 
-fn examples(root: &Path, target: Option<TargetId>) -> io::Result<()> {
+fn examples(root: &Path, target: TargetId) -> io::Result<()> {
     copy_tree(root, "examples/qruntime", "crates/qruntime", None)?;
     copy_tree(root, "examples/qsupport", "crates/qsupport", None)?;
     copy_tree(
@@ -185,9 +184,7 @@ fn examples(root: &Path, target: Option<TargetId>) -> io::Result<()> {
     write(root, "xtask/src/cargo.rs", asset("tools/xtask/src/cargo.rs"))?;
 
     let mut catalog = String::from("//! 来自示例入口注释的目录。\n\n");
-    let selection =
-        target.map_or_else(|| "None".to_owned(), |target| format!("Some({:?})", target.name()));
-    writeln!(catalog, "pub(crate) const TARGET: Option<&str> = {selection};\n").unwrap();
+    writeln!(catalog, "pub(crate) const TARGET: &str = {:?};\n", target.name()).unwrap();
     catalog.push_str("pub(crate) const EXAMPLES: &[(&str, &str)] = &[\n");
     for (name, description) in EXAMPLES {
         writeln!(catalog, "    ({name:?}, {description:?}),").unwrap();

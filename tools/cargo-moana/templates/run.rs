@@ -12,7 +12,7 @@ use std::{fs, io};
 use clap::{Parser, Subcommand};
 use moatargets::{Scope, TargetId};
 
-use crate::board::{Board, default_target};
+use crate::board::Board;
 use crate::catalog::{EXAMPLES, TARGET};
 
 #[derive(Parser)]
@@ -82,12 +82,8 @@ fn execute(cli: Cli) -> io::Result<()> {
     if !EXAMPLES.iter().any(|(name_in_catalog, _)| *name_in_catalog == name) {
         return Err(io::Error::other(format!("unknown example {example:?}; use --list")));
     }
-    let target = match TARGET {
-        Some(name) => {
-            TargetId::find(name).ok_or_else(|| io::Error::other("unknown configured target"))?
-        },
-        None => default_target(&name),
-    };
+    let target =
+        TargetId::find(TARGET).ok_or_else(|| io::Error::other("unknown configured target"))?;
     run(target, &name)
 }
 
