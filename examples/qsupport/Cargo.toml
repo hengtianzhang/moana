@@ -1,0 +1,18 @@
+[package]
+name = "qsupport"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Moana QEMU 示例的启动资源和线程配置辅助库"
+publish = false
+
+[dependencies]
+qruntime.workspace = true
+
+moana_std.workspace = true
+
+[lints]
+workspace = true

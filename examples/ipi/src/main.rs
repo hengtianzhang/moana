@@ -1,0 +1,125 @@
+//! 每核根据启动拓扑配置 SGI，分别发往自己、下一个核和全体参与核。
+
+#![no_std]
+#![cfg_attr(not(test), no_main)]
+#![feature(const_trait_impl, integer_widen_truncate)]
+
+use core::sync::atomic::{AtomicU64, Ordering};
+
+use moana_std::boot::InitialCap;
+use moana_std::cap::{self, Cap, CapRights, IpiNumber, IrqHandler, Notification, ObjectType};
+use moana_std::ipc::MessageInfo;
+use moana_std::moa::sizes::Sizes;
+use moana_std::sched;
+use qsupport::{Setup, shared_page};
+
+const SGI: u64 = 13;
+const BADGE: u64 = 0x04;
+
+#[moana_std::main]
+fn main() {
+    // SAFETY: 启动配置为本例保留 SGI 13 和初始为零的协调页。
+    let (cpu, cpus) = unsafe { demonstrate() };
+    qruntime::print_in_cpu_order(|| {
+        qruntime::println!("CPU{cpu} delivered SGI {SGI} to itself and a mask of {cpus} CPUs");
+        if cpus > 1 {
+            qruntime::println!("  single remote target CPU{}", (cpu + 1) % cpus);
+        }
+    });
+}
+
+unsafe fn demonstrate() -> (u64, u64) {
+    // SAFETY: 每核独占本地处理器和通知，全体核通过单调的轮次计数协调。
+    unsafe {
+        let mut setup = Setup::new();
+        let online = &shared_page(&mut setup, usize::SZ_32M)[0];
+        let cpu = u64::from(setup.info.cpuid);
+        let cpus = setup.info.cpu_count;
+        let next = (cpu + 1) % cpus;
+        let irq = Cap::from(InitialCap::IrqControl.value());
+        let handler = setup.object(ObjectType::IrqHandler, 0);
+        let notification = setup.object(ObjectType::Notification, 0);
+        let receive_cap = setup.badge(notification, CapRights::WRITE, BADGE);
+        cap::irq_control_configure_handler(irq, handler, SGI).expect("configure SGI");
+        cap::irq_handler_set_notification(handler, receive_cap).expect("bind IPI notification");
+        cap::irq_handler_ack(handler).expect("enable SGI");
+
+        let own = setup.object(ObjectType::IpiSignal, 0);
+        let remote = setup.object(ObjectType::IpiSignal, 0);
+        let all = setup.object(ObjectType::IpiSignal, 0);
+        let number = IpiNumber::try_from(SGI).unwrap();
+        let bits = u64::from(u64::BITS);
+        let count = usize::try_from(cpus.div_ceil(bits)).unwrap();
+        let mut mask = [0; MessageInfo::MAX_MRS.truncate::<u16>() as usize - 1];
+        for (signal, target) in [(own, cpu), (remote, next)] {
+            let word = usize::try_from(target / bits).unwrap();
+            mask[word] = 1 << (target % bits);
+            cap::irq_control_configure_ipi_signal(irq, signal, number, &mask[..count])
+                .expect("configure single-target mask");
+            mask[word] = 0;
+        }
+        mask[..count].fill(u64::MAX);
+        mask[count - 1] >>= (bits - cpus % bits) % bits;
+        cap::irq_control_configure_ipi_signal(irq, all, number, &mask[..count])
+            .expect("configure group mask");
+
+        let mut arrived = 0;
+        sync(online, &mut arrived, cpus);
+        for source in 0..cpus {
+            if source == cpu {
+                cap::ipi_signal(own);
+            }
+            check_round(online, &mut arrived, cpus, handler, notification, source == cpu);
+        }
+        if cpus > 1 {
+            for source in 0..cpus {
+                if source == cpu {
+                    cap::ipi_signal(remote);
+                }
+                check_round(
+                    online,
+                    &mut arrived,
+                    cpus,
+                    handler,
+                    notification,
+                    (source + 1) % cpus == cpu,
+                );
+            }
+        }
+        for source in 0..cpus {
+            if source == cpu {
+                cap::ipi_signal(all);
+            }
+            check_round(online, &mut arrived, cpus, handler, notification, true);
+        }
+        (cpu, cpus)
+    }
+}
+
+unsafe fn check_round(
+    online: &AtomicU64,
+    arrived: &mut u64,
+    cpus: u64,
+    handler: Cap<IrqHandler>,
+    notification: Cap<Notification>,
+    expected: bool,
+) {
+    // SAFETY: 本核独占中断通知和 handler；第二次会合前没有下一轮发送。
+    unsafe {
+        if expected {
+            assert_eq!(cap::wait(notification).value(), BADGE);
+            cap::irq_handler_ack(handler).expect("acknowledge IPI");
+        }
+        sync(online, arrived, cpus);
+        assert_eq!(cap::try_wait(notification).value(), 0);
+        sync(online, arrived, cpus);
+    }
+}
+
+fn sync(online: &AtomicU64, arrived: &mut u64, cpus: u64) {
+    *arrived += cpus;
+    online.fetch_add(1, Ordering::AcqRel);
+    while online.load(Ordering::Acquire) < *arrived {
+        sched::yield_budget();
+    }
+}

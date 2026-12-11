@@ -1,0 +1,104 @@
+//! 枚举 0–4 个寄存器字，比较阻塞与非阻塞端点收发。
+
+#![no_std]
+#![cfg_attr(not(test), no_main)]
+#![feature(macro_metavar_expr_concat)]
+
+use core::ptr;
+
+use moana_std::boot::InitialCap;
+use moana_std::cap::{self, Cap, CapRights, Notification, ObjectType, Priority};
+use moana_std::ipc::{Endpoint, MessageInfo};
+use moana_std::moa::sizes::Sizes;
+use qsupport::{
+    Setup, Worker, counter, millis, park, receive_registers, send_registers, tick_rate,
+};
+
+const WORDS: [u64; 4] = [10, 20, 30, 40];
+const BADGE: u64 = 7;
+const LABEL: u64 = 11;
+
+struct Transfer {
+    sender: Cap<Endpoint>,
+    done: Cap<Notification>,
+    sent: usize,
+    blocking: bool,
+}
+
+#[moana_std::main]
+fn main() {
+    // SAFETY: 根线程独占端点、目标槽和新建的工作线程。
+    unsafe { demonstrate() };
+    qruntime::print_in_cpu_order(|| {
+        qruntime::println!("CPU{} endpoint badge {BADGE}, words {:?}", qruntime::cpuid(), &WORDS);
+        qruntime::println!(
+            "  send/receive 0–4 words; empty nonblocking operations returned immediately"
+        );
+    });
+}
+
+unsafe fn demonstrate() {
+    // SAFETY: 每轮只有一个工作线程使用端点，挂起后才更改参数。
+    unsafe {
+        let mut setup = Setup::new();
+        let port = setup.object(ObjectType::Endpoint, 0);
+        let mut transfer = Transfer {
+            sender: setup.badge(port, CapRights::WRITE | CapRights::GRANT_REPLY, BADGE),
+            done: setup.object(ObjectType::Notification, 0),
+            sent: 0,
+            blocking: false,
+        };
+        let mut worker = Worker::new(&mut setup, u64::SZ_16M, send);
+        let authority = Cap::from(InitialCap::RootTcb.value());
+        let timeout = tick_rate().nanos_to_ticks_ceil(millis(1000)).unwrap();
+        for sent in 0..=4 {
+            for kept in 0..=4 {
+                transfer.sent = sent;
+                transfer.blocking = false;
+                let header = MessageInfo::new(LABEL, sent as u64);
+                send_registers!(try_send, sent, [transfer.sender.erase(), header], &WORDS);
+                let empty = receive_registers!(try_recv, kept, [port.into()]);
+                assert_eq!(empty.badge.value(), 0);
+
+                // 根线程优先级较高，先进入阻塞接收，再允许发送者运行。
+                cap::tcb_set_priority(worker.tcb, authority, Priority::MIN)
+                    .expect("lower sender priority");
+                worker.start(ptr::from_ref(&transfer) as u64);
+                let message = receive_registers!(recv, kept, [port.into()]);
+                message.check(BADGE, LABEL, &WORDS[..sent], kept);
+                cap::wait(transfer.done);
+                cap::tcb_suspend(worker.tcb).expect("stop nonblocking sender");
+
+                transfer.blocking = true;
+                worker.start(ptr::from_ref(&transfer) as u64);
+                let deadline = counter() + timeout;
+                loop {
+                    worker.run_until_blocked();
+                    let message = receive_registers!(try_recv, kept, [port.into()]);
+                    if message.badge.value() != 0 {
+                        message.check(BADGE, LABEL, &WORDS[..sent], kept);
+                        break;
+                    }
+                    assert!(counter() < deadline, "blocking sender did not enqueue");
+                }
+                cap::wait(transfer.done);
+                cap::tcb_suspend(worker.tcb).expect("stop blocking sender");
+            }
+        }
+    }
+}
+
+fn send(arg: u64) -> ! {
+    // SAFETY: 根线程保活参数，消息只占用寄存器。
+    unsafe {
+        let args = &*(arg as *const Transfer);
+        let header = MessageInfo::new(LABEL, args.sent as u64);
+        if args.blocking {
+            send_registers!(send, args.sent, [args.sender.erase(), header], &WORDS);
+        } else {
+            send_registers!(try_send, args.sent, [args.sender.erase(), header], &WORDS);
+        }
+        cap::signal(args.done);
+    }
+    park()
+}

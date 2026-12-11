@@ -1,0 +1,120 @@
+//! 尝试发送到无人接收的端点，同时在另一个端点等待消息或调用。
+
+#![no_std]
+#![cfg_attr(not(test), no_main)]
+#![feature(macro_metavar_expr_concat)]
+
+use core::ptr;
+
+use moana_std::cap::{self, Cap, CapRights, Notification, ObjectType};
+use moana_std::ipc::{self, Endpoint, MessageInfo, Reply};
+use moana_std::moa::sizes::Sizes;
+use qsupport::{Setup, Worker, exchange_registers, park, send_registers};
+
+const OUT: [u64; 4] = [100, 200, 300, 400];
+const IN: [u64; 4] = [7, 8, 9, 10];
+const BADGE: u64 = 0x55;
+const LABEL: u64 = 77;
+
+struct Exchange {
+    dropped: Cap<Endpoint>,
+    incoming: Cap<Endpoint>,
+    reply: Cap<Reply>,
+    done: Cap<Notification>,
+    sent: usize,
+    received: usize,
+    reply_expected: bool,
+}
+
+#[moana_std::main]
+fn main() {
+    // SAFETY: 根线程独占建好的通信对象和工作线程。
+    unsafe { demonstrate() };
+    qruntime::print_in_cpu_order(|| {
+        qruntime::println!(
+            "CPU{} outgoing message dropped; incoming {:?} arrived with badge {BADGE:#x}",
+            qruntime::cpuid(),
+            &IN
+        );
+        qruntime::println!("  receive also preserved the reply relationship for calls");
+    });
+}
+
+unsafe fn demonstrate() {
+    // SAFETY: sender 与 incoming 指向同一端点，dropped 始终无接收线程。
+    unsafe {
+        let mut setup = Setup::new();
+        let mut args = Exchange {
+            dropped: setup.object(ObjectType::Endpoint, 0),
+            incoming: setup.object(ObjectType::Endpoint, 0),
+            reply: setup.object(ObjectType::Reply, 0),
+            done: setup.object(ObjectType::Notification, 0),
+            sent: 0,
+            received: 0,
+            reply_expected: false,
+        };
+        let incoming = setup.badge(args.incoming, CapRights::ALL, BADGE);
+        let outgoing = setup.badge(args.dropped, CapRights::WRITE | CapRights::GRANT_REPLY, 0x90);
+        let empty_test = args.dropped;
+        args.dropped = outgoing;
+        let mut worker = Worker::new(&mut setup, u64::SZ_16M, exchange);
+        for sent in 0..=4 {
+            for received in 0..=4 {
+                args.sent = sent;
+                args.received = received;
+                for reply_expected in [false, true] {
+                    args.reply_expected = reply_expected;
+                    worker.start(ptr::from_ref(&args) as u64);
+                    worker.run_until_blocked();
+                    let (badge, _) = ipc::try_recv0(empty_test.into());
+                    assert_eq!(badge.value(), 0);
+                    let header = MessageInfo::new(LABEL, received as u64);
+                    if reply_expected {
+                        let response = exchange_registers!(
+                            call,
+                            _,
+                            received,
+                            1,
+                            [incoming.erase(), header],
+                            &IN
+                        );
+                        response.check(0, 1, &[received as u64], 1);
+                    } else {
+                        send_registers!(send, received, [incoming.erase(), header], &IN);
+                        cap::wait(args.done);
+                    }
+                    cap::tcb_suspend(worker.tcb).expect("stop exchange worker");
+                }
+            }
+        }
+    }
+}
+
+fn exchange(arg: u64) -> ! {
+    // SAFETY: 根线程保活参数，回复对象只用于需要回复的分支。
+    unsafe {
+        let args = &*(arg as *const Exchange);
+        let header = MessageInfo::new(0, args.sent as u64);
+        let (sent, received) = (args.sent, args.received);
+        let port = args.incoming.into();
+        let target = args.dropped.erase();
+        if args.reply_expected {
+            let request = exchange_registers!(
+                try_send,
+                _recv_call,
+                sent,
+                received,
+                [port, header, args.reply, target],
+                &OUT
+            );
+            request.check(BADGE, LABEL, &IN[..received], received);
+            ipc::reply1(args.reply, MessageInfo::new(1, 1), received as u64);
+        } else {
+            let message =
+                exchange_registers!(try_send, _recv, sent, received, [port, header, target], &OUT);
+            message.check(BADGE, LABEL, &IN[..received], received);
+            cap::signal(args.done);
+        }
+    }
+    park()
+}

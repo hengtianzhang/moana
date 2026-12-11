@@ -1,0 +1,20 @@
+[package]
+name = "irq_uart"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "演示 PL011 SPI 通知和确认的 QEMU 示例"
+publish = false
+build = "../build.rs"
+
+[dependencies]
+moana_std.workspace = true
+
+[build-dependencies]
+moalinker_std.workspace = true
+
+[lints]
+workspace = true

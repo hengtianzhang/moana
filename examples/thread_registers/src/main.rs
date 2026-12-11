@@ -1,0 +1,90 @@
+//! 通过 IPC buffer 读取、修改并在两个线程之间选择性复制用户寄存器。
+
+#![no_std]
+#![cfg_attr(not(test), no_main)]
+
+use core::mem::offset_of;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+use moana_std::cap::{
+    self, Cap, CopyRegistersFlags, ObjectType, ReadRegistersFlags, UserContext, WriteRegistersFlags,
+};
+use moana_std::ipc::{self, IpcBuffer};
+use moana_std::moa::sizes::Sizes;
+use moana_std::tls::thread_rodata;
+use qsupport::Setup;
+
+const X0: u64 = offset_of!(UserContext, x) as u64 / size_of::<u64>() as u64;
+const THREAD_TAG: u64 = offset_of!(UserContext, tpidrro_el0) as u64 / size_of::<u64>() as u64;
+
+static DONE_SLOT: AtomicU64 = AtomicU64::new(0);
+
+#[moana_std::main]
+fn main() {
+    // SAFETY: 根线程独占两个 TCB，配置完现场后才允许目标线程执行。
+    unsafe {
+        let mut setup = Setup::new();
+        let source = setup.object(ObjectType::Tcb, 0);
+        let target = setup.object(ObjectType::Tcb, 0);
+        let ipc = ipc::ipc_buffer();
+        assert_eq!(
+            cap::tcb_read_registers(source, ReadRegistersFlags::SUSPEND_SOURCE, X0, 2)
+                .expect("read initial context"),
+            2,
+        );
+        assert_eq!(IpcBuffer::from_ptr(ipc).mr(0), UserContext::ZERO.x[0]);
+        assert_eq!(IpcBuffer::from_ptr(ipc).mr(1), UserContext::ZERO.x[1]);
+
+        IpcBuffer::from_ptr(ipc).set_mr(0, 0x1234);
+        IpcBuffer::from_ptr(ipc).set_mr(1, 0x5678);
+        cap::tcb_write_registers(source, WriteRegistersFlags::empty(), X0, 2).expect("write x0/x1");
+        IpcBuffer::from_ptr(ipc).set_mr(1, 0x9abc);
+        cap::tcb_write_registers(target, WriteRegistersFlags::empty(), X0 + 1, 1)
+            .expect("set target x1");
+        cap::tcb_copy_registers(target, source, CopyRegistersFlags::SUSPEND_SOURCE, X0, 1)
+            .expect("copy only x0");
+        cap::tcb_read_registers(target, ReadRegistersFlags::empty(), X0, 2).expect("read target");
+        assert_eq!(IpcBuffer::from_ptr(ipc).mr(0), 0x1234);
+        assert_eq!(IpcBuffer::from_ptr(ipc).mr(1), 0x9abc);
+
+        let tag = usize::try_from(THREAD_TAG).unwrap();
+        IpcBuffer::from_ptr(ipc).set_mr(tag, 0xcafe);
+        cap::tcb_write_registers(source, WriteRegistersFlags::empty(), THREAD_TAG, 1)
+            .expect("write TPIDRRO_EL0");
+        cap::tcb_copy_registers(target, source, CopyRegistersFlags::empty(), THREAD_TAG, 1)
+            .expect("copy TPIDRRO_EL0");
+        cap::tcb_read_registers(target, ReadRegistersFlags::empty(), THREAD_TAG, 1)
+            .expect("read TPIDRRO_EL0");
+        assert_eq!(IpcBuffer::from_ptr(ipc).mr(tag), 0xcafe);
+
+        let done = setup.object(ObjectType::Notification, 0);
+        DONE_SLOT.store(done.value(), Ordering::Relaxed);
+        let config = setup.thread_config(u64::SZ_16M, verify_running as *const () as u64, 0);
+        cap::tcb_configure(target, &config).expect("configure copy target");
+        setup.bind_fp(target);
+        setup.bind_timeslice(target);
+        cap::tcb_copy_registers(
+            target,
+            source,
+            CopyRegistersFlags::SUSPEND_SOURCE | CopyRegistersFlags::RESUME_TARGET,
+            X0,
+            1,
+        )
+        .expect("copy x0 and resume target");
+        cap::wait(done);
+        cap::tcb_suspend(target).expect("stop copy target");
+    }
+    qruntime::print_in_cpu_order(|| {
+        qruntime::println!("CPU{}  thread_registers: PASS", qruntime::cpuid());
+    });
+}
+
+fn verify_running(arg: u64) -> ! {
+    assert_eq!(arg, 0x1234);
+    assert_eq!(thread_rodata(), 0xcafe);
+    // SAFETY: 根线程保活完成通知，且等到信号后才会挂起本线程。
+    unsafe { cap::signal(Cap::from(DONE_SLOT.load(Ordering::Relaxed))) };
+    loop {
+        core::hint::spin_loop();
+    }
+}

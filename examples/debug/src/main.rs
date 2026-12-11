@@ -1,0 +1,135 @@
+//! 配置硬件指令断点、数据观察点和单步，读取专用调试端点上的故障。
+
+#![no_std]
+#![cfg_attr(not(test), no_main)]
+
+use core::sync::atomic::AtomicU64;
+
+use moana_std::cap::{
+    self, BreakpointAccess, BreakpointSize, BreakpointSpec, BreakpointState, BreakpointType,
+    CapRights, ObjectType,
+};
+use moana_std::fault::{self, DebugFault};
+use moana_std::moa::sizes::Sizes;
+use qsupport::Setup;
+
+static WATCHED: AtomicU64 = AtomicU64::new(0);
+
+const DEBUG_BADGE: u64 = 0x41;
+const STEP_COUNT: u64 = 2;
+
+#[moana_std::main]
+fn main() {
+    qruntime::print_in_cpu_order(|| {
+        // SAFETY: 根线程独占示例线程的调试上下文和回复关系。
+        unsafe { demonstrate() };
+    });
+}
+
+unsafe fn demonstrate() {
+    let (code, watch, step) = probes();
+    let address = &raw const WATCHED as u64;
+    // SAFETY: 指令入口和观察地址由本镜像提供，工作线程只在根线程的监督下运行。
+    unsafe {
+        let mut setup = Setup::new();
+        let object = setup.object(ObjectType::DebugContext, 0);
+        let thread = setup.object(ObjectType::Tcb, 0);
+        let endpoint = setup.object(ObjectType::Endpoint, 0);
+        let delivery = setup.badge(endpoint, CapRights::ALL, DEBUG_BADGE);
+        let reply = setup.object(ObjectType::Reply, 0);
+        let mut config = setup.thread_config(u64::SZ_16M, code, address);
+        setup.bind_timeslice(thread);
+        setup.bind_fp(thread);
+        cap::tcb_set_debug_endpoint(thread, delivery).expect("set dedicated debug endpoint");
+        cap::debug_bind(object, thread).expect("bind debug context");
+
+        qruntime::println!("CPU{} debug endpoint badge {DEBUG_BADGE:#x}", qruntime::cpuid());
+        let specs = [
+            (
+                code,
+                BreakpointSpec::Instruction { addr: code },
+                BreakpointState::Instruction { addr: code },
+                BreakpointType::Instruction,
+                code,
+            ),
+            (
+                watch,
+                BreakpointSpec::Data {
+                    addr: address,
+                    size: BreakpointSize::BYTES_8,
+                    access: BreakpointAccess::Write,
+                },
+                BreakpointState::Data {
+                    addr: address,
+                    size: BreakpointSize::BYTES_8,
+                    access: BreakpointAccess::Write,
+                },
+                BreakpointType::Data,
+                address,
+            ),
+            (
+                step,
+                BreakpointSpec::SingleStep { count: STEP_COUNT },
+                BreakpointState::SingleStep { remaining: STEP_COUNT },
+                BreakpointType::SingleStep,
+                step + 4 * STEP_COUNT,
+            ),
+        ];
+        for (entry, spec, state, kind, hit) in &specs {
+            config.pc = *entry;
+            cap::tcb_configure(thread, &config).expect("configure probe");
+            let id = cap::debug_set_breakpoint(object, spec).expect("install breakpoint");
+            assert_eq!(&cap::debug_get_breakpoint(object, id).expect("query breakpoint"), state);
+            cap::tcb_resume(thread).expect("run probe");
+            let (badge, observed) =
+                fault::recv_fault_debug(endpoint, reply).expect("receive debug event");
+            assert_eq!(badge.value(), DEBUG_BADGE);
+            verify(&observed, *kind, *hit, id.value());
+            cap::tcb_suspend(thread).expect("stop probe");
+            cap::debug_unset_breakpoint(object, id).expect("remove breakpoint");
+            assert!(cap::debug_get_breakpoint(object, id).is_err());
+        }
+        cap::debug_unbind(object).expect("unbind debug context");
+    }
+}
+
+fn verify(event: &DebugFault, kind: BreakpointType, address: u64, id: u64) {
+    assert_eq!((event.kind, event.address, event.id.value()), (kind, address, id));
+    qruntime::println!(
+        "  {:?} id={} at {:#x}, PC={:#x}",
+        event.kind,
+        event.id.value(),
+        event.address,
+        event.pc
+    );
+}
+
+#[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = ""))]
+core::arch::global_asm!(
+    ".pushsection .text.debug_probes, \"ax\"",
+    ".p2align 2",
+    "debug_instruction: nop",
+    "1: b 1b",
+    "debug_watch: str xzr, [x0]",
+    "1: b 1b",
+    "debug_step: nop",
+    "nop",
+    "nop",
+    "1: b 1b",
+    ".popsection",
+);
+
+fn probes() -> (u64, u64, u64) {
+    core::cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
+            unsafe extern "C" {
+                fn debug_instruction();
+                fn debug_watch();
+                fn debug_step();
+            }
+            (debug_instruction as *const () as u64, debug_watch as *const () as u64,
+                debug_step as *const () as u64)
+        }
+        _ => { unreachable!() }
+    }
+}

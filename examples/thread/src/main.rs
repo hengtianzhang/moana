@@ -1,0 +1,87 @@
+//! 配置普通线程的栈、能力空间、地址空间和 IPC buffer。
+
+#![no_std]
+#![cfg_attr(not(test), no_main)]
+
+use core::ptr;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+use moana_std::cap::{self, Cap, Notification, ObjectType};
+use moana_std::ipc::{self, Endpoint, IpcBuffer, MessageInfo};
+use moana_std::moa::sizes::Sizes;
+use qsupport::Setup;
+
+const STACK: u64 = u64::SZ_16M;
+const BUFFER: u64 = STACK + u64::SZ_4K;
+const TAIL: u64 = 0x7654;
+
+struct WorkerArgs {
+    ready: Cap<Notification>,
+    port: Cap<Endpoint>,
+    entry_arg: AtomicU64,
+    received: AtomicU64,
+}
+
+#[moana_std::main]
+fn main() {
+    // SAFETY: 根线程独占新 TCB、栈、消息缓冲区和能力槽。
+    unsafe { demonstrate() };
+    qruntime::print_in_cpu_order(|| qruntime::println!("CPU{}  thread: PASS", qruntime::cpuid()));
+}
+
+unsafe fn demonstrate() {
+    // SAFETY: 参数和映射保持有效，直至根线程挂起工作线程。
+    unsafe {
+        let mut setup = Setup::new();
+        let args = WorkerArgs {
+            ready: setup.object(ObjectType::Notification, 0),
+            port: setup.object(ObjectType::Endpoint, 0),
+            entry_arg: AtomicU64::new(0),
+            received: AtomicU64::new(0),
+        };
+        let arg = ptr::from_ref(&args) as u64;
+        let worker = setup.object(ObjectType::Tcb, 0);
+        let config = setup.thread_config(STACK, receive as *const () as u64, arg);
+        let frame = setup.page(BUFFER);
+        IpcBuffer::init(BUFFER as *mut IpcBuffer);
+
+        cap::tcb_configure(worker, &config).expect("configure thread");
+        cap::tcb_set_cnode(worker, config.cnode, config.cnode_data).expect("set CSpace");
+        cap::tcb_set_vspace(worker, config.vspace).expect("set VSpace");
+        cap::tcb_set_ipc_buffer(worker, BUFFER, frame).expect("set IPC buffer");
+        setup.bind_fp(worker);
+        setup.bind_timeslice(worker);
+        cap::tcb_resume(worker).expect("start worker");
+        cap::wait(args.ready);
+        assert_eq!(args.entry_arg.load(Ordering::Acquire), arg);
+
+        cap::tcb_suspend(worker).expect("suspend worker");
+        let message = MessageInfo::new(0, 5);
+        IpcBuffer::from_ptr(ipc::ipc_buffer()).set_mr(4, TAIL);
+        ipc::try_send4(args.port.erase(), message, 1, 2, 3, 4);
+        assert_eq!(args.received.load(Ordering::Acquire), 0);
+        cap::tcb_resume(worker).expect("resume worker");
+        ipc::send4(args.port.erase(), message, 1, 2, 3, 4);
+        cap::wait(args.ready);
+        assert_eq!(args.received.load(Ordering::Acquire), TAIL);
+        cap::tcb_suspend(worker).expect("stop worker");
+    }
+}
+
+fn receive(arg: u64) -> ! {
+    // SAFETY: 根线程保活参数与映射，IPC buffer 只由本线程和内核访问。
+    unsafe {
+        let args = &*(arg as *const WorkerArgs);
+        args.entry_arg.store(arg, Ordering::Release);
+        cap::signal(args.ready);
+        let (_, info, a, b, c, d) = ipc::recv4(args.port.into());
+        assert_eq!(info.nr_mrs(), 5);
+        assert_eq!((a, b, c, d), (1, 2, 3, 4));
+        let tail = IpcBuffer::from_ptr(BUFFER as *mut IpcBuffer).mr(4);
+        args.received.store(tail, Ordering::Release);
+        cap::signal(args.ready);
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+}

@@ -77,6 +77,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 
 [[package]]
+name = "cache"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -141,6 +151,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpu_hotplug"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "cpu_suspend"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "cspace"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "debug"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
 name = "encode_unicode"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -159,6 +209,26 @@ dependencies = [
  "moalinker_std",
  "moana_std",
  "qruntime",
+]
+
+[[package]]
+name = "fault_handler"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "fault_timeout"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
 ]
 
 [[package]]
@@ -227,6 +297,84 @@ dependencies = [
  "unicode-width",
  "unit-prefix",
  "web-time",
+]
+
+[[package]]
+name = "ipc_buffer"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "ipc_call_reply"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "ipc_cancel"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "ipc_caps"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "ipc_exchange"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "ipc_send_recv"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "ipi"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "irq_uart"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
 ]
 
 [[package]]
@@ -516,6 +664,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "notification"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
 name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -568,6 +726,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "qsupport"
+version = "0.9.0"
+dependencies = [
+ "moana_std",
+ "qruntime",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -581,6 +747,46 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "sched_budget"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "sched_domains"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "sched_donation"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "sched_priority"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
 
 [[package]]
 name = "serde"
@@ -635,6 +841,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "shared_memory"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -666,6 +882,67 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "system_off"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "system_reset"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "thread"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "thread_fp"
+version = "0.9.0"
+dependencies = [
+ "moa_uapi",
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "thread_registers"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "thread_tls"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
 ]
 
 [[package]]
@@ -739,10 +1016,41 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "81e544489bf3d8ef66c953931f56617f423cd4b5494be343d9b9d3dda037b9a3"
 
 [[package]]
+name = "untyped"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
 name = "utf8parse"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
+
+[[package]]
+name = "vm_asid"
+version = "0.9.0"
+dependencies = [
+ "moa_uapi",
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
+
+[[package]]
+name = "vm_mapping"
+version = "0.9.0"
+dependencies = [
+ "moalinker_std",
+ "moana_std",
+ "qruntime",
+ "qsupport",
+]
 
 [[package]]
 name = "wasm-bindgen"

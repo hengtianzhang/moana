@@ -1,0 +1,142 @@
+//! 将调用者的预算交给被动服务线程，并从 Notification 借出独立预算。
+
+#![no_std]
+#![cfg_attr(not(test), no_main)]
+
+use core::{hint, ptr};
+
+use moana_std::boot::InitialCap;
+use moana_std::cap::{self, Cap, Error, Notification, ObjectType, SchedContext};
+use moana_std::ipc::{self, Endpoint, MessageInfo, Reply};
+use moana_std::moa::sizes::Sizes;
+use qsupport::Setup;
+
+const READY: MessageInfo = MessageInfo::new(0, 0);
+const REQUEST: MessageInfo = MessageInfo::new(1, 1);
+const RESPONSE: MessageInfo = MessageInfo::new(2, 1);
+
+struct ServerArgs {
+    ready: Cap<Notification>,
+    endpoint: Cap<Endpoint>,
+    reply: Cap<Reply>,
+    client_sc: Cap<SchedContext>,
+}
+
+struct WaiterArgs {
+    ready: Cap<Notification>,
+    source: Cap<Notification>,
+    done: Cap<Notification>,
+}
+
+#[moana_std::main]
+fn main() {
+    // SAFETY: 本核独占示例的 IPC 对象、线程及调度能力。
+    unsafe {
+        let mut setup = Setup::new();
+        call_server(&mut setup);
+        notify_waiter(&mut setup);
+    }
+    qruntime::print_in_cpu_order(|| {
+        qruntime::println!("CPU{}  sched_donation: PASS", qruntime::cpuid());
+    });
+}
+
+unsafe fn call_server(setup: &mut Setup) {
+    // SAFETY: 参数与对象保持有效，直至根线程停止服务线程。
+    unsafe {
+        let args = ServerArgs {
+            ready: setup.object(ObjectType::Notification, 0),
+            endpoint: setup.object(ObjectType::Endpoint, 0),
+            reply: setup.object(ObjectType::Reply, 0),
+            client_sc: Cap::from(InitialCap::RootSchedContext.value()),
+        };
+        let server = setup.object(ObjectType::Tcb, 0);
+        let config = setup.thread_config(
+            u64::SZ_16M,
+            serve as *const () as u64,
+            ptr::from_ref(&args) as u64,
+        );
+        cap::tcb_configure(server, &config).expect("configure server");
+        setup.bind_fp(server);
+        let bootstrap = setup.bind_timeslice(server);
+        cap::tcb_resume(server).expect("start server");
+        cap::wait(args.ready);
+        cap::sched_context_unbind(bootstrap).expect("make endpoint server passive");
+
+        for request in [6, 17] {
+            let (_, response, value) = ipc::call1_1(args.endpoint.erase(), REQUEST, request);
+            assert_eq!(response, RESPONSE);
+            assert_eq!(value, request + 1);
+        }
+        cap::tcb_suspend(server).expect("stop server");
+    }
+}
+
+fn serve(arg: u64) -> ! {
+    // SAFETY: 根线程独占对象的配置，服务线程只在已建立 Reply 时使用它。
+    unsafe {
+        let args = &*(arg as *const ServerArgs);
+        let (_, mut header, mut value) =
+            ipc::try_send0_recv_call1(args.endpoint.into(), READY, args.reply, args.ready.erase());
+        loop {
+            assert_eq!(header, REQUEST);
+            assert_eq!(cap::sched_context_unbind(args.client_sc), Err(Error::IllegalOperation));
+            (_, header, value) =
+                ipc::reply1_recv_call1(args.endpoint.into(), RESPONSE, args.reply, value + 1);
+        }
+    }
+}
+
+unsafe fn notify_waiter(setup: &mut Setup) {
+    // SAFETY: 新 SC 初期由工作线程启动使用，随后只从指定 Notification 借出。
+    unsafe {
+        let args = WaiterArgs {
+            ready: setup.object(ObjectType::Notification, 0),
+            source: setup.object(ObjectType::Notification, 0),
+            done: setup.object(ObjectType::Notification, 0),
+        };
+        let waiter = setup.object(ObjectType::Tcb, 0);
+        let config = setup.thread_config(
+            u64::SZ_16M + u64::SZ_4K,
+            wait_twice as *const () as u64,
+            ptr::from_ref(&args) as u64,
+        );
+        cap::tcb_configure(waiter, &config).expect("configure passive waiter");
+        setup.bind_fp(waiter);
+        let sc = setup.bind_timeslice(waiter);
+        cap::sched_context_bind(sc, args.source.into()).expect("also bind SC to Notification");
+        cap::tcb_resume(waiter).expect("start waiting thread");
+        cap::wait(args.ready);
+        // 首次阻塞把 SC 还给 Notification，此时只保留通知绑定。
+        assert_eq!(
+            cap::sched_context_unbind_object(sc, waiter.into()),
+            Err(Error::IllegalOperation)
+        );
+        for _ in 0..2 {
+            cap::signal(args.source);
+            cap::wait(args.done);
+        }
+        cap::tcb_suspend(waiter).expect("stop waiter");
+        cap::sched_context_unbind_object(sc, args.source.into())
+            .expect("remove Notification binding");
+        assert_eq!(
+            cap::sched_context_unbind_object(sc, args.source.into()),
+            Err(Error::IllegalOperation),
+        );
+        cap::sched_context_unbind(sc).expect("unbind remaining associations");
+    }
+}
+
+fn wait_twice(arg: u64) -> ! {
+    // SAFETY: 根线程保活参数，发送和接收对应同一组已分配的通知。
+    unsafe {
+        let args = &*(arg as *const WaiterArgs);
+        ipc::try_send0_recv0(args.source.into(), READY, args.ready.erase());
+        for _ in 0..2 {
+            ipc::try_send0_recv0(args.source.into(), READY, args.done.erase());
+        }
+        loop {
+            hint::spin_loop();
+        }
+    }
+}

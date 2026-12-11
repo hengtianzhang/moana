@@ -35,6 +35,7 @@ moa_uapi = { path = "crates/moa_uapi", version = "0.9", default-features = false
 
 # examples
 qruntime = { path = "examples/qruntime", version = "0.9", default-features = false }
+qsupport = { path = "examples/qsupport", version = "0.9", default-features = false }
 
 # macros
 moa_rt_ldr_macros = { path = "macros/moa_rt_ldr_macros", version = "0.9", default-features = false }

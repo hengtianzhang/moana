@@ -1,0 +1,23 @@
+[package]
+name = "cache"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "演示数据与指令缓存维护的 QEMU 示例"
+publish = false
+build = "../build.rs"
+
+[dependencies]
+qruntime.workspace = true
+qsupport.workspace = true
+
+moana_std.workspace = true
+
+[build-dependencies]
+moalinker_std.workspace = true
+
+[lints]
+workspace = true
