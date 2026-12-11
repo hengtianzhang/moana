@@ -15,6 +15,8 @@ use super::setup::{CONSOLE_BASE, Setup, ring_address};
 static CLIENT: InitOnce<Client> = InitOnce::uninit();
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 
+static PRINT_ROUND: AtomicU32 = AtomicU32::new(0);
+
 #[used]
 #[cfg_attr(
     all(target_arch = "aarch64", target_os = "none", target_abi = ""),
@@ -34,6 +36,8 @@ struct Control {
     ready: AtomicBool,
     skip_shutdown: AtomicBool,
     finished: AtomicU32,
+    print_arrived: AtomicU32,
+    print_turn: AtomicU32,
 }
 
 struct Client {
@@ -113,6 +117,29 @@ pub fn flush() {
     while ring.tail().wrapping_sub(wanted) >= 1 << (u32::BITS - 1) {
         sched::yield_budget();
     }
+}
+
+/// 等所有根任务到达后，按逻辑核号执行各核的打印回调。
+/// 每核的回调输出写入 UART 后才轮到下一核。
+/// 各核的根线程须按相同顺序调用。
+pub fn print_in_cpu_order(print: impl FnOnce()) {
+    let client = client();
+    let control = client.control;
+    let round = PRINT_ROUND.fetch_add(1, Ordering::Relaxed);
+    let first = round.wrapping_mul(client.cpu_count);
+    let end = first.wrapping_add(client.cpu_count);
+    let turn = first.wrapping_add(client.cpuid);
+
+    control.print_arrived.fetch_add(1, Ordering::AcqRel);
+    while control.print_arrived.load(Ordering::Acquire).wrapping_sub(end) >= 1 << (u32::BITS - 1) {
+        sched::yield_budget();
+    }
+    while control.print_turn.load(Ordering::Acquire) != turn {
+        sched::yield_budget();
+    }
+    print();
+    flush();
+    control.print_turn.store(turn.wrapping_add(1), Ordering::Release);
 }
 
 /// 关闭本次运行的自动关机。任一核在根任务返回前调用即可。

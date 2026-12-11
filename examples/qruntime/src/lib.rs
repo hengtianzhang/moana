@@ -22,4 +22,4 @@ mod uart;
 
 #[doc(hidden)]
 pub use console::__write;
-pub use console::{cpuid, dropped, first_free_slot, flush, skip_auto_shutdown};
+pub use console::{cpuid, dropped, first_free_slot, flush, print_in_cpu_order, skip_auto_shutdown};
