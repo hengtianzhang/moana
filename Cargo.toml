@@ -33,6 +33,9 @@ moa_time = { path = "crates/moa_time", version = "0.9", default-features = false
 moa_types = { path = "crates/moa_types", version = "0.9", default-features = false }
 moa_uapi = { path = "crates/moa_uapi", version = "0.9", default-features = false }
 
+# examples
+qruntime = { path = "examples/qruntime", version = "0.9", default-features = false }
+
 # macros
 moa_rt_ldr_macros = { path = "macros/moa_rt_ldr_macros", version = "0.9", default-features = false }
 moa_rt_macros = { path = "macros/moa_rt_macros", version = "0.9", default-features = false }

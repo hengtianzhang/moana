@@ -1,7 +1,7 @@
 //! 从无类型内存派生内核对象，直接按 UAPI 编码并调用 `sys`。
 
-use moa_uapi::{Cap, IpcBuffer, MessageInfo, UntypedOp};
-pub use moa_uapi::{ObjectType, Untyped};
+use moa_uapi::{Cap, IpcBuffer, MessageInfo};
+pub use moa_uapi::{ObjectType, Untyped, UntypedOp};
 
 use super::cnode::CapPath;
 use super::error::{Error, Result, decode_status};

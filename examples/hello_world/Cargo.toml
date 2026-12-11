@@ -10,6 +10,8 @@ description = "在 QEMU 串口输出问候语并关机的 Moana 根任务示例"
 publish = false
 
 [dependencies]
+qruntime.workspace = true
+
 moana_std.workspace = true
 
 [build-dependencies]

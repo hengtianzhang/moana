@@ -86,7 +86,7 @@ pub use tcb::{
     tcb_set_ipc_buffer, tcb_set_mc_priority, tcb_set_priority, tcb_set_timeout_endpoint,
     tcb_set_vspace, tcb_suspend, tcb_unbind_notification, tcb_write_registers,
 };
-pub use untyped::{ObjectType, Untyped, untyped_retype};
+pub use untyped::{ObjectType, Untyped, UntypedOp, untyped_retype};
 pub use vspace::{
     VSpace, vspace_clean_data, vspace_clean_invalidate_data, vspace_invalidate_data,
     vspace_unify_instruction,
