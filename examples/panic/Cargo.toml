@@ -8,6 +8,7 @@ rust-version.workspace = true
 repository.workspace = true
 description = "演示 Moana 自定义 panic 回调与默认取指故障的 QEMU 示例"
 publish = false
+build = "../build.rs"
 
 [dependencies]
 qruntime.workspace = true

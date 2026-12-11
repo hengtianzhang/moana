@@ -8,6 +8,7 @@ rust-version.workspace = true
 repository.workspace = true
 description = "演示 Moana 程序析构与退出回调的 QEMU 示例"
 publish = false
+build = "../build.rs"
 
 [dependencies]
 qruntime.workspace = true

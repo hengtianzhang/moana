@@ -8,6 +8,7 @@ rust-version.workspace = true
 repository.workspace = true
 description = "读取并显示 Moana 根任务启动信息的 QEMU 示例"
 publish = false
+build = "../build.rs"
 
 [dependencies]
 qruntime.workspace = true
