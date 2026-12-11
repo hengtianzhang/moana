@@ -1,4 +1,6 @@
-//! 枚举 0–4 个寄存器字，比较阻塞与非阻塞端点收发。
+//! 演示使用 0–4 个寄存器字进行阻塞与非阻塞端点收发。
+//!
+//! 分别观察空端点立即返回、接收者先等待和发送者先排队的情形。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -30,9 +32,13 @@ fn main() {
     // SAFETY: 根线程独占端点、目标槽和新建的工作线程。
     unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!("CPU{} endpoint badge {BADGE}, words {:?}", qruntime::cpuid(), &WORDS);
         qruntime::println!(
-            "  send/receive 0–4 words; empty nonblocking operations returned immediately"
+            "CPU{}: Endpoint messages carried badge {BADGE:#x} and words from {:?}",
+            qruntime::cpuid(),
+            &WORDS
+        );
+        qruntime::println!(
+            "  Checked 0–4 register words; empty nonblocking operations returned immediately"
         );
     });
 }
@@ -56,6 +62,7 @@ unsafe fn demonstrate() {
                 transfer.sent = sent;
                 transfer.blocking = false;
                 let header = MessageInfo::new(LABEL, sent as u64);
+                // 先让端点保持为空，验证非阻塞发送不会排队。
                 send_registers!(try_send, sent, [transfer.sender.erase(), header], &WORDS);
                 let empty = receive_registers!(try_recv, kept, [port.into()]);
                 assert_eq!(empty.badge.value(), 0);
@@ -69,6 +76,7 @@ unsafe fn demonstrate() {
                 cap::wait(transfer.done);
                 cap::tcb_suspend(worker.tcb).expect("stop nonblocking sender");
 
+                // 反转顺序，让阻塞发送者先排队，再尝试接收。
                 transfer.blocking = true;
                 worker.start(ptr::from_ref(&transfer) as u64);
                 let deadline = counter() + timeout;

@@ -1,4 +1,6 @@
-//! 展示 CPU0 返回 `Err` 时的退出码，以及其他核返回 `Ok` 时的退出码。
+//! 演示从 `main` 返回 `Result<(), ExitCode>`。
+//!
+//! CPU0 用 `Err` 指定退出码 7，其余核用 `Ok(())` 返回 0。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -10,6 +12,7 @@ qsupport::exit_lifecycle!();
 #[moana_std::main]
 fn main() -> Result<(), ExitCode> {
     exit_lifecycle::enter_main();
+    // 同一个入口在各核返回不同的 Result，观察对应的退出码。
     if qruntime::cpuid() == 0 { Err(ExitCode::from(7)) } else { Ok(()) }
 }
 

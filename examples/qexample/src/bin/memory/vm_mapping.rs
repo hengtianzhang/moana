@@ -1,6 +1,7 @@
-//! 安装页表并映射三种大小的 Frame，最后解除映射和拆除页表。
-//! 启动配置向 CPU0 提供 QEMU `fw_cfg` 设备页。
-//! 一段至少 1 GiB 且以 1 GiB 对齐的共享 RAM 启用 1 GiB 示例。
+//! 演示安装页表、映射 Frame、查询物理地址和拆除映射。
+//!
+//! 4 KiB 页展示只读和禁止执行权限，2 MiB 页展示 Normal Non-cacheable。
+//! Device 映射需要 `fw_cfg` 页，1 GiB 映射需要对齐的连续共享 RAM。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -41,6 +42,7 @@ unsafe fn demonstrate() {
             Err(Error::FailedLookup { .. })
         ));
 
+        // 先补齐上级到下级页表，再挂接 4 KiB Frame。
         let upper = setup.object(ObjectType::PageTable, 0);
         let middle = setup.object(ObjectType::PageTable, 0);
         let lower = setup.object(ObjectType::PageTable, 0);
@@ -51,13 +53,18 @@ unsafe fn demonstrate() {
         cap::page_map(small, space, BASE, rw, VmAttributes::UXN).expect("map writable 4 KiB");
         let physical = cap::page_get_address(small).expect("query 4 KiB frame").value();
         assert_eq!(physical % u64::SZ_4K, 0);
+        qruntime::println!("4 KiB Frame: PA {physical:#x} at VA {BASE:#x}");
         let word = BASE as *mut u64;
         word.write_volatile(CANARY);
+        // 保留数据，将同一个 Frame 改成只读且禁止执行。
         cap::page_unmap(small).expect("unmap writable frame");
         cap::page_map(small, space, BASE, CapRights::READ, VmAttributes::UXN)
             .expect("remap read-only and execute-never");
         assert_eq!(word.read_volatile(), CANARY);
         check_permissions(&mut setup);
+        qruntime::println!(
+            "  Read succeeded; write and instruction fetch raised permission faults"
+        );
 
         let large_va = BASE + u64::SZ_2M;
         cap::page_map(large, space, large_va, rw, VmAttributes::NOCACHE | VmAttributes::UXN)
@@ -68,6 +75,9 @@ unsafe fn demonstrate() {
         assert_eq!(large_word.read_volatile(), CANARY + 1);
         let physical = cap::page_get_address(large).expect("query 2 MiB frame").value();
         assert_eq!(physical % u64::SZ_2M, 0);
+        qruntime::println!(
+            "2 MiB Frame: PA {physical:#x} at VA {large_va:#x}, Normal Non-cacheable"
+        );
 
         let mmio = setup
             .memory
@@ -80,9 +90,11 @@ unsafe fn demonstrate() {
         cap::page_map(device, space, BASE + u64::SZ_4K, CapRights::READ, VmAttributes::DEVICE)
             .expect("map Device frame");
         assert_eq!(cap::page_get_address(device).expect("query device").value(), FW_CFG);
+        qruntime::println!("4 KiB Device mapping: fw_cfg at PA {FW_CFG:#x}");
         cap::page_unmap(device).expect("unmap device");
         cap::page_unmap(small).expect("unmap 4 KiB");
         cap::page_unmap(large).expect("unmap 2 MiB");
+        // 先解除 Frame 映射，再拆除下级页表并重试映射。
         cap::page_table_unmap(lower).expect("remove lower table");
         assert!(matches!(
             cap::page_map(small, space, BASE, rw, VmAttributes::UXN),
@@ -102,13 +114,12 @@ unsafe fn demonstrate() {
             assert_eq!(physical % u64::SZ_1G, 0);
             assert_eq!(word.read_volatile(), 0);
             cap::page_unmap(huge).expect("unmap 1 GiB");
-            qruntime::println!("  1 GiB at {physical:#x}");
+            qruntime::println!("1 GiB Frame: PA {physical:#x} at VA {BASE:#x}");
         } else {
-            qruntime::println!("  1 GiB requires aligned contiguous shared RAM");
+            qruntime::println!("1 GiB mapping skipped: no aligned contiguous shared RAM");
         }
         cap::page_table_unmap(upper).expect("remove upper table");
-        qruntime::println!("  4 KiB read-only and XN faults, 2 MiB Normal NC, 4 KiB Device");
-        qruntime::println!("vm_mapping: PASS");
+        qruntime::println!("Removed Frame mappings and page tables");
     }
 }
 

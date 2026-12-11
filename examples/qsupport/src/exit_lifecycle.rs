@@ -25,7 +25,7 @@ macro_rules! exit_lifecycle {
             extern "C" fn construct() {
                 ::qruntime::skip_auto_shutdown();
                 ::qruntime::print_in_cpu_order(|| {
-                    ::qruntime::println!("CPU{}: ctor", ::qruntime::cpuid());
+                    ::qruntime::println!("CPU{}: ctor (before main)", ::qruntime::cpuid());
                 });
             }
 
@@ -37,13 +37,15 @@ macro_rules! exit_lifecycle {
 
             extern "C" fn destruct() {
                 ::qruntime::print_in_cpu_order(|| {
-                    ::qruntime::println!("CPU{}: fini", ::qruntime::cpuid());
+                    ::qruntime::println!("CPU{}: fini (after main returns)", ::qruntime::cpuid());
                 });
             }
 
             pub(super) fn complete_exit(code: i32) -> ! {
                 let cpu = ::qruntime::cpuid();
-                ::qruntime::print_in_cpu_order(|| ::qruntime::println!("CPU{cpu}: exit({code})"));
+                ::qruntime::print_in_cpu_order(|| {
+                    ::qruntime::println!("CPU{cpu}: exit({code}) callback");
+                });
 
                 // SAFETY: 根任务的启动参数指向有效的 RootBootInfo。
                 let info = unsafe { $crate::boot_info() };

@@ -1,4 +1,6 @@
-//! 展示返回 `ExitCode` 后，退出回调收到的状态。
+//! 演示从 `main` 返回 `ExitCode`。
+//!
+//! 串口依次出现构造、入口、析构和退出回调，回调收到 42。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]

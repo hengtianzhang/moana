@@ -1,4 +1,7 @@
-//! CPU0 管理 CPU1 的下线和上线，CPU1 从原来的 offline 调用继续执行。
+//! 演示由 CPU0 管理 CPU1 的下线和上线。
+//!
+//! CPU1 从原来的 `offline` 调用继续执行，并通过共享页回报结果。
+//! 运行配置须启动至少两个核，并提供 CPU 热插拔能力。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -40,6 +43,7 @@ unsafe fn demonstrate() {
         match u64::from(setup.info.cpuid) {
             0 => manage(control, phase, result, timeout),
             TARGET => {
+                // 先告诉 CPU0 自己已进入示例，再等待下线许可。
                 phase.store(1, Ordering::Release);
                 wait_phase(phase, 2, timeout);
                 let before = core::hint::black_box(21);
@@ -53,6 +57,7 @@ unsafe fn demonstrate() {
                         Err(error) => panic!("offline CPU1: {error}"),
                     }
                 }
+                // 恢复后继续使用下线前的局部值，并发布计算结果。
                 result.store(before * 2, Ordering::Release);
                 phase.store(3, Ordering::Release);
             },

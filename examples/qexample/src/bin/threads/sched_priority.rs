@@ -1,4 +1,6 @@
-//! 调整就绪线程的执行顺序，并核对授权 TCB 的 MCP 上限。
+//! 演示修改两个就绪线程的优先级，交换它们的运行顺序。
+//!
+//! 用受限的授权 TCB 尝试设定更高优先级，观察最大控制优先级限制。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -24,7 +26,13 @@ fn main() {
     // SAFETY: 本核独占新建的线程及其通知对象。
     unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!("CPU{}  sched_priority: PASS (1,2 -> 2,1)", qruntime::cpuid());
+        qruntime::println!(
+            "CPU{}: Worker order was 1, 2; after swapping priorities it was 2, 1",
+            qruntime::cpuid()
+        );
+        qruntime::println!(
+            "  Authority capped at 100 could set 100, but requests for 150 were rejected"
+        );
     });
 }
 
@@ -57,6 +65,7 @@ unsafe fn demonstrate() {
 
         let low = Priority::from(100);
         let high = Priority::from(150);
+        // 先降低授权 TCB 的控制上限，再尝试设置优先级。
         cap::tcb_set_mc_priority(limited, authority, low).expect("limit delegated authority");
         assert_eq!(
             cap::tcb_set_priority(workers[0], limited, high),
@@ -72,6 +81,7 @@ unsafe fn demonstrate() {
         cap::wait(done);
         assert_eq!(ORDER.swap(0, Ordering::AcqRel), 12);
 
+        // 让两个工作线程同时就绪后，交换优先级再观察顺序。
         for arg in &args {
             cap::signal(arg.gate);
         }

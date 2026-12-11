@@ -1,4 +1,6 @@
-//! 收集各核准备状态后，由 CPU0 请求整机电源操作。
+//! 演示通过 `PowerControl` 发起整机关机。
+//!
+//! 所有根任务完成协调后，由 CPU0 请求关机，QEMU 进程退出。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -10,7 +12,8 @@ use qsupport::park;
 #[moana_std::main]
 fn main() -> ! {
     let cpu = qruntime::cpuid();
-    qruntime::print_in_cpu_order(|| qruntime::println!("CPU{cpu} finished its work"));
+    // 先让所有根任务报告就绪，再由 CPU0 发出整机命令。
+    qruntime::print_in_cpu_order(|| qruntime::println!("CPU{cpu}: Ready for shutdown"));
     qruntime::print_in_cpu_order(|| {
         if cpu == 0 {
             qruntime::println!("CPU0 requesting system shutdown via PowerControl");

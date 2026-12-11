@@ -1,5 +1,7 @@
-//! 从 `Frame` 和 `VSpace` 维护缓存，然后执行刚写入的指令。
-//! 提供 `fw_cfg` 设备页的配置须通过 `opt/moana/cache` 交付 `moana-dma` 数据。
+//! 演示通过 Frame 或 `VSpace` 清理、失效缓存并同步指令。
+//!
+//! 执行两版刚写入的指令，分别得到 7 和 19。
+//! 授予 `fw_cfg` 设备页时，还读取 `opt/moana/cache` 中的 DMA 数据。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -48,7 +50,6 @@ fn main() {
                 demonstrate(&mut setup);
                 demonstrate_dma(&mut setup);
             }
-            qruntime::println!("cache: PASS");
         }
     });
 }
@@ -79,6 +80,7 @@ unsafe fn demonstrate(setup: &mut Setup) {
         cap::vspace_clean_invalidate_data(space, base, end).expect("VSpace clean+invalidate");
         assert_eq!(data.read_volatile(), 42);
 
+        // 写入第一版指令并同步，再把 Frame 改为可执行。
         let code = data.cast::<u32>();
         code.write_volatile(MOVZ_W0 | (7 << IMMEDIATE_SHIFT));
         code.add(1).write_volatile(RET);
@@ -89,13 +91,14 @@ unsafe fn demonstrate(setup: &mut Setup) {
 
         cap::page_map(frame, space, base, CapRights::READ | CapRights::WRITE, VmAttributes::UXN)
             .expect("make code writable");
+        // 改写返回值，与上一轮使用的 Frame 接口对照，这次按 VSpace 同步。
         code.write_volatile(MOVZ_W0 | (19 << IMMEDIATE_SHIFT));
         cap::vspace_unify_instruction(space, base, end).expect("VSpace instruction unify");
         cap::page_map(frame, space, base, CapRights::READ, VmAttributes::DEFAULT)
             .expect("make rewritten code executable");
         assert_eq!(execute(), 19);
         qruntime::println!(
-            "  Frame and VSpace: clean, invalidate, clean+invalidate, unify; 7 -> 19"
+            "Frame and VSpace: cleaned and invalidated data; synchronized code returned 7, then 19"
         );
     }
 }
@@ -115,7 +118,7 @@ unsafe fn demonstrate_dma(setup: &mut Setup) {
     let Some(region) = setup.memory.iter().find(|region| {
         region.kind == BootMemoryKind::Device && region.range.start.value() == FW_CFG_PA
     }) else {
-        qruntime::println!("  No fw_cfg DMA device in this boot configuration");
+        qruntime::println!("fw_cfg DMA skipped: this boot configuration grants no device page");
         return;
     };
     // SAFETY: CPU0 的启动配置独占 fw_cfg MMIO 页，DMA 仅写入示例分配的页。
@@ -143,6 +146,7 @@ unsafe fn demonstrate_dma(setup: &mut Setup) {
             address: (physical + data_offset as u64).to_be(),
         });
         let end = (data_offset + PAYLOAD.len()) as u64;
+        // 启动 DMA 前清理缓存，设备写回后再失效缓存并检查内容。
         cap::page_clean_invalidate_data(frame, 0, end).expect("prepare DMA buffer");
         writeq(FW_CFG_VA + DMA_ADDRESS, physical.to_be());
 

@@ -29,7 +29,7 @@ pub unsafe fn suspend_with_rtc(
     // SAFETY: 调用者独占 RTC、SPI 和所需的根线程资源。
     let outcome = unsafe {
         run(mode, first_free_slot, || {
-            log(&format_args!("CPU0 requests {mode:?} suspend with a PL031 alarm"));
+            log(&format_args!("CPU0 requests {mode:?} suspend; wake source: PL031 alarm (+2 s)"));
             flush();
         })
     };
@@ -66,6 +66,7 @@ unsafe fn run(
         )
         .expect("claim RTC SPI");
         cap::irq_handler_set_notification(handler, signal).expect("bind wake notification");
+        // 把 RTC 通知绑定到根线程，让闹钟唤醒 CPU 后可以交付通知。
         cap::tcb_bind_notification(root, notification).expect("bind root wake notification");
         cap::irq_handler_ack(handler).expect("enable RTC IRQ");
         let power = Cap::from(InitialCap::PowerControl.value());

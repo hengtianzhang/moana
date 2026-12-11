@@ -1,4 +1,6 @@
-//! 观察 badge 合并，以及绑定通知对线程端点接收的影响。
+//! 演示发送、等待和尝试接收 Notification。
+//!
+//! 两个 badge 按位合并，绑定与解绑会改变等待中的线程如何收到通知。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -24,7 +26,7 @@ fn main() {
     let (merged, bound, pending) = unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
         qruntime::println!(
-            "CPU{} merged notification bits {merged:#x}; bound receive {bound:#x}",
+            "CPU{}: Signals 0x1 and 0x2 merged to {merged:#x}; a bound endpoint wait got {bound:#x}",
             qruntime::cpuid()
         );
         qruntime::println!("  after unbind, {pending:#x} stayed on the notification");
@@ -38,6 +40,7 @@ unsafe fn demonstrate() -> (u64, u64, u64) {
         let notification = setup.object(ObjectType::Notification, 0);
         let first = setup.badge(notification, CapRights::WRITE, 1);
         let second = setup.badge(notification, CapRights::WRITE, 2);
+        // 读取前先发送两次通知，观察 badge 是否合并。
         cap::signal(first);
         cap::signal(second);
         let merged = cap::try_wait(notification).value();
@@ -61,6 +64,7 @@ unsafe fn demonstrate() -> (u64, u64, u64) {
         let bound = args.bound.load(Ordering::Acquire);
         assert_eq!(bound, 1);
 
+        // 解除绑定后，直接等待通知，同时核对端点接收者仍在等待消息。
         cap::tcb_unbind_notification(worker.tcb).expect("unbind notification");
         cap::signal(second);
         let pending = cap::wait(notification).value();

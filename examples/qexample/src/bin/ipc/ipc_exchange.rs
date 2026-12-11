@@ -1,4 +1,6 @@
-//! 尝试发送到无人接收的端点，同时在另一个端点等待消息或调用。
+//! 演示一次 IPC 先尝试发送，再等待消息或调用。
+//!
+//! 发送端点没有接收者，第二阶段仍可收取消息，并对调用建立回复关系。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -32,11 +34,13 @@ fn main() {
     unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
         qruntime::println!(
-            "CPU{} outgoing message dropped; incoming {:?} arrived with badge {BADGE:#x}",
+            "CPU{}: TrySend found no receiver; receive got words from {:?} with badge {BADGE:#x}",
             qruntime::cpuid(),
             &IN
         );
-        qruntime::println!("  receive also preserved the reply relationship for calls");
+        qruntime::println!(
+            "  The call variant kept a reply object and returned the number of received words"
+        );
     });
 }
 
@@ -55,6 +59,7 @@ unsafe fn demonstrate() {
         };
         let incoming = setup.badge(args.incoming, CapRights::ALL, BADGE);
         let outgoing = setup.badge(args.dropped, CapRights::WRITE | CapRights::GRANT_REPLY, 0x90);
+        // 发往无人接收的端点，另一端点专门用来验证接收阶段。
         let empty_test = args.dropped;
         args.dropped = outgoing;
         let mut worker = Worker::new(&mut setup, u64::SZ_16M, exchange);

@@ -1,4 +1,6 @@
-//! 从 PSCI standby 调用返回，读取 RTC 唤醒通知。
+//! 演示用 `PowerControl` 请求 PSCI standby。
+//!
+//! 在支持浅睡的单核配置上，PL031 闹钟唤醒 CPU 并交付通知。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]

@@ -1,5 +1,8 @@
-//! 各核独立映射同一片共享 RAM，经 SGI 和本地 Notification 交换和确认数据。
-//! 启动配置须为所有参与核保留 SGI 14，并把清零的交换区放在首个共享内存表项。
+//! 演示各核将同一段共享 RAM 映射到自己的地址空间。
+//!
+//! 每核向下一核写入数据，并用 SGI 通知对方读取。
+//! 启动配置须预留 SGI 14，至少启动两个核，并将交换区放在首个共享内存表项。
+//! 交换区须初始为零。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -25,10 +28,9 @@ fn main() {
     let (size, sender, received) = unsafe { exchange() };
     qruntime::print_in_cpu_order(|| {
         qruntime::println!(
-            "CPU{}  {size} shared bytes, received {received:#x} from CPU{sender}",
+            "CPU{}: read {received:#x} from CPU{sender} in {size} bytes of shared RAM; acknowledged its SGI",
             qruntime::cpuid()
         );
-        qruntime::println!("shared_memory: PASS");
     });
 }
 
@@ -39,6 +41,7 @@ unsafe fn exchange() -> (u64, u64, u64) {
         let cpus = setup.info.cpu_count;
         assert!(cpus >= 2, "shared_memory requires at least two CPUs");
         let cpu = u64::from(setup.info.cpuid);
+        // 每核发给下一核，同时接收上一核写入的数据。
         let next = (cpu + 1) % cpus;
         let prev = (cpu + cpus - 1) % cpus;
         let region = setup

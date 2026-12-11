@@ -1,5 +1,8 @@
-//! 将启动信息中的应用包映射为只读，再用 CPIO `newc` 解析示例文件。
-//! 应用包的字节格式由应用决定。本例把 `assets/apppkg/message.txt` 打成 `app.pkg`。
+//! 从启动信息取得 `app.pkg` 的范围，将它映射为只读。
+//!
+//! 本例用 CPIO `newc` 解析包，列出文件并打印 `message.txt` 的内容。
+//! 样本来自 `assets/apppkg/message.txt`。
+//! 运行配置可省略应用包，以观察启动信息中的空范围。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]

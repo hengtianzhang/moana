@@ -1,4 +1,6 @@
-//! 配置轮转、周期和 sporadic 调度预算，观察调度上下文使用量。
+//! 演示配置轮转、周期和 sporadic 调度预算。
+//!
+//! 每种配置运行一次工作线程，对照墙钟时间和调度上下文消耗时间。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -25,9 +27,9 @@ struct Work {
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
+        qruntime::println!("CPU{}: Scheduling budgets", qruntime::cpuid());
         // SAFETY: 本根线程独占配置的工作线程及其调度上下文。
         unsafe { demonstrate() };
-        qruntime::println!("CPU{}  sched_budget: PASS", qruntime::cpuid());
     });
 }
 
@@ -62,7 +64,9 @@ unsafe fn demonstrate() {
             };
             let elapsed = run(&mut setup, index, &params, &rate);
             qruntime::println!(
-                "  {name}: elapsed={} ns, consumed={} ns",
+                "  {name}: budget={} ns / period={} ns; elapsed={} ns, consumed={} ns",
+                budget.value(),
+                period.value(),
                 elapsed.0.value(),
                 elapsed.1.value()
             );
@@ -99,6 +103,7 @@ unsafe fn run(
             .expect("configure budget and replenishment");
         cap::sched_context_bind(sc, thread.into()).expect("bind worker SC");
         cap::tcb_resume(thread).expect("run budget worker");
+        // 把直接让出的时间和之后另行读出的消耗量相加。
         let yielded = cap::sched_context_yield_to(sc).expect("yield to worker SC");
         cap::wait(work.done);
         cap::tcb_suspend(thread).expect("stop budget worker");

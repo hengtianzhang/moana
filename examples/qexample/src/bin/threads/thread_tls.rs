@@ -1,4 +1,6 @@
-//! 从用户镜像的 TLS 模板为两个普通线程初始化独立存储。
+//! 演示从镜像模板为两个普通线程建立独立 TLS。
+//!
+//! 工作线程读取 `.tdata` 初值和清零的 `.tbss`，再修改各自的副本。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -42,6 +44,7 @@ fn main() {
         for index in 0..2 {
             let start = STORAGE + index * usize::SZ_4K;
             setup.page(start as u64);
+            // 先用非零字节填充存储，方便验证 TLS 初始化确实清零 .tbss。
             (start as *mut u8).write_bytes(0xa5, image.size());
             let tp = image.init(start as *mut u8);
             assert_eq!(tp.addr() % image.align(), 0);
@@ -70,12 +73,14 @@ fn main() {
     }
     qruntime::print_in_cpu_order(|| {
         qruntime::println!(
-            "CPU{}  TLS size={}, align={}",
+            "CPU{}: TLS template needs {} bytes, aligned to {} bytes",
             qruntime::cpuid(),
             image.size(),
             image.align()
         );
-        qruntime::println!("thread_tls: PASS");
+        qruntime::println!(
+            "  Both workers started with .tdata={INITIAL:#x} and .tbss=0; writes stayed thread-local"
+        );
     });
 }
 

@@ -1,5 +1,7 @@
-//! 从三类启动 Untyped 派生对象，核对批次的结束游标和物理地址。
-//! 启动配置为 CPU0 提供一段 64 KiB 的共享 RAM 和 QEMU `fw_cfg` 的设备页。
+//! 演示从 Private、Shared 和 Device 三类 Untyped 派生对象。
+//!
+//! 私有子 Untyped 展示分批分配、对齐和撤销后的复用。
+//! 启动配置须为 CPU0 授予 64 KiB 共享区及 QEMU `fw_cfg` 设备页。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -20,7 +22,6 @@ fn main() {
                 restricted(&mut setup, BootMemoryKind::Shared, u64::SZ_64K);
                 restricted(&mut setup, BootMemoryKind::Device, 0x0902_0000);
             }
-            qruntime::println!("untyped: PASS");
         }
     });
 }
@@ -36,6 +37,7 @@ unsafe fn private(setup: &mut Setup) {
             cap::untyped_retype(child, kind, 0, &setup.root, slot, count, alignment)
                 .expect("retype private child")
         };
+        // 先用小对象推进游标，再按 16 KiB 对齐派生两帧。
         let small = retype(ObjectType::Notification, notification, 1, 0);
         assert!((1..u64::SZ_4K).contains(&small));
         let aligned = retype(ObjectType::Page4K, first, 2, u64::SZ_16K);
@@ -46,6 +48,7 @@ unsafe fn private(setup: &mut Setup) {
         assert_eq!(next_pa - first_pa, u64::SZ_16K);
         assert_eq!(next, aligned + u64::SZ_4K);
 
+        // 撤销子能力后重复同一批分配，检查是否回到原物理地址。
         cap::cnode_revoke(&setup.path(child.value())).expect("revoke child allocations");
         assert_eq!(retype(ObjectType::Notification, notification, 1, 0), small);
         assert_eq!(retype(ObjectType::Page4K, first, 2, u64::SZ_16K), aligned);
@@ -54,8 +57,9 @@ unsafe fn private(setup: &mut Setup) {
             first_pa
         );
         qruntime::println!(
-            "  Private cursors: {small:#x} -> {aligned:#x} -> {next:#x}; reused {first_pa:#x}"
+            "Private Untyped offsets: after Notification {small:#x}, aligned batch {aligned:#x}, next page {next:#x}"
         );
+        qruntime::println!("  Revoke freed the aligned frame at {first_pa:#x} for reuse");
     }
 }
 
@@ -92,7 +96,7 @@ unsafe fn restricted(setup: &mut Setup, kind: BootMemoryKind, selector: u64) {
         let physical = cap::page_get_address(Cap::from(frame)).expect("frame physical address");
         assert_eq!(physical, region.range.start);
         qruntime::println!(
-            "  {kind:?}: child and Frame at {:#x}; kernel objects rejected",
+            "{kind:?} Untyped: derived a child and Frame at {:#x}; Notification and PageTable rejected",
             physical.value()
         );
     }

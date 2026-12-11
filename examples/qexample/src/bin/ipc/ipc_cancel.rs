@@ -1,4 +1,6 @@
-//! 取消同一端点上具有指定 badge 的排队发送。
+//! 演示按 badge 取消端点队列中的部分发送。
+//!
+//! 三个发送者排队后取消其中两个，接收者仍能收到另一个发送者的数据。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -24,7 +26,10 @@ fn main() {
     // SAFETY: 根线程控制端点上的所有发送者与各自的栈。
     let remaining = unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!("CPU{} canceled two sends with badge {CANCEL:#x}", qruntime::cpuid());
+        qruntime::println!(
+            "CPU{}: Queued three sends; canceled the two with badge {CANCEL:#x}",
+            qruntime::cpuid()
+        );
         qruntime::println!("  received value {remaining} from remaining badge {KEEP:#x}");
     });
 }
@@ -41,6 +46,7 @@ unsafe fn demonstrate() -> u64 {
             done: setup.object(ObjectType::Notification, 0),
             value: index as u64 + 1,
         });
+        // 先让三个发送者都阻塞在同一端点，再按 badge 取消。
         let workers: [Worker; 3] = core::array::from_fn(|index| {
             let mut worker = Worker::new(&mut setup, u64::SZ_16M + index as u64 * u64::SZ_4K, send);
             worker.start(ptr::from_ref(&args[index]) as u64);

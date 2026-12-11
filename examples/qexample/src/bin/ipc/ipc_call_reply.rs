@@ -1,4 +1,6 @@
-//! 客户端调用服务端，服务端可在同一个系统调用内回复并等待下一条请求。
+//! 演示端点上的调用、接收、回复和回复后立即接收。
+//!
+//! 遍历请求和回复的 0–4 个寄存器字组合，并核对回复对象的使用。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -32,12 +34,14 @@ fn main() {
     unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
         qruntime::println!(
-            "CPU{} client {:?} -> server reply {:?}, badge {BADGE:#x}",
+            "CPU{}: Request words {:?}, reply words {:?}; the server saw badge {BADGE:#x}",
             qruntime::cpuid(),
             &REQUEST,
             &RESPONSE
         );
-        qruntime::println!("  exercised every register count for call, reply and receive-next");
+        qruntime::println!(
+            "  For each 0–4 word combination, the server replied and received the next call"
+        );
     });
 }
 
@@ -88,6 +92,7 @@ fn serve(arg: u64) -> ! {
         let response = MessageInfo::new(REPLY_LABEL, returned as u64);
         let request = receive_registers!(recv_call, requested, [port, args.reply]);
         request.check(BADGE, REQUEST_LABEL, &REQUEST[..requested], requested);
+        // 第一个回复与下一次接收合并在同一次调用里。
         let next = exchange_registers!(
             reply,
             _recv_call,

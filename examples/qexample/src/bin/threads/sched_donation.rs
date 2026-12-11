@@ -1,4 +1,6 @@
-//! 将调用者的预算交给被动服务线程，并从 Notification 借出独立预算。
+//! 演示被动线程从调用者或 Notification 借用调度预算。
+//!
+//! 服务线程回复后归还调用者预算，等待线程则在再次阻塞时归还预算。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -37,7 +39,13 @@ fn main() {
         notify_waiter(&mut setup);
     }
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!("CPU{}  sched_donation: PASS", qruntime::cpuid());
+        qruntime::println!(
+            "CPU{}: Passive server replied 7 and 18 using the caller's donated budget",
+            qruntime::cpuid()
+        );
+        qruntime::println!(
+            "  A passive waiter also woke twice using the Notification's scheduling context"
+        );
     });
 }
 
@@ -62,6 +70,7 @@ unsafe fn call_server(setup: &mut Setup) {
         let bootstrap = setup.bind_timeslice(server);
         cap::tcb_resume(server).expect("start server");
         cap::wait(args.ready);
+        // 用初始预算把服务线程启动到接收位置，然后解绑，使它成为被动线程。
         cap::sched_context_unbind(bootstrap).expect("make endpoint server passive");
 
         for request in [6, 17] {

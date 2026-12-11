@@ -1,4 +1,6 @@
-//! 配置硬件指令断点、数据观察点和单步，读取专用调试端点上的故障。
+//! 演示绑定 `DebugContext`，配置指令断点、数据观察点和单步。
+//!
+//! 根线程从专用端点读取调试故障，并打印地址、类型和断点 ID。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -75,6 +77,7 @@ unsafe fn demonstrate() {
                 step + 4 * STEP_COUNT,
             ),
         ];
+        // 每轮只启用一个调试条件，收到故障后清除它。
         for (entry, spec, state, kind, hit) in &specs {
             config.pc = *entry;
             cap::tcb_configure(thread, &config).expect("configure probe");
@@ -90,6 +93,7 @@ unsafe fn demonstrate() {
             assert!(cap::debug_get_breakpoint(object, id).is_err());
         }
         cap::debug_unbind(object).expect("unbind debug context");
+        qruntime::println!("  Cleared each breakpoint and unbound the debug context");
     }
 }
 

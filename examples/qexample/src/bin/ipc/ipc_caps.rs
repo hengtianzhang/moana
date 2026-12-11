@@ -1,4 +1,6 @@
-//! 传递通知能力，同时把同一端点的能力解包为 badge。
+//! 演示通过 IPC buffer 发送能力，并给接收者指定空槽。
+//!
+//! 同一端点的能力解包为 badge，Notification 则进入接收槽。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -27,10 +29,12 @@ fn main() {
     let (badge, unwrapped, delivered) = unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
         qruntime::println!(
-            "CPU{} message badge {badge:#x}; unwrapped endpoint badge {unwrapped:#x}",
+            "CPU{}: Sender badge {badge:#x}; the transferred Endpoint unwrapped to badge {unwrapped:#x}",
             qruntime::cpuid()
         );
-        qruntime::println!("  received Notification signaled badge {delivered:#x}");
+        qruntime::println!(
+            "  The Notification arrived in the receive slot and signaled badge {delivered:#x}"
+        );
     });
 }
 
@@ -48,6 +52,7 @@ unsafe fn demonstrate() -> (u64, u64, u64) {
         let dest = setup.slots(1);
         let path = setup.path(dest);
         let buffer = ipc::ipc_buffer();
+        // 为接收实际能力预留一个根 CNode 槽。
         IpcBuffer::from_ptr(buffer).set_receive_path(path.root, path.index, path.depth);
         assert_eq!(IpcBuffer::from_ptr(buffer).receive_path(), (path.root, path.index, path.depth));
 
@@ -69,6 +74,7 @@ unsafe fn demonstrate() -> (u64, u64, u64) {
         let (badge, info) = ipc::recv0(port.into());
         assert_eq!(badge.value(), SENDER_BADGE);
         assert_eq!(info, MessageInfo::received(2, 1, 2, 0));
+        // 同端点能力占用一个解包项，实际派生的 Notification 才占用接收槽。
         let unwrapped = IpcBuffer::from_ptr(buffer).badge(0).value();
         assert_eq!(unwrapped, UNWRAPPED_BADGE);
         cap::signal(Cap::from(dest));

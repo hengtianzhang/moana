@@ -1,4 +1,6 @@
-//! 绑定工作线程的 IPC buffer，用它传输超过四个寄存器的消息。
+//! 演示通过 IPC buffer 传输超过四个寄存器的消息。
+//!
+//! 前四个字随系统调用传入，从 MR4 开始的内容由内核在两个缓冲区间复制。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -35,6 +37,7 @@ fn main() {
         setup.bind_fp(tcb);
 
         setup.page(TLS as u64);
+        // 工作线程用自己的 TLS 保存 IPC buffer 指针。
         let image = TlsImage::current();
         assert!(image.size() <= usize::SZ_4K && image.align() <= usize::SZ_4K);
         let tp = image.init(ptr::with_exposed_provenance_mut(TLS));
@@ -45,6 +48,7 @@ fn main() {
             .expect("install worker TLS");
         cap::tcb_resume(tcb).expect("run sender");
 
+        // 接收调用只返回 MR0–MR3，其余消息字从根线程的缓冲区读取。
         let (_, info, first, second, third, fourth) = ipc::recv4(endpoint.into());
         assert_eq!(info, MessageInfo::new(LABEL, WORDS as u64));
         assert_eq!([first, second, third, fourth], [100, 101, 102, 103]);
@@ -59,7 +63,9 @@ fn main() {
                 qruntime::cpuid(),
                 info.nr_mrs()
             );
-            qruntime::println!("  MR4 onward arrived in the receiver's IPC buffer");
+            qruntime::println!(
+                "  MR0–MR3 arrived in registers; MR4 onward arrived in the receiver's IPC buffer"
+            );
         });
     }
 }

@@ -1,4 +1,6 @@
-//! 用自定义 panic 回调打印消息和源码位置。
+//! 演示安装自定义 `#[moana_std::panic]` 回调。
+//!
+//! 主动触发 panic 后，回调打印消息和源码位置，再关闭 QEMU。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -15,6 +17,7 @@ static DEMO_PANIC: AtomicBool = AtomicBool::new(false);
 #[moana_std::main]
 fn main() {
     if qruntime::cpuid() == 0 {
+        // 进入 main 后再触发 panic，此时串口运行时已完成初始化。
         DEMO_PANIC.store(true, Ordering::Relaxed);
         panic!("example panic");
     }

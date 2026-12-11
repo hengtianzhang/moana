@@ -1,5 +1,6 @@
-//! 读取用户镜像的链接边界，并打印各节的虚拟地址和大小。
-//! `.tdata` 和 `.tbss` 显示镜像中的 TLS 模板布局。
+//! 演示通过 `moana_std::section` 查询用户镜像的链接边界。
+//!
+//! 每行显示一个节的虚拟起止地址和字节数，包含 TLS 模板的两部分。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -9,7 +10,8 @@ use moana_std::section;
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!("CPU{}  User image layout", qruntime::cpuid());
+        // 按链接顺序输出虚拟地址，结束地址采用开区间。
+        qruntime::println!("CPU{}: User image layout", qruntime::cpuid());
         qruntime::println!(
             "    {:<8} {:>18}  {:>18}  {:>8}",
             "Section",

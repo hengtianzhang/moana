@@ -1,4 +1,6 @@
-//! 在工作线程触发默认 panic，由根线程接收取指故障。
+//! 演示未注册自定义回调时的默认 panic 行为。
+//!
+//! 工作线程触发 panic，根线程从故障端点收到取指故障。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -67,6 +69,7 @@ fn main() {
             arg0: 0,
         })
         .expect("configure panic worker");
+        // 先安装故障端点，默认 panic 的取指故障由根线程接收。
         cap::tcb_set_fault_endpoint(worker, endpoint).expect("set worker fault endpoint");
         cap::sched_control_configure(
             Cap::from(InitialCap::SchedControl.value()),

@@ -1,4 +1,6 @@
-//! 工作线程用尽预算时，通过专用超时端点报告调度上下文 badge。
+//! 演示通过专用端点接收调度预算耗尽事件。
+//!
+//! 工作线程持续占用 CPU，根线程读出调度上下文 badge 和消耗时间。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -19,9 +21,10 @@ fn main() {
     let nanoseconds = unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
         qruntime::println!(
-            "CPU{} budget timeout: endpoint badge {ENDPOINT_BADGE:#x}, SC badge {SC_BADGE:#x}, consumed {nanoseconds} ns",
+            "CPU{}: Worker exhausted its 1 ms budget; timeout fault reports {nanoseconds} ns consumed",
             qruntime::cpuid()
         );
+        qruntime::println!("  Endpoint badge {ENDPOINT_BADGE:#x}, SC badge {SC_BADGE:#x}");
     });
 }
 
@@ -38,6 +41,7 @@ unsafe fn demonstrate() -> u64 {
         cap::tcb_set_timeout_endpoint(thread, delivery).expect("bind timeout endpoint");
         setup.bind_fp(thread);
         let sc = setup.object(ObjectType::SchedContext, 2);
+        // 给工作线程 1 ms 预算，等待 100 ms 的补充周期。
         let budget = millis(1);
         cap::sched_control_configure(
             Cap::from(InitialCap::SchedControl.value()),

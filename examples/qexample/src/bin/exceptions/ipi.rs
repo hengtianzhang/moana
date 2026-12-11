@@ -1,4 +1,6 @@
-//! 每核根据启动拓扑配置 SGI，分别发往自己、下一个核和全体参与核。
+//! 演示配置和使用 `IpiSignal`，按逻辑核掩码发送 SGI。
+//!
+//! 每核依次通知自己、远端单核和全体，接收后确认本轮中断。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -23,7 +25,7 @@ fn main() {
     qruntime::print_in_cpu_order(|| {
         qruntime::println!("CPU{cpu} delivered SGI {SGI} to itself and a mask of {cpus} CPUs");
         if cpus > 1 {
-            qruntime::println!("  single remote target CPU{}", (cpu + 1) % cpus);
+            qruntime::println!("  Single-target mask sent the same SGI to CPU{}", (cpu + 1) % cpus);
         }
     });
 }
@@ -51,6 +53,7 @@ unsafe fn demonstrate() -> (u64, u64) {
         let bits = u64::from(u64::BITS);
         let count = usize::try_from(cpus.div_ceil(bits)).unwrap();
         let mut mask = [0; MessageInfo::MAX_MRS.truncate::<u16>() as usize - 1];
+        // 为单核目标只置一位，随后构造覆盖全部参与核的掩码。
         for (signal, target) in [(own, cpu), (remote, next)] {
             let word = usize::try_from(target / bits).unwrap();
             mask[word] = 1 << (target % bits);
@@ -63,6 +66,7 @@ unsafe fn demonstrate() -> (u64, u64) {
         cap::irq_control_configure_ipi_signal(irq, all, number, &mask[..count])
             .expect("configure group mask");
 
+        // 按发送核依次执行每种掩码，以便区分预期接收者。
         let mut arrived = 0;
         sync(online, &mut arrived, cpus);
         for source in 0..cpus {

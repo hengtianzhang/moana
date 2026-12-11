@@ -1,4 +1,6 @@
-//! 展示如何用 `Termination` 将应用返回值转换为退出码。
+//! 演示为应用类型实现 `Termination`，把返回值转换为退出码。
+//!
+//! 返回 `Status(9)` 后，退出回调收到 9。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]

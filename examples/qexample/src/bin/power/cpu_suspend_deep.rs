@@ -1,4 +1,6 @@
-//! 在其余核已下线的配置里请求 PSCI powerdown，再确认 RTC 唤醒。
+//! 演示用 `PowerControl` 请求 PSCI powerdown。
+//!
+//! 在支持深睡的单核配置上，PL031 闹钟唤醒 CPU 并交付通知。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]

@@ -1,4 +1,6 @@
-//! 监督工作线程的故障，也演示按 badge 区分故障和普通消息。
+//! 演示用故障端点监督工作线程。
+//!
+//! 制造能力查找、未知调用、用户异常和 VM 故障，再按 badge 区分普通 IPC。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -33,7 +35,7 @@ unsafe fn demonstrate() {
         let dedicated = setup.badge(port, CapRights::ALL, DEDICATED);
         let mut worker = Worker::new(&mut setup, u64::SZ_16M, trigger);
         cap::tcb_set_fault_endpoint(worker.tcb, dedicated).expect("set dedicated fault endpoint");
-        qruntime::println!("CPU{} received worker faults", qruntime::cpuid());
+        qruntime::println!("CPU{}: Faults received from the supervised worker", qruntime::cpuid());
         for mode in 0..4 {
             worker.start(mode);
             let (badge, observed) = fault::recv_fault(port, reply).expect("receive fault");
@@ -60,6 +62,7 @@ unsafe fn demonstrate() {
             cap::tcb_suspend(worker.tcb).expect("stop faulted worker");
         }
 
+        // 业务和故障共用一个端点，用各自的 badge 识别消息来源。
         let business = setup.badge(port, CapRights::WRITE | CapRights::GRANT_REPLY, BUSINESS);
         let faults = setup.badge(port, CapRights::ALL, SHARED_FAULT);
         let mut worker = Worker::new(&mut setup, u64::SZ_16M + u64::SZ_4K, send_then_fault);

@@ -1,4 +1,6 @@
-//! 两个线程交替运行，验证各自的 Q16 寄存器和内核保存的 FP 现场。
+//! 演示给两个线程分别绑定 FP 上下文，通过 IPC buffer 写入 Q16。
+//!
+//! 两个线程交替运行，分别修改两个 lane，解绑后从内核读回现场。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -25,7 +27,11 @@ fn main() {
     // SAFETY: 根任务独占两个 FP 上下文，按通知交替访问线程输出。
     unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!("CPU{}  thread_fp: PASS", qruntime::cpuid());
+        qruntime::println!(
+            "CPU{}: Two threads kept separate Q16 values across scheduling",
+            qruntime::cpuid()
+        );
+        qruntime::println!("  Both incremented their two lanes; Q16 readback after unbind matched");
     });
 }
 
@@ -55,6 +61,7 @@ unsafe fn demonstrate() {
             setup.bind_timeslice(*worker);
             let low = (index as u64 + 1) * 0x100;
             let high = low + 32;
+            // 通过根线程的 IPC buffer 给每个线程写入不同的 Q16 初值。
             let ipc = IpcBuffer::from_ptr(ipc::ipc_buffer());
             ipc.set_mr(Q16, low);
             ipc.set_mr(Q16 + 1, high);
@@ -65,6 +72,7 @@ unsafe fn demonstrate() {
             assert_eq!(lane(&args[index], 0), low);
             assert_eq!(lane(&args[index], 1), high);
         }
+        // 逐个放行等待中的线程，确认内核恢复了它之前修改的两个 lane。
         for (index, (worker, fp)) in workers.iter().enumerate() {
             cap::signal(args[index].gate);
             cap::wait(args[index].done);

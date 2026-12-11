@@ -1,4 +1,6 @@
-//! 通过 IPC buffer 读取、修改并在两个线程之间选择性复制用户寄存器。
+//! 演示通过 IPC buffer 读写用户现场，并选择性复制寄存器。
+//!
+//! 目标线程运行后核对复制的 `x0` 和 `TPIDRRO_EL0`。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -35,6 +37,7 @@ fn main() {
         assert_eq!(IpcBuffer::from_ptr(ipc).mr(0), UserContext::ZERO.x[0]);
         assert_eq!(IpcBuffer::from_ptr(ipc).mr(1), UserContext::ZERO.x[1]);
 
+        // 为两个线程写入不同的现场，只把源线程的 x0 复制给目标。
         IpcBuffer::from_ptr(ipc).set_mr(0, 0x1234);
         IpcBuffer::from_ptr(ipc).set_mr(1, 0x5678);
         cap::tcb_write_registers(source, WriteRegistersFlags::empty(), X0, 2).expect("write x0/x1");
@@ -57,6 +60,7 @@ fn main() {
             .expect("read TPIDRRO_EL0");
         assert_eq!(IpcBuffer::from_ptr(ipc).mr(tag), 0xcafe);
 
+        // 复制 x0 时恢复目标线程，确认运行中的入口参数和只读寄存器。
         let done = setup.object(ObjectType::Notification, 0);
         DONE_SLOT.store(done.value(), Ordering::Relaxed);
         let config = setup.thread_config(u64::SZ_16M, 1, verify_running as *const () as u64, 0);
@@ -75,7 +79,10 @@ fn main() {
         cap::tcb_suspend(target).expect("stop copy target");
     }
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!("CPU{}  thread_registers: PASS", qruntime::cpuid());
+        qruntime::println!(
+            "CPU{}: Copied x0=0x1234 and TPIDRRO_EL0=0xcafe; target x1 stayed 0x9abc",
+            qruntime::cpuid()
+        );
     });
 }
 

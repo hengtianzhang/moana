@@ -1,4 +1,7 @@
-//! 读取每核根任务的启动信息，并把能力槽与启动时的内存布局打印到 QEMU 串口。
+//! 演示读取内核交给每核根任务的 `RootBootInfo`。
+//!
+//! 输出启动地址、CPU 特性、初始能力和空槽范围。
+//! 通过尾表列出可派生对象的内存区间，以及内核转交的 SPI。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -37,8 +40,8 @@ fn print_startup(info: &RootBootInfo) {
     line(format_args!("    {:<16} {}", "CPUs", info.cpu_count));
     line(format_args!("    {:<16} {}", "Domains", info.domain_count));
     let ipc = info.ipc_buffer.addr();
-    line(format_args!("    {:<16} {ipc:#018x}", "IPC buffer"));
-    line(format_args!("    {:<16} {:#018x}", "Stack base", info.stack_base));
+    line(format_args!("    {:<16} {ipc:#018x}", "IPC buffer VA"));
+    line(format_args!("    {:<16} {:#018x}", "Stack base VA", info.stack_base));
     line(format_args!("    {:<16} {} bytes", "DMA alignment", info.dma_cache_alignment));
     if info.app_package.is_empty() {
         line(format_args!("    {:<16} none", "App package"));
@@ -64,6 +67,7 @@ fn print_startup(info: &RootBootInfo) {
 
 fn print_caps(info: &RootBootInfo) {
     qruntime::println!();
+    // 表里的启动空槽与当前空槽对照，可看出 qruntime 已占用的范围。
     let slot_limit = 1u64 << info.cnode_radix;
     line(format_args!("  Capabilities  (CNode radix {}, {slot_limit} slots)", info.cnode_radix));
     line(format_args!("    {:>4}  Object", "Slot"));
@@ -71,18 +75,18 @@ fn print_caps(info: &RootBootInfo) {
         line(format_args!("    {:>4}  {cap:?}", cap.value()));
     }
     qruntime::println!();
-    line(format_args!("    {:<16} {:>7} {:>16}", "Slot range", "Start", "End (exclusive)"));
+    line(format_args!("    {:<20} {:>7} {:>16}", "Slot range", "Start", "End (exclusive)"));
     for (name, slots) in [
         ("Image frames", &info.image_frames),
         ("Stack frames", &info.stack_frames),
         ("Page tables", &info.page_tables),
     ] {
-        line(format_args!("    {name:<16} {:>7} {:>16}", slots.start, slots.end));
+        line(format_args!("    {name:<20} {:>7} {:>16}", slots.start, slots.end));
     }
-    line(format_args!("    {:<16} {:>7} {slot_limit:>16}", "Free at boot", info.first_free_slot));
+    line(format_args!("    {:<20} {:>7} {slot_limit:>16}", "Free at boot", info.first_free_slot));
     line(format_args!(
-        "    {:<16} {:>7} {slot_limit:>16}",
-        "Free now",
+        "    {:<20} {:>7} {slot_limit:>16}",
+        "Free after qruntime",
         qruntime::first_free_slot()
     ));
 }

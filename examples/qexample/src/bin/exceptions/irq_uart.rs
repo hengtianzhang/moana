@@ -1,4 +1,7 @@
-//! 独占 QEMU 的 PL011 和串口 SPI，观察第二次中断如何等待用户 Ack。
+//! 演示把 QEMU 的 PL011 中断绑定到带 badge 的 Notification。
+//!
+//! 第二次发送中断在 Ack 后才交付，清除绑定后停止交付。
+//! 本例直接使用 CPU0 的 UART 和 SPI。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -97,6 +100,7 @@ unsafe fn demonstrate(info: &'static RootBootInfo) {
         uart.transmit(b'1');
         assert_eq!(cap::wait(notification).value(), BADGE);
         mmio::writel(base + ICR, TX_INTERRUPT);
+        // 设备再次挂起发送中断，先确认没有通知，再 Ack 上一次交付。
         uart.transmit(b'2');
         assert_ne!(mmio::readl(base + RIS) & TX_INTERRUPT, 0);
         assert_eq!(cap::try_wait(notification).value(), 0);
@@ -104,6 +108,7 @@ unsafe fn demonstrate(info: &'static RootBootInfo) {
         assert_eq!(cap::wait(notification).value(), BADGE);
 
         mmio::writel(base + ICR, TX_INTERRUPT);
+        // 解除绑定后再触发一次，区分设备挂起与内核通知。
         cap::irq_handler_clear(handler).expect("clear IRQ binding");
         uart.transmit(b'3');
         assert_ne!(mmio::readl(base + RIS) & TX_INTERRUPT, 0);
@@ -115,7 +120,12 @@ unsafe fn demonstrate(info: &'static RootBootInfo) {
             "\nPL011 SPI {UART_SPI}: received badge {BADGE:#x} twice, with an Ack between"
         )
         .expect("write serial report");
-        writeln!(uart, "  after clearing the binding, TX raised no notification")
+        writeln!(
+            uart,
+            "  TX writes 1 and 2 raised interrupts; Ack released delivery of the second"
+        )
+        .expect("write Ack report");
+        writeln!(uart, "  TX write 3 raised an interrupt after clear, with no notification")
             .expect("write clear report");
         while mmio::readl(base + FR) & BUSY != 0 {
             core::hint::spin_loop();

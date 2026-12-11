@@ -1,4 +1,6 @@
-//! 安装两个域的循环调度表，检查工作线程只在自己的窗口运行。
+//! 演示配置两个调度域的循环表，并切换到指定表项。
+//!
+//! 通过工作线程留下的计数器读数确认它在自己的窗口内运行。
 //! 启动配置须向本核提供至少两个调度域。
 
 #![no_std]
@@ -23,7 +25,13 @@ fn main() {
     // SAFETY: 根任务独占本核的调度域配置和示例工作线程。
     unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!("CPU{}  sched_domains: PASS", qruntime::cpuid());
+        qruntime::println!(
+            "CPU{}: Domain 1 (10 ms) alternated with domain 0 (20 ms)",
+            qruntime::cpuid()
+        );
+        qruntime::println!(
+            "  The domain 1 worker ran only after its first and next windows opened"
+        );
     });
 }
 
@@ -39,6 +47,7 @@ unsafe fn demonstrate() {
         setup.bind_timeslice(thread);
         setup.bind_fp(thread);
         cap::domain_set(control, thread, 1).expect("move worker to domain 1");
+        // 工作线程先进入域 1 的就绪队列，此时仍在运行域 0。
         cap::tcb_resume(thread).expect("enqueue worker in domain 1");
         assert_eq!(VISITED.load(Ordering::Acquire), 0);
 
@@ -54,6 +63,7 @@ unsafe fn demonstrate() {
         assert!(after - before >= window);
         check_window(before, after);
 
+        // 回到域 0 后发出新标记，等域 1 的下一窗口再观察。
         let between = counter();
         REQUESTED.store(2, Ordering::Release);
         while VISITED.load(Ordering::Acquire) < 2 {

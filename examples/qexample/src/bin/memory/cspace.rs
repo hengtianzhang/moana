@@ -1,4 +1,6 @@
-//! 构造带 guard 的两级 CNode，核对槽位解析和通知能力权限。
+//! 演示构造两级 `CNode`，移动能力并改变 guard。
+//!
+//! 通过复制和发送通知观察权限衰减与 badge，最后撤销派生能力。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -13,7 +15,16 @@ use qsupport::{Setup, boot_info};
 fn main() {
     // SAFETY: 根线程独占全部新 CNode 和通知对象。
     unsafe { demonstrate() };
-    qruntime::print_in_cpu_order(|| qruntime::println!("CPU{}  cspace: PASS", qruntime::cpuid()));
+    qruntime::print_in_cpu_order(|| {
+        qruntime::println!("CPU{}: Two-level CSpace lookup", qruntime::cpuid());
+        qruntime::println!("  The old guard and the wrong lookup depth both failed");
+        qruntime::println!(
+            "  A read-only copy could not signal; the writable copy delivered badge 0x22"
+        );
+        qruntime::println!(
+            "  Lookup succeeded after rotating the CNode caps; revoke removed the derived caps"
+        );
+    });
 }
 
 unsafe fn demonstrate() {
@@ -23,6 +34,7 @@ unsafe fn demonstrate() {
         let top: Cap<CNode> = setup.object(ObjectType::CNode, 2);
         let leaf: Cap<CNode> = setup.object(ObjectType::CNode, 2);
         let notification: Cap<Notification> = setup.object(ObjectType::Notification, 0);
+        // 两层 CNode 各用两位索引，第二层索引前还有两位 guard。
         let top_slot = |index| CapPath { root: top, index, depth: 2 };
         let leaf_slot = |parent: u64, guard: u64, index: u64| CapPath {
             root: top,
@@ -47,6 +59,7 @@ unsafe fn demonstrate() {
         cap::cnode_move(&leaf_slot(1, 2, 1), &leaf_slot(1, 2, 0)).expect("move within leaf");
         cap::cnode_mutate(&top_slot(2), &top_slot(1), CapData::cnode(3, 2))
             .expect("move leaf and change guard");
+        // 用原 guard 和错误深度分别发起查询，再用正确路径复制能力。
         let from_leaf = leaf_slot(2, 3, 1);
         assert!(matches!(
             cap::cnode_copy(&setup.path(temp), &leaf_slot(2, 2, 1), CapRights::ALL),
@@ -60,6 +73,7 @@ unsafe fn demonstrate() {
             ),
             Err(Error::FailedLookup { is_source: true, reason: LookupError::DepthMismatch { .. } })
         ));
+        // 用更宽的掩码复制只读能力，观察写权限能否恢复。
         cap::cnode_copy(&setup.path(temp), &from_leaf, CapRights::READ).expect("remove Write");
         cap::cnode_copy(&setup.path(temp + 1), &setup.path(temp), CapRights::ALL)
             .expect("copy with a wider mask");

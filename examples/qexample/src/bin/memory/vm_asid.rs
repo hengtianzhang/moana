@@ -1,4 +1,6 @@
-//! 在两个新 ASID 下，让两个线程从相同虚拟地址读取各自的页。
+//! 演示建立 ASID 池，为两个 `VSpace` 分配 ASID。
+//!
+//! 两个线程读取相同虚拟地址，分别得到各自物理页中的值。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -21,8 +23,10 @@ fn main() {
     // SAFETY: 配置和启动两个受控线程，所有映射均由根线程保活。
     let (first, second) = unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!("CPU{}  {DATA:#x} -> {first:#x}, {second:#x}", qruntime::cpuid());
-        qruntime::println!("vm_asid: PASS");
+        qruntime::println!(
+            "CPU{}: virtual address {DATA:#x} reads {first:#x} in the first VSpace and {second:#x} in the second",
+            qruntime::cpuid()
+        );
     });
 }
 
@@ -38,6 +42,7 @@ unsafe fn demonstrate() -> (u64, u64) {
         let entry = worker_address();
         let code = align_down(entry, u64::SZ_4K);
         let text = section::text_start() as u64;
+        // 两个隔离线程共用入口所在的物理代码页。
         let code_slot = setup.info.image_frames.start + (code - text) / u64::SZ_4K;
 
         let mut results = [0; 2];
@@ -52,6 +57,7 @@ unsafe fn demonstrate() -> (u64, u64) {
             let rw = CapRights::READ | CapRights::WRITE;
             setup.map(stack, space, STACK, rw, VmAttributes::UXN);
 
+            // 根线程用不同地址初始化两帧，各隔离线程在相同地址访问自己的帧。
             let local = DATA + index as u64 * u64::SZ_4K;
             let frame = setup.page(local);
             let alias = setup.slots(1);
