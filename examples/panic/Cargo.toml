@@ -1,0 +1,21 @@
+[package]
+name = "panic"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "演示 Moana 自定义 panic 回调与默认取指故障的 QEMU 示例"
+publish = false
+
+[dependencies]
+qruntime.workspace = true
+
+moana_std.workspace = true
+
+[build-dependencies]
+moalinker_std.workspace = true
+
+[lints]
+workspace = true
