@@ -10,7 +10,7 @@
 //! 常驻的代码、只读数据、可写数据和 BSS 各自导出起止符号，末端均为开区间。
 //! `__stack_bottom..__stack_top` 是常驻内核栈的范围，入口用 `__stack_top` 设置 `SP`。
 
-use std::io::{self, Error, ErrorKind};
+use std::io::{self, Error};
 use std::path::PathBuf;
 use std::{env, fs};
 
@@ -19,17 +19,17 @@ use moa_sizes::Sizes;
 
 /// 生成内核链接脚本并向 Cargo 传入脚本路径。
 ///
-/// 目标须为 `aarch64-unknown-none-softfloat`。初始化区位于映像起点，
+/// 仅为 `aarch64-unknown-none-softfloat` 生成脚本。初始化区位于映像起点，
 /// 与常驻区按 4 KiB 分隔，以便按页回收。加载器按映像跨度建立入口映射。
 ///
 /// # Errors
-/// 目标不受支持、缺少 `OUT_DIR` 或写入脚本失败时返回错误。
+/// 缺少 `OUT_DIR` 或写入脚本失败时返回错误。
 pub fn genlinker() -> io::Result<()> {
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
     if arch != "aarch64" || os != "none" || abi != "softfloat" {
-        return Err(Error::new(ErrorKind::InvalidInput, "expected aarch64-unknown-none-softfloat"));
+        return Ok(());
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| Error::other("missing OUT_DIR"))?);
     let path = out.join("moana-kernel.lds");

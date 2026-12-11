@@ -29,7 +29,10 @@ use syn::{Error, ItemFn, ReturnType, Type, parse_macro_input};
 /// 全部就绪后再恢复线程，直接进入自己的入口。
 ///
 /// 函数须为安全、非 async、无泛型的 Rust ABI 函数。
-/// 只有 `AArch64` 裸机用户态目标生成 `_start` 并导出入口符号。
+/// 二进制 crate 使用 `#![cfg_attr(not(test), no_main)]` 让测试框架生成入口。
+/// `AArch64` 裸机用户态目标生成启动入口和用户函数桥接符号。
+/// softfloat 目标生成供编译检查的占位入口和 panic handler。
+/// 宿主构建使用标准库和供编译检查的占位入口。
 /// 所有目标均检查函数签名。
 #[proc_macro_attribute]
 pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
@@ -68,10 +71,11 @@ pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
     } else {
         (quote!(usize), quote!(#argument))
     };
+    let user_target = quote!(all(target_arch = "aarch64", target_os = "none", target_abi = ""));
     quote! {
         #f
 
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = ""))]
+        #[cfg(#user_target)]
         ::core::arch::global_asm!(
             ".pushsection .text.entry, \"ax\"",
             ".global _start",
@@ -96,10 +100,7 @@ pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
         const _: () = {
             use #runtime::{ExitCode, Termination};
 
-            #[cfg_attr(
-                all(target_arch = "aarch64", target_os = "none", target_abi = ""),
-                unsafe(export_name = "__moana_user_main")
-            )]
+            #[cfg_attr(#user_target, unsafe(export_name = "__moana_user_main"))]
             fn #wrapper(#argument: usize) -> ExitCode {
                 let _ = #argument;
                 let #report = |#entry: fn(#parameters) -> _| Termination::report(#entry(#arguments));
@@ -107,6 +108,28 @@ pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
             }
 
             const _: fn(usize) -> ExitCode = #wrapper;
+        };
+
+        #[cfg(not(any(#user_target, test)))]
+        const _: () = {
+            #[cfg(not(target_os = "none"))]
+            extern crate std as _;
+
+            use ::core::hint::spin_loop;
+
+            #[cfg_attr(target_os = "none", unsafe(export_name = "_start"))]
+            #[cfg_attr(not(target_os = "none"), unsafe(export_name = "main"))]
+            fn halt() -> ! {
+                loop {
+                    spin_loop();
+                }
+            }
+
+            #[cfg(target_os = "none")]
+            #[panic_handler]
+            fn panic_handler(_: &::core::panic::PanicInfo<'_>) -> ! {
+                halt()
+            }
         };
     }
     .into()

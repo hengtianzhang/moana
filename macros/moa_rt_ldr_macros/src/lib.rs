@@ -18,6 +18,9 @@ use syn::{Error, Fields, ItemStruct, parse2};
 /// 此目标还会为 `CPU_MAP` 中的每个启动核分配栈槽，
 /// 并生成使用此板型的 Rust panic 和 `__print` 入口。
 ///
+/// 二进制 crate 使用 `#![cfg_attr(not(test), no_main)]`。
+/// 其他目标的普通构建使用占位入口，宿主测试入口由 Rust 生成。
+///
 /// 每个加载器镜像最多标注一个结构体，重复定义会在链接阶段因 `_head` 符号冲突报错。
 #[proc_macro_attribute]
 pub fn runtime_ldr(attr: TokenStream, input: TokenStream) -> TokenStream {
@@ -41,6 +44,8 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
     let boot_stack = Ident::new("BootStack", def_site);
     let config = Ident::new("config", def_site);
     let nr_cpus = quote!(<#ident as #config::LoaderConfig>::CPU_MAP.len());
+    let loader_target =
+        quote!(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"));
 
     Ok(quote! {
         #s
@@ -50,7 +55,7 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
 
             const _: () = #config::__validate::<#ident>();
 
-            #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+            #[cfg(#loader_target)]
             #[unsafe(no_mangle)]
             static mut __MOANA_LDR_BOOT_STACKS: [#runtime::__BootStack; #nr_cpus] = {
                 use #runtime::__BootStack as #boot_stack;
@@ -59,7 +64,7 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
             };
         };
 
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+        #[cfg(#loader_target)]
         const _: () = {
             use ::core::fmt::Arguments;
 
@@ -70,7 +75,7 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
             }
         };
 
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat", not(test)))]
+        #[cfg(all(#loader_target, not(test)))]
         const _: () = {
             use ::core::panic::PanicInfo;
 
@@ -82,7 +87,7 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
             }
         };
 
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+        #[cfg(#loader_target)]
         ::core::arch::global_asm!(
             ".pushsection \".head.text.entry\",\"ax\"",
             ".global _head",
@@ -91,6 +96,28 @@ fn expand(attr: TokenStream2, input: TokenStream2) -> syn::Result<TokenStream2> 
             ".popsection",
             entry = sym #runtime::__entry::<#ident>,
         );
+
+        #[cfg(not(any(#loader_target, test)))]
+        const _: () = {
+            #[cfg(not(target_os = "none"))]
+            extern crate std as _;
+
+            use ::core::hint::spin_loop;
+
+            #[cfg_attr(target_os = "none", unsafe(export_name = "_start"))]
+            #[cfg_attr(not(target_os = "none"), unsafe(export_name = "main"))]
+            fn halt() -> ! {
+                loop {
+                    spin_loop();
+                }
+            }
+
+            #[cfg(target_os = "none")]
+            #[panic_handler]
+            fn panic_handler(_: &::core::panic::PanicInfo<'_>) -> ! {
+                halt()
+            }
+        };
     })
 }
 

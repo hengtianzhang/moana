@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/*",
+    "examples/*",
     "macros/*",
     "moana*",
     "tools/*",
@@ -37,6 +38,9 @@ moa_rt_ldr_macros = { path = "macros/moa_rt_ldr_macros", version = "0.9", defaul
 moa_rt_macros = { path = "macros/moa_rt_macros", version = "0.9", default-features = false }
 moa_rt_std_macros = { path = "macros/moa_rt_std_macros", version = "0.9", default-features = false }
 moa_sec_macros = { path = "macros/moa_sec_macros", version = "0.9", default-features = false }
+
+# moana_std
+moana_std = { path = "moana_std", version = "0.9", default-features = false }
 
 # tools
 moalinker = { path = "tools/moalinker", version = "0.9", default-features = false }

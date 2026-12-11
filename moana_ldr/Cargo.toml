@@ -27,5 +27,8 @@ moa_uapi.workspace = true
 moa_rt_ldr_macros.workspace = true
 moa_sec_macros.workspace = true
 
+[package.metadata.docs.rs]
+targets = ["aarch64-unknown-none-softfloat"]
+
 [lints]
 workspace = true

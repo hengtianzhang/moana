@@ -15,19 +15,20 @@ const INSTRUCTION_ALIGN: u64 = 4;
 
 /// 生成加载器链接脚本并向 Cargo 传入脚本路径。
 ///
+/// 仅为 `aarch64-unknown-none-softfloat` 生成脚本。
 /// `load_address` 是 `_head` 的物理地址，须按 `AArch64` 指令对齐。
 /// `.boot.packages` 保留内核包和应用包的文件字节，并为两个包分别导出起止符号。
 /// `.boot.pgd` 在 BSS 前预留一张 PGD，PUD 由加载器从板型指定的物理 RAM 分配。
 /// BSS 只占内存，启动代码应清零 `_sbss` 到 `_ebss` 的字节区间。
 ///
 /// # Errors
-/// 目标不受支持、地址无效、缺少 `OUT_DIR` 或写入失败时返回错误。
+/// 地址无效、缺少 `OUT_DIR` 或写入脚本失败时返回错误。
 pub fn genlinker(load_address: u64) -> io::Result<()> {
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
     if arch != "aarch64" || os != "none" || abi != "softfloat" {
-        return Err(Error::new(ErrorKind::InvalidInput, "expected aarch64-unknown-none-softfloat"));
+        return Ok(());
     }
     if !is_aligned(load_address, INSTRUCTION_ALIGN) {
         return Err(Error::new(ErrorKind::InvalidInput, "load address must be 4-byte aligned"));

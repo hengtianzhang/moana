@@ -2,7 +2,7 @@
 //!
 //! 调用 [`genlinker`] 生成链接脚本并向 Cargo 传入脚本路径。
 //! 通用编译与链接参数由用户工程的 `.cargo/config.toml` 提供。
-//! 用户程序使用 aarch64-unknown-none、静态重定位和 local-exec TLS，
+//! 裸机用户程序使用 aarch64-unknown-none、静态重定位和 local-exec TLS，
 //! 以 release profile 构建。
 //! 加载者按 `PT_LOAD` 映射并清零 `p_memsz` 超出 `p_filesz` 的部分，
 //! 初始栈的虚拟区间和权限记录在 `PT_GNU_STACK` 中。
@@ -10,28 +10,29 @@
 //! 栈空间须足以容纳 TLS 与运行时栈帧。
 //! `_start` 固定预留并初始化首线程 TLS，然后设置 TP，不依赖加载者提供的初始 TP。
 
-use std::io::{self, Error, ErrorKind};
+use std::io::{self, Error};
 use std::path::PathBuf;
 use std::{env, fs};
 
 use moa_boot::{ROOT_TASK_STACK_SIZE, USER_LINK_BASE, USER_STACK_TOP};
 use moa_sizes::Sizes;
 
-/// 生成用户链接脚本并传入脚本路径，只接受 `AArch64` 裸机用户态目标。
+/// 生成用户链接脚本并传入脚本路径。
 ///
+/// 仅为 `aarch64-unknown-none` 生成脚本。
 /// 从 [`USER_LINK_BASE`] 链接，按 4 KiB 分隔读写执行权限。
 /// TLS 模板只读映射，线程实例由运行库或线程创建者提供存储。
 /// 构造与析构表保留在只读段，按数字优先级排序，无后缀的条目排在最后。
 ///
 /// # Errors
 ///
-/// 目标不受支持、缺少 Cargo 环境变量或写入链接脚本失败时返回错误。
+/// 缺少 `OUT_DIR` 或写入链接脚本失败时返回错误。
 pub fn genlinker() -> io::Result<()> {
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
     if arch != "aarch64" || os != "none" || !abi.is_empty() {
-        return Err(Error::new(ErrorKind::InvalidInput, "expected aarch64-unknown-none"));
+        return Ok(());
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| Error::other("missing OUT_DIR"))?);
     let path = out.join("moana-user.lds");

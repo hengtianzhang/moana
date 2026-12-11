@@ -12,6 +12,9 @@ use syn::{Error, Fields, ItemStruct, parse_macro_input};
 /// 在编译期校验该板型的内核配置。
 /// 每个镜像标注一次，在 `AArch64` 裸机 `softfloat` 目标上生成汇编入口 `_head`，
 /// 保留加载器传入的 `x0` 并直接跳到内核汇编入口。非测试构建同时生成 panic 入口。
+///
+/// 二进制 crate 使用 `#![cfg_attr(not(test), no_main)]`。
+/// 其他目标的普通构建使用占位入口，宿主测试入口由 Rust 生成。
 #[proc_macro_attribute]
 pub fn runtime(attr: TokenStream, input: TokenStream) -> TokenStream {
     let _ = parse_macro_input!(attr as Nothing);
@@ -38,6 +41,8 @@ pub fn runtime(attr: TokenStream, input: TokenStream) -> TokenStream {
         Err(error) => return Error::new_spanned(name, error).into_compile_error().into(),
     };
     let config = format_ident!("config", span = Span::def_site().into());
+    let kernel_target =
+        quote!(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"));
     quote! {
         #board
 
@@ -47,7 +52,7 @@ pub fn runtime(attr: TokenStream, input: TokenStream) -> TokenStream {
             #config::__validate::<#name>()
         };
 
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat", not(test)))]
+        #[cfg(all(#kernel_target, not(test)))]
         const _: () = {
             use ::core::panic::PanicInfo;
 
@@ -58,7 +63,7 @@ pub fn runtime(attr: TokenStream, input: TokenStream) -> TokenStream {
             }
         };
 
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"))]
+        #[cfg(#kernel_target)]
         ::core::arch::global_asm!(
             ".pushsection \".head.text.entry\", \"ax\"",
             ".global _head",
@@ -77,6 +82,28 @@ pub fn runtime(attr: TokenStream, input: TokenStream) -> TokenStream {
             entry = sym #runtime::__entry::<#name>,
             resume = sym #runtime::__resume::<#name>,
         );
+
+        #[cfg(not(any(#kernel_target, test)))]
+        const _: () = {
+            #[cfg(not(target_os = "none"))]
+            extern crate std as _;
+
+            use ::core::hint::spin_loop;
+
+            #[cfg_attr(target_os = "none", unsafe(export_name = "_start"))]
+            #[cfg_attr(not(target_os = "none"), unsafe(export_name = "main"))]
+            fn halt() -> ! {
+                loop {
+                    spin_loop();
+                }
+            }
+
+            #[cfg(target_os = "none")]
+            #[panic_handler]
+            fn panic_handler(_: &::core::panic::PanicInfo<'_>) -> ! {
+                halt()
+            }
+        };
     }
     .into()
 }
