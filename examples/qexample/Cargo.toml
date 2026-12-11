@@ -1,0 +1,195 @@
+[package]
+name = "qexample"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Moana 的 QEMU 用户态示例"
+publish = false
+autobins = false
+
+[dependencies]
+moa_uapi.workspace = true
+
+qruntime.workspace = true
+qsupport.workspace = true
+
+moana_std.workspace = true
+
+[build-dependencies]
+moalinker_std.workspace = true
+
+[lints]
+workspace = true
+
+# 启动与运行时
+[[bin]]
+name = "apppkg"
+path = "src/bin/startup/apppkg.rs"
+
+[[bin]]
+name = "bootinfo"
+path = "src/bin/startup/bootinfo.rs"
+
+[[bin]]
+name = "exit"
+path = "src/bin/startup/exit.rs"
+
+[[bin]]
+name = "exit_custom"
+path = "src/bin/startup/exit_custom.rs"
+
+[[bin]]
+name = "exit_result"
+path = "src/bin/startup/exit_result.rs"
+
+[[bin]]
+name = "exit_unit"
+path = "src/bin/startup/exit_unit.rs"
+
+[[bin]]
+name = "hello"
+path = "src/bin/startup/hello.rs"
+
+[[bin]]
+name = "layout"
+path = "src/bin/startup/layout.rs"
+
+[[bin]]
+name = "panic"
+path = "src/bin/startup/panic.rs"
+
+[[bin]]
+name = "panic_default"
+path = "src/bin/startup/panic_default.rs"
+
+# 能力空间与虚拟内存
+[[bin]]
+name = "cache"
+path = "src/bin/memory/cache.rs"
+
+[[bin]]
+name = "cspace"
+path = "src/bin/memory/cspace.rs"
+
+[[bin]]
+name = "shared_memory"
+path = "src/bin/memory/shared_memory.rs"
+
+[[bin]]
+name = "untyped"
+path = "src/bin/memory/untyped.rs"
+
+[[bin]]
+name = "vm_asid"
+path = "src/bin/memory/vm_asid.rs"
+
+[[bin]]
+name = "vm_mapping"
+path = "src/bin/memory/vm_mapping.rs"
+
+# 线程与调度
+[[bin]]
+name = "sched_budget"
+path = "src/bin/threads/sched_budget.rs"
+
+[[bin]]
+name = "sched_domains"
+path = "src/bin/threads/sched_domains.rs"
+
+[[bin]]
+name = "sched_donation"
+path = "src/bin/threads/sched_donation.rs"
+
+[[bin]]
+name = "sched_priority"
+path = "src/bin/threads/sched_priority.rs"
+
+[[bin]]
+name = "thread"
+path = "src/bin/threads/thread.rs"
+
+[[bin]]
+name = "thread_fp"
+path = "src/bin/threads/thread_fp.rs"
+
+[[bin]]
+name = "thread_registers"
+path = "src/bin/threads/thread_registers.rs"
+
+[[bin]]
+name = "thread_tls"
+path = "src/bin/threads/thread_tls.rs"
+
+# IPC 与通知
+[[bin]]
+name = "ipc_buffer"
+path = "src/bin/ipc/ipc_buffer.rs"
+
+[[bin]]
+name = "ipc_call_reply"
+path = "src/bin/ipc/ipc_call_reply.rs"
+
+[[bin]]
+name = "ipc_cancel"
+path = "src/bin/ipc/ipc_cancel.rs"
+
+[[bin]]
+name = "ipc_caps"
+path = "src/bin/ipc/ipc_caps.rs"
+
+[[bin]]
+name = "ipc_exchange"
+path = "src/bin/ipc/ipc_exchange.rs"
+
+[[bin]]
+name = "ipc_send_recv"
+path = "src/bin/ipc/ipc_send_recv.rs"
+
+[[bin]]
+name = "notification"
+path = "src/bin/ipc/notification.rs"
+
+# 故障、调试与中断
+[[bin]]
+name = "debug"
+path = "src/bin/exceptions/debug.rs"
+
+[[bin]]
+name = "fault_handler"
+path = "src/bin/exceptions/fault_handler.rs"
+
+[[bin]]
+name = "fault_timeout"
+path = "src/bin/exceptions/fault_timeout.rs"
+
+[[bin]]
+name = "ipi"
+path = "src/bin/exceptions/ipi.rs"
+
+[[bin]]
+name = "irq_uart"
+path = "src/bin/exceptions/irq_uart.rs"
+
+# 电源管理
+[[bin]]
+name = "cpu_hotplug"
+path = "src/bin/power/cpu_hotplug.rs"
+
+[[bin]]
+name = "cpu_suspend_deep"
+path = "src/bin/power/cpu_suspend_deep.rs"
+
+[[bin]]
+name = "cpu_suspend_light"
+path = "src/bin/power/cpu_suspend_light.rs"
+
+[[bin]]
+name = "system_off"
+path = "src/bin/power/system_off.rs"
+
+[[bin]]
+name = "system_reset"
+path = "src/bin/power/system_reset.rs"
