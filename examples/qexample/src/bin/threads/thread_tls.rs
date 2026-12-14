@@ -13,7 +13,7 @@ use moana_std::cap::{self, Cap, ObjectType, UserContext, WriteRegistersFlags};
 use moana_std::ipc::{self, IpcBuffer};
 use moana_std::moa::sizes::Sizes;
 use moana_std::tls::{TlsImage, thread_rodata};
-use qsupport::{Setup, boot_info};
+use qsupport::{Setup, boot_info, park};
 
 const STACK: u64 = u64::SZ_16M;
 const STORAGE: usize = usize::SZ_32M;
@@ -94,8 +94,6 @@ fn check_tls(index: u64) -> ! {
         (&raw mut ZEROED).write_volatile(index);
         let done = Cap::from(DONE.load(Ordering::Relaxed));
         cap::signal(done);
-        loop {
-            core::hint::spin_loop();
-        }
+        park()
     }
 }

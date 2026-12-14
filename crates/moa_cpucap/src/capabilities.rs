@@ -63,6 +63,13 @@ macro_rules! capabilities {
         impl CpuCap {
             /// 所有条目均关闭的配置。
             pub const NONE: Self = Self { $($field: false,)* };
+
+            /// 按能力目录顺序返回取值为 `true` 的 Rust 字段名。
+            pub fn enabled_fields(&self) -> impl Iterator<Item = &'static str> {
+                Capability::ALL.iter().filter_map(|capability| match capability {
+                    $(Capability::$name => self.$field.then_some(stringify!($field)),)*
+                })
+            }
         }
     };
     (@hwcap $name:ident, $bit:literal) => { Some(HwCap::$name) };

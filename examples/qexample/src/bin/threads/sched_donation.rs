@@ -5,13 +5,13 @@
 #![no_std]
 #![cfg_attr(not(test), no_main)]
 
-use core::{hint, ptr};
+use core::ptr;
 
 use moana_std::boot::InitialCap;
 use moana_std::cap::{self, Cap, Error, Notification, ObjectType, SchedContext};
 use moana_std::ipc::{self, Endpoint, MessageInfo, Reply};
 use moana_std::moa::sizes::Sizes;
-use qsupport::{Setup, boot_info};
+use qsupport::{Setup, boot_info, park};
 
 const READY: MessageInfo = MessageInfo::new(0, 0);
 const REQUEST: MessageInfo = MessageInfo::new(1, 1);
@@ -146,8 +146,6 @@ fn wait_twice(arg: u64) -> ! {
         for _ in 0..2 {
             ipc::try_send0_recv0(args.source.into(), READY, args.done.erase());
         }
-        loop {
-            hint::spin_loop();
-        }
+        park()
     }
 }

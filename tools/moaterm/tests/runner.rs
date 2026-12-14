@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::{self, Command};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::{env, fs, thread};
+use std::{env, fs, io, thread};
 
 use moaterm::{Report, Runner, Step};
 
@@ -61,13 +61,13 @@ fn all_steps_pass_and_logs_keep_both_streams() {
         let dir = log_dir();
         let report = Runner::new("test", &dir, false)
             .run(vec![
-                shell("build", "host", "echo out-line; echo err-line >&2"),
+                shell("build", "host", "echo out-line; echo err-line >&2").with_scope("workspace"),
                 shell("build", "cross", "true"),
             ])
             .unwrap();
         assert_eq!(report, Report { passed: 2, failed: 0, skipped: 0 });
         assert!(report.success());
-        let log = fs::read_to_string(dir.join("build-host.log")).unwrap();
+        let log = fs::read_to_string(dir.join("build-workspace-host.log")).unwrap();
         assert!(log.contains("out-line"));
         assert!(log.contains("err-line"));
         assert!(dir.join("build-cross.log").is_file());
@@ -90,6 +90,27 @@ fn first_failure_stops_and_skips_the_rest() {
         assert!(!report.success());
         assert!(fs::read_to_string(dir.join("clippy-host.log")).unwrap().contains("error: broken"));
         assert!(!dir.join("doc-host.log").exists());
+        fs::remove_dir_all(dir).unwrap();
+    });
+}
+
+#[test]
+fn failed_action_logs_its_error_and_skips_the_next_command() {
+    isolated(|| {
+        let dir = log_dir();
+        let report = Runner::new("test", &dir, false)
+            .run(vec![
+                shell("build", "kernel", "true"),
+                Step::action("package", "boot", || Err(io::Error::other("missing kernel ELF"))),
+                shell("build", "loader", "false"),
+            ])
+            .unwrap();
+        assert_eq!(report, Report { passed: 1, failed: 1, skipped: 1 });
+        assert_eq!(
+            fs::read_to_string(dir.join("package-boot.log")).unwrap(),
+            "missing kernel ELF\n"
+        );
+        assert!(!dir.join("build-loader.log").exists());
         fs::remove_dir_all(dir).unwrap();
     });
 }

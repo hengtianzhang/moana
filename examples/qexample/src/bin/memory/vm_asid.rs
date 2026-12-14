@@ -95,6 +95,8 @@ unsafe fn demonstrate() -> (u64, u64) {
 #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = ""))]
 #[rustc_align(64)]
 unsafe fn isolated_worker(arg: usize) -> ! {
+    use moana_std::moa::barrier::cpu_relax;
+
     let data = ptr::with_exposed_provenance_mut::<u64>(arg);
     // SAFETY: 根线程在目标地址空间映射了输入、输出和通知槽号所在的页。
     unsafe {
@@ -102,7 +104,7 @@ unsafe fn isolated_worker(arg: usize) -> ! {
         cap::signal(Cap::from(data.add(2).read_volatile()));
     }
     loop {
-        core::hint::spin_loop();
+        cpu_relax();
     }
 }
 

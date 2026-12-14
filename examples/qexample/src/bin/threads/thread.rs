@@ -11,7 +11,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use moana_std::cap::{self, Cap, Notification, ObjectType};
 use moana_std::ipc::{self, Endpoint, IpcBuffer, MessageInfo};
 use moana_std::moa::sizes::Sizes;
-use qsupport::{Setup, boot_info};
+use qsupport::{Setup, boot_info, park};
 
 const STACK: u64 = u64::SZ_16M;
 const BUFFER: u64 = STACK + u64::SZ_4K;
@@ -90,8 +90,6 @@ fn receive(arg: u64) -> ! {
         let tail = IpcBuffer::from_ptr(BUFFER as *mut IpcBuffer).mr(4);
         args.received.store(tail, Ordering::Release);
         cap::signal(args.ready);
-        loop {
-            core::hint::spin_loop();
-        }
+        park()
     }
 }

@@ -62,7 +62,8 @@ pub(super) const A76: Qemu = Qemu {
     machine: "virt-10.2",
     accelerator: "tcg",
     tcg_thread: "multi",
-    secure: Switch::On,
+    // QEMU 从最高异常级启动 ELF，加载器从 EL2 进入。
+    secure: Switch::Off,
     virtualization: Switch::On,
     highmem: Switch::On,
     its: Switch::Off,

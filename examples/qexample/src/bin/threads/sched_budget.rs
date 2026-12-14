@@ -5,14 +5,15 @@
 #![no_std]
 #![cfg_attr(not(test), no_main)]
 
+use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering};
-use core::{hint, ptr};
 
 use moana_std::boot::InitialCap;
 use moana_std::cap::{
     self, Cap, Notification, ObjectType, Priority, SchedContextFlags, SchedParams,
 };
 use moana_std::ipc::Badge;
+use moana_std::moa::barrier::cpu_relax;
 use moana_std::moa::sizes::Sizes;
 use moana_std::moa::time::{Tick, TickRate, TimeNs};
 use moana_std::sched;
@@ -127,7 +128,7 @@ fn work_for_window(arg: u64) -> ! {
         let start = counter();
         let mut now = start;
         while now - start < work.duration {
-            hint::spin_loop();
+            cpu_relax();
             now = counter();
         }
         work.elapsed.store((now - start).value(), Ordering::Release);

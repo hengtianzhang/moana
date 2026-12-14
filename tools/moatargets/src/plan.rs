@@ -63,7 +63,16 @@ impl fmt::Display for ConstValue {
             Self::Usize(value) => value.fmt(f),
             Self::PhysAddr(value) => write!(f, "PhysAddr::from({:#x})", value.value()),
             Self::PsciConduit(value) => write!(f, "PsciConduit::{value:?}"),
-            Self::CpuCap(value) => write!(f, "{value:?}"),
+            Self::CpuCap(value) => {
+                if value.as_ref() == &CpuCap::NONE {
+                    return f.write_str("CpuCap::NONE");
+                }
+                f.write_str("CpuCap {\n")?;
+                for field in value.enabled_fields() {
+                    writeln!(f, "        {field}: true,")?;
+                }
+                f.write_str("        ..CpuCap::NONE\n    }")
+            },
             Self::Irqchip(IrqchipConfig::GicV2(config)) => write!(
                 f,
                 "IrqchipConfig::GicV2(GicV2Config::new(PhysAddr::from({:#x}), PhysAddr::from({:#x})))",

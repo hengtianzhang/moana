@@ -12,6 +12,7 @@ use core::fmt::Write;
 use moana_std::boot::{BootMemoryKind, InitialCap, RootBootInfo};
 use moana_std::cap::{self, Cap, CapRights, ObjectType, VmAttributes};
 use moana_std::ipc;
+use moana_std::moa::barrier::cpu_relax;
 use moana_std::moa::mmio;
 use moana_std::moa::sizes::Sizes;
 use qsupport::{Setup, boot_info, park};
@@ -35,7 +36,7 @@ impl Uart {
         // SAFETY: CPU0 独占已经映射的 UART。
         unsafe {
             while mmio::readl(self.0 + FR) & TX_FULL != 0 {
-                core::hint::spin_loop();
+                cpu_relax();
             }
             mmio::writel(self.0 + DR, u32::from(byte));
         }
@@ -128,7 +129,7 @@ unsafe fn demonstrate(info: &'static RootBootInfo) {
         writeln!(uart, "  TX write 3 raised an interrupt after clear, with no notification")
             .expect("write clear report");
         while mmio::readl(base + FR) & BUSY != 0 {
-            core::hint::spin_loop();
+            cpu_relax();
         }
         cap::system_off(Cap::from(InitialCap::PowerControl.value())).expect("shut down QEMU");
     }

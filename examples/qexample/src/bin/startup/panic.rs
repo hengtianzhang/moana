@@ -5,12 +5,12 @@
 #![no_std]
 #![cfg_attr(not(test), no_main)]
 
-use core::hint;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use moana_std::boot::InitialCap;
 use moana_std::cap::{self, Cap};
+use moana_std::moa::barrier::cpu_relax;
 
 static DEMO_PANIC: AtomicBool = AtomicBool::new(false);
 
@@ -36,6 +36,6 @@ fn on_panic(info: &PanicInfo<'_>) -> ! {
         let _ = unsafe { cap::system_off(Cap::from(InitialCap::PowerControl.value())) };
     }
     loop {
-        hint::spin_loop();
+        cpu_relax();
     }
 }

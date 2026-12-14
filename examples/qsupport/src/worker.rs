@@ -1,9 +1,8 @@
 //! 为重复执行相同入口保留一份线程现场配置。
 
-use core::hint;
-
 use moana_std::boot::InitialCap;
 use moana_std::cap::{self, Cap, ObjectType, Priority, SchedContext, Tcb, TcbConfig};
+use moana_std::moa::barrier::cpu_relax;
 
 use super::Setup;
 
@@ -69,6 +68,6 @@ impl Worker {
 /// 等待根线程挂起本线程。
 pub fn park() -> ! {
     loop {
-        hint::spin_loop();
+        cpu_relax();
     }
 }

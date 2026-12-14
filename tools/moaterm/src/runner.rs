@@ -1,9 +1,10 @@
 //! 按顺序执行步骤：首个失败即停止，其余计为跳过。
 
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
-use std::{fs, io};
+use std::{fmt, fs};
 
 use console::measure_text_width;
 
@@ -11,18 +12,59 @@ use crate::capture::capture;
 use crate::display::{Display, Failure, StepResult};
 use crate::summary::Reason;
 
-/// 一个步骤：一条子进程命令，按“分组 + 目标”展示，例如 `build` + `host`。
+enum Work {
+    Command(Command),
+    Action(Box<dyn FnOnce() -> io::Result<()> + Send + Sync>),
+}
+
+impl fmt::Debug for Work {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Command(command) => command.fmt(formatter),
+            Self::Action(_) => formatter.write_str("Action"),
+        }
+    }
+}
+
+/// 一个按分组、范围和目标展示的步骤。
 #[derive(Debug)]
 pub struct Step {
     group: String,
+    scope: String,
     target: String,
-    command: Command,
+    work: Work,
 }
 
 impl Step {
-    /// 创建步骤；分组和目标同时用于终端展示和日志文件名。
+    /// 创建子进程步骤，分组和目标同时用于终端展示和日志文件名。
     pub fn new(group: impl Into<String>, target: impl Into<String>, command: Command) -> Self {
-        Self { group: group.into(), target: target.into(), command }
+        Self {
+            group: group.into(),
+            scope: String::new(),
+            target: target.into(),
+            work: Work::Command(command),
+        }
+    }
+
+    /// 创建在当前进程中执行的步骤，返回错误时记录诊断并停止后续步骤。
+    pub fn action(
+        group: impl Into<String>,
+        target: impl Into<String>,
+        action: impl FnOnce() -> io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            group: group.into(),
+            scope: String::new(),
+            target: target.into(),
+            work: Work::Action(Box::new(action)),
+        }
+    }
+
+    /// 设置工作范围，例如 `workspace` 或包名，在目标之前单独对齐展示。
+    #[must_use]
+    pub fn with_scope(mut self, scope: impl Into<String>) -> Self {
+        self.scope = scope.into();
+        self
     }
 }
 
@@ -56,15 +98,15 @@ pub struct Runner {
 impl Runner {
     /// 创建执行器。
     ///
-    /// 默认模式下每个步骤的完整输出写入 `log_dir` 下的 `<分组>-<目标>.log`，终端只显示一行进度；
-    /// 详细模式下子进程直接继承终端，只保留其原始输出，不写日志、不输出汇总。
+    /// 默认模式下，日志文件名由步骤的分组、范围和目标组成，终端按步骤显示进度。
+    /// 详细模式下，子进程继承终端，只显示原始输出。
     pub fn new(title: impl Into<String>, log_dir: impl Into<PathBuf>, verbose: bool) -> Self {
         Self { title: title.into(), log_dir: log_dir.into(), verbose }
     }
 
     /// 按顺序执行全部步骤，首个失败即停止；默认模式最后输出汇总行。
     ///
-    /// 子进程自身的失败体现在返回的 [`Report`] 中，原因已输出到终端。
+    /// 步骤自身的失败体现在返回的 [`Report`] 中，原因已输出到终端。
     ///
     /// # Errors
     ///
@@ -78,8 +120,12 @@ impl Runner {
         let width = |field: fn(&Step) -> &str| {
             steps.iter().map(|step| measure_text_width(field(step))).max().unwrap_or(0)
         };
-        let display =
-            Display::new(steps.len(), width(|step| &step.group), width(|step| &step.target));
+        let display = Display::new(
+            steps.len(),
+            width(|step| &step.group),
+            width(|step| &step.scope),
+            width(|step| &step.target),
+        );
         display.header(&self.title, steps.len());
         let report = sequence(steps, |step| self.run_quiet(&display, step));
         display.summary(report, started.elapsed());
@@ -87,15 +133,24 @@ impl Runner {
     }
 
     /// 默认模式：输出写入日志，终端显示 spinner，结束后留下结果行。
-    fn run_quiet(&self, display: &Display, step: &mut Step) -> bool {
-        let log =
-            self.log_dir.join(format!("{}.log", slug(&format!("{}-{}", step.group, step.target))));
+    fn run_quiet(&self, display: &Display, step: Step) -> bool {
+        let Step { group, scope, target, work } = step;
+        let name = step_name(&group, &scope, &target, '-');
+        let log = self.log_dir.join(format!("{}.log", slug(&name)));
         let started = Instant::now();
-        let spinner = display.start(&step.group, &step.target);
-        let failure = match capture(&mut step.command, &log, &spinner) {
-            Ok((status, _)) if status.success() => None,
-            Ok((status, summary)) => Some((status.to_string(), summary.reason())),
-            Err(error) => Some((error.to_string(), Reason::default())),
+        let spinner = display.start(&group, &scope, &target);
+        let failure = match work {
+            Work::Command(mut command) => {
+                command.stdin(Stdio::null());
+                match capture(&mut command, &log, &spinner) {
+                    Ok((status, _)) if status.success() => None,
+                    Ok((status, summary)) => Some((status.to_string(), summary.reason())),
+                    Err(error) => Some((error.to_string(), Reason::default())),
+                }
+            },
+            Work::Action(action) => capture_action(&log, action)
+                .err()
+                .map(|error| (error.to_string(), Reason::default())),
         }
         .map(|(status, reason)| Failure {
             // 有可识别的诊断时不再显示退出状态；否则以它补充说明失败，例如被信号终止。
@@ -105,8 +160,9 @@ impl Runner {
         });
         let passed = failure.is_none();
         display.finish(&spinner, &StepResult {
-            group: &step.group,
-            target: &step.target,
+            group: &group,
+            scope: &scope,
+            target: &target,
             elapsed: started.elapsed(),
             failure,
         });
@@ -114,16 +170,24 @@ impl Runner {
     }
 }
 
-/// 按顺序执行，首个失败后其余计为跳过；步骤一律不读标准输入，避免子进程等待终端输入。
-fn sequence(steps: Vec<Step>, mut run: impl FnMut(&mut Step) -> bool) -> Report {
+fn capture_action(log: &Path, action: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    let mut log = fs::File::create(log)?;
+    let result = action();
+    if let Err(error) = &result {
+        writeln!(log, "{error}")?;
+    }
+    result
+}
+
+/// 按顺序执行，首个失败后其余计为跳过。
+fn sequence(steps: Vec<Step>, mut run: impl FnMut(Step) -> bool) -> Report {
     let mut report = Report::default();
-    for mut step in steps {
+    for step in steps {
         if report.failed != 0 {
             report.skipped += 1;
             continue;
         }
-        step.command.stdin(Stdio::null());
-        if run(&mut step) {
+        if run(step) {
             report.passed += 1;
         } else {
             report.failed += 1;
@@ -134,15 +198,33 @@ fn sequence(steps: Vec<Step>, mut run: impl FnMut(&mut Step) -> bool) -> Report 
 
 /// 详细模式：子进程继承终端，只保留它的原始输出。
 ///
-/// 命令无法启动时没有任何子进程输出，此时直接写一行原因。
-fn run_verbose(step: &mut Step) -> bool {
-    match step.command.status() {
-        Ok(status) => status.success(),
+/// 步骤返回 I/O 错误时直接显示原因。
+fn run_verbose(step: Step) -> bool {
+    let result = match step.work {
+        Work::Command(mut command) => {
+            command.stdin(Stdio::null()).status().map(|status| status.success())
+        },
+        Work::Action(action) => action().map(|()| true),
+    };
+    match result {
+        Ok(success) => success,
         Err(error) => {
-            eprintln!("error: cannot start `{} {}`: {error}", step.group, step.target);
+            let name = step_name(&step.group, &step.scope, &step.target, ' ');
+            eprintln!("error: `{name}`: {error}");
             false
         },
     }
+}
+
+fn step_name(group: &str, scope: &str, target: &str, separator: char) -> String {
+    let mut name = group.to_owned();
+    for part in [scope, target] {
+        if !part.is_empty() {
+            name.push(separator);
+            name.push_str(part);
+        }
+    }
+    name
 }
 
 /// 把步骤名转成文件名：字母、数字、`-`、`_`、`.` 保留，其余换成 `-`。

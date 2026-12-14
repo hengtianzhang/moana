@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 
 use moa_boot::PsciConduit;
+use moa_cpucap::CpuCap;
 use moatargets::{
-    Capability, Codegen, ConfigError, CoreGroup, CoreParameters, Cpu, CpuModel, Parameter, Scope,
-    Status, TargetId, TargetSpec, TranslationMode, capability_definition,
+    Capability, Codegen, ConfigError, ConstValue, CoreGroup, CoreParameters, Cpu, CpuModel,
+    Parameter, Scope, Status, TargetId, TargetSpec, TranslationMode, capability_definition,
 };
 use toml::Value;
 
@@ -39,6 +40,19 @@ fn registered_targets_resolve_by_name() {
     }
     assert!(TargetId::find("rk3588").is_none());
     assert!(TargetId::find("unknown").is_none());
+}
+
+#[test]
+fn cpu_cap_expression_uses_none_for_disabled_fields() {
+    let defaults = ConstValue::CpuCap(Box::new(CpuCap::NONE));
+    assert_eq!(defaults.to_string(), "CpuCap::NONE");
+
+    let value =
+        ConstValue::CpuCap(Box::new(CpuCap { has_fp: true, has_gicv3: true, ..CpuCap::NONE }));
+    assert_eq!(
+        value.to_string(),
+        "CpuCap {\n        has_fp: true,\n        has_gicv3: true,\n        ..CpuCap::NONE\n    }"
+    );
 }
 
 #[test]

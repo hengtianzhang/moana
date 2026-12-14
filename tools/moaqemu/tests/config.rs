@@ -17,6 +17,7 @@ fn profiles_match_the_registered_targets() {
         assert_eq!((qemu.cpus.default, qemu.memory_mib.default), (cpus, memory));
         let args = qemu.args(cpus, &memory.to_string()).unwrap();
         assert!(args.windows(2).any(|pair| pair == ["-cpu", cpu_model]));
+        assert!(args.windows(2).any(|pair| pair[0] == "-M" && pair[1].contains(",secure=off,")));
     }
     assert!(Qemu::for_target(TargetId::Rk3399).is_none());
     assert_eq!(Qemu::KERNEL_LOAD_ADDRESS, 0x4008_0000);

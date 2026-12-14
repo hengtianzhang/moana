@@ -14,7 +14,7 @@ use moana_std::cap::{
 use moana_std::ipc::{self, IpcBuffer};
 use moana_std::moa::sizes::Sizes;
 use moana_std::tls::thread_rodata;
-use qsupport::{Setup, boot_info};
+use qsupport::{Setup, boot_info, park};
 
 const X0: u64 = offset_of!(UserContext, x) as u64 / size_of::<u64>() as u64;
 const THREAD_TAG: u64 = offset_of!(UserContext, tpidrro_el0) as u64 / size_of::<u64>() as u64;
@@ -91,7 +91,5 @@ fn verify_running(arg: u64) -> ! {
     assert_eq!(thread_rodata(), 0xcafe);
     // SAFETY: 根线程保活完成通知，且等到信号后才会挂起本线程。
     unsafe { cap::signal(Cap::from(DONE_SLOT.load(Ordering::Relaxed))) };
-    loop {
-        core::hint::spin_loop();
-    }
+    park()
 }

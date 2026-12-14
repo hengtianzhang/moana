@@ -50,6 +50,7 @@ pub(crate) struct Failure<'a> {
 #[derive(Debug)]
 pub(crate) struct StepResult<'a> {
     pub(crate) group: &'a str,
+    pub(crate) scope: &'a str,
     pub(crate) target: &'a str,
     pub(crate) elapsed: Duration,
     /// 失败详情；成功时为 `None`。
@@ -62,13 +63,19 @@ pub(crate) struct Display {
     multi: MultiProgress,
     overall: ProgressBar,
     group_width: usize,
+    scope_width: usize,
     target_width: usize,
     unicode: bool,
 }
 
 impl Display {
-    /// 创建展示；`group_width`、`target_width` 为全部步骤中最长的分组名和目标名宽度。
-    pub(crate) fn new(total: usize, group_width: usize, target_width: usize) -> Self {
+    /// 按各列标签的最大显示宽度对齐当前运行的步骤。
+    pub(crate) fn new(
+        total: usize,
+        group_width: usize,
+        scope_width: usize,
+        target_width: usize,
+    ) -> Self {
         let unicode = Term::stderr().features().wants_emoji();
         let multi = MultiProgress::new();
         let chars = if unicode { "━╸─" } else { "=> " };
@@ -79,7 +86,7 @@ impl Display {
                     .progress_chars(chars),
             ),
         );
-        Self { multi, overall, group_width, target_width, unicode }
+        Self { multi, overall, group_width, scope_width, target_width, unicode }
     }
 
     /// 输出一条永久行；不绘制进度时直接写入标准错误。
@@ -104,7 +111,7 @@ impl Display {
     }
 
     /// 开始一个步骤，返回其 spinner；时间后面以灰色显示最新一行输出。
-    pub(crate) fn start(&self, group: &str, target: &str) -> ProgressBar {
+    pub(crate) fn start(&self, group: &str, scope: &str, target: &str) -> ProgressBar {
         let ticks: &[&str] = if self.unicode {
             &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏", " "]
         } else {
@@ -123,6 +130,7 @@ impl Display {
             &self.overall,
             ProgressBar::new_spinner().with_style(style).with_prefix(self.columns(
                 group,
+                scope,
                 target,
                 State::Running,
             )),
@@ -142,7 +150,7 @@ impl Display {
         };
         let mut line = format!(
             "  {icon} {}  {:>6}",
-            self.columns(result.group, result.target, state),
+            self.columns(result.group, result.scope, result.target, state),
             duration(result.elapsed)
         );
         if let Some(status) = failure.and_then(|failure| failure.status.as_deref()) {
@@ -205,15 +213,21 @@ impl Display {
         ));
     }
 
-    /// 对齐的“分组  目标”两列，分组名加粗并按状态着色。
-    fn columns(&self, group: &str, target: &str, state: State) -> String {
+    /// 分组、范围和目标分别对齐，分组按状态着色。
+    fn columns(&self, group: &str, scope: &str, target: &str, state: State) -> String {
         let group = paint(pad_str(group, self.group_width, Alignment::Left, None)).bold();
         let group = match state {
             State::Running => group.cyan(),
             State::Passed => group.green(),
             State::Failed => group.red(),
         };
-        format!("{group} {}", pad_str(target, self.target_width, Alignment::Left, None))
+        let mut columns = group.to_string();
+        for (value, width) in [(scope, self.scope_width), (target, self.target_width)] {
+            if width != 0 {
+                let _ = write!(columns, " {}", pad_str(value, width, Alignment::Left, None));
+            }
+        }
+        columns
     }
 }
 
@@ -244,12 +258,27 @@ fn duration(elapsed: Duration) -> String {
 mod tests {
     use std::time::Duration;
 
-    use super::duration;
+    use console::strip_ansi_codes;
+
+    use super::{Display, State, duration};
 
     #[test]
     fn durations_are_compact() {
         assert_eq!(duration(Duration::from_millis(0)), "0.00s");
         assert_eq!(duration(Duration::from_millis(1234)), "1.23s");
         assert_eq!(duration(Duration::from_secs(125)), "2m05s");
+    }
+
+    #[test]
+    fn scopes_and_targets_occupy_separate_columns() {
+        let display = Display::new(3, 6, 9, 5);
+        for (group, scope, target, expected) in [
+            ("fmt", "workspace", "", "fmt    workspace      "),
+            ("build", "workspace", "host", "build  workspace host "),
+            ("build", "apps", "cross", "build  apps      cross"),
+        ] {
+            let columns = display.columns(group, scope, target, State::Passed);
+            assert_eq!(strip_ansi_codes(&columns), expected);
+        }
     }
 }
