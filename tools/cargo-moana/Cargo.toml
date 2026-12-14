@@ -11,6 +11,7 @@ include = ["/assets/", "/build.rs", "/README.md", "/src/", "/templates/"]
 
 [dependencies]
 moa_align.workspace = true
+moa_boot.workspace = true
 moa_sizes.workspace = true
 
 moaqemu.workspace = true

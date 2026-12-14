@@ -9,7 +9,7 @@ use moa_uapi::PhysAddr;
 
 use crate::{
     BuildConfig, Capability, Codegen, ConfigError, CoreGroup, CoreParameters, Parameter, Scope,
-    Status, TargetId, TargetSpec, capability_definition,
+    Status, TargetSpec, capability_definition,
 };
 
 /// 配置常量的取值，类型与运行库配置 trait 中的声明一致。
@@ -170,16 +170,6 @@ impl BuildPlan {
     }
 }
 
-impl TargetId {
-    /// 为目标生成构建计划，要求普通描述符、4 KiB 页和 48 位虚拟地址。
-    ///
-    /// # Errors
-    /// 参数不合法、缺少依赖、能力互斥或布局与能力尚未实现时返回错误。
-    pub fn build_plan(self) -> Result<BuildPlan, ConfigError> {
-        BuildPlan::new(&self.spec())
-    }
-}
-
 /// 一份加载器镜像主动使用的能力、代码生成策略及软件勘误。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LoaderRequirements<'a> {
@@ -231,6 +221,14 @@ impl LoaderPlan {
 }
 
 impl TargetSpec {
+    /// 为目标生成构建计划，要求普通描述符、4 KiB 页和 48 位虚拟地址。
+    ///
+    /// # Errors
+    /// 参数不合法、缺少依赖、能力互斥或布局与能力尚未实现时返回错误。
+    pub fn build_plan(&self) -> Result<BuildPlan, ConfigError> {
+        BuildPlan::new(self)
+    }
+
     /// 为指定处理器生成共用加载器计划，处理器用完整 MPIDR affinity 指定。
     ///
     /// 按执行组取内核编译策略交集，并合并这些组的强制编译和链接修复。

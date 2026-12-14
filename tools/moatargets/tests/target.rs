@@ -63,7 +63,7 @@ fn qemu_targets_have_expected_cache_settings() {
         TargetId::QemuVirtCortexA72,
         TargetId::QemuVirtCortexA76,
     ] {
-        let target = id.build_plan().unwrap().target();
+        let target = id.spec().build_plan().unwrap().target();
         assert_eq!(target.parameters.va_bits, 48);
         assert_eq!(target.parameters.dma_cache_alignment_bytes, None, "{}", target.name);
         for &core in target.core_groups {
@@ -117,7 +117,10 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
     for group in 0..2 {
         assert!(blockers.contains(&(group, Capability::ErratumRk3399Gic)));
     }
-    assert_eq!(id.build_plan().unwrap_err(), ConfigError::Unimplemented(Capability::Evtstrm));
+    assert_eq!(
+        id.spec().build_plan().unwrap_err(),
+        ConfigError::Unimplemented(Capability::Evtstrm)
+    );
 }
 
 #[test]

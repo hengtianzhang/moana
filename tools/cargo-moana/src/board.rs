@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 use std::io::{self, Error};
 
+use moa_boot::{GicV3Config, IrqchipConfig};
 use moaqemu::Qemu;
 use moatargets::{ConstItem, CorePlan, Cpu, LoaderPlan, LoaderRequirements, Scope, TargetId};
 
@@ -20,28 +21,31 @@ pub(crate) struct Board {
     pub(crate) qemu: Qemu,
     pub(crate) core: CorePlan,
     pub(crate) loader: LoaderPlan,
-    pub(crate) cpus: Vec<Cpu>,
+    pub(crate) cpus: &'static [Cpu],
 }
 
 impl Board {
     pub(crate) fn new(target: TargetId) -> io::Result<Self> {
-        let plan = target.build_plan().map_err(Error::other)?;
         let qemu = Qemu::for_target(target).ok_or_else(|| {
             Error::other(format!("no QEMU board configuration for {}", target.name()))
         })?;
+        qemu.validate_run(qemu.cpus.default, qemu.memory_mib.default).map_err(Error::other)?;
+        let mut spec = qemu.target;
+        let cpus = &spec.cpus[..qemu.cpus.default];
+        spec.cpus = cpus;
+        // QEMU 的 CPU 索引、CPU_MAP 下标和 GICR 表项按相同顺序排列。
+        if let IrqchipConfig::GicV3(config) = &spec.irqchip {
+            let ranges = config.redistributors().get(..cpus.len()).ok_or_else(|| {
+                Error::other("GICv3 redistributor table must cover every QEMU CPU")
+            })?;
+            spec.irqchip = IrqchipConfig::GicV3(GicV3Config::new(config.distributor(), ranges));
+        }
+        let plan = spec.build_plan().map_err(Error::other)?;
         let core =
             plan.core_groups().next().ok_or_else(|| Error::other("target has no core group"))?;
-        qemu.validate_run(qemu.cpus.default, qemu.memory_mib.default).map_err(Error::other)?;
-        let cpus: Vec<_> = qemu
-            .cpu_topology(qemu.cpus.default)
-            .map_err(Error::other)?
-            .map(|(_, _, cpu)| cpu)
-            .collect();
         let affinities: Vec<_> = cpus.iter().map(|cpu| cpu.mpidr_affinity).collect();
-        let loader = qemu
-            .target
-            .loader_plan(&affinities, LoaderRequirements::default())
-            .map_err(Error::other)?;
+        let loader =
+            spec.loader_plan(&affinities, LoaderRequirements::default()).map_err(Error::other)?;
         Ok(Self { qemu, core, loader, cpus })
     }
 
@@ -176,4 +180,29 @@ fn cpu_devices(source: &mut String, cpu: usize, examples: bool) {
         source.push_str(" SpiConfig { intid: 34, trigger: IrqTrigger::Level },");
     }
     source.push_str("],\n");
+}
+
+#[cfg(test)]
+mod tests {
+    use moa_boot::{GicV3Config, IrqchipConfig};
+    use moatargets::{ConstValue, TargetId};
+
+    use super::Board;
+
+    #[test]
+    fn generated_gicr_tables_match_qemu_cpu_topology() {
+        for id in [TargetId::QemuVirtCortexA72, TargetId::QemuVirtCortexA76] {
+            let board = Board::new(id).unwrap();
+            let IrqchipConfig::GicV3(config) = &board.qemu.target.irqchip else {
+                panic!("expected GICv3 for {}", id.name());
+            };
+            let ranges = &config.redistributors()[..board.cpus.len()];
+            assert!(ranges.len() < config.redistributors().len());
+            let irqchip = IrqchipConfig::GicV3(GicV3Config::new(config.distributor(), ranges));
+            let line =
+                format!("    const IRQCHIP: IrqchipConfig = {};", ConstValue::Irqchip(irqchip));
+            assert!(board.kernel_source(true).lines().any(|decl| decl == line));
+            assert!(board.loader_source(true).lines().any(|decl| decl == line));
+        }
+    }
 }

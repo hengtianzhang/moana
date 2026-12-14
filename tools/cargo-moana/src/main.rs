@@ -55,7 +55,7 @@ fn target_parser() -> impl TypedValueParser<Value = TargetId> {
             Some(short) => PossibleValue::new(short).alias(name),
             None => PossibleValue::new(name),
         };
-        value.hide(target.build_plan().is_err())
+        value.hide(target.spec().build_plan().is_err())
     });
     PossibleValuesParser::new(values).try_map(|name| parse_target(&name))
 }
