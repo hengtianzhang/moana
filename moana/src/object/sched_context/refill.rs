@@ -29,14 +29,14 @@ pub(crate) struct RefillQueue {
 }
 
 impl RefillQueue {
-    /// # Safety
-    /// `entries` 指向至少 `capacity` 个槽。环存续期间数组须地址稳定且独占。
-    pub(super) const unsafe fn new(entries: *mut Refill, capacity: usize) -> Self {
+    /// 记录补充数组的地址与容量。访问数组时才要求后备存储有效。
+    pub(super) const fn new(entries: *mut Refill, capacity: usize) -> Self {
         Self { entries, config: capacity << 1, head: 0, length: 0, period: Tick::ZERO }
     }
 
     /// # Safety
-    /// `queue` 须已清零且独占，`entries` 须满足 `new` 的存储约束。
+    /// `queue` 须已清零且独占。`entries` 须指向至少 `capacity` 个槽，
+    /// 环存续期间该数组须地址稳定且独占。
     pub(super) const unsafe fn init_zeroed(
         queue: *mut Self,
         entries: *mut Refill,
@@ -68,7 +68,7 @@ impl RefillQueue {
     /// 读取环首记录。
     ///
     /// # Safety
-    /// 补充环须已配置，数组须满足构造时的有效性和独占访问条件。
+    /// 补充环须已配置，数组须有效且独占访问。
     #[inline(always)]
     pub(crate) unsafe fn front(&self) -> &Refill {
         // SAFETY: 已配置的补充环至少有一条有效记录。
@@ -78,7 +78,7 @@ impl RefillQueue {
     /// 当前是否存在已经到期的可用预算。
     ///
     /// # Safety
-    /// 已配置的补充数组须满足构造时的有效性和独占访问条件。
+    /// 已配置的补充数组须有效且独占访问。
     #[inline(always)]
     pub(crate) unsafe fn ready(&self, now: Tick) -> bool {
         if !self.is_configured() {
@@ -96,11 +96,6 @@ impl RefillQueue {
     const fn refill_index(&self, offset: usize) -> usize {
         let index = self.head + offset;
         if index >= self.capacity() { index - self.capacity() } else { index }
-    }
-
-    const unsafe fn tail_refill(&self) -> *mut Refill {
-        // SAFETY: 非空环的 head 与 length 始终在已配置容量内。
-        unsafe { self.entries.add(self.refill_index(self.length - 1)) }
     }
 
     unsafe fn pop_refill(&mut self) -> Refill {
@@ -128,7 +123,7 @@ impl RefillQueue {
                 self.append_refill(refill);
                 return;
             }
-            let tail = &mut *self.tail_refill();
+            let tail = &mut *self.entries.add(self.refill_index(self.length - 1));
             if tail.ready.saturating_add(tail.amount) >= refill.ready {
                 tail.amount += refill.amount;
             } else if self.length < self.capacity() {

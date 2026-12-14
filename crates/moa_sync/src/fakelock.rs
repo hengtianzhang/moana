@@ -37,9 +37,6 @@ pub struct FakeLock<T: ?Sized> {
     data: UnsafeCell<T>,
 }
 
-// SAFETY: 移动容器会转移 T 的所有权。
-unsafe impl<T: ?Sized + Send> Send for FakeLock<T> {}
-
 // SAFETY: T 可以跨线程转移、共享；访问时的互斥与发布由 unsafe 方法的调用方保证。
 unsafe impl<T: ?Sized + Send + Sync> Sync for FakeLock<T> {}
 

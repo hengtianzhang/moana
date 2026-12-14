@@ -48,8 +48,7 @@ impl SchedContext {
             owner: ptr::null_mut(),
             notification: ptr::null_mut(),
             reply: ptr::null_mut(),
-            // SAFETY: 调用方按 SC 的存续期提供独占的补充数组。
-            refills: unsafe { RefillQueue::new(refills, capacity) },
+            refills: RefillQueue::new(refills, capacity),
             consumed: Tick::ZERO,
             badge: 0,
             yield_from: ptr::null_mut(),

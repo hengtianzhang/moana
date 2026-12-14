@@ -99,25 +99,13 @@ impl RawCap {
         }
     }
 
-    /// 只编码类型，其余字段填零。
-    ///
-    /// # Safety
-    /// kind 须允许私有字段为零。发布能力前须满足对应类型的授权约束。
-    #[inline(always)]
-    pub(crate) const unsafe fn new_with_kind(kind: CapabilityKind) -> Self {
-        Self { meta: Self::encode_kind(kind), data: 0 }
-    }
-
     /// 编码类型和权限，其余字段填零。
     ///
     /// # Safety
     /// kind 须允许私有字段为零，rights 须符合对应类型的授权约束。
     #[inline(always)]
     pub(crate) const unsafe fn new_with_rights(kind: CapabilityKind, rights: CapRights) -> Self {
-        // SAFETY: 该类型允许省略私有字段，能力写入请求的权限后才交付。
-        let mut cap = unsafe { Self::new_with_kind(kind) };
-        cap.meta |= Self::encode_rights(rights);
-        cap
+        Self { meta: Self::encode_kind(kind) | Self::encode_rights(rights), data: 0 }
     }
 
     /// 编码类型、权限和物理地址，私有字段和 `data` 填零。
@@ -432,8 +420,7 @@ mod tests {
         let reserved = CapRights::from(!CapRights::ALL.value());
         // SAFETY: ASID 控制能力只使用公共字段，测试期间不发布能力。
         let raw = unsafe { Control::new(reserved, 0x80, PhysAddr::from(0), 0) }.into_raw();
-        // SAFETY: ASID 控制能力不需要私有字段，测试不会发布该能力。
-        assert_eq!(raw, unsafe { RawCap::new_with_kind(CapabilityKind::AsidControl) });
+        assert_eq!(raw, RawCap { meta: RawCap::encode_kind(CapabilityKind::AsidControl), data: 0 });
         assert_eq!(raw.kind(), Some(CapabilityKind::AsidControl));
         assert_eq!(raw.rights(), CapRights::NONE);
         assert!(Frame::checked_from(&raw).is_none());
