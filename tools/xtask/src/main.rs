@@ -7,6 +7,7 @@ mod cli;
 mod config;
 mod error;
 mod plan;
+mod publish;
 mod sources;
 mod workspace;
 
@@ -44,7 +45,13 @@ fn run(cli: &Cli) -> Result<()> {
         };
     }
     let ws = Workspace::load()?;
-    let steps = plan::steps(&cli.cmd, &ws)?;
-    let report = Runner::new(format!("moana {}", cli.cmd), ws.log_dir(), cli.verbose).run(steps)?;
+    let (steps, mode) = match cli.cmd {
+        Cmd::Publish(args) => {
+            (publish::steps(&ws, args)?, if args.dry_run { " dry run" } else { "" })
+        },
+        _ => (plan::steps(&cli.cmd, &ws)?, ""),
+    };
+    let title = format!("moana {}{mode}", cli.cmd);
+    let report = Runner::new(title, ws.log_dir(), cli.verbose).run(steps)?;
     if report.success() { Ok(()) } else { Err(XtaskError::StepFailed) }
 }

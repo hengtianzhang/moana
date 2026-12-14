@@ -15,8 +15,10 @@ moatargets.workspace = true
 moaterm.workspace = true
 
 clap.workspace = true
+httpdate.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

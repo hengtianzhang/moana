@@ -1,22 +1,57 @@
 # Moana QEMU 示例
 
-`user/` 中是根任务示例，`crates/` 中是它们共用的串口运行时和配置辅助库。
+每个示例都作为 Moana 根任务在 QEMU 上运行。需要 QEMU 10.2 或更新版本，
+并能从 PATH 找到 `qemu-system-aarch64`。`rust-toolchain.toml` 固定项目使用的 Rust 工具链。
+
+## 运行示例
 
 ```sh
-cargo xtask run -l
 cargo xtask run
-cargo xtask run -e bootinfo
-cargo xtask run --target a72 --example ipi
-cargo xtask run --verbose
+cargo xtask run --list
+cargo xtask run --example bootinfo
 ```
 
-`-l` 或 `--list` 按分类列出全部示例。`-e` 或 `--example` 选择示例，默认执行 `hello`。
-`-t` 或 `--target` 可切换到 `a53-up`、`a53`、`a72` 或 `a76`。
-省略该选项时使用生成工程时选定的目标，生成时的默认值为 `a53-up`。
-构建始终使用 Release。`run` 为三个裸机程序传入板型编译选项，从源码构建 `core`，
-并为内核启用 `panic = "immediate-abort"`。QEMU 10.2 或更新版本直接加载加载器的 ELF。
-同一板型的示例共用依赖编译缓存。每个示例独立缓存带有各自启动包的加载器 ELF。
-构建日志保存在示例输出目录的 `logs/` 中。`--verbose` 显示完整构建输出和 QEMU 启动命令。
+默认运行 `hello`，启动后每个核会在串口打印 `Hello, Moana!`。
+`-l`（`--list`）按分类列出全部示例，`-e`（`--example`）按名称选择要运行的示例。
 
-各目标的内核和加载器配置位于 `kernel/src/bin/` 和 `loader/src/bin/`。
-休眠示例使用单核目标 `a53-up`，跨核共享内存和热插拔示例需要多核目标。
+## 选择 QEMU 目标
+
+用 `-t` 或 `--target` 切换目标。`ipi` 可以在双核 A53 上演示核间通知。
+
+```sh
+cargo xtask run -t a53 -e ipi
+```
+
+| 目标 | CPU | 核数 |
+| --- | --- | ---: |
+| `a53-up` | Cortex-A53 | 1 |
+| `a53` | Cortex-A53 | 2 |
+| `a72` | Cortex-A72 | 4 |
+| `a76` | Cortex-A76 | 8 |
+
+目标名可使用表中的短名或 `qemu-virt-cortex-a53-up` 这样的完整名称。
+省略 `-t` 时使用生成工程时选定的目标。生成时默认选择 `a53-up`。
+浅睡和深睡示例使用 `a53-up`，跨核共享内存和 CPU 热插拔示例需要多核目标。
+
+## 查看示例源码
+
+| 路径 | 内容 |
+| --- | --- |
+| `user/src/main.rs` | `hello` 的入口 |
+| `user/src/bin/` | 按分类组织的其他示例 |
+| `user/Cargo.toml` | 示例名称与入口文件的对应关系 |
+| `crates/qruntime/`、`crates/qsupport/` | 共用的串口运行时和配置辅助库 |
+| `kernel/src/bin/`、`loader/src/bin/` | 各 QEMU 目标的内核和加载器入口 |
+| `xtask/targets.json` | 默认目标、编译选项和 QEMU 参数 |
+
+## 构建产物和日志
+
+`run` 依次构建所选示例和内核、生成启动包、构建带包的加载器，再让 QEMU 直接加载
+loader ELF。裸机构建使用 Release 和目标的编译选项，从源码构建 `core`，
+内核使用 `panic = "immediate-abort"`。
+
+默认产物保存在 `target/moana/<target>/<example>/`。其中 `build/` 存放 ELF，
+`logs/` 存放构建日志。同一目标的示例共用 `target/moana/<target>/build-cache/`，
+各自保留带有对应启动包的 loader ELF。
+
+加 `-v` 或 `--verbose` 可以在终端查看完整构建输出和实际执行的 QEMU 命令。

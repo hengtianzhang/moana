@@ -1,46 +1,56 @@
 # cargo-moana
 
-从当前仓库安装 Cargo 子命令。
+`cargo-moana` 是用于创建 Moana 工程和 QEMU 示例工程的 Cargo 子命令。
+
+## 安装
+
+使用 Rust nightly 从 crates.io 安装 `cargo-moana`。
 
 ```sh
-cargo install --path tools/cargo-moana --locked
+cargo +nightly install cargo-moana
 ```
 
-## 示例工程
+如果尚未安装 nightly，可先运行 `rustup toolchain install nightly`。
+安装后可用 `cargo moana new --help` 查看创建选项。
+
+## 创建普通工程
 
 ```sh
-cargo moana new /path/to/demo -e --local /path/to/moana
-cd /path/to/demo
-cargo xtask run -l
+cargo moana new my-project
+cd my-project
+cargo xtask build
+```
+
+普通工程包含 `kernel/`、`loader/`、`user/root/`、`user/apps/` 和 `xtask/`。
+生成时选定板型，`cargo xtask build` 产出嵌有内核包和应用包的 loader ELF。
+从根任务和两个应用的入口开始编写项目逻辑。生成的 `README.md` 记录构建命令、产物路径和启动顺序。
+
+## 创建示例工程
+
+```sh
+cargo moana new demo -e -t a72
+cd demo
+cargo xtask run --list
 cargo xtask run
-cargo xtask run -e bootinfo
-cargo xtask run -t a72 -e ipi
+cargo xtask run -t a53 -e ipi
 ```
 
-生成器复制仓库中的示例及其共用库。初始目录包含 `crates/qruntime`、`crates/qsupport`、
-`loader`、`kernel`、`user` 和 `xtask`。示例名字和说明取自二进制清单与源码。
+示例工程包含全部 QEMU 示例、共用的运行时和辅助库，以及四种目标各自的内核和加载器配置。
+上面的 `new -t a72` 将 A72 设为默认目标，`run` 会在 A72 上启动 `hello`。
+`run -t a53 -e ipi` 为这一次运行选择双核 A53 和 `ipi` 示例。
+运行示例需要 QEMU 10.2 或更新版本。
 
-`-e` 是 `--example` 的短选项。默认目标为 `a53-up`，可用 `--target` 选择 `a53`、
-`a53-up`、`a72` 或 `a76`，也接受完整目标名。生成后，`cargo xtask run` 可以用
-`-t` 或 `--target` 切换目标。休眠示例使用 `a53-up`，跨核通信和热插拔示例可选
-`-t a53`。QEMU 需要 10.2 或更新版本。
+## 创建选项
 
-## 项目工程
+`cargo moana new <PATH>` 接受尚不存在的路径或已有的空目录。
 
-```sh
-cargo moana new /path/to/project --target a72 --local /path/to/moana
-cd /path/to/project
-cargo xtask verify
-```
+| 选项 | 作用 |
+| --- | --- |
+| `-e`、`--example` | 创建 QEMU 示例工程。省略时创建普通工程。 |
+| `-t <TARGET>`、`--target <TARGET>` | 设置普通工程的板型或示例工程的默认运行目标。默认值为 `a53-up`。 |
+| `-L <PATH>`、`--local <PATH>` | 从指定 Moana 源码仓库引用依赖。省略时使用 crates.io 上的 Moana crates。 |
+| `-n`、`--no-git` | 跳过 Git 初始化。默认创建 Git 仓库，初始分支为 `main`。 |
 
-项目包含 `kernel`、`loader`、`user/root`、`user/apps` 和 `xtask`。默认目标为 `a53-up`，
-生成器使用 `moatargets` 的构建计划校验目标。`user/root` 提供根任务，
-`user/apps/src/bin/` 提供两个独立的用户程序。
-
-项目提供仓库同样的 `fmt`、`build`、`clippy`、`test`、`doc` 和 `verify`。
-`build` 生成包含内核和根任务的 `kernel.pkg`、包含两个应用的 `app.pkg`，
-并将两份包嵌入 loader ELF。三个用户入口都默认空转，应用启动和部署流程由项目实现。
-
-两类工程均带有仓库的 `rust-toolchain.toml`，项目工程还带有 `rustfmt.toml` 和 `clippy.toml`。
-省略 `--local` 时，生成的依赖清单使用当前版本的 crates.io 包。
-两类工程默认初始化 Git 仓库，初始分支为 `main`。可用 `-n` 或 `--no-git` 跳过初始化。
+目标可用 `a53-up`、`a53`、`a72`、`a76`，也可使用完整目标名，例如
+`qemu-virt-cortex-a72`。两类工程都带有 `rust-toolchain.toml`，普通工程还带有
+`rustfmt.toml` 和 `clippy.toml`。

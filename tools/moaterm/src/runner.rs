@@ -1,20 +1,25 @@
 //! 按顺序执行步骤：首个失败即停止，其余计为跳过。
 
-use std::io::{self, Write};
+use std::fs::File;
+use std::io::{self, Error, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::Instant;
 use std::{fmt, fs};
 
 use console::measure_text_width;
+use indicatif::ProgressBar;
 
 use crate::capture::capture;
 use crate::display::{Display, Failure, StepResult};
-use crate::summary::Reason;
+use crate::summary::{Reason, Summary};
+
+type Action = Box<dyn FnOnce(&mut StepOutput<'_>) -> io::Result<()> + Send + Sync>;
 
 enum Work {
     Command(Command),
-    Action(Box<dyn FnOnce() -> io::Result<()> + Send + Sync>),
+    Action(Action),
 }
 
 impl fmt::Debug for Work {
@@ -52,6 +57,15 @@ impl Step {
         target: impl Into<String>,
         action: impl FnOnce() -> io::Result<()> + Send + Sync + 'static,
     ) -> Self {
+        Self::action_with_output(group, target, |_| action())
+    }
+
+    /// 创建可更新进度、写日志和执行子命令的进程内步骤。
+    pub fn action_with_output(
+        group: impl Into<String>,
+        target: impl Into<String>,
+        action: impl FnOnce(&mut StepOutput<'_>) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
         Self {
             group: group.into(),
             scope: String::new(),
@@ -65,6 +79,81 @@ impl Step {
     pub fn with_scope(mut self, scope: impl Into<String>) -> Self {
         self.scope = scope.into();
         self
+    }
+}
+
+/// 进程内步骤的输出。默认模式写日志并更新进度，详细模式直接写终端。
+#[derive(Debug, Default)]
+pub struct StepOutput<'a> {
+    quiet: Option<(&'a Mutex<File>, &'a ProgressBar)>,
+    message: String,
+    summary: Summary,
+}
+
+impl StepOutput<'_> {
+    /// 显示并记录进度消息。步骤成功时保留最后一条消息。
+    ///
+    /// # Errors
+    ///
+    /// 写入日志或终端失败时返回错误。
+    pub fn message(&mut self, message: &str) -> io::Result<()> {
+        message.clone_into(&mut self.message);
+        if let Some((log, spinner)) = self.quiet {
+            writeln!(
+                log.lock().map_err(|_| Error::other("log file lock is poisoned"))?,
+                "{message}"
+            )?;
+            spinner.set_message(self.message.clone());
+        } else {
+            writeln!(io::stderr(), "{message}")?;
+        }
+        Ok(())
+    }
+
+    /// 执行子命令并实时转发输出。子命令失败时结束当前操作。
+    ///
+    /// # Errors
+    ///
+    /// 子命令失败、无法启动或无法记录输出时返回错误。
+    pub fn run(&mut self, command: &mut Command) -> io::Result<()> {
+        self.summary = Summary::default();
+        command.stdin(Stdio::null());
+        let status = if let Some((log, spinner)) = self.quiet {
+            let (status, summary) = capture(command, log, spinner)?;
+            if !status.success() {
+                self.summary = summary;
+            }
+            status
+        } else {
+            command.status()?
+        };
+        if status.success() { Ok(()) } else { Err(Error::other(status.to_string())) }
+    }
+
+    /// 记录已有子进程输出，供需要根据退出状态决定后续操作的步骤使用。
+    ///
+    /// # Errors
+    ///
+    /// 写入日志或终端失败时返回错误。
+    pub fn record(&mut self, stdout: &[u8], stderr: &[u8]) -> io::Result<()> {
+        self.summary = Summary::default();
+        self.write_output(&mut io::stdout(), stdout)?;
+        self.write_output(&mut io::stderr(), stderr)?;
+        Ok(())
+    }
+
+    fn write_output(&mut self, terminal: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+        if let Some((log, spinner)) = self.quiet {
+            log.lock().map_err(|_| Error::other("log file lock is poisoned"))?.write_all(bytes)?;
+            for line in String::from_utf8_lossy(bytes).lines() {
+                if let Some(latest) = self.summary.line(line) {
+                    spinner.set_message(latest.to_owned());
+                }
+            }
+            Ok(())
+        } else {
+            terminal.write_all(bytes)
+        }
     }
 }
 
@@ -139,44 +228,52 @@ impl Runner {
         let log = self.log_dir.join(format!("{}.log", slug(&name)));
         let started = Instant::now();
         let spinner = display.start(&group, &scope, &target);
-        let failure = match work {
-            Work::Command(mut command) => {
-                command.stdin(Stdio::null());
-                match capture(&mut command, &log, &spinner) {
-                    Ok((status, _)) if status.success() => None,
-                    Ok((status, summary)) => Some((status.to_string(), summary.reason())),
-                    Err(error) => Some((error.to_string(), Reason::default())),
-                }
-            },
-            Work::Action(action) => capture_action(&log, action)
-                .err()
-                .map(|error| (error.to_string(), Reason::default())),
-        }
-        .map(|(status, reason)| Failure {
-            // 有可识别的诊断时不再显示退出状态；否则以它补充说明失败，例如被信号终止。
-            status: reason.rank.is_none().then_some(status),
-            reason,
-            log: &log,
-        });
+        let (message, failure) = match run_logged(work, &log, &spinner) {
+            Ok(message) => (message, None),
+            Err((status, reason)) => (String::new(), Some(Failure { status, reason, log: &log })),
+        };
         let passed = failure.is_none();
         display.finish(&spinner, &StepResult {
             group: &group,
             scope: &scope,
             target: &target,
             elapsed: started.elapsed(),
+            message: &message,
             failure,
         });
         passed
     }
 }
 
-fn capture_action(log: &Path, action: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-    let mut log = fs::File::create(log)?;
-    let result = action();
-    if let Err(error) = &result {
-        writeln!(log, "{error}")?;
+fn run_logged(
+    work: Work,
+    path: &Path,
+    spinner: &ProgressBar,
+) -> Result<String, (Option<String>, Reason)> {
+    let io_failure = |error: Error| (Some(error.to_string()), Reason::default());
+    let log = File::create(path).map_err(io_failure)?;
+    let is_action = matches!(work, Work::Action(_));
+    let mut log = Mutex::new(log);
+    let mut output = StepOutput { quiet: Some((&log, spinner)), ..StepOutput::default() };
+    let result = match work {
+        Work::Command(mut command) => output.run(&mut command),
+        Work::Action(action) => action(&mut output),
+    };
+    let StepOutput { message, summary, .. } = output;
+    match result {
+        Ok(()) => Ok(message),
+        Err(error) => {
+            if is_action {
+                let file = log
+                    .get_mut()
+                    .map_err(|_| io_failure(Error::other("log file lock is poisoned")))?;
+                writeln!(file, "{error}").map_err(io_failure)?;
+            }
+            let reason = summary.reason();
+            let status = (is_action || reason.rank.is_none()).then(|| error.to_string());
+            Err((status, reason))
+        },
     }
-    result
 }
 
 /// 按顺序执行，首个失败后其余计为跳过。
@@ -204,7 +301,7 @@ fn run_verbose(step: Step) -> bool {
         Work::Command(mut command) => {
             command.stdin(Stdio::null()).status().map(|status| status.success())
         },
-        Work::Action(action) => action().map(|()| true),
+        Work::Action(action) => action(&mut StepOutput::default()).map(|()| true),
     };
     match result {
         Ok(success) => success,

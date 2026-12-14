@@ -2,7 +2,6 @@
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Error, Read, Write};
-use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::thread;
@@ -17,10 +16,9 @@ use crate::summary::Summary;
 /// 日志写入失败只记录错误，仍继续读完输出，确保子进程能正常退出。
 pub(crate) fn capture(
     command: &mut Command,
-    log: &Path,
+    log: &Mutex<File>,
     spinner: &ProgressBar,
 ) -> io::Result<(ExitStatus, Summary)> {
-    let log = Mutex::new(File::create(log)?);
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -30,8 +28,8 @@ pub(crate) fn capture(
         return Err(Error::other("child output pipes are missing"));
     };
     let (out, err, status) = thread::scope(|scope| {
-        let out = scope.spawn(|| pump(stdout, &log, spinner));
-        let err = scope.spawn(|| pump(stderr, &log, spinner));
+        let out = scope.spawn(|| pump(stdout, log, spinner));
+        let err = scope.spawn(|| pump(stderr, log, spinner));
         let status = child.wait();
         (join(out.join()), join(err.join()), status)
     });

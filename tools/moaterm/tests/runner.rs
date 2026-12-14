@@ -116,6 +116,26 @@ fn failed_action_logs_its_error_and_skips_the_next_command() {
 }
 
 #[test]
+fn action_keeps_progress_and_multiple_commands_in_one_log() {
+    isolated(|| {
+        let dir = log_dir();
+        let step = Step::action_with_output("publish", "crate", |output| {
+            output.message("Checking index")?;
+            output.run(Command::new("sh").args(["-c", "echo packaged"]))?;
+            output.record(b"upload stdout\n", b"upload stderr\n")?;
+            output.message("Published")
+        });
+        let report = Runner::new("test", &dir, false).run(vec![step]).unwrap();
+        assert!(report.success());
+        assert_eq!(
+            fs::read_to_string(dir.join("publish-crate.log")).unwrap(),
+            "Checking index\npackaged\nupload stdout\nupload stderr\nPublished\n"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    });
+}
+
+#[test]
 fn a_command_that_cannot_start_is_a_failed_step() {
     isolated(|| {
         let dir = log_dir();

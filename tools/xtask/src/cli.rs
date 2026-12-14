@@ -20,6 +20,17 @@ pub(crate) struct FmtArgs {
     pub(crate) all_files: bool,
 }
 
+/// crates.io 发布选项。
+#[derive(Clone, Copy, Args)]
+pub(crate) struct PublishArgs {
+    /// 打包并验证工作区的可发布 crate，不上传。
+    #[arg(short = 'n', long, help = "Package and verify crates without uploading")]
+    pub(crate) dry_run: bool,
+    /// 在服务端限流时等待并重试。
+    #[arg(short, long, help = "Wait and retry when crates.io rate limits uploads")]
+    pub(crate) wait: bool,
+}
+
 /// 所有子命令；声明顺序即 `--help` 中的展示顺序。
 #[derive(Subcommand)]
 pub(crate) enum Cmd {
@@ -44,6 +55,9 @@ pub(crate) enum Cmd {
     /// 构建并运行 QEMU 示例。
     #[command(about = "Run a QEMU example or list the available examples")]
     Example(ExampleArgs),
+    /// 按工作区依赖顺序发布 crate 到 crates.io。
+    #[command(about = "Publish workspace crates to crates.io")]
+    Publish(PublishArgs),
 }
 
 impl fmt::Display for Cmd {
@@ -57,6 +71,7 @@ impl fmt::Display for Cmd {
             Self::Doc => "doc",
             Self::Verify(_) => "verify",
             Self::Example(_) => "example",
+            Self::Publish(_) => "publish",
         })
     }
 }

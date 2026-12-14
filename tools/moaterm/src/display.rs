@@ -53,6 +53,7 @@ pub(crate) struct StepResult<'a> {
     pub(crate) scope: &'a str,
     pub(crate) target: &'a str,
     pub(crate) elapsed: Duration,
+    pub(crate) message: &'a str,
     /// 失败详情；成功时为 `None`。
     pub(crate) failure: Option<Failure<'a>>,
 }
@@ -155,6 +156,9 @@ impl Display {
         );
         if let Some(status) = failure.and_then(|failure| failure.status.as_deref()) {
             let _ = write!(line, "  {}", paint(status).dim());
+        }
+        if failure.is_none() && !result.message.is_empty() {
+            let _ = write!(line, "  {}", paint(result.message).dim());
         }
         self.println(&line);
         if let Some(failure) = failure {

@@ -124,7 +124,7 @@ const fn tasks(cmd: &Cmd) -> (Option<FmtArgs>, &'static [&'static CargoTask]) {
         Cmd::Test => (None, &[&TEST]),
         Cmd::Doc => (None, &[&DOC]),
         Cmd::Verify(args) => (Some(*args), &CHECKS),
-        Cmd::Example(_) => (None, &[]),
+        Cmd::Example(_) | Cmd::Publish(_) => (None, &[]),
     }
 }
 

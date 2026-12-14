@@ -10,9 +10,22 @@ use crate::{cargo, config};
 
 /// 一个 workspace 成员包。
 #[derive(Deserialize)]
-struct Package {
-    name: String,
-    manifest_path: PathBuf,
+pub(crate) struct Package {
+    pub(crate) name: String,
+    pub(crate) version: String,
+    pub(crate) manifest_path: PathBuf,
+    pub(crate) publish: Option<Vec<String>>,
+    pub(crate) dependencies: Vec<Dependency>,
+}
+
+/// 用于匹配本地发布依赖的 Cargo 元数据。
+#[derive(Deserialize)]
+pub(crate) struct Dependency {
+    pub(crate) name: String,
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) kind: Option<String>,
+    pub(crate) registry: Option<String>,
+    pub(crate) req: String,
 }
 
 /// `cargo metadata` 输出中用到的字段。
@@ -31,6 +44,8 @@ pub(crate) struct Workspace {
     pub(crate) target_dir: PathBuf,
     /// 只在宿主编译的 crate 名（字典序），交叉编译时排除。
     pub(crate) host_only: Vec<String>,
+    /// Cargo 返回的工作区成员。
+    pub(crate) packages: Vec<Package>,
 }
 
 impl Workspace {
@@ -51,17 +66,22 @@ impl Workspace {
         let root = &meta.workspace_root;
         let mut host_only: Vec<String> = meta
             .packages
-            .into_iter()
+            .iter()
             .filter(|pkg| {
                 pkg.manifest_path.strip_prefix(root).is_ok_and(|path| {
                     config::HOST_ONLY_DIRS.iter().any(|dir| path.starts_with(dir))
                 })
             })
-            .map(|pkg| pkg.name)
+            .map(|pkg| pkg.name.clone())
             .collect();
         host_only.sort_unstable();
 
-        Ok(Self { root: meta.workspace_root, target_dir: meta.target_directory, host_only })
+        Ok(Self {
+            root: meta.workspace_root,
+            target_dir: meta.target_directory,
+            host_only,
+            packages: meta.packages,
+        })
     }
 
     /// 步骤日志目录：`<target>/xtask/`。
