@@ -6,8 +6,6 @@
 #![cfg_attr(not(test), no_main)]
 #![feature(thread_local)]
 
-use core::cell::Cell;
-use core::hint::black_box;
 use core::mem::offset_of;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -25,10 +23,10 @@ const TP_WORD: usize = offset_of!(UserContext, tpidr_el0) / WORD;
 const TAG_WORD: usize = offset_of!(UserContext, tpidrro_el0) / WORD;
 
 #[thread_local]
-static INITIALIZED: Cell<u64> = Cell::new(INITIAL);
+static mut INITIALIZED: u64 = INITIAL;
 
 #[thread_local]
-static ZEROED: Cell<u64> = Cell::new(0);
+static mut ZEROED: u64 = 0;
 
 static DONE: AtomicU64 = AtomicU64::new(0);
 
@@ -70,9 +68,9 @@ fn main() {
             cap::wait(done);
             cap::tcb_suspend(worker).expect("stop TLS worker");
         }
+        assert_eq!((&raw const INITIALIZED).read_volatile(), INITIAL);
+        assert_eq!((&raw const ZEROED).read_volatile(), 0);
     }
-    assert_eq!(black_box(&INITIALIZED).get(), INITIAL);
-    assert_eq!(black_box(&ZEROED).get(), 0);
     qruntime::print_in_cpu_order(|| {
         qruntime::println!(
             "CPU{}: TLS template needs {} bytes, aligned to {} bytes",
@@ -87,16 +85,15 @@ fn main() {
 }
 
 fn check_tls(index: u64) -> ! {
-    // 保留对 TLS 的实际访问，用于验证模板初始化与线程隔离。
-    let initialized = black_box(&INITIALIZED);
-    let zeroed = black_box(&ZEROED);
-    assert_eq!(initialized.get(), INITIAL);
-    assert_eq!(zeroed.get(), 0);
-    assert_eq!(thread_rodata(), index + 100);
-    initialized.set(INITIAL + index);
-    zeroed.set(index);
-    let done = Cap::from(DONE.load(Ordering::Relaxed));
-    // SAFETY: 根线程已发布通知能力，并保活能力槽直到工作线程结束。
-    unsafe { cap::signal(done) };
-    park()
+    // SAFETY: 创建者为本线程初始化了模板、TP 与只读线程寄存器。
+    unsafe {
+        assert_eq!((&raw const INITIALIZED).read_volatile(), INITIAL);
+        assert_eq!((&raw const ZEROED).read_volatile(), 0);
+        assert_eq!(thread_rodata(), index + 100);
+        (&raw mut INITIALIZED).write_volatile(INITIAL + index);
+        (&raw mut ZEROED).write_volatile(index);
+        let done = Cap::from(DONE.load(Ordering::Relaxed));
+        cap::signal(done);
+        park()
+    }
 }
