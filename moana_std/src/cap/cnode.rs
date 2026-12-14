@@ -1,4 +1,4 @@
-//! `CNode` 槽位操作，直接按 UAPI 编码并调用 `sys`。
+//! `CNode` 槽位操作。
 //!
 //! MR0–MR3 直接通过寄存器传递，其余参数及附带能力写入当前线程的 IPC buffer。
 //! 成功回复没有消息字；失败时按错误码提取详情，直接放入返回值。
@@ -20,11 +20,11 @@ pub struct CapPath {
     pub depth: u64,
 }
 
-/// 派生一份能力到目标空槽，并按掩码限制权限，见 [`CNodeOp::Copy`]。
+/// 派生一份能力到目标空槽，并按掩码限制权限。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`CNodeOp::Copy`]。
 ///
 /// # Safety
 ///
@@ -47,11 +47,11 @@ pub unsafe fn cnode_copy(dest: &CapPath, src: &CapPath, rights: CapRights) -> Re
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 派生并减权，同时设置新能力的附加数据，见 [`CNodeOp::Mint`]。
+/// 派生并减权，同时设置新能力的附加数据。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`CNodeOp::Mint`]。
 ///
 /// # Safety
 ///
@@ -78,11 +78,11 @@ pub unsafe fn cnode_mint(
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 把源能力移入目标空槽，见 [`CNodeOp::Move`]。
+/// 把源能力移入目标空槽。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`CNodeOp::Move`]。
 ///
 /// # Safety
 ///
@@ -99,11 +99,11 @@ pub unsafe fn cnode_move(dest: &CapPath, src: &CapPath) -> Result<()> {
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 移动能力，同时更新附加数据，见 [`CNodeOp::Mutate`]。
+/// 移动能力，同时更新附加数据。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`CNodeOp::Mutate`]。
 ///
 /// # Safety
 ///
@@ -124,11 +124,11 @@ pub unsafe fn cnode_mutate(dest: &CapPath, src: &CapPath, data: CapData) -> Resu
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 将中间槽移到目标槽，再将源槽移到中间槽，见 [`CNodeOp::Rotate`]。
+/// 将中间槽移到目标槽，再将源槽移到中间槽。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`CNodeOp::Rotate`]。
 ///
 /// # Safety
 ///
@@ -160,11 +160,11 @@ pub unsafe fn cnode_rotate(
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 删除一个能力并清空其槽，见 [`CNodeOp::Delete`]。
+/// 删除一个能力并清空其槽。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`CNodeOp::Delete`]。
 ///
 /// # Safety
 ///
@@ -179,11 +179,11 @@ pub unsafe fn cnode_delete(slot: &CapPath) -> Result<()> {
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 删除目标能力的可撤销派生后代，见 [`CNodeOp::Revoke`]。
+/// 删除目标能力的可撤销派生后代。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`CNodeOp::Revoke`]。
 ///
 /// # Safety
 ///
@@ -198,11 +198,11 @@ pub unsafe fn cnode_revoke(slot: &CapPath) -> Result<()> {
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 取消指定 Endpoint 与 badge 上尚未交付的发送，见 [`CNodeOp::CancelBadgedSends`]。
+/// 取消指定 Endpoint 与 badge 上尚未交付的发送。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`CNodeOp::CancelBadgedSends`]。
 ///
 /// # Safety
 ///

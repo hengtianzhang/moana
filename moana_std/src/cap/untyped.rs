@@ -1,4 +1,4 @@
-//! 从无类型内存派生内核对象，直接按 UAPI 编码并调用 `sys`。
+//! 从无类型内存派生内核对象。
 
 use moa_uapi::{Cap, IpcBuffer, MessageInfo};
 pub use moa_uapi::{ObjectType, Untyped, UntypedOp};
@@ -9,15 +9,13 @@ use crate::ipc::{self, call4_4};
 
 /// 从 `Untyped` 创建对象，并把新能力放入目标 `CNode` 的连续空槽。
 ///
-/// 对象特定参数 `object_arg` 的含义及请求行为见 [`UntypedOp::Retype`]。
-/// dest 定位接收能力的 `CNode`；深度为零时直接使用根能力，忽略索引。
-/// offset 是该节点内的起始槽下标，count 是创建数量。
+/// `dest` 定位接收能力的 `CNode`，`offset` 和 `count` 指定连续槽的起点与数量。
 /// 成功返回本批对象末尾相对源 Untyped 物理起点的字节偏移，包含对齐填充。
-/// MR0–MR3 直接通过寄存器传递，其余参数和目标根能力写入 IPC buffer。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 参数、空槽或内存不满足 [`UntypedOp::Retype`] 的要求时返回能力错误。
+/// 成功回复没有恰好一个消息字时返回 [`Error::InvalidReply`]。
 ///
 /// # Safety
 ///

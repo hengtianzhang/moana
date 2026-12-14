@@ -1,4 +1,4 @@
-//! 调度预算的配置，直接按 UAPI 编码并调用 `sys`。
+//! 调度预算的配置。
 //! 所有时间参数和结果均以纳秒表示。
 
 use moa_time::TimeNs;
@@ -25,11 +25,9 @@ pub struct SchedParams {
 
 /// 配置调度上下文的预算、周期、补充项容量和超时标识。
 ///
-/// 请求参数、权限及行为见 [`SchedControlOp::Configure`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`SchedControlOp::Configure`]。
 ///
 /// # Safety
 ///

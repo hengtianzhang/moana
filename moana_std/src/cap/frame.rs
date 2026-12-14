@@ -1,9 +1,7 @@
-//! 物理页的映射、地址查询及缓存维护，直接按 UAPI 编码并调用 `sys`。
+//! 物理页的映射、地址查询及缓存维护。
 //!
-//! MR0–MR2 直接通过寄存器传递，映射时把 `VSpace` 能力写入 IPC buffer。
-//! 地址查询直接返回 MR0 中的物理地址，其余操作成功时返回 `()`。
-//! 缓存维护的 start、end 是页内字节偏移，表示非空半开区间，范围限制见 [`FrameOp`]。
-//! 缓存维护按缓存行执行，耗时随范围增大。
+//! 缓存维护的 `start`、`end` 是页内字节偏移，表示非空半开区间。
+//! 操作按缓存行执行，端点所在缓存行中的相邻字节也可能受影响。
 
 use moa_uapi::{Cap, CapRights, FrameOp, IpcBuffer, MessageInfo, VSpace};
 pub use moa_uapi::{Frame, PhysAddr, VmAttributes};
@@ -11,13 +9,13 @@ pub use moa_uapi::{Frame, PhysAddr, VmAttributes};
 use super::error::{Result, decode_status};
 use crate::ipc::{self, call0_0, call0_1, call2_4, call3_4};
 
-/// 建立或更新一个物理页映射，见 [`FrameOp::Map`]。
+/// 建立或更新一个物理页映射。
 ///
 /// rights 限制读写权限，attr 指定内存类型和执行限制。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`FrameOp::Map`]。
 ///
 /// # Safety
 ///
@@ -42,11 +40,11 @@ pub unsafe fn page_map(
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 解除本能力记录的映射，见 [`FrameOp::Unmap`]。
+/// 解除本能力记录的映射。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`FrameOp::Unmap`]。
 ///
 /// # Safety
 ///
@@ -60,13 +58,13 @@ pub unsafe fn page_unmap(frame: Cap<Frame>) -> Result<()> {
     decode_status!(info)
 }
 
-/// 读取物理页的起始地址，见 [`FrameOp::GetAddress`]。
+/// 读取物理页的起始地址。
 ///
 /// 成功值直接取自回复 MR0，不写回 IPC buffer。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`FrameOp::GetAddress`]。
 ///
 /// # Safety
 ///
@@ -79,13 +77,13 @@ pub unsafe fn page_get_address(frame: Cap<Frame>) -> Result<PhysAddr> {
     decode_status!(info => Ok(PhysAddr::from(mr0)))
 }
 
-/// 将指定页内范围的脏数据写回到一致性点，见 [`FrameOp::CleanData`]。
+/// 将指定页内范围的脏数据写回到一致性点。
 ///
 /// start、end 为页内字节偏移。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`FrameOp::CleanData`]。
 ///
 /// # Safety
 ///
@@ -100,13 +98,13 @@ pub unsafe fn page_clean_data(frame: Cap<Frame>, start: u64, end: u64) -> Result
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 使指定页内范围的数据缓存失效，见 [`FrameOp::InvalidateData`]。
+/// 使指定页内范围的数据缓存失效。
 ///
 /// start、end 为页内字节偏移。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`FrameOp::InvalidateData`]。
 ///
 /// # Safety
 ///
@@ -120,13 +118,13 @@ pub unsafe fn page_invalidate_data(frame: Cap<Frame>, start: u64, end: u64) -> R
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 写回并失效指定页内范围的数据缓存，见 [`FrameOp::CleanInvalidateData`]。
+/// 写回并失效指定页内范围的数据缓存。
 ///
 /// start、end 为页内字节偏移。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`FrameOp::CleanInvalidateData`]。
 ///
 /// # Safety
 ///
@@ -140,13 +138,13 @@ pub unsafe fn page_clean_invalidate_data(frame: Cap<Frame>, start: u64, end: u64
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 将数据写到统一点并使对应指令缓存失效，见 [`FrameOp::UnifyInstruction`]。
+/// 将数据写到统一点并使对应指令缓存失效。
 ///
 /// start、end 为页内字节偏移。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`FrameOp::UnifyInstruction`]。
 ///
 /// # Safety
 ///

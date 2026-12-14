@@ -1,4 +1,4 @@
-//! 调度上下文的绑定、用量读取与让出，直接按 UAPI 编码并调用 `sys`。
+//! 调度上下文的绑定、用量读取与让出。
 //! 所有时间参数和结果均以纳秒表示。
 
 use moa_time::TimeNs;
@@ -10,11 +10,9 @@ use crate::ipc::{self, call0_0, call0_1};
 
 /// 绑定到线程或通知对象。
 ///
-/// 请求参数、权限及行为见 [`SchedContextOp::Bind`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`SchedContextOp::Bind`]。
 ///
 /// # Safety
 ///
@@ -34,11 +32,9 @@ pub unsafe fn sched_context_bind(sc: Cap<SchedContext>, obj: Cap<SchedBindable>)
 
 /// 解除 SC 的线程、通知对象及回复链关联。
 ///
-/// 请求参数、权限及行为见 [`SchedContextOp::Unbind`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`SchedContextOp::Unbind`]。
 ///
 /// # Safety
 ///
@@ -54,11 +50,9 @@ pub unsafe fn sched_context_unbind(sc: Cap<SchedContext>) -> Result<()> {
 
 /// 只解除与指定对象的绑定。
 ///
-/// 请求参数、权限及行为见 [`SchedContextOp::UnbindObject`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`SchedContextOp::UnbindObject`]。
 ///
 /// # Safety
 ///
@@ -76,13 +70,11 @@ pub unsafe fn sched_context_unbind_object(
     decode_status!(info, mr0)
 }
 
-/// 调用 [`SchedContextOp::Consumed`]，结果以纳秒计。
-///
-/// 成功值直接取自回复 MR0，不写回 IPC buffer。
+/// 读取并扣除调度上下文已消耗的处理器时间，按纳秒返回。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`SchedContextOp::Consumed`]。
 ///
 /// # Safety
 ///
@@ -95,13 +87,11 @@ pub unsafe fn sched_context_consumed(sc: Cap<SchedContext>) -> Result<TimeNs> {
     decode_status!(info => Ok(TimeNs::from(mr0)))
 }
 
-/// 调用 [`SchedContextOp::YieldTo`]，结果以纳秒计。
-///
-/// 成功值直接取自回复 MR0，不写回 IPC buffer。
+/// 请求调度指定上下文关联的线程，返回该上下文已消耗的处理器时间，单位为纳秒。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`SchedContextOp::YieldTo`]。
 ///
 /// # Safety
 ///

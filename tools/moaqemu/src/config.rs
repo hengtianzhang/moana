@@ -93,7 +93,7 @@ impl Qemu {
     /// `virt` 的 RAM 起始物理地址。
     pub const RAM_BASE: u64 = 0x4000_0000;
 
-    /// `virt` 的裸加载器物理入口，位于 `RAM` 起点之后 512 `KiB`。
+    /// Moana 生成的 `virt` 加载器的默认物理入口，位于 RAM 起点之后 512 KiB。
     pub const KERNEL_LOAD_ADDRESS: u64 = Self::RAM_BASE + u64::SZ_512K;
 
     /// 查找指定目标的运行配置。

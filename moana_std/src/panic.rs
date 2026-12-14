@@ -16,8 +16,8 @@ fn panic_handler(info: &PanicInfo<'_>) -> ! {
     unsafe { __moana_user_panic(info) }
 }
 
-/// 默认跳转到未映射的零页，由内核处理取指故障。
-/// 此路径不依赖 TLS、IPC 或分配器。
+/// 跳转到虚拟地址 `0x0de0`。零页未映射时，内核报告取指故障。
+/// 使用默认处理时，用户地址空间须保留零页不映射。
 #[cold]
 #[linkage = "weak"]
 #[unsafe(export_name = "__moana_user_panic")]

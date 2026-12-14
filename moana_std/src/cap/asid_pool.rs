@@ -1,4 +1,4 @@
-//! 地址空间标识符的分配，直接按 UAPI 编码并调用 `sys`。
+//! 地址空间标识符的分配。
 
 pub use moa_uapi::AsidPool;
 use moa_uapi::{AsidPoolOp, Cap, IpcBuffer, MessageInfo, VSpace};
@@ -8,11 +8,9 @@ use crate::ipc::{self, call0_4};
 
 /// 给尚未登记的 `VSpace` 分配一个非零 ASID。
 ///
-/// 请求参数、权限及行为见 [`AsidPoolOp::Assign`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`AsidPoolOp::Assign`]。
 ///
 /// # Safety
 ///

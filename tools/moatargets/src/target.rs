@@ -136,19 +136,19 @@ catalog! {
     QemuVirtCortexA53Up => targets::A53_UP,
     /// `Cortex`-`A53` / `GICv2`。
     QemuVirtCortexA53 => targets::A53,
-    /// `Cortex`-`A72` / `GICv3` 草案。
+    /// QEMU Cortex-A72，使用 `GICv3`。
     QemuVirtCortexA72 => targets::A72,
-    /// `Cortex`-`A76` / `GICv3` 草案。
+    /// QEMU Cortex-A76，使用 `GICv3`。
     QemuVirtCortexA76 => targets::A76,
     /// `Rockchip` `RK3399` 实体平台的六核配置。
     Rk3399 => targets::RK3399,
 }
 
 impl TargetId {
-    /// 工具默认目标。
+    /// 目录提供的默认值为 QEMU Cortex-A72。工具可选择自己的默认值。
     pub const DEFAULT: Self = Self::QemuVirtCortexA72;
 
-    /// 稳定的命令行名称。
+    /// 目标的完整命令行名称。
     pub const fn name(self) -> &'static str {
         self.spec().name
     }

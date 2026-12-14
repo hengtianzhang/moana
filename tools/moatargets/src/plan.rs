@@ -171,12 +171,10 @@ impl BuildPlan {
 }
 
 impl TargetId {
-    /// 取得可执行计划；不会把草案能力静默忽略，也不会自动增加能力。
-    /// 构建契约固定采用普通描述符、4 `KiB` 页和 48 位虚拟地址。
+    /// 为目标生成构建计划，要求普通描述符、4 KiB 页和 48 位虚拟地址。
     ///
     /// # Errors
-    /// 参数、依赖、互斥或实现状态不满足时返回原因。
-    /// 未实现的能力及参数布局不能绕过检查进入计划。
+    /// 参数不合法、缺少依赖、能力互斥或布局与能力尚未实现时返回错误。
     pub fn build_plan(self) -> Result<BuildPlan, ConfigError> {
         BuildPlan::new(&self.spec())
     }

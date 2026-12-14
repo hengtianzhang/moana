@@ -1,8 +1,6 @@
-//! Moana 内核。
+//! Moana 的 `AArch64` 多内核单核心微内核。每个实例管理一个处理器核心。
 //!
-//! Moana 是使用 Rust 编写、面向嵌入式场景的多内核微内核，
-//! 每个内核实例管理单个处理器核心，仅支持 `AArch64`。
-//! 当前处于骨架搭建阶段。
+//! 通过 [`runtime`] 绑定实现了 [`config::KernelConfig`] 的板型配置。
 
 #![no_std]
 #![feature(adt_const_params)]

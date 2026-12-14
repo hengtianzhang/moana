@@ -1,7 +1,4 @@
-//! 非根级页表的挂接与摘除，直接按 UAPI 编码并调用 `sys`。
-//!
-//! 挂接时在 MR0 传入虚拟地址，并把 `VSpace` 能力写入 IPC buffer。
-//! 成功回复没有消息字，失败时按错误码提取详情。
+//! 非根级页表的挂接与摘除。
 
 pub use moa_uapi::PageTable;
 use moa_uapi::{Cap, IpcBuffer, MessageInfo, PageTableOp, VSpace};
@@ -9,11 +6,11 @@ use moa_uapi::{Cap, IpcBuffer, MessageInfo, PageTableOp, VSpace};
 use super::error::{Result, decode_status};
 use crate::ipc::{self, call0_0, call1_4};
 
-/// 把页表挂到指定虚拟地址路径上的首个缺失层级，见 [`PageTableOp::Map`]。
+/// 把页表挂到指定虚拟地址路径上的首个缺失层级。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`PageTableOp::Map`]。
 ///
 /// # Safety
 ///
@@ -31,11 +28,11 @@ pub unsafe fn page_table_map(pt: Cap<PageTable>, vspace: Cap<VSpace>, vaddr: u64
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 摘下页表并清空其中的页表项，见 [`PageTableOp::Unmap`]。
+/// 摘下页表并清空其中的页表项。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`PageTableOp::Unmap`]。
 ///
 /// # Safety
 ///

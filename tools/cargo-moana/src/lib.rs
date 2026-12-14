@@ -19,7 +19,7 @@ use std::path::Path;
 pub use example::ExampleArgs;
 pub use generate::{Kind, create};
 
-/// 使用仓库当前的示例目录和本地 Moana 依赖运行示例。
+/// 列出仓库示例，或使用本地 Moana 依赖构建并运行所选示例。
 ///
 /// 失败时输出诊断并返回 `false`。
 #[must_use]

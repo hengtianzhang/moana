@@ -9,19 +9,13 @@ use quote::quote;
 use syn::parse::Nothing;
 use syn::{Error, Fields, ItemStruct, parse2};
 
-/// 标记实现 `LoaderConfig` 的单元结构体，生成加载器启动入口并绑定泛型配置。
+/// 标记实现 `LoaderConfig` 的无泛型单元结构体，并在编译期校验板型配置。
 ///
-/// 展开后保留原结构体，要求其为无泛型、无 `where` 子句的单元结构体。
-/// 在所有目标上检查该类型已实现 `LoaderConfig` 并校验板型配置。
-/// 仅在 `AArch64` 裸机 `softfloat` 目标注入启动代码，
-/// 在 `.head.text.entry` 定义 `_head` 并直接跳转到 `moana_ldr::__entry::<Self>`。
-/// 此目标还会为 `CPU_MAP` 中的每个启动核分配栈槽，
-/// 并生成使用此板型的 Rust panic 和 `__print` 入口。
+/// 每个加载器镜像标注一次。在 `aarch64-unknown-none-softfloat` 上生成
+/// 启动入口 `_head`、各核的启动栈以及板型对应的 panic 和串口输出入口。
 ///
 /// 二进制 crate 使用 `#![cfg_attr(not(test), no_main)]`。
 /// 其他目标的普通构建使用占位入口，宿主测试入口由 Rust 生成。
-///
-/// 每个加载器镜像最多标注一个结构体，重复定义会在链接阶段因 `_head` 符号冲突报错。
 #[proc_macro_attribute]
 pub fn runtime_ldr(attr: TokenStream, input: TokenStream) -> TokenStream {
     expand(attr.into(), input.into()).unwrap_or_else(Error::into_compile_error).into()

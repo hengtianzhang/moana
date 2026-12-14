@@ -1,8 +1,7 @@
-//! 地址空间的缓存维护，直接按 UAPI 编码并调用 `sys`。
+//! 地址空间的缓存维护。
 //!
-//! start、end 是虚拟地址，表示非空半开区间；范围限制见 [`VSpaceOp`]。
-//! MR0–MR1 直接通过寄存器传递，成功回复没有消息字。
-//! 缓存维护按缓存行执行，耗时随范围增大。
+//! `start`、`end` 是虚拟地址，表示同一叶映射内的非空半开区间。
+//! 操作按缓存行执行，端点所在缓存行中的相邻字节也可能受影响。
 
 pub use moa_uapi::VSpace;
 use moa_uapi::{Cap, MessageInfo, VSpaceOp};
@@ -10,11 +9,11 @@ use moa_uapi::{Cap, MessageInfo, VSpaceOp};
 use super::error::{Result, decode_status};
 use crate::ipc::call2_4;
 
-/// 将脏数据缓存写回到一致性点，见 [`VSpaceOp::CleanData`]。
+/// 将脏数据缓存写回到一致性点。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`VSpaceOp::CleanData`]。
 ///
 /// # Safety
 ///
@@ -30,11 +29,11 @@ pub unsafe fn vspace_clean_data(vspace: Cap<VSpace>, start: u64, end: u64) -> Re
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 使数据缓存失效，见 [`VSpaceOp::InvalidateData`]。
+/// 使数据缓存失效。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`VSpaceOp::InvalidateData`]。
 ///
 /// # Safety
 ///
@@ -48,11 +47,11 @@ pub unsafe fn vspace_invalidate_data(vspace: Cap<VSpace>, start: u64, end: u64) 
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 写回脏数据并使数据缓存失效，见 [`VSpaceOp::CleanInvalidateData`]。
+/// 写回脏数据并使数据缓存失效。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`VSpaceOp::CleanInvalidateData`]。
 ///
 /// # Safety
 ///
@@ -70,11 +69,11 @@ pub unsafe fn vspace_clean_invalidate_data(
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 将数据写到统一点并使对应指令缓存失效，见 [`VSpaceOp::UnifyInstruction`]。
+/// 将数据写到统一点并使对应指令缓存失效。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`VSpaceOp::UnifyInstruction`]。
 ///
 /// # Safety
 ///

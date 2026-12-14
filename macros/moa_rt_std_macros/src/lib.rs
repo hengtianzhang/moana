@@ -10,30 +10,20 @@ use syn::{Error, ItemFn, ReturnType, Type, parse_macro_input};
 
 /// 标记无参数的用户程序入口。
 ///
-/// 返回类型须实现 `moana_std::Termination`。
-/// 内置实现包括 `()`、`ExitCode`、`Result<T, ExitCode>` 和 `!`。
-/// 入口返回后调用 `Termination::report` 取得退出状态。
-/// 随后逆序执行 `.fini_array`，再调用 [`exit`] 标记的函数；
-/// 未定义退出函数时携带退出码进入 panic。
-///
-/// 启动时的 x0 由运行库保存，应用可通过 `moana_std::boot::bootarg` 读取。
-/// 初始 SP 必须 16 字节对齐，并提供足够的可写栈容纳 TLS 和运行时栈帧。
-/// `_start` 固定从初始栈下方预留 TLS，不依赖初始 `TPIDR_EL0` 的值。
-/// 预留后 SP 仍按 16 字节对齐；TLS 按镜像要求对齐，位于后续执行栈之外。
-/// 模板复制、清零在不访问 TLS 的 Rust 函数中完成，返回汇编后才写入 TP。
-/// 汇编入口写入 TP 后进入 Rust 运行时，TLS 就绪后执行 `.init_array` 和入口函数。
-/// 此后线程保持 TP 不变，预留区域在线程停止访问 TLS 前持续有效。
-/// 构造函数若使用 IPC，调用前须已完成内核绑定与用户态 IPC buffer 指针设置。
-/// 本宏不从 x0 推导 IPC buffer 地址，也不自动配置线程的内核状态。
-/// 每个程序实例只进入一次；普通线程由创建者准备独占 TLS 并配置 PC、SP、TP，
-/// 全部就绪后再恢复线程，直接进入自己的入口。
-///
 /// 函数须为安全、非 async、无泛型的 Rust ABI 函数。
+/// 返回类型须实现 `moana_std::Termination`，例如 `()`、`ExitCode`、
+/// `Result<T, ExitCode>` 或 `!`。处理正常返回的约定见 [`exit`]。
+///
+/// 初始 SP 须按 16 字节对齐，下方的可写空间须足以容纳 TLS、对齐填充和运行时栈。
+/// `_start` 在初始 SP 下方初始化 TLS，安装 TP 后保存启动参数 `x0`，
+/// 再依次执行 `.init_array` 和用户入口。应用可通过 `moana_std::boot::bootarg` 读取参数。
+/// TLS 区域须在线程使用期间有效，TP 须保持不变。
+/// 构造函数使用 IPC buffer 前须确保内核绑定与用户态指针均已配置。
+/// 每个程序实例只执行一次构造表，普通线程直接进入自己的入口。
+///
 /// 二进制 crate 使用 `#![cfg_attr(not(test), no_main)]` 让测试框架生成入口。
-/// `AArch64` 裸机用户态目标生成启动入口和用户函数桥接符号。
-/// softfloat 目标生成供编译检查的占位入口和 panic handler。
-/// 宿主构建使用标准库和供编译检查的占位入口。
-/// 所有目标均检查函数签名。
+/// 在 `aarch64-unknown-none` 上生成启动入口。其他目标仍检查签名，
+/// 普通构建生成停驻入口，宿主测试使用测试框架的入口。
 #[proc_macro_attribute]
 pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
     let _ = parse_macro_input!(attr as Nothing);
@@ -130,10 +120,11 @@ pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
 
 /// 标记程序退出函数，签名为 `fn(i32) -> !`。
 ///
-/// 入口返回并执行完 `.fini_array` 后调用此函数，参数为退出码。
-/// 函数须自行决定通知管理者或停止线程。
+/// 入口正常返回后，运行库调用 `Termination::report` 取得退出码，
+/// 逆序执行 `.fini_array`，再将退出码传给此函数。
+/// 析构表只执行显式注册的回调。线程停止和资源回收由应用安排。
 /// 每个用户镜像最多定义一个，重复定义会在构建时报错。
-/// 未定义时运行库携带退出码进入 panic，不自动销毁线程或回收资源。
+/// 未定义时运行库携带退出码进入 panic。
 /// 直接调用原函数不会补跑析构表；panic 不经过此退出流程。
 ///
 /// 函数须为安全、非 async、无泛型的 Rust ABI 函数，原函数保持可调用。
@@ -165,8 +156,8 @@ pub fn exit(attr: TokenStream, input: TokenStream) -> TokenStream {
 
 /// 标记 panic 处理函数，签名为 `fn(&PanicInfo<'_>) -> !`，使用 `core` 的 `PanicInfo`。
 ///
-/// 覆盖运行库的默认弱符号，接收原始 panic 信息。
-/// 未定义时跳转到未映射的零页，产生用户态取指故障。
+/// 接收原始 panic 信息。默认处理会跳转到虚拟地址 `0x0de0`，
+/// 使用默认处理的地址空间须保留零页不映射，以便内核报告取指故障。
 /// 每个用户镜像最多定义一个，重复定义会在构建时报错。
 /// panic 不执行析构表或退出回调；处理函数不得再次 panic，
 /// 也不能假定 TLS、IPC buffer 或其他运行时状态已经就绪。

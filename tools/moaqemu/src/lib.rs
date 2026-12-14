@@ -9,10 +9,10 @@
 //! 采用二进制单位，无后缀时按 MiB 解释。
 //! `-smp` 输出固定的插槽、簇及线程拓扑，`maxcpus` 等于本次运行的 CPU 数。
 //!
-//! [`Qemu::minimum_version`] 是支持基线，机器版本由 [`Qemu::machine`] 固定。
+//! [`Qemu::minimum_version`] 记录支持的最低版本，机器版本由 [`Qemu::machine`] 固定。
 //! `secure` 和 `virtualization` 控制扩展是否可用，固件与加载方式决定实际入口。
-//! `-kernel` 直接加载无 Image 头的加载器裸镜像，
-//! 物理入口为 [`Qemu::KERNEL_LOAD_ADDRESS`]。内核 ELF 由加载器装载。
+//! Moana 示例通过 `-kernel` 装载加载器 ELF，默认链接地址为 [`Qemu::KERNEL_LOAD_ADDRESS`]。
+//! 加载器再装载内核和根任务。
 
 mod config;
 mod error;

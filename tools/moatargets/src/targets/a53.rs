@@ -8,8 +8,7 @@ use crate::{
     TargetSpec, TranslationMode,
 };
 
-/// 单簇、`GICv2` 的 `EL1` 基线草案。基础能力按 `QEMU` 10.2.1 寄存器及启动 `DTB` 核对。
-/// `QEMU` 10.2.1 无固件、直接 `-kernel` 加载裸镜像的入口探针为 `EL1`。
+/// QEMU virt 的单簇 Cortex-A53 配置，使用 `GICv2`。
 pub(crate) const A53: TargetSpec = TargetSpec {
     name: "qemu-virt-cortex-a53",
     build: AARCH64,

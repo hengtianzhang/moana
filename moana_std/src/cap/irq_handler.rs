@@ -1,4 +1,4 @@
-//! 中断通知的绑定、确认与解除，直接按 UAPI 编码并调用 `sys`。
+//! 中断通知的绑定、确认与解除。
 
 pub use moa_uapi::IrqHandler;
 use moa_uapi::{Cap, IpcBuffer, IrqHandlerOp, MessageInfo, Notification};
@@ -8,11 +8,9 @@ use crate::ipc::{self, call0_0, call0_1};
 
 /// 设置中断到达时发送信号的 Notification。
 ///
-/// 请求参数、权限及行为见 [`IrqHandlerOp::SetNotification`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`IrqHandlerOp::SetNotification`]。
 ///
 /// # Safety
 ///
@@ -36,11 +34,9 @@ pub unsafe fn irq_handler_set_notification(
 
 /// 完成中断处理，使后续中断可以再次交付。
 ///
-/// 请求参数、权限及行为见 [`IrqHandlerOp::Ack`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`IrqHandlerOp::Ack`]。
 ///
 /// # Safety
 ///
@@ -56,11 +52,9 @@ pub unsafe fn irq_handler_ack(handler: Cap<IrqHandler>) -> Result<()> {
 
 /// 解除通知对象绑定。
 ///
-/// 请求参数、权限及行为见 [`IrqHandlerOp::Clear`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`IrqHandlerOp::Clear`]。
 ///
 /// # Safety
 ///

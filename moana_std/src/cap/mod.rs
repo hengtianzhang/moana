@@ -1,21 +1,8 @@
-//! 按内核对象组织的能力调用，遵循 `moa_uapi`。
+//! 内核对象的能力调用。
 //!
-//! MR0–MR3 直接走寄存器。需要传输额外消息字或能力时访问当前线程的 IPC buffer。
-//! 对象方法调用成功时返回具体结果，失败时返回携带详情的 [`Error`]。
+//! 方法的寄存器和缓冲区布局见各自链接的 UAPI 操作。
+//! [`Error`] 按值返回内核错误及详情。
 //! 通知收发和核间中断发送使用 [`signal`]、[`wait`]、[`try_wait`] 和 [`ipi_signal`]。
-//!
-//! | 调用 | 成功结果 |
-//! | --- | --- |
-//! | `untyped_retype` | 本批对象末尾的偏移（字节），MR0 |
-//! | 配置、映射、删除、绑定等操作 | `()` |
-//! | `page_get_address` | `PhysAddr`，MR0 |
-//! | `sched_context_consumed`、`sched_context_yield_to` | 纳秒单位的 [`moa_time::TimeNs`]，MR0 |
-//! | `debug_set_breakpoint` | `BreakpointId`，MR0 |
-//! | `tcb_read_registers`、`fp_context_read_registers` | `count`，`msg[start..start + count]` |
-//! | `debug_get_breakpoint` | `BreakpointState`，MR0–MR4 |
-//! | [`cpu_state`] | 目标核的 [`CpuState`]，MR0 |
-//! | [`suspend`]、[`offline`]、[`online`] | `()` |
-//! | [`system_off`]、[`system_reset`] | 成功时不返回 |
 
 mod asid_control;
 mod asid_pool;

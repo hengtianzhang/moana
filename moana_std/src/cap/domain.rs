@@ -1,4 +1,4 @@
-//! 调度域及循环调度表的配置，直接按 UAPI 编码并调用 `sys`。
+//! 调度域及循环调度表的配置。
 //! 所有时间参数和结果均以纳秒表示。
 
 use moa_time::TimeNs;
@@ -10,11 +10,9 @@ use crate::ipc::{self, call1_1, call1_2, call3_2};
 
 /// 将线程移入指定调度域。
 ///
-/// 请求参数、权限及行为见 [`DomainControlOp::Set`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`DomainControlOp::Set`]。
 ///
 /// # Safety
 ///
@@ -34,11 +32,9 @@ pub unsafe fn domain_set(ctl: Cap<DomainControl>, tcb: Cap<Tcb>, domain: u64) ->
 
 /// 修改循环调度表的一项。
 ///
-/// 请求参数、权限及行为见 [`DomainControlOp::ScheduleConfigure`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`DomainControlOp::ScheduleConfigure`]。
 ///
 /// # Safety
 ///
@@ -59,11 +55,9 @@ pub unsafe fn domain_schedule_configure(
 
 /// 选择起始项并立即结束当前域窗口。
 ///
-/// 请求参数、权限及行为见 [`DomainControlOp::ScheduleSetStart`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`DomainControlOp::ScheduleSetStart`]。
 ///
 /// # Safety
 ///

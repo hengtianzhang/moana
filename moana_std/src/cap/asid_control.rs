@@ -1,4 +1,4 @@
-//! ASID 池的配置，直接按 UAPI 编码并调用 `sys`。
+//! ASID 池的配置。
 
 pub use moa_uapi::AsidControl;
 use moa_uapi::{AsidControlOp, AsidPool, Cap, IpcBuffer, MessageInfo};
@@ -8,11 +8,9 @@ use crate::ipc::{call0_1, ipc_buffer};
 
 /// 给通过 `Retype` 创建的 ASID 池分配 ASID 范围。
 ///
-/// 请求参数、权限及行为见 [`AsidControlOp::ConfigurePool`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`AsidControlOp::ConfigurePool`]。
 ///
 /// # Safety
 ///

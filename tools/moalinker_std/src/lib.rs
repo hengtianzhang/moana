@@ -1,14 +1,8 @@
-//! 用户程序 build.rs 使用的静态 ELF 链接支持。
+//! 用户程序的静态 ELF 链接支持。
 //!
-//! 调用 [`genlinker`] 生成链接脚本并向 Cargo 传入脚本路径。
-//! 通用编译与链接参数由用户工程的 `.cargo/config.toml` 提供。
-//! 裸机用户程序使用 aarch64-unknown-none、静态重定位和 local-exec TLS，
-//! 以 release profile 构建。
-//! 加载者按 `PT_LOAD` 映射并清零 `p_memsz` 超出 `p_filesz` 的部分，
-//! 初始栈的虚拟区间和权限记录在 `PT_GNU_STACK` 中。
-//! 内核在栈区顶部放置启动信息，初始 SP 和 x0 均指向启动信息。
-//! 栈空间须足以容纳 TLS 与运行时栈帧。
-//! `_start` 固定预留并初始化首线程 TLS，然后设置 TP，不依赖加载者提供的初始 TP。
+//! 在用户程序的 `build.rs` 中调用 [`genlinker`]，编译参数由构建命令提供。
+//! 加载者按 `PT_LOAD` 装载并清零 `p_filesz` 到 `p_memsz` 的尾部，
+//! 按 `PT_GNU_STACK` 提供初始栈。内核启动根任务时，初始 SP 和 `x0` 指向启动信息。
 
 use std::io::{self, Error};
 use std::path::PathBuf;

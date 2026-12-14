@@ -19,8 +19,7 @@ pub(super) const fn qemu_gicv3<const N: usize>() -> IrqchipConfig {
 
 const CPU_COUNT: usize = 8;
 
-/// `A72` / `GICv3` 的 `EL2` 入口草案，用于验证内核 `ERET` 到 `EL1`。
-/// `QEMU` 10.2.1 无固件、直接 `-kernel` 加载裸镜像的入口探针为 `EL2`。
+/// QEMU virt 的 Cortex-A72 配置，使用 `GICv3`。
 pub(crate) const A72: TargetSpec = TargetSpec {
     name: "qemu-virt-cortex-a72",
     build: AARCH64,

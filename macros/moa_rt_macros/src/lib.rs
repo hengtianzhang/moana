@@ -8,10 +8,11 @@ use quote::{format_ident, quote};
 use syn::parse::Nothing;
 use syn::{Error, Fields, ItemStruct, parse_macro_input};
 
-/// 在内核镜像中标记实现 `KernelConfig` 的无泛型单元结构体。
-/// 在编译期校验该板型的内核配置。
-/// 每个镜像标注一次，在 `AArch64` 裸机 `softfloat` 目标上生成汇编入口 `_head`，
-/// 保留加载器传入的 `x0` 并直接跳到内核汇编入口。非测试构建同时生成 panic 入口。
+/// 标记实现 `KernelConfig` 的无泛型单元结构体，并在编译期校验板型配置。
+///
+/// 每个内核镜像标注一次。在 `aarch64-unknown-none-softfloat` 上生成启动入口
+/// `_head` 和电源恢复入口 `__resume`。启动入口保留加载器传入的 `x0`。
+/// 该目标的普通构建还生成停机用的 panic handler。
 ///
 /// 二进制 crate 使用 `#![cfg_attr(not(test), no_main)]`。
 /// 其他目标的普通构建使用占位入口，宿主测试入口由 Rust 生成。

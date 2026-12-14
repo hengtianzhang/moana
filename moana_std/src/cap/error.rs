@@ -1,8 +1,4 @@
-//! 能力调用的语义错误，详情按值返回，不借用 IPC buffer。
-//!
-//! 对象调用复用本模块的 [`Result`]，TLS 初始化使用独立的错误类型。
-//! 失败时按错误码解码对应详情；成功结果的位置由各操作定义。
-//! 错误独立于缓冲区，可跨越后续调用保存；查找详情由 [`LookupError`] 表达。
+//! 解码能力调用失败时的错误码和消息字。
 
 use core::fmt::Display;
 use core::{error, fmt, result};
@@ -12,9 +8,9 @@ pub use moa_uapi::{ErrorCode, LookupError};
 
 use crate::ipc::ipc_buffer;
 
-/// 能力调用失败，携带该错误对应的完整语义详情。
+/// 能力调用失败及其详情。
 ///
-/// 错误不依赖 IPC buffer 的后续内容；无分配，可在下一次调用后继续使用。
+/// 错误按值返回，可在后续调用复用 IPC buffer 后继续使用。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// 参数无效。

@@ -1,4 +1,4 @@
-//! TCB 线程配置、调度及寄存器操作，直接按 UAPI 编码并调用 `sys`。
+//! TCB 线程配置、调度及寄存器操作。
 //!
 //! MR0–MR3 直接通过寄存器传递，其余参数及附带能力通过 IPC buffer 传递。
 //! 成功结果按各操作的布局提取。
@@ -36,11 +36,9 @@ pub struct TcbConfig {
 
 /// 一次设置挂起线程的运行环境和入口寄存器。
 ///
-/// 请求参数、权限及行为见 [`TcbOp::Configure`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::Configure`]。
 ///
 /// # Safety
 ///
@@ -74,11 +72,9 @@ pub unsafe fn tcb_configure(tcb: Cap<Tcb>, config: &TcbConfig) -> Result<()> {
 
 /// 设置作为目标线程能力空间根的 `CNode`。
 ///
-/// 请求参数、权限及行为见 [`TcbOp::SetCNode`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::SetCNode`]。
 ///
 /// # Safety
 ///
@@ -98,11 +94,9 @@ pub unsafe fn tcb_set_cnode(tcb: Cap<Tcb>, cnode: Cap<CNode>, cnode_data: CapDat
 
 /// 设置目标线程的 `VSpace` 根能力。
 ///
-/// 请求参数、权限及行为见 [`TcbOp::SetVSpace`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::SetVSpace`]。
 ///
 /// # Safety
 ///
@@ -116,12 +110,11 @@ pub unsafe fn tcb_set_vspace(tcb: Cap<Tcb>, vspace: Cap<VSpace>) -> Result<()> {
 
 /// 设置内核访问 IPC buffer 所需的 Frame 与用户虚拟地址。
 ///
-/// 请求参数、权限及行为见 [`TcbOp::SetIpcBuffer`]。
 /// 不初始化目标缓冲区，也不设置目标线程 TLS 中保存的 IPC buffer 指针。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::SetIpcBuffer`]。
 ///
 /// # Safety
 ///
@@ -143,11 +136,9 @@ pub unsafe fn tcb_set_ipc_buffer(
 
 /// 设置线程优先级。
 ///
-/// 请求参数、权限及行为见 [`TcbOp::SetPriority`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::SetPriority`]。
 ///
 /// # Safety
 ///
@@ -164,11 +155,9 @@ pub unsafe fn tcb_set_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>, prio: Priorit
 
 /// 设置线程的最大可控优先级 MCP。
 ///
-/// 请求参数、权限及行为见 [`TcbOp::SetMcPriority`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::SetMcPriority`]。
 ///
 /// # Safety
 ///
@@ -185,11 +174,9 @@ pub unsafe fn tcb_set_mc_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>, mcp: Prior
 
 /// 设置普通故障端点。
 ///
-/// 请求参数、权限及行为见 [`TcbOp::SetFaultEndpoint`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::SetFaultEndpoint`]。
 ///
 /// # Safety
 ///
@@ -202,11 +189,9 @@ pub unsafe fn tcb_set_fault_endpoint(tcb: Cap<Tcb>, fault_ep: Cap<Endpoint>) -> 
 
 /// 设置超时故障端点。
 ///
-/// 请求参数、权限及行为见 [`TcbOp::SetTimeoutEndpoint`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::SetTimeoutEndpoint`]。
 ///
 /// # Safety
 ///
@@ -217,11 +202,11 @@ pub unsafe fn tcb_set_timeout_endpoint(tcb: Cap<Tcb>, timeout_ep: Cap<Endpoint>)
     unsafe { set_tcb_cap(tcb, timeout_ep, TcbOp::SetTimeoutEndpoint) }
 }
 
-/// 设置调试故障端点，见 [`TcbOp::SetDebugEndpoint`]。
+/// 设置调试故障端点。
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::SetDebugEndpoint`]。
 ///
 /// # Safety
 ///
@@ -295,11 +280,9 @@ pub unsafe fn tcb_write_registers(
 
 /// 在内核内复制两个线程从 `start` 起的 `count` 个寄存器字。
 ///
-/// 请求参数、权限及行为见 [`TcbOp::CopyRegisters`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::CopyRegisters`]。
 ///
 /// # Safety
 ///
@@ -322,11 +305,9 @@ pub unsafe fn tcb_copy_registers(
 
 /// 挂起线程并取消它当前的 IPC 等待。
 ///
-/// 请求参数、权限及行为见 [`TcbOp::Suspend`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::Suspend`]。
 ///
 /// # Safety
 ///
@@ -341,11 +322,9 @@ pub unsafe fn tcb_suspend(tcb: Cap<Tcb>) -> Result<()> {
 
 /// 取消线程的阻塞并使其进入可运行状态。
 ///
-/// 请求参数、权限及行为见 [`TcbOp::Resume`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::Resume`]。
 ///
 /// # Safety
 ///
@@ -360,11 +339,9 @@ pub unsafe fn tcb_resume(tcb: Cap<Tcb>) -> Result<()> {
 
 /// 把通知对象绑定到线程，以便唤醒它的 Endpoint 接收等待。
 ///
-/// 请求参数、权限及行为见 [`TcbOp::BindNotification`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::BindNotification`]。
 ///
 /// # Safety
 ///
@@ -381,11 +358,9 @@ pub unsafe fn tcb_bind_notification(tcb: Cap<Tcb>, ntfn: Cap<Notification>) -> R
 
 /// 解除线程的通知对象绑定。
 ///
-/// 请求参数、权限及行为见 [`TcbOp::UnbindNotification`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`TcbOp::UnbindNotification`]。
 ///
 /// # Safety
 ///

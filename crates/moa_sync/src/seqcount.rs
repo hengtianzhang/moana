@@ -1,21 +1,18 @@
-//! 序列计数器 [`SeqCount`]——允许读者无锁重试、写者独占。
+//! 序列计数器 [`SeqCount`]。
 //!
-//! 只使用 Rust 原子操作和内存屏障（fence），与架构无关，不依赖 per-CPU 或中断控制。
 //! 读者以获取语义观察序号，写者以释放语义发布序号。
-//! 内核与用户态可通过 [`SeqCount::from_atomic`] 以同一协议访问共享序列字段，
-//! 双方无需各自实现。
-//! 计数器只验证快照，不保护数据本身。并发读写的字段必须使用原子操作或其他合法同步，
-//! 普通字段和 volatile 访问的数据竞争不会因重试而合法化。所有写接口必须外部串行化，
-//! 且前一写者的更新须 happens-before 后一写者（如通过同一把锁交接）；
-//! 一次读取期间计数不能完整回绕，指针所指对象的生命周期也必须另外保证。
-//! 用户态写者被抢占时，`read_begin` 的读者可能长时间自旋；同线程中断重入也可能死锁。
+//! 并发读写的数据必须使用原子操作或其他同步。写者须串行化，
+//! 并在相邻写入之间建立 happens-before 关系，例如通过同一把锁交接。
+//! 一次读取期间计数不得完整回绕，指针目标须另行保活。
+//! 写者被抢占时，[`SeqCount::read_begin`] 可能一直等待。
+//! 同一线程的中断处理程序也不得等待被它打断的写入。
 
 use core::ptr;
 use core::sync::atomic::{AtomicU32, Ordering, fence};
 
-/// 序列计数
+/// 与 [`AtomicU32`] 布局相同的序列计数器。
 ///
-/// 与 [`AtomicU32`] 布局相同，可直接作为共享记录中的序列字段使用。
+/// 可通过 [`Self::from_atomic`] 借用 ABI 记录中已有的原子序号。
 #[repr(transparent)]
 #[derive(Debug)]
 pub struct SeqCount {
@@ -43,10 +40,10 @@ impl SeqCount {
         unsafe { &*ptr::from_ref(sequence).cast::<Self>() }
     }
 
-    /// 读序列化开始，等待并返回偶数序号（用于 retry 判断）。
+    /// 等待偶数序号，返回供 [`Self::read_retry`] 检查的起始值。
     ///
     /// # Panics
-    /// 观察到写者进行中而需要自旋时，非 `AArch64` 裸机目标尚未实现处理器提示，会 panic。
+    /// 在非 `AArch64` 裸机目标上，读到正在写入的奇数序号时 panic。
     #[inline(always)]
     pub fn read_begin(&self) -> u32 {
         loop {
@@ -72,7 +69,7 @@ impl SeqCount {
         self.sequence.load(Ordering::Acquire)
     }
 
-    /// 写序列化开始（须在持有外部锁时调用）
+    /// 开始写入，先发布奇数序号。调用者须串行化写端。
     #[inline(always)]
     pub fn write_begin(&self) {
         self.advance(Ordering::Relaxed);
@@ -80,7 +77,7 @@ impl SeqCount {
         fence(Ordering::Release);
     }
 
-    /// 写序列化结束
+    /// 完成写入，以释放语义发布偶数序号。
     #[inline(always)]
     pub fn write_end(&self) {
         self.advance(Ordering::Release);

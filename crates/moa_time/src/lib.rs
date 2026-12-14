@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 时间类型、时间单位与计数器 tick 的精确换算。
+//! 时间类型、时间单位及硬件计数器 tick 的整数换算。
 //!
 //! 在常量表达式中调用泛型时间单位函数需要启用 `const_trait_impl`。
 

@@ -10,8 +10,7 @@ use crate::{
 
 const CPU_COUNT: usize = 16;
 
-/// `A76` / `GICv3` 的 `EL2` 入口草案，显式选择 `CRC` 和 `LSE`。
-/// `QEMU` 10.2.1 无固件、直接 `-kernel` 加载裸镜像的入口探针为 `EL2`。
+/// QEMU virt 的 Cortex-A76 配置，启用 `GICv3`、CRC 和 LSE。
 /// `CTR.IDC=0`，有效 IDC 由 `CLIDR.LoUU/LoUIS=0` 提供，`DIC=0`。
 pub(crate) const A76: TargetSpec = TargetSpec {
     name: "qemu-virt-cortex-a76",

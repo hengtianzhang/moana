@@ -11,8 +11,8 @@ repr_enum! {
     ///
     /// # 调用模型
     ///
-    /// 系统调用采用 seL4 MCS 的对象调用模型。目标为 endpoint、notification 或 reply 时，
-    /// 执行对应的 IPC 操作；目标为内核对象时，由能力的对象类型和消息头的 `label` 选择方法。
+    /// 目标为 endpoint、notification 或 reply 时执行相应的 IPC 操作。
+    /// 内核对象调用使用能力的对象类型和消息头的 `label` 选择方法。
     /// 内核对象方法使用 [`Call`](Syscall::Call) 获得回复，
     /// 也可通过 [`Send`](Syscall::Send) 或 [`TrySend`](Syscall::TrySend) 发起单向调用。
     /// 对象方法不单独占用 syscall 编号。
@@ -22,7 +22,7 @@ repr_enum! {
     ///
     /// # 寄存器
     ///
-    /// 当前目标为 `AArch64`：调用桩执行 `svc #0`，`x8` 传递完整的 64 位调用编号。
+    /// `AArch64` 调用桩执行 `svc #0`，以 `x8` 传递完整的 64 位调用编号。
     /// 输入的能力地址、消息头和 MR 各占一个寄存器。发送时 `dest` 位于 `x0`，
     /// 接收或组合调用的 `src` 位于 `x0`；`info` 位于 `x1`，MR0–MR3 位于 `x2`–`x5`。
     /// 带回复对象的调用固定用 `x6` 传递 `reply`。
@@ -86,7 +86,6 @@ repr_enum! {
     ///
     /// 编译期 ABI 编号从 0 连续递增，编号与内核配置和板型无关。
     /// [`Syscall::COUNT`] 同时是编号的排他上界。
-    /// 内核确认 `x8` 中的完整 `u64` 编号小于该上界后，可直接用编号作为分派下标。
     ///
     /// [`Syscall::try_from`] 对范围外的值返回 `None`，
     /// 内核将它转为未知 syscall 故障，交给线程的故障处理者。
@@ -256,8 +255,7 @@ repr_enum! {
         /// 发送不等待接收者，接收仍可阻塞；返回值不报告发送是否成功。
         ///
         /// 组合发送允许将当前调度上下文交给无调度上下文的 endpoint 接收者。
-        /// 发送阶段禁止调用 `TCB`、`CNode`、`DomainControl`、`SchedControl` 和 `SchedContext`，
-        /// 这些限制沿用 seL4 MCS。
+        /// 发送阶段禁止调用 `TCB`、`CNode`、`DomainControl`、`SchedControl` 和 `SchedContext`。
         ///
         /// 发送错误静默丢弃，接收错误按 [`RecvCall`](Syscall::RecvCall) 处理。
         TrySendRecvCall,

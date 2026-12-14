@@ -60,11 +60,11 @@ pub struct BuildConfig {
     pub release: CargoProfile,
     /// 两侧共同的 `rustc` 参数，不包含 `CPU` 指令扩展。
     pub rustc_args: &'static [&'static str],
-    /// 最终 `ELF` 的链接参数，调用方逐项转换为 -`Clink`-`arg`。
+    /// 最终 ELF 的链接参数，调用方逐项转换为 `-Clink-arg=<参数>`。
     pub linker_args: &'static [&'static str],
 }
 
-/// `AArch64` 公共设置；所有目标复用同一份定义。
+/// `AArch64` 目标的共用构建配置。
 pub const AARCH64: BuildConfig = BuildConfig {
     arch: "aarch64",
     kernel: RustTarget {

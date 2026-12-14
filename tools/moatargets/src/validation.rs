@@ -56,7 +56,7 @@ impl fmt::Display for ConfigError {
 impl error::Error for ConfigError {}
 
 impl TargetSpec {
-    /// 校验配置结构，允许检查尚未实现的草案；不会据此授予构建许可。
+    /// 校验配置结构、参数及依赖。构建前另须核对实现状态。
     ///
     /// # Errors
     /// 处理器归属、参数范围、能力依赖、互斥或地址翻译组合无效时返回错误。

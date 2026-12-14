@@ -45,7 +45,8 @@ pub unsafe fn debug_unbind(debug: Cap<DebugContext>) -> Result<()> {
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及内核错误见 [`DebugContextOp::SetBreakpoint`]。
+/// 回复缺少有效 ID 时返回 [`Error::InvalidReply`]。
 ///
 /// # Safety
 ///
@@ -122,7 +123,7 @@ pub unsafe fn debug_get_breakpoint(
 ///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`DebugContextOp::UnsetBreakpoint`]。
 ///
 /// # Safety
 ///

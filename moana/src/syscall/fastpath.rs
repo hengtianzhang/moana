@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Call 与 `ReplyRecvCall` 的单核心 MCS 快速路径。
+//! 本核的 IPC、通知和对象调用快速路径。
 
 use core::ptr;
 

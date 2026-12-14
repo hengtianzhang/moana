@@ -110,7 +110,7 @@ unsafe fn slow<C: KernelConfig>(k: &mut KernelState, current: *mut Tcb, op: Opti
     }
 }
 
-/// 短 IPC 已验证接收方地址空间，双方沿用同一调度上下文和截止点。
+/// 将已交付的 IPC 切换到接收方，沿用交接的调度上下文与截止点。
 #[inline(always)]
 unsafe fn handoff(kernel: &mut KernelState, ipc: &IpcHandoff) -> ! {
     // SAFETY: 快速 IPC 已完成所有权交接，目标不同于发起调用的线程且其 ASID 有效。

@@ -1,4 +1,4 @@
-//! 中断处理和核间中断发送能力的配置，直接按 UAPI 编码并调用 `sys`。
+//! 中断处理和核间中断发送能力的配置。
 
 use moa_uapi::{Cap, IpcBuffer, IpiSignal, IrqHandler, MessageInfo};
 pub use moa_uapi::{IpiNumber, IrqControl, IrqControlOp};
@@ -8,11 +8,9 @@ use crate::ipc::{call1_2, call4_2, ipc_buffer};
 
 /// 为通过 `Retype` 创建的 handler 领取中断，保留现有触发方式。
 ///
-/// 请求参数、权限及行为见 [`IrqControlOp::ConfigureHandler`]。
-///
 /// # Errors
 ///
-/// 返回携带详情的能力错误。
+/// 请求约束及错误条件见 [`IrqControlOp::ConfigureHandler`]。
 ///
 /// # Safety
 ///
