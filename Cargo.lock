@@ -66,7 +66,7 @@ checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 
 [[package]]
 name = "cargo-moana"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "clap",
  "moa_align",
@@ -290,19 +290,19 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "moa_align"
-version = "0.9.0"
+version = "0.10.0"
 
 [[package]]
 name = "moa_barrier"
-version = "0.9.0"
+version = "0.10.0"
 
 [[package]]
 name = "moa_bitflags"
-version = "0.9.0"
+version = "0.10.0"
 
 [[package]]
 name = "moa_boot"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_align",
  "moa_barrier",
@@ -315,21 +315,21 @@ dependencies = [
 
 [[package]]
 name = "moa_cpio"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_align",
 ]
 
 [[package]]
 name = "moa_cpucap"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_types",
 ]
 
 [[package]]
 name = "moa_elf"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_align",
  "moa_bitflags",
@@ -337,18 +337,18 @@ dependencies = [
 
 [[package]]
 name = "moa_mem"
-version = "0.9.0"
+version = "0.10.0"
 
 [[package]]
 name = "moa_mmio"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_barrier",
 ]
 
 [[package]]
 name = "moa_rt_ldr_macros"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "moa_rt_macros"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "proc-macro-crate",
  "quote",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "moa_rt_std_macros"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "proc-macro-crate",
  "quote",
@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "moa_sec_macros"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -385,29 +385,29 @@ dependencies = [
 
 [[package]]
 name = "moa_sizes"
-version = "0.9.0"
+version = "0.10.0"
 
 [[package]]
 name = "moa_sync"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_barrier",
 ]
 
 [[package]]
 name = "moa_time"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_types",
 ]
 
 [[package]]
 name = "moa_types"
-version = "0.9.0"
+version = "0.10.0"
 
 [[package]]
 name = "moa_uapi"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_bitflags",
  "moa_cpucap",
@@ -418,7 +418,7 @@ dependencies = [
 
 [[package]]
 name = "moalinker"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_boot",
  "moa_sizes",
@@ -426,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "moalinker_ldr"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_align",
  "moa_sizes",
@@ -434,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "moalinker_std"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_align",
  "moa_boot",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "moana"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_align",
  "moa_barrier",
@@ -464,7 +464,7 @@ dependencies = [
 
 [[package]]
 name = "moana_ldr"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_align",
  "moa_barrier",
@@ -486,7 +486,7 @@ dependencies = [
 
 [[package]]
 name = "moana_std"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_align",
  "moa_barrier",
@@ -505,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "moaqemu"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_sizes",
  "moatargets",
@@ -513,7 +513,7 @@ dependencies = [
 
 [[package]]
 name = "moatargets"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moa_boot",
  "moa_cpucap",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "moaterm"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "console",
  "indicatif",
@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "qexample"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moalinker_std",
  "moana_std",
@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "qruntime"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moana_std",
  "qsupport",
@@ -592,7 +592,7 @@ dependencies = [
 
 [[package]]
 name = "qsupport"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "moana_std",
 ]
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cargo-moana",
  "clap",
