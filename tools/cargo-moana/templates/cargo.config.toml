@@ -1,0 +1,5 @@
+[alias]
+xtask = "run --quiet --release --package xtask --"
+
+[build]
+warnings = "deny"

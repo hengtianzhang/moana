@@ -1,0 +1,41 @@
+//! 从生成工程调用当前工具链的 Cargo。
+
+use std::borrow::Borrow;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::{env, io};
+
+pub(crate) fn command() -> Command {
+    let program = env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into());
+    Command::new(program)
+}
+
+pub(crate) fn target(command: &mut Command, triple: &str, flags: &[impl Borrow<str>]) {
+    command
+        .args(["--target", triple, "-Zbuild-std=core"])
+        .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
+}
+
+pub(crate) fn kernel(command: &mut Command, triple: &str, flags: &[impl Borrow<str>]) {
+    target(command, triple, flags);
+    command.args([
+        "-Zpanic-immediate-abort",
+        "--config",
+        r#"profile.release.panic="immediate-abort""#,
+    ]);
+}
+
+pub(crate) fn target_directory(root: &Path) -> io::Result<PathBuf> {
+    let output = command()
+        .current_dir(root)
+        .args(["metadata", "--format-version=1", "--no-deps"])
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(String::from_utf8_lossy(&output.stderr).into_owned()));
+    }
+    let meta: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    meta["target_directory"]
+        .as_str()
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::other("cargo metadata omitted the target directory"))
+}

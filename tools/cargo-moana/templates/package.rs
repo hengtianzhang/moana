@@ -27,10 +27,18 @@ pub(crate) fn write_kernel(
     write_if_changed(output, &archive)
 }
 
-pub(crate) fn write_app(output: &Path, fixture: &Path) -> io::Result<()> {
+pub(crate) fn write_app(output: &Path, files: &[(&str, &Path)], capacity: u64) -> io::Result<()> {
     let mut archive = Vec::new();
-    entry(&mut archive, "message.txt", FILE, &fs::read(fixture)?)?;
+    for &(name, path) in files {
+        entry(&mut archive, name, FILE, &fs::read(path)?)?;
+    }
     entry(&mut archive, TRAILER, 0, &[])?;
+    if archive.len() as u64 > capacity {
+        return Err(io::Error::other(format!(
+            "app.pkg needs {} bytes, shared RAM capacity is {capacity} bytes",
+            archive.len()
+        )));
+    }
     write_if_changed(output, &archive)
 }
 

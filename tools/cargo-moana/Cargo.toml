@@ -8,7 +8,6 @@ rust-version.workspace = true
 repository.workspace = true
 description = "Moana 示例工程与项目脚手架"
 include = ["/assets/", "/build.rs", "/README.md", "/src/", "/templates/"]
-publish = false
 
 [dependencies]
 moa_align.workspace = true

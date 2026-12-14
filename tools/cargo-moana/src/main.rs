@@ -3,6 +3,11 @@
 mod board;
 mod generate;
 
+mod moa {
+    pub(super) use moa_align as align;
+    pub(super) use moa_sizes as sizes;
+}
+
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -41,7 +46,7 @@ enum Task {
         /// 工程输出目录
         path: PathBuf,
         /// 生成 QEMU 示例工程
-        #[arg(short = 'x', long)]
+        #[arg(short, long)]
         example: bool,
         /// 部署目标
         #[arg(short, long, value_parser = target_parser(), default_value = DEFAULT_TARGET)]

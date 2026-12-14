@@ -1,11 +1,13 @@
-//! 启动后进入根任务；在这里添加应用逻辑。
+//! 用户程序入口。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
 
+use moana_std::moa::barrier::cpu_relax;
+
 #[moana_std::main]
 fn main() -> ! {
     loop {
-        core::hint::spin_loop();
+        cpu_relax();
     }
 }
