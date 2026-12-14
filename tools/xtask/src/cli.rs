@@ -5,6 +5,7 @@
 
 use std::fmt;
 
+use cargo_moana::ExampleArgs;
 use clap::{Args, Parser, Subcommand};
 
 /// 格式化参数，`fmt` 与 `verify` 共用。
@@ -20,7 +21,7 @@ pub(crate) struct FmtArgs {
 }
 
 /// 所有子命令；声明顺序即 `--help` 中的展示顺序。
-#[derive(Clone, Copy, Subcommand)]
+#[derive(Subcommand)]
 pub(crate) enum Cmd {
     /// 格式化全部 workspace 成员，直接改写文件。
     #[command(about = "Format all workspace members")]
@@ -40,6 +41,9 @@ pub(crate) enum Cmd {
     /// 依次运行 fmt、build、clippy、test、doc；格式化参数与 `fmt` 相同。
     #[command(about = "Run fmt, build, clippy, test and doc in order")]
     Verify(FmtArgs),
+    /// 构建并运行 QEMU 示例。
+    #[command(about = "Run a QEMU example or list the available examples")]
+    Example(ExampleArgs),
 }
 
 impl fmt::Display for Cmd {
@@ -52,6 +56,7 @@ impl fmt::Display for Cmd {
             Self::Test => "test",
             Self::Doc => "doc",
             Self::Verify(_) => "verify",
+            Self::Example(_) => "example",
         })
     }
 }

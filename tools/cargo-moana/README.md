@@ -14,14 +14,16 @@ cd /path/to/demo
 cargo xtask run -l
 cargo xtask run
 cargo xtask run -e bootinfo
+cargo xtask run -t a72 -e ipi
 ```
 
 生成器复制仓库中的示例及其共用库。初始目录包含 `crates/qruntime`、`crates/qsupport`、
 `loader`、`kernel`、`user` 和 `xtask`。示例名字和说明取自二进制清单与源码。
 
 `-e` 是 `--example` 的短选项。默认目标为 `a53-up`，可用 `--target` 选择 `a53`、
-`a53-up`、`a72` 或 `a76`，也接受完整目标名。休眠示例使用 `a53-up`，
-跨核通信和热插拔示例可选 `-t a53`。QEMU 需要 10.2 或更新版本。
+`a53-up`、`a72` 或 `a76`，也接受完整目标名。生成后，`cargo xtask run` 可以用
+`-t` 或 `--target` 切换目标。休眠示例使用 `a53-up`，跨核通信和热插拔示例可选
+`-t a53`。QEMU 需要 10.2 或更新版本。
 
 ## 项目工程
 

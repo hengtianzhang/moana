@@ -10,12 +10,14 @@ mod plan;
 mod sources;
 mod workspace;
 
+use std::path::Path;
 use std::process::ExitCode;
 
+use cargo_moana::run_repository_example;
 use clap::Parser;
 use moaterm::Runner;
 
-use crate::cli::Cli;
+use crate::cli::{Cli, Cmd};
 use crate::error::{Result, XtaskError};
 use crate::workspace::Workspace;
 
@@ -33,8 +35,16 @@ fn main() -> ExitCode {
 
 /// 加载 workspace 信息，把子命令展开为步骤并按顺序执行。
 fn run(cli: &Cli) -> Result<()> {
+    if let Cmd::Example(args) = &cli.cmd {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        return if run_repository_example(&repo, args, cli.verbose) {
+            Ok(())
+        } else {
+            Err(XtaskError::StepFailed)
+        };
+    }
     let ws = Workspace::load()?;
-    let steps = plan::steps(cli.cmd, &ws)?;
+    let steps = plan::steps(&cli.cmd, &ws)?;
     let report = Runner::new(format!("moana {}", cli.cmd), ws.log_dir(), cli.verbose).run(steps)?;
     if report.success() { Ok(()) } else { Err(XtaskError::StepFailed) }
 }

@@ -2,14 +2,17 @@
 
 use std::fmt::Write as _;
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use moaqemu::Qemu;
 use moatargets::{BuildConfig, Scope, TargetId};
 
 use crate::board::{Board, PROJECT_APP_RAM};
+use crate::example::{self, BuildTarget, ExampleConfig, ExampleTarget};
+use crate::package;
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 include!(concat!(env!("OUT_DIR"), "/examples.rs"));
@@ -20,14 +23,18 @@ const LOADER: &str = include_str!("../templates/loader.rs");
 const LOADER_BUILD: &str = include_str!("../templates/loader_build.rs");
 const USER: &str = include_str!("../templates/user.rs");
 const EXAMPLE_XTASK: &str = include_str!("../templates/run.rs");
+const EXAMPLE_RUNNER: &str = include_str!("../templates/example.rs");
 const PACKAGE: &str = include_str!("../templates/package.rs");
 const PROJECT_XTASK: &str = include_str!("../templates/verify.rs");
 const CARGO_CONFIG: &str = include_str!("../templates/cargo.config.toml");
 const CARGO_SUPPORT: &str = include_str!("../templates/cargo.rs");
 
-#[derive(Clone, Copy)]
-pub(crate) enum Kind {
+/// 生成的 workspace 类型及其默认目标。
+#[derive(Clone, Copy, Debug)]
+pub enum Kind {
+    /// 支持切换 QEMU 目标的示例工程。
     Examples(TargetId),
+    /// 绑定到指定目标的普通工程。
     Project(TargetId),
 }
 
@@ -39,7 +46,11 @@ impl Kind {
     }
 }
 
-pub(crate) fn create(path: &Path, kind: Kind, local: Option<&Path>, git: bool) -> io::Result<()> {
+/// 生成独立的 Moana workspace。
+///
+/// # Errors
+/// 目标或本地仓库无效、输出目录非空、写入失败或 Git 初始化失败时返回错误。
+pub fn create(path: &Path, kind: Kind, local: Option<&Path>, git: bool) -> io::Result<()> {
     let target = kind.target();
     if matches!(kind, Kind::Examples(_)) && Qemu::for_target(target).is_none() {
         return Err(io::Error::other(format!("{} is not a QEMU example target", target.name())));
@@ -53,20 +64,49 @@ pub(crate) fn create(path: &Path, kind: Kind, local: Option<&Path>, git: bool) -
     if git {
         init_git(path)?;
     }
-    write(path, "Cargo.toml", &manifest)?;
-    write(path, ".gitignore", "/target\n")?;
-    for file in [".editorconfig", ".gitattributes", "rust-toolchain.toml"] {
-        write(path, file, asset(file))?;
+    let output = Output { root: path, refresh: false };
+    write_workspace(&output, kind, &board, &manifest)?;
+    println!("Created workspace at {}", path.display());
+    Ok(())
+}
+
+pub(crate) fn refresh_examples(repo: &Path, target_dir: &Path) -> io::Result<PathBuf> {
+    let mut layout = DefaultHasher::new();
+    for (file, _) in FILES {
+        file.hash(&mut layout);
     }
-    write(path, ".cargo/config.toml", CARGO_CONFIG)?;
+    for id in example::targets() {
+        id.name().hash(&mut layout);
+    }
+    // 文件改名或删除时使用新的工作区路径。文件内容更新时继续复用原路径和 Cargo 缓存。
+    let root = target_dir.join("moana/examples").join(format!("{:016x}", layout.finish()));
+    let default = TargetId::QemuVirtCortexA53Up;
+    let kind = Kind::Examples(default);
+    let board = Board::new(default)?;
+    let manifest = workspace(kind, &board.qemu.target.build, Some(repo))?;
+    let output = Output { root: &root, refresh: true };
+    write_workspace(&output, kind, &board, &manifest)?;
+    Ok(root)
+}
+
+fn write_workspace(
+    output: &Output<'_>,
+    kind: Kind,
+    board: &Board,
+    manifest: &str,
+) -> io::Result<()> {
+    output.write("Cargo.toml", manifest)?;
+    output.write(".gitignore", "/target\n")?;
+    for file in [".editorconfig", ".gitattributes", "rust-toolchain.toml"] {
+        output.write(file, asset(file))?;
+    }
+    output.write(".cargo/config.toml", CARGO_CONFIG)?;
     let is_example = matches!(kind, Kind::Examples(_));
-    write(
-        path,
+    output.write(
         "kernel/Cargo.toml",
         &member("kernel", "moana.workspace = true", "moalinker.workspace = true"),
     )?;
-    write(path, "kernel/src/main.rs", &format!("{KERNEL}\n{}", board.kernel_source(is_example)))?;
-    write(path, "kernel/build.rs", KERNEL_BUILD)?;
+    output.write("kernel/build.rs", KERNEL_BUILD)?;
     let mut loader =
         member("loader", "moana_ldr.workspace = true", "moalinker_ldr.workspace = true");
     if is_example {
@@ -75,20 +115,30 @@ pub(crate) fn create(path: &Path, kind: Kind, local: Option<&Path>, git: bool) -
             writeln!(loader, "example-{name} = []").unwrap();
         }
     }
-    write(path, "loader/Cargo.toml", &loader)?;
-    write(path, "loader/src/main.rs", &format!("{LOADER}\n{}", board.loader_source(is_example)))?;
-    write(
-        path,
+    output.write("loader/Cargo.toml", &loader)?;
+    output.write(
         "loader/build.rs",
         &format!("{LOADER_BUILD}\nconst LOAD_ADDRESS: u64 = {:#x};\n", Qemu::KERNEL_LOAD_ADDRESS),
     )?;
-    write(path, "xtask/src/targets.rs", &target_source(&board, is_example))?;
     match kind {
-        Kind::Examples(target) => examples(path, target)?,
-        Kind::Project(_) => project(path, &board)?,
+        Kind::Examples(target) => examples(output, target),
+        Kind::Project(_) => {
+            image_sources(output, board, "kernel/src/main.rs", "loader/src/main.rs", false)?;
+            output.write("xtask/src/targets.rs", &target_source(board))?;
+            project(output, board)
+        },
     }
-    println!("Created workspace at {}", path.display());
-    Ok(())
+}
+
+fn image_sources(
+    output: &Output<'_>,
+    board: &Board,
+    kernel: &str,
+    loader: &str,
+    examples: bool,
+) -> io::Result<()> {
+    output.write(kernel, &format!("{KERNEL}\n{}", board.kernel_source(examples)))?;
+    output.write(loader, &format!("{LOADER}\n{}", board.loader_source(examples)))
 }
 
 fn init_directory(path: &Path) -> io::Result<()> {
@@ -120,12 +170,23 @@ fn init_git(path: &Path) -> io::Result<()> {
     }
 }
 
-fn write(root: &Path, file: &str, content: &str) -> io::Result<()> {
-    let path = root.join(file);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+struct Output<'a> {
+    root: &'a Path,
+    refresh: bool,
+}
+
+impl Output<'_> {
+    fn write(&self, file: &str, content: &str) -> io::Result<()> {
+        let path = self.root.join(file);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if self.refresh {
+            package::write_if_changed(&path, content.as_bytes())
+        } else {
+            fs::File::create_new(path)?.write_all(content.as_bytes())
+        }
     }
-    fs::File::create_new(path)?.write_all(content.as_bytes())
 }
 
 fn asset(name: &str) -> &'static str {
@@ -135,7 +196,7 @@ fn asset(name: &str) -> &'static str {
         .unwrap_or_else(|| panic!("missing bundled file {name}"))
 }
 
-fn copy_tree(root: &Path, source: &str, dest: &str) -> io::Result<()> {
+fn copy_tree(output: &Output<'_>, source: &str, dest: &str) -> io::Result<()> {
     for (path, text) in FILES {
         let Some(file) = path.strip_prefix(source).and_then(|tail| tail.strip_prefix('/')) else {
             continue;
@@ -147,9 +208,9 @@ fn copy_tree(root: &Path, source: &str, dest: &str) -> io::Result<()> {
                 .replace("repository.workspace = true\n", "")
                 .replace("publish = false", "publish.workspace = true")
                 .replace("name = \"qexample\"", "name = \"user\"");
-            write(root, &path, &manifest)?;
+            output.write(&path, &manifest)?;
         } else {
-            write(root, &path, text)?;
+            output.write(&path, text)?;
         }
     }
     Ok(())
@@ -161,60 +222,106 @@ fn member(name: &str, deps: &str, build: &str) -> String {
     )
 }
 
-fn xtask(root: &Path, dependencies: &str, entry: &str) -> io::Result<()> {
+fn xtask(output: &Output<'_>, examples: bool) -> io::Result<()> {
+    let (entry, tools, serde) = if examples {
+        (
+            EXAMPLE_XTASK,
+            "moaqemu.workspace = true\nmoatargets.workspace = true\nmoaterm.workspace = true",
+            "serde.workspace = true\n",
+        )
+    } else {
+        (PROJECT_XTASK, "moaterm.workspace = true", "")
+    };
     let manifest = format!(
-        "[package]\nname = \"xtask\"\nversion.workspace = true\nedition.workspace = true\nlicense.workspace = true\nrust-version.workspace = true\npublish.workspace = true\n\n[dependencies]\nmoa_align.workspace = true\n\n{dependencies}\n\nclap.workspace = true\nserde_json.workspace = true\n\n[lints]\nworkspace = true\n"
+        "[package]\nname = \"xtask\"\nversion.workspace = true\nedition.workspace = true\nlicense.workspace = true\nrust-version.workspace = true\npublish.workspace = true\n\n[dependencies]\nmoa_align.workspace = true\n\n{tools}\n\nclap.workspace = true\n{serde}serde_json.workspace = true\n\n[lints]\nworkspace = true\n"
     );
-    write(root, "xtask/Cargo.toml", &manifest)?;
-    write(root, "xtask/src/main.rs", entry)?;
-    write(root, "xtask/src/cargo.rs", CARGO_SUPPORT)
+    output.write("xtask/Cargo.toml", &manifest)?;
+    output.write("xtask/src/main.rs", entry)?;
+    output.write("xtask/src/cargo.rs", CARGO_SUPPORT)?;
+    output.write("xtask/src/package.rs", PACKAGE)
 }
 
-fn examples(root: &Path, target: TargetId) -> io::Result<()> {
-    copy_tree(root, "examples/qruntime", "crates/qruntime")?;
-    copy_tree(root, "examples/qsupport", "crates/qsupport")?;
-    copy_tree(root, "examples/qexample", "user")?;
-    xtask(
-        root,
-        "moaqemu.workspace = true\nmoatargets.workspace = true\nmoaterm.workspace = true",
-        EXAMPLE_XTASK,
+fn examples(output: &Output<'_>, target: TargetId) -> io::Result<()> {
+    copy_tree(output, "examples/qruntime", "crates/qruntime")?;
+    copy_tree(output, "examples/qsupport", "crates/qsupport")?;
+    copy_tree(output, "examples/qexample", "user")?;
+    xtask(output, true)?;
+    output.write("xtask/src/example.rs", EXAMPLE_RUNNER)?;
+    output.write(
+        "xtask/src/catalog.rs",
+        concat!(
+            "//! 来自示例入口注释的目录。\n\n",
+            include_str!(concat!(env!("OUT_DIR"), "/examples.rs"))
+        ),
     )?;
-    write(root, "xtask/src/package.rs", PACKAGE)?;
-
-    let mut catalog = String::from("//! 来自示例入口注释的目录。\n\n");
-    writeln!(catalog, "pub(crate) const TARGET: &str = {:?};\n", target.name()).unwrap();
-    catalog.push_str(include_str!(concat!(env!("OUT_DIR"), "/examples.rs")));
-    write(root, "xtask/src/catalog.rs", &catalog)?;
-    write(root, "README.md", include_str!("../templates/examples.md"))
+    example_images(output, target)?;
+    output.write("README.md", include_str!("../templates/examples.md"))
 }
 
-fn project(root: &Path, board: &Board) -> io::Result<()> {
-    write(root, "rustfmt.toml", asset("rustfmt.toml"))?;
-    write(root, "clippy.toml", asset("clippy.toml"))?;
-    xtask(root, "moaterm.workspace = true", PROJECT_XTASK)?;
-    write(root, "xtask/src/package.rs", PACKAGE)?;
+fn example_images(output: &Output<'_>, default: TargetId) -> io::Result<()> {
+    let mut targets = Vec::new();
+    for id in example::targets() {
+        let board = Board::new(id)?;
+        let qemu = &board.qemu;
+        let build = &qemu.target.build;
+        let target = ExampleTarget {
+            name: example::short_target(id).to_owned(),
+            cpus: qemu.cpus.default,
+            executable: qemu.executable.to_owned(),
+            qemu_args: qemu
+                .args(qemu.cpus.default, &qemu.memory_mib.default.to_string())
+                .map_err(io::Error::other)?,
+            kernel: BuildTarget {
+                triple: build.kernel.triple.to_owned(),
+                flags: board.core.rustflags(Scope::Kernel),
+            },
+            loader: BuildTarget {
+                triple: board.loader.target_triple().to_owned(),
+                flags: board.loader.rustflags().to_vec(),
+            },
+            user: BuildTarget {
+                triple: build.user.triple.to_owned(),
+                flags: board.core.rustflags(Scope::User),
+            },
+        };
+        image_sources(
+            output,
+            &board,
+            &format!("kernel/src/bin/{}.rs", target.binary("kernel")),
+            &format!("loader/src/bin/{}.rs", target.binary("loader")),
+            true,
+        )?;
+        targets.push(target);
+    }
+    let config =
+        ExampleConfig { default_target: example::short_target(default).to_owned(), targets };
+    output.write("xtask/targets.json", &serde_json::to_string_pretty(&config)?)
+}
+
+fn project(output: &Output<'_>, board: &Board) -> io::Result<()> {
+    output.write("rustfmt.toml", asset("rustfmt.toml"))?;
+    output.write("clippy.toml", asset("clippy.toml"))?;
+    xtask(output, false)?;
     for name in ["root", "apps"] {
-        write(
-            root,
+        output.write(
             &format!("user/{name}/Cargo.toml"),
             &member(name, "moana_std.workspace = true", "moalinker_std.workspace = true"),
         )?;
         let build = asset("examples/qexample/build.rs")
             .replace("生成示例根任务的链接脚本", "生成用户程序的链接脚本");
-        write(root, &format!("user/{name}/build.rs"), &build)?;
+        output.write(&format!("user/{name}/build.rs"), &build)?;
     }
     for entry in ["user/root/src/main.rs", "user/apps/src/bin/app1.rs", "user/apps/src/bin/app2.rs"]
     {
-        write(root, entry, USER)?;
+        output.write(entry, USER)?;
     }
-    write(
-        root,
+    output.write(
         "README.md",
         &include_str!("../templates/project.md").replace("@TARGET@", board.qemu.target.name),
     )
 }
 
-fn target_source(board: &Board, examples: bool) -> String {
+fn target_source(board: &Board) -> String {
     let mut source = String::from("//! 板型构建计划。\n");
     let build = &board.qemu.target.build;
     let kernel_flags = board.core.rustflags(Scope::Kernel);
@@ -231,10 +338,8 @@ fn target_source(board: &Board, examples: bool) -> String {
         }
         source.push_str("];\n");
     }
-    if !examples {
-        writeln!(source, "\npub(crate) const CPU_COUNT: usize = {};", board.cpus.len()).unwrap();
-        writeln!(source, "pub(crate) const APP_PACKAGE_LIMIT: u64 = {PROJECT_APP_RAM};").unwrap();
-    }
+    writeln!(source, "\npub(crate) const CPU_COUNT: usize = {};", board.cpus.len()).unwrap();
+    writeln!(source, "pub(crate) const APP_PACKAGE_LIMIT: u64 = {PROJECT_APP_RAM};").unwrap();
     source
 }
 
@@ -291,9 +396,11 @@ fn dependencies(result: &mut String, kind: Kind, local: Option<&Path>) -> io::Re
         Kind::Project(_) => &[("moaterm", "tools/moaterm")],
     };
     write_dependencies(result, local, xtask.iter().copied())?;
-    result.push_str(
-        "\n# 第三方依赖（std）\nclap = { version = \"4\", features = [\"derive\"] }\nserde_json = \"1.0\"\n",
-    );
+    result.push_str("\n# 第三方依赖（std）\nclap = { version = \"4\", features = [\"derive\"] }\n");
+    if matches!(kind, Kind::Examples(_)) {
+        result.push_str("serde = { version = \"1.0\", features = [\"derive\"] }\n");
+    }
+    result.push_str("serde_json = \"1.0\"\n");
     Ok(())
 }
 

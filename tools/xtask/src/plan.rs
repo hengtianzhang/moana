@@ -103,7 +103,7 @@ const CHECKS: [&CargoTask; 4] = [&BUILD, &CLIPPY, &TEST, &DOC];
 /// # Errors
 ///
 /// 收集源文件失败时返回 I/O 错误。
-pub(crate) fn steps(cmd: Cmd, ws: &Workspace) -> Result<Vec<Step>> {
+pub(crate) fn steps(cmd: &Cmd, ws: &Workspace) -> Result<Vec<Step>> {
     let (fmt_args, cargo) = tasks(cmd);
     let mut steps = Vec::new();
     if let Some(args) = fmt_args {
@@ -116,14 +116,15 @@ pub(crate) fn steps(cmd: Cmd, ws: &Workspace) -> Result<Vec<Step>> {
 /// 子命令的组成：可选的格式化，随后依次执行的编译类任务。
 ///
 /// `verify` 由其他子命令的任务依次组成。
-const fn tasks(cmd: Cmd) -> (Option<FmtArgs>, &'static [&'static CargoTask]) {
+const fn tasks(cmd: &Cmd) -> (Option<FmtArgs>, &'static [&'static CargoTask]) {
     match cmd {
-        Cmd::Fmt(args) => (Some(args), &[]),
+        Cmd::Fmt(args) => (Some(*args), &[]),
         Cmd::Build => (None, &[&BUILD]),
         Cmd::Clippy => (None, &[&CLIPPY]),
         Cmd::Test => (None, &[&TEST]),
         Cmd::Doc => (None, &[&DOC]),
-        Cmd::Verify(args) => (Some(args), &CHECKS),
+        Cmd::Verify(args) => (Some(*args), &CHECKS),
+        Cmd::Example(_) => (None, &[]),
     }
 }
 
@@ -155,7 +156,7 @@ mod tests {
     use crate::cli::{Cmd, FmtArgs};
 
     /// 任务的可读名，便于断言顺序。
-    fn names(cmd: Cmd) -> Vec<String> {
+    fn names(cmd: &Cmd) -> Vec<String> {
         let (fmt, cargo) = tasks(cmd);
         let fmt = fmt.map(|args| format!("fmt all_files={}", args.all_files));
         fmt.into_iter().chain(cargo.iter().map(|task| task.sub.to_owned())).collect()
@@ -164,14 +165,14 @@ mod tests {
     #[test]
     fn verify_composes_every_task_in_order() {
         let all_files = FmtArgs { all_files: true };
-        assert_eq!(names(Cmd::Verify(all_files)), [
+        assert_eq!(names(&Cmd::Verify(all_files)), [
             "fmt all_files=true",
             "build",
             "clippy",
             "test",
             "doc"
         ]);
-        assert_eq!(names(Cmd::Verify(FmtArgs { all_files: false }))[0], "fmt all_files=false");
+        assert_eq!(names(&Cmd::Verify(FmtArgs { all_files: false }))[0], "fmt all_files=false");
     }
 
     #[test]

@@ -67,6 +67,8 @@ dependencies = [
  "moa_sizes",
  "moaqemu",
  "moatargets",
+ "moaterm",
+ "serde",
  "serde_json",
  "toml",
 ]
@@ -809,6 +811,7 @@ dependencies = [
 name = "xtask"
 version = "0.9.0"
 dependencies = [
+ "cargo-moana",
  "clap",
  "moatargets",
  "moaterm",

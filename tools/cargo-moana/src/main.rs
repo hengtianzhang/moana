@@ -1,22 +1,13 @@
 //! 创建独立的 Moana workspace。
 
-mod board;
-mod generate;
-
-mod moa {
-    pub(super) use moa_align as align;
-    pub(super) use moa_sizes as sizes;
-}
-
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use cargo_moana::{Kind, create};
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Arg, Args, Command, CommandFactory, FromArgMatches, Parser, Subcommand};
 use moatargets::TargetId;
-
-use crate::generate::Kind;
 
 #[derive(Parser)]
 #[command(name = "cargo", bin_name = "cargo", version, propagate_version = true)]
@@ -116,7 +107,7 @@ fn run() -> io::Result<()> {
     let Cargo::Moana(args) = Cargo::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     let Task::New { path, example, target } = args.task;
     let kind = if example { Kind::Examples(target) } else { Kind::Project(target) };
-    generate::create(&path, kind, args.local.as_deref(), !args.no_git)
+    create(&path, kind, args.local.as_deref(), !args.no_git)
 }
 
 fn main() -> ExitCode {

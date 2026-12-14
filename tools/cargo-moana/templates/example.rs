@@ -1,0 +1,246 @@
+//! 仓库与导出工程共用的 QEMU 示例命令。
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::{fs, io};
+
+use clap::Args;
+use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
+use moaqemu::Qemu;
+use moatargets::TargetId;
+use moaterm::{Runner, Step};
+use serde::{Deserialize, Serialize};
+
+use crate::{cargo, package};
+
+/// QEMU 示例的共用命令行选项。
+#[derive(Args, Debug)]
+pub struct ExampleArgs {
+    /// List all examples with their descriptions.
+    #[arg(short, long)]
+    list: bool,
+
+    /// Example from the catalog.
+    #[arg(short, long, default_value = "hello")]
+    example: String,
+
+    /// QEMU target.
+    #[arg(short, long, value_parser = target_parser())]
+    target: Option<TargetId>,
+}
+
+pub(crate) fn targets() -> impl Iterator<Item = TargetId> {
+    TargetId::ALL.iter().copied().filter(|&id| Qemu::for_target(id).is_some())
+}
+
+pub(crate) fn short_target(id: TargetId) -> &'static str {
+    id.name().strip_prefix("qemu-virt-cortex-").unwrap_or(id.name())
+}
+
+fn target_parser() -> impl TypedValueParser<Value = TargetId> {
+    let values = targets().map(|id| PossibleValue::new(short_target(id)).alias(id.name()));
+    PossibleValuesParser::new(values).try_map(|name| {
+        targets()
+            .find(|&id| name == short_target(id) || name == id.name())
+            .ok_or_else(|| format!("unknown QEMU target {name:?}"))
+    })
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct BuildTarget {
+    pub(crate) triple: String,
+    pub(crate) flags: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct ExampleTarget {
+    pub(crate) name: String,
+    pub(crate) cpus: usize,
+    pub(crate) executable: String,
+    pub(crate) qemu_args: Vec<String>,
+    pub(crate) kernel: BuildTarget,
+    pub(crate) loader: BuildTarget,
+    pub(crate) user: BuildTarget,
+}
+
+impl ExampleTarget {
+    pub(crate) fn binary(&self, package: &str) -> String {
+        format!("{package}-{}", self.name)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct ExampleConfig {
+    pub(crate) default_target: String,
+    pub(crate) targets: Vec<ExampleTarget>,
+}
+
+type Catalog<'a> = [(&'a str, &'a [(&'a str, &'a str)])];
+
+struct Build<'a> {
+    root: &'a Path,
+    artifacts: &'a Path,
+    cache: &'a Path,
+}
+
+impl Build<'_> {
+    fn binary(&self, package: &str, binary: &str) -> Command {
+        let mut command = cargo::command();
+        command
+            .current_dir(self.root)
+            .args(["build", "--release", "-p", package, "--bin", binary])
+            .arg("--target-dir")
+            .arg(self.artifacts)
+            .env("CARGO_BUILD_BUILD_DIR", self.cache);
+        command
+    }
+
+    fn artifact(&self, target: &str, name: &str) -> PathBuf {
+        self.artifacts.join(target).join("release").join(name)
+    }
+}
+
+pub(crate) fn execute(
+    args: &ExampleArgs,
+    verbose: bool,
+    catalog: &Catalog<'_>,
+    workspace: impl FnOnce() -> io::Result<PathBuf>,
+) -> bool {
+    match try_execute(args, verbose, catalog, workspace) {
+        Ok(success) => success,
+        Err(error) => {
+            eprintln!("error: {error}");
+            false
+        },
+    }
+}
+
+fn try_execute(
+    args: &ExampleArgs,
+    verbose: bool,
+    catalog: &Catalog<'_>,
+    workspace: impl FnOnce() -> io::Result<PathBuf>,
+) -> io::Result<bool> {
+    if args.list {
+        for (category, items) in catalog {
+            println!("{category}");
+            for (name, description) in *items {
+                println!("  {name:<22} {description}");
+            }
+            println!();
+        }
+        return Ok(true);
+    }
+    let name = args.example.replace('-', "_");
+    if !catalog.iter().flat_map(|(_, items)| *items).any(|(entry, _)| *entry == name) {
+        return Err(io::Error::other(format!(
+            "unknown example {:?}. Use --list to see the available examples.",
+            args.example
+        )));
+    }
+    let root = workspace()?;
+    let config: ExampleConfig =
+        serde_json::from_reader(fs::File::open(root.join("xtask/targets.json"))?)?;
+    let selected = match args.target {
+        Some(id) => short_target(id),
+        None => config.default_target.as_str(),
+    };
+    let target =
+        config.targets.iter().find(|target| target.name == selected).ok_or_else(|| {
+            io::Error::other(format!("workspace has no QEMU target {selected:?}"))
+        })?;
+    run(&root, target, &name, verbose)
+}
+
+fn run(root: &Path, target: &ExampleTarget, example: &str, verbose: bool) -> io::Result<bool> {
+    let cpus = target.cpus;
+    match example {
+        "shared_memory" | "cpu_hotplug" if cpus < 2 => {
+            return Err(io::Error::other("this example needs at least two CPUs"));
+        },
+        "cpu_suspend_light" | "cpu_suspend_deep" if cpus != 1 => {
+            return Err(io::Error::other("this example needs the single-core a53-up target"));
+        },
+        _ => {},
+    }
+    let board_dir = cargo::target_directory(root)?.join("moana").join(&target.name);
+    let output = board_dir.join(example);
+    fs::create_dir_all(&output)?;
+    let artifacts = output.join("build");
+    let logs = output.join("logs");
+    let cache = board_dir.join("build-cache");
+    let build = Build { root, artifacts: &artifacts, cache: &cache };
+    let mut user = build.binary("user", example);
+    cargo::target(&mut user, &target.user.triple, &target.user.flags);
+
+    let kernel_bin = target.binary("kernel");
+    let mut kernel = build.binary("kernel", &kernel_bin);
+    cargo::kernel(&mut kernel, &target.kernel.triple, &target.kernel.flags);
+
+    let kernel_pkg = output.join("kernel.pkg");
+    let app_pkg = output.join("app.pkg");
+    let loader_bin = target.binary("loader");
+    let mut loader = build.binary("loader", &loader_bin);
+    cargo::target(&mut loader, &target.loader.triple, &target.loader.flags);
+    // 每个用例单独记录加载器的启动包输入。
+    loader
+        .arg("--features")
+        .arg(format!("example-{example}"))
+        .env("MOANA_KERNEL_PACKAGE", &kernel_pkg)
+        .env("MOANA_APP_PACKAGE", &app_pkg);
+
+    let image = build.artifact(&target.loader.triple, &loader_bin);
+    let mut emulator = qemu_command(target, example, &image);
+
+    let kernel_elf = build.artifact(&target.kernel.triple, &kernel_bin);
+    let user_elf = build.artifact(&target.user.triple, example);
+    let fixture = root.join("user/assets/apppkg/message.txt");
+    let with_app = example == "apppkg";
+    let packages = Step::action("package", "boot", move || {
+        package::write_kernel(&kernel_pkg, &kernel_elf, &user_elf, cpus)?;
+        if with_app {
+            package::write_app(&app_pkg, &[("message.txt", &fixture)], u64::MAX)
+        } else {
+            package::write_if_changed(&app_pkg, &[])
+        }
+    });
+
+    let report = Runner::new("moana run", logs, verbose).run(vec![
+        Step::new("build", "user", user),
+        Step::new("build", "kernel", kernel),
+        packages,
+        Step::new("build", "loader", loader),
+    ])?;
+    if !report.success() {
+        return Ok(false);
+    }
+    if verbose {
+        eprintln!("{emulator:?}");
+    }
+    checked(&mut emulator)?;
+    Ok(true)
+}
+
+fn qemu_command(target: &ExampleTarget, example: &str, image: &Path) -> Command {
+    let mut command = Command::new(&target.executable);
+    command.args(&target.qemu_args);
+    if example == "cache" {
+        command.args(["-fw_cfg", "name=opt/moana/cache,string=moana-dma"]);
+    }
+    if example == "system_reset" {
+        command.arg("-no-reboot");
+    }
+    command
+        .args(["-display", "none", "-monitor", "none", "-serial", "stdio", "-kernel"])
+        .arg(image);
+    command
+}
+
+fn checked(command: &mut Command) -> io::Result<()> {
+    let status = command.status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("{} exited with {status}", command.get_program().display())))
+    }
+}

@@ -10,6 +10,7 @@ description = "moana 构建任务"
 publish = false
 
 [dependencies]
+cargo-moana.workspace = true
 moatargets.workspace = true
 moaterm.workspace = true
 
