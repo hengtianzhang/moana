@@ -47,6 +47,8 @@
 //! 默认布局下该页起点为 `0x0000_ffff_ffff_f000`。
 //! 默认栈区总长 16 KiB，初始 SP 到栈区下界的距离是根任务实际可用的栈空间。
 
+use core::{ptr, slice};
+
 use moa_types::repr_enum;
 
 use crate::{HwCap, IpcBuffer, PhysAddr};
@@ -94,6 +96,20 @@ pub struct BootTable {
     pub count: u32,
 }
 
+impl BootTable {
+    /// 根据启动信息头部的地址借用尾随表。
+    ///
+    /// # Safety
+    /// 相对于 `header` 的偏移须能计算出表起点，且须有已暴露的指针来源覆盖该表。
+    /// 起点和表项须满足 [`slice::from_raw_parts`] 的要求，借用期间表须保持有效且只读。
+    #[inline(always)]
+    pub unsafe fn as_slice<'a, T>(&self, header: &'a impl Sized) -> &'a [T] {
+        let address = ptr::from_ref(header).addr() + self.offset as usize;
+        // SAFETY: 调用方保证地址范围和表项都可按 T 共享读取。
+        unsafe { slice::from_raw_parts(ptr::with_exposed_provenance(address), self.count as usize) }
+    }
+}
+
 /// 根 `CNode` 中连续的一段启动能力槽。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
@@ -134,16 +150,16 @@ impl PhysRange {
     }
 }
 
-/// 根任务可重类型化的物理内存。共享 RAM 和设备只能产生 Frame 或子 Untyped。
-#[repr(u64)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BootMemoryKind {
-    /// 本核独占的普通物理内存。
-    Private,
-    /// 内核间共享的普通内存，保留原有内容。
-    Shared,
-    /// 设备寄存器。
-    Device,
+repr_enum! {
+    /// 根任务可重类型化的物理内存。共享 RAM 和设备只能产生 Frame 或子 Untyped。
+    pub enum BootMemoryKind: u64 {
+        /// 本核独占的普通物理内存。
+        Private = 0,
+        /// 内核间共享的普通内存，保留原有内容。
+        Shared = 1,
+        /// 设备寄存器。
+        Device = 2,
+    }
 }
 
 /// 一个连续物理区间及覆盖整个区间的初始 Untyped 能力。
@@ -199,6 +215,26 @@ pub struct RootBootInfo {
 }
 
 impl RootBootInfo {
+    /// 根任务的内存区间和对应的 Untyped 能力。
+    ///
+    /// # Safety
+    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    #[inline(always)]
+    pub unsafe fn memory(&self) -> &[BootMemory] {
+        // SAFETY: 根任务启动协议规定该表的元素为 BootMemory。
+        unsafe { self.memory.as_slice(self) }
+    }
+
+    /// 本核可领取的 SPI INTID。
+    ///
+    /// # Safety
+    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    #[inline(always)]
+    pub unsafe fn spi_intids(&self) -> &[u16] {
+        // SAFETY: 根任务启动协议规定该表的元素为 u16。
+        unsafe { self.spi_intids.as_slice(self) }
+    }
+
     /// 本核是否向用户程序提供指定的硬件能力。
     #[inline]
     pub const fn has_hwcap(&self, cap: HwCap) -> bool {

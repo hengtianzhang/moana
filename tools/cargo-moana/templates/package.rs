@@ -1,6 +1,6 @@
 //! 生成加载器读取的 CPIO newc 启动包。
 
-use std::io::{self, Write};
+use std::io::{self, Error, ErrorKind, Write};
 use std::path::Path;
 use std::{fs, process};
 
@@ -34,7 +34,7 @@ pub(crate) fn write_app(output: &Path, files: &[(&str, &Path)], capacity: u64) -
     }
     entry(&mut archive, TRAILER, 0, &[])?;
     if archive.len() as u64 > capacity {
-        return Err(io::Error::other(format!(
+        return Err(Error::other(format!(
             "app.pkg needs {} bytes, shared RAM capacity is {capacity} bytes",
             archive.len()
         )));
@@ -45,7 +45,7 @@ pub(crate) fn write_app(output: &Path, files: &[(&str, &Path)], capacity: u64) -
 pub(crate) fn write_if_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
     match fs::read(path) {
         Ok(previous) if previous == bytes => return Ok(()),
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
         _ => {},
     }
     let temporary = path.with_extension(format!("tmp-{}", process::id()));
@@ -57,8 +57,8 @@ pub(crate) fn write_if_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn entry(archive: &mut Vec<u8>, name: &str, mode: u32, bytes: &[u8]) -> io::Result<()> {
-    let size = u32::try_from(bytes.len()).map_err(io::Error::other)?;
-    let namesize = u32::try_from(name.len() + 1).map_err(io::Error::other)?;
+    let size = u32::try_from(bytes.len()).map_err(Error::other)?;
+    let namesize = u32::try_from(name.len() + 1).map_err(Error::other)?;
     archive.extend_from_slice(b"070701");
     for field in [0, mode, 0, 0, 1, 0, size, 0, 0, 0, 0, namesize, 0] {
         write!(archive, "{field:08x}")?;

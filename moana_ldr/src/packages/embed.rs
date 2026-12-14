@@ -5,7 +5,7 @@
 /// 第一个路径指向 CPIO `newc` 内核包，第二个路径指向应用包。
 /// 路径表达式由 `include_bytes!` 解析。每个加载器镜像至多调用一次。
 ///
-/// ```rust
+/// ```text
 /// moana_ldr::embed_boot_packages!(
 ///     concat!(env!("OUT_DIR"), "/kernel.pkg"),
 ///     concat!(env!("OUT_DIR"), "/app.pkg"),

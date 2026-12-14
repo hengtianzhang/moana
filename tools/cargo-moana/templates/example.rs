@@ -1,8 +1,9 @@
 //! 仓库与导出工程共用的 QEMU 示例命令。
 
+use std::fs::{self, File};
+use std::io::{self, Error};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::{fs, io};
 
 use clap::Args;
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
@@ -133,22 +134,23 @@ fn try_execute(
     }
     let name = args.example.replace('-', "_");
     if !catalog.iter().flat_map(|(_, items)| *items).any(|(entry, _)| *entry == name) {
-        return Err(io::Error::other(format!(
+        return Err(Error::other(format!(
             "unknown example {:?}. Use --list to see the available examples.",
             args.example
         )));
     }
     let root = workspace()?;
     let config: ExampleConfig =
-        serde_json::from_reader(fs::File::open(root.join("xtask/targets.json"))?)?;
+        serde_json::from_reader(File::open(root.join("xtask/targets.json"))?)?;
     let selected = match args.target {
         Some(id) => short_target(id),
         None => config.default_target.as_str(),
     };
-    let target =
-        config.targets.iter().find(|target| target.name == selected).ok_or_else(|| {
-            io::Error::other(format!("workspace has no QEMU target {selected:?}"))
-        })?;
+    let target = config
+        .targets
+        .iter()
+        .find(|target| target.name == selected)
+        .ok_or_else(|| Error::other(format!("workspace has no QEMU target {selected:?}")))?;
     run(&root, target, &name, verbose)
 }
 
@@ -156,10 +158,10 @@ fn run(root: &Path, target: &ExampleTarget, example: &str, verbose: bool) -> io:
     let cpus = target.cpus;
     match example {
         "shared_memory" | "cpu_hotplug" if cpus < 2 => {
-            return Err(io::Error::other("this example needs at least two CPUs"));
+            return Err(Error::other("this example needs at least two CPUs"));
         },
         "cpu_suspend_light" | "cpu_suspend_deep" if cpus != 1 => {
-            return Err(io::Error::other("this example needs the single-core a53-up target"));
+            return Err(Error::other("this example needs the single-core a53-up target"));
         },
         _ => {},
     }
@@ -241,6 +243,6 @@ fn checked(command: &mut Command) -> io::Result<()> {
     if status.success() {
         Ok(())
     } else {
-        Err(io::Error::other(format!("{} exited with {status}", command.get_program().display())))
+        Err(Error::other(format!("{} exited with {status}", command.get_program().display())))
     }
 }

@@ -11,6 +11,12 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 pub use example::ExampleArgs;
 
+#[derive(Subcommand)]
+enum Task {
+    /// Run a QEMU example or list the available examples.
+    Run(ExampleArgs),
+}
+
 #[derive(Parser)]
 #[command(bin_name = "cargo xtask", arg_required_else_help = true)]
 struct Cli {
@@ -20,12 +26,6 @@ struct Cli {
 
     #[command(subcommand)]
     task: Task,
-}
-
-#[derive(Subcommand)]
-enum Task {
-    /// Run a QEMU example or list the available examples.
-    Run(ExampleArgs),
 }
 
 fn main() -> ExitCode {

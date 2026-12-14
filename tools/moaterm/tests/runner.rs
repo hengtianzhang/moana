@@ -3,10 +3,11 @@
 //! 每个用例在捕获输出的子进程中运行，标准错误经管道连接，走纯文本输出路径。
 //! 避免终端绘制和子命令输出绕过 libtest 捕获，把预期失败显示为测试错误。
 
+use std::io::Error;
 use std::path::PathBuf;
 use std::process::{self, Command};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::{env, fs, io, thread};
+use std::{env, fs, thread};
 
 use moaterm::{Report, Runner, Step};
 
@@ -101,7 +102,7 @@ fn failed_action_logs_its_error_and_skips_the_next_command() {
         let report = Runner::new("test", &dir, false)
             .run(vec![
                 shell("build", "kernel", "true"),
-                Step::action("package", "boot", || Err(io::Error::other("missing kernel ELF"))),
+                Step::action("package", "boot", || Err(Error::other("missing kernel ELF"))),
                 shell("build", "loader", "false"),
             ])
             .unwrap();

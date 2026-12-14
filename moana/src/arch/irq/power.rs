@@ -44,6 +44,7 @@ pub(super) trait IrqchipPower: Irqchip {
     type SpiRoutes;
 
     const DISTRIBUTOR_RWP: u32;
+
     const DISTRIBUTOR_GROUPS: u32;
 
     fn distributor(config: &Self::Config) -> usize;

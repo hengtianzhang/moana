@@ -13,6 +13,7 @@ pub const NSEC_PER_MSEC: u64 = 1_000_000;
 pub const USEC_PER_SEC: u64 = 1_000_000;
 /// 一秒包含的纳秒数
 pub const NSEC_PER_SEC: u64 = 1_000_000_000;
+
 /// 一天包含的秒数（UTC 历法换算用）。
 pub const SEC_PER_DAY: u64 = 86_400;
 /// 一小时包含的秒数。
@@ -31,8 +32,10 @@ mod sealed {
     pub const trait Sealed: Copy {
         /// 相邻单位（s、ms、us、ns）之间的倍率 10^3。
         const THOUSAND: Self;
+
         /// 跨两级单位的倍率 10^6。
         const MILLION: Self;
+
         /// 秒与纳秒之间的倍率 10^9。
         const BILLION: Self;
 

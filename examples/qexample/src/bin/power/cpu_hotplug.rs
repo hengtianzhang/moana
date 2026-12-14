@@ -6,6 +6,7 @@
 #![no_std]
 #![cfg_attr(not(test), no_main)]
 
+use core::hint::black_box;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use moana_std::boot::InitialCap;
@@ -46,7 +47,7 @@ unsafe fn demonstrate() {
                 // 先告诉 CPU0 自己已进入示例，再等待下线许可。
                 phase.store(1, Ordering::Release);
                 wait_phase(phase, 2, timeout);
-                let before = core::hint::black_box(21);
+                let before = black_box(21);
                 loop {
                     match cap::offline(control) {
                         Ok(()) => break,
@@ -79,9 +80,14 @@ unsafe fn manage(control: Cap<PowerControl>, phase: &AtomicU64, result: &AtomicU
         }
         qruntime::println!("CPU0 observed CPU1 off; requesting CPU_ON");
         cap::online(control, TARGET).expect("request CPU1 online");
-        let state = cap::cpu_state(control, TARGET).expect("query after CPU_ON");
-        assert!(matches!(state, CpuState::Starting | CpuState::Online));
+        // 固件接受请求后仍可能短暂报告 Off，等待电源状态转为 Online。
+        let mut state = cap::cpu_state(control, TARGET).expect("query after CPU_ON");
         qruntime::println!("CPU0 observed {state:?} after CPU_ON");
+        while state != CpuState::Online {
+            assert!(counter() < timeout, "CPU1 did not come online");
+            sched::yield_budget();
+            state = cap::cpu_state(control, TARGET).expect("poll CPU1 online");
+        }
         wait_phase(phase, 3, timeout);
         assert_eq!(cap::cpu_state(control, TARGET).expect("resumed state"), CpuState::Online);
         assert_eq!(result.load(Ordering::Acquire), 42);

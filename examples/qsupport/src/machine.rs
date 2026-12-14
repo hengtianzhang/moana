@@ -21,18 +21,13 @@ pub fn counter() -> Tick {
 /// 读取计数器频率并构造换算比例。
 ///
 /// # Panics
-/// 计数器频率为零时触发。
+/// 目标不是 `AArch64` 裸机用户态，或计数器频率为零时触发。
 pub fn tick_rate() -> TickRate {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
-            let hz: u32;
-            // SAFETY: AArch64 允许 EL0 读取计数器频率。
-            unsafe {
-                core::arch::asm!("mrs {hz:x}, cntfrq_el0", hz = out(reg) hz,
-                    options(nomem, nostack, preserves_flags));
-            }
+            let hz = moana_std::moa::time::counter_frequency();
             TickRate::new(hz).expect("counter frequency")
         }
-        _ => { unreachable!() }
+        _ => unreachable!(),
     }
 }

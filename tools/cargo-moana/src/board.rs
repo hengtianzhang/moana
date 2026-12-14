@@ -1,7 +1,7 @@
 //! 根据目标构建计划生成 QEMU 加载器和内核配置。
 
 use std::fmt::Write as _;
-use std::io;
+use std::io::{self, Error};
 
 use moaqemu::Qemu;
 use moatargets::{ConstItem, CorePlan, Cpu, LoaderPlan, LoaderRequirements, Scope, TargetId};
@@ -25,25 +25,23 @@ pub(crate) struct Board {
 
 impl Board {
     pub(crate) fn new(target: TargetId) -> io::Result<Self> {
-        let plan = target.build_plan().map_err(io::Error::other)?;
+        let plan = target.build_plan().map_err(Error::other)?;
         let qemu = Qemu::for_target(target).ok_or_else(|| {
-            io::Error::other(format!("no QEMU board configuration for {}", target.name()))
+            Error::other(format!("no QEMU board configuration for {}", target.name()))
         })?;
-        let core = plan
-            .core_groups()
-            .next()
-            .ok_or_else(|| io::Error::other("target has no core group"))?;
-        qemu.validate_run(qemu.cpus.default, qemu.memory_mib.default).map_err(io::Error::other)?;
+        let core =
+            plan.core_groups().next().ok_or_else(|| Error::other("target has no core group"))?;
+        qemu.validate_run(qemu.cpus.default, qemu.memory_mib.default).map_err(Error::other)?;
         let cpus: Vec<_> = qemu
             .cpu_topology(qemu.cpus.default)
-            .map_err(io::Error::other)?
+            .map_err(Error::other)?
             .map(|(_, _, cpu)| cpu)
             .collect();
         let affinities: Vec<_> = cpus.iter().map(|cpu| cpu.mpidr_affinity).collect();
         let loader = qemu
             .target
             .loader_plan(&affinities, LoaderRequirements::default())
-            .map_err(io::Error::other)?;
+            .map_err(Error::other)?;
         Ok(Self { qemu, core, loader, cpus })
     }
 
@@ -53,6 +51,7 @@ impl Board {
         if examples {
             source.push_str("use moana::config::{SuspendConfig, SuspendState, Tick};\n");
         }
+        source.push_str("\n#[moana::runtime]\nstruct Board;\n");
         write_boot_config(&mut source, &self.core.constants(Scope::Kernel));
         source.push_str("\nimpl KernelConfig for Board {\n    const TIMER_INTID: u16 = 27;\n");
         if examples {
@@ -81,6 +80,7 @@ impl Board {
     pub(crate) fn loader_source(&self, examples: bool) -> String {
         let mut source = boot_imports("moana_ldr", self.qemu.target.irqchip.version());
         source.push_str("use moana_ldr::config::{CpuMapEntry, IrqTrigger, LoaderConfig, Pl011Config, SerialBaudrate, SerialConfig, SpiConfig};\n");
+        source.push_str("\n#[moana_ldr::runtime_ldr]\nstruct Board;\n");
         write_boot_config(&mut source, self.loader.constants());
         let ram_end = RAM_BASE + self.qemu.memory_mib.default as u64 * u64::SZ_1M;
         let cpu_count = self.cpus.len() as u64;
@@ -138,6 +138,9 @@ impl Board {
             source.push_str("        ),\n");
         }
         source.push_str("    ];\n}\n");
+        source.push_str(
+            "\nmoana_ldr::embed_boot_packages!(env!(\"MOANA_KERNEL_PACKAGE\"), env!(\"MOANA_APP_PACKAGE\"));\n",
+        );
         source
     }
 }

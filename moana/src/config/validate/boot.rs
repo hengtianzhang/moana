@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 静态板型校验与本核启动校验入口。
 
-use moa_boot::{BootInfo, counter_frequency, validate_boot_config, validate_counter_frequency};
+use moa_boot::{BootInfo, validate_boot_config, validate_counter_frequency};
+use moa_time::counter_frequency;
 
 use super::{cpu, irq, psci};
 use crate::arch;

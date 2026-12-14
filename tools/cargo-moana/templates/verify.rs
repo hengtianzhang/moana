@@ -16,17 +16,6 @@ use crate::targets::{
     USER_RUSTFLAGS, USER_TARGET,
 };
 
-#[derive(Parser)]
-#[command(bin_name = "cargo xtask", about = "Moana 工程开发工具")]
-struct Cli {
-    /// 显示命令的完整输出
-    #[arg(short, long, global = true)]
-    verbose: bool,
-
-    #[command(subcommand)]
-    task: Task,
-}
-
 #[derive(Args)]
 struct Format {
     /// 格式化工程中的所有 Rust 源文件
@@ -48,6 +37,17 @@ enum Task {
     Doc,
     /// 运行完整检查
     Verify(Format),
+}
+
+#[derive(Parser)]
+#[command(bin_name = "cargo xtask", about = "Moana 工程开发工具")]
+struct Cli {
+    /// 显示命令的完整输出
+    #[arg(short, long, global = true)]
+    verbose: bool,
+
+    #[command(subcommand)]
+    task: Task,
 }
 
 #[derive(Clone, Copy)]

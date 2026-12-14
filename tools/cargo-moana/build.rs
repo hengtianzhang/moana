@@ -1,15 +1,15 @@
 //! 将发布素材中的示例和配置嵌入生成器。
 
 use std::collections::BTreeMap;
-use std::io::{self, Write};
+use std::env;
+use std::fs::{self, File};
+use std::io::{self, Error, Write};
 use std::path::{Path, PathBuf};
-use std::{env, fs};
 
 fn main() -> io::Result<()> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let linked = manifest.join("assets");
-    let out =
-        PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("missing OUT_DIR"))?);
+    let out = PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| Error::other("missing OUT_DIR"))?);
     let mut assets = BTreeMap::new();
     for file in ["clippy.toml", "rust-toolchain.toml", "rustfmt.toml"] {
         assets.insert(file.to_owned(), linked.join(file));
@@ -20,25 +20,25 @@ fn main() -> io::Result<()> {
     }
     collect(&linked, &linked.join("examples"), &mut assets)?;
 
-    let mut bundle = fs::File::create(out.join("assets.rs"))?;
+    let mut bundle = File::create(out.join("assets.rs"))?;
     writeln!(bundle, "pub(crate) const FILES: &[(&str, &str)] = &[")?;
     for (name, path) in assets {
         println!("cargo::rerun-if-changed={}", path.display());
-        let path = path.to_str().ok_or_else(|| io::Error::other("workspace path must be UTF-8"))?;
+        let path = path.to_str().ok_or_else(|| Error::other("workspace path must be UTF-8"))?;
         writeln!(bundle, "({name:?}, include_str!({path:?})),")?;
     }
     writeln!(bundle, "];")?;
     let lints = workspace_lints(&linked.join("workspace.toml"))?;
     writeln!(bundle, "pub(crate) const LINTS: &str = {:?};", lints.trim())?;
 
-    write_examples(&linked.join("examples/qexample"), fs::File::create(out.join("examples.rs"))?)
+    write_examples(&linked.join("examples/qexample"), File::create(out.join("examples.rs"))?)
 }
 
 fn write_examples(examples: &Path, mut output: impl Write) -> io::Result<()> {
     let manifest: toml::Table =
-        fs::read_to_string(examples.join("manifest.toml"))?.parse().map_err(io::Error::other)?;
+        fs::read_to_string(examples.join("manifest.toml"))?.parse().map_err(Error::other)?;
     let bins =
-        manifest["bin"].as_array().ok_or_else(|| io::Error::other("missing example binaries"))?;
+        manifest["bin"].as_array().ok_or_else(|| Error::other("missing example binaries"))?;
     let mut categories = [
         ("startup", "启动与运行时", Vec::new()),
         ("memory", "能力空间与虚拟内存", Vec::new()),
@@ -48,8 +48,8 @@ fn write_examples(examples: &Path, mut output: impl Write) -> io::Result<()> {
         ("power", "电源管理", Vec::new()),
     ];
     for bin in bins {
-        let name = bin["name"].as_str().ok_or_else(|| io::Error::other("missing example name"))?;
-        let file = bin["path"].as_str().ok_or_else(|| io::Error::other("missing example path"))?;
+        let name = bin["name"].as_str().ok_or_else(|| Error::other("missing example name"))?;
+        let file = bin["path"].as_str().ok_or_else(|| Error::other("missing example path"))?;
         let category = if file == "src/main.rs" {
             Some("startup")
         } else {
@@ -58,13 +58,13 @@ fn write_examples(examples: &Path, mut output: impl Write) -> io::Result<()> {
         let (_, _, items) = categories
             .iter_mut()
             .find(|(key, ..)| Some(*key) == category)
-            .ok_or_else(|| io::Error::other(format!("unknown example category: {file}")))?;
+            .ok_or_else(|| Error::other(format!("unknown example category: {file}")))?;
         let source = fs::read_to_string(examples.join(file))?;
         let description = source
             .lines()
             .next()
             .and_then(|line| line.strip_prefix("//! "))
-            .ok_or_else(|| io::Error::other(format!("{file} needs a module description")))?;
+            .ok_or_else(|| Error::other(format!("{file} needs a module description")))?;
         items.push((name, description.to_owned()));
     }
     writeln!(output, "pub(crate) const EXAMPLES: &[(&str, &[(&str, &str)])] = &[")?;
@@ -109,7 +109,7 @@ fn collect(root: &Path, dir: &Path, assets: &mut BTreeMap<String, PathBuf>) -> i
             path.extension().and_then(|ext| ext.to_str()),
             Some("rs" | "toml" | "txt")
         ) {
-            let name = path.strip_prefix(root).map_err(io::Error::other)?;
+            let name = path.strip_prefix(root).map_err(Error::other)?;
             // Cargo 打包时会跳过子 crate，因此链接的示例清单使用不同的文件名。
             let name = if name.file_name().is_some_and(|file| file == "manifest.toml") {
                 name.with_file_name("Cargo.toml")

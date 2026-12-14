@@ -162,7 +162,9 @@ repr_enum! {
         GetBreakpoint,
         /// 停用并清除配置，释放该 ID。
         ///
-        /// `pub fn debug_unset_breakpoint(debug: Cap<DebugContext>, id: BreakpointId) -> ErrorCode;`
+        /// ```text
+        /// pub fn debug_unset_breakpoint(debug: Cap<DebugContext>, id: BreakpointId) -> ErrorCode;
+        /// ```
         ///
         /// 请求为 `MessageInfo::new(5, 1)`，MR0 为 ID。无效 ID 返回 `InvalidArgument`。
         UnsetBreakpoint,

@@ -1,7 +1,7 @@
 //! 加载器启动阶段的虚拟计数器。
 
-use moa_boot::{counter_frequency, validate_counter_frequency};
-use moa_time::NSEC_PER_SEC;
+use moa_boot::validate_counter_frequency;
+use moa_time::{NSEC_PER_SEC, counter_frequency};
 
 use crate::config::LoaderConfig;
 

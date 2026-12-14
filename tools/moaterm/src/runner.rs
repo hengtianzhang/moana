@@ -15,73 +15,6 @@ use crate::capture::capture;
 use crate::display::{Display, Failure, StepResult};
 use crate::summary::{Reason, Summary};
 
-type Action = Box<dyn FnOnce(&mut StepOutput<'_>) -> io::Result<()> + Send + Sync>;
-
-enum Work {
-    Command(Command),
-    Action(Action),
-}
-
-impl fmt::Debug for Work {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Command(command) => command.fmt(formatter),
-            Self::Action(_) => formatter.write_str("Action"),
-        }
-    }
-}
-
-/// 一个按分组、范围和目标展示的步骤。
-#[derive(Debug)]
-pub struct Step {
-    group: String,
-    scope: String,
-    target: String,
-    work: Work,
-}
-
-impl Step {
-    /// 创建子进程步骤，分组和目标同时用于终端展示和日志文件名。
-    pub fn new(group: impl Into<String>, target: impl Into<String>, command: Command) -> Self {
-        Self {
-            group: group.into(),
-            scope: String::new(),
-            target: target.into(),
-            work: Work::Command(command),
-        }
-    }
-
-    /// 创建在当前进程中执行的步骤，返回错误时记录诊断并停止后续步骤。
-    pub fn action(
-        group: impl Into<String>,
-        target: impl Into<String>,
-        action: impl FnOnce() -> io::Result<()> + Send + Sync + 'static,
-    ) -> Self {
-        Self::action_with_output(group, target, |_| action())
-    }
-
-    /// 创建可更新进度、写日志和执行子命令的进程内步骤。
-    pub fn action_with_output(
-        group: impl Into<String>,
-        target: impl Into<String>,
-        action: impl FnOnce(&mut StepOutput<'_>) -> io::Result<()> + Send + Sync + 'static,
-    ) -> Self {
-        Self {
-            group: group.into(),
-            scope: String::new(),
-            target: target.into(),
-            work: Work::Action(Box::new(action)),
-        }
-    }
-
-    /// 设置工作范围，例如 `workspace` 或包名，在目标之前单独对齐展示。
-    #[must_use]
-    pub fn with_scope(mut self, scope: impl Into<String>) -> Self {
-        self.scope = scope.into();
-        self
-    }
-}
-
 /// 进程内步骤的输出。默认模式写日志并更新进度，详细模式直接写终端。
 #[derive(Debug, Default)]
 pub struct StepOutput<'a> {
@@ -154,6 +87,73 @@ impl StepOutput<'_> {
         } else {
             terminal.write_all(bytes)
         }
+    }
+}
+
+type Action = Box<dyn FnOnce(&mut StepOutput<'_>) -> io::Result<()> + Send + Sync>;
+
+enum Work {
+    Command(Command),
+    Action(Action),
+}
+
+impl fmt::Debug for Work {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Command(command) => command.fmt(formatter),
+            Self::Action(_) => formatter.write_str("Action"),
+        }
+    }
+}
+
+/// 一个按分组、范围和目标展示的步骤。
+#[derive(Debug)]
+pub struct Step {
+    group: String,
+    scope: String,
+    target: String,
+    work: Work,
+}
+
+impl Step {
+    /// 创建子进程步骤，分组和目标同时用于终端展示和日志文件名。
+    pub fn new(group: impl Into<String>, target: impl Into<String>, command: Command) -> Self {
+        Self {
+            group: group.into(),
+            scope: String::new(),
+            target: target.into(),
+            work: Work::Command(command),
+        }
+    }
+
+    /// 创建在当前进程中执行的步骤，返回错误时记录诊断并停止后续步骤。
+    pub fn action(
+        group: impl Into<String>,
+        target: impl Into<String>,
+        action: impl FnOnce() -> io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        Self::action_with_output(group, target, |_| action())
+    }
+
+    /// 创建可更新进度、写日志和执行子命令的进程内步骤。
+    pub fn action_with_output(
+        group: impl Into<String>,
+        target: impl Into<String>,
+        action: impl FnOnce(&mut StepOutput<'_>) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            group: group.into(),
+            scope: String::new(),
+            target: target.into(),
+            work: Work::Action(Box::new(action)),
+        }
+    }
+
+    /// 设置工作范围，例如 `workspace` 或包名，在目标之前单独对齐展示。
+    #[must_use]
+    pub fn with_scope(mut self, scope: impl Into<String>) -> Self {
+        self.scope = scope.into();
+        self
     }
 }
 

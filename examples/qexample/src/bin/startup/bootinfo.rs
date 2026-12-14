@@ -6,20 +6,16 @@
 #![no_std]
 #![cfg_attr(not(test), no_main)]
 
-use core::{fmt, ptr, slice};
+use core::{fmt, ptr};
 
-use moana_std::boot::{
-    BootMemory, BootMemoryKind, BootTable, HwCap, InitialCap, RootBootInfo, bootarg,
-};
+use moana_std::boot::{BootMemory, BootMemoryKind, HwCap, InitialCap, RootBootInfo, bootarg};
 
 #[moana_std::main]
 fn main() {
     // SAFETY: 根任务的启动参数指向内核提供的 RootBootInfo 和尾表。
     let info = unsafe { &*(bootarg() as *const RootBootInfo) };
-    // SAFETY: 这两个描述符来自内核，分别指向 BootMemory 和 u16 表项。
-    let (memory, spi_intids) = unsafe {
-        (boot_table::<BootMemory>(info, info.memory), boot_table::<u16>(info, info.spi_intids))
-    };
+    // SAFETY: 内核提供的启动尾表与头部在本程序运行期间有效。
+    let (memory, spi_intids) = unsafe { (info.memory(), info.spi_intids()) };
     qruntime::print_in_cpu_order(|| print_bootinfo(info, memory, spi_intids));
 }
 
@@ -123,13 +119,6 @@ fn print_spis(spi_intids: &[u16]) {
     for ids in spi_intids.chunks(8) {
         line(format_args!("    INTIDs {ids:?}"));
     }
-}
-
-/// 表描述符须属于 info，且对应的 T 表项已由内核初始化。
-unsafe fn boot_table<T>(info: &RootBootInfo, table: BootTable) -> &[T] {
-    let address = ptr::from_ref(info).addr() + table.offset as usize;
-    // SAFETY: 调用方保证表项的类型、对齐和有效期。
-    unsafe { slice::from_raw_parts(ptr::with_exposed_provenance(address), table.count as usize) }
 }
 
 fn line(args: fmt::Arguments<'_>) {

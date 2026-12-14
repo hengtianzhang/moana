@@ -143,9 +143,7 @@ mod psci;
 pub use bootinfo::{
     BootCpu, BootInfo, ImageRegion, KernelBootStatus, Result, RootTaskImage, RootTaskStack,
 };
-pub use config::{
-    BootConfig, counter_frequency, pa_range, validate_boot_config, validate_counter_frequency,
-};
+pub use config::{BootConfig, pa_range, validate_boot_config, validate_counter_frequency};
 pub use descriptor::{
     DESC_AF, DESC_BLOCK, DESC_CONT, DESC_DEVICE_NGNRE, DESC_INNER_SHAREABLE, DESC_NORMAL,
     DESC_NORMAL_NC, DESC_PXN, DESC_TABLE, DESC_TYPE_MASK, DESC_UXN, DESC_VALID, MAIR_ATTR,

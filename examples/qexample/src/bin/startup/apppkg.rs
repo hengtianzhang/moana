@@ -9,17 +9,18 @@
 
 use core::{ptr, slice, str};
 
-use moana_std::boot::{BootMemory, BootMemoryKind, InitialCap, RootBootInfo, bootarg};
+use moana_std::boot::{BootMemoryKind, InitialCap, RootBootInfo};
 use moana_std::cap::{self, Cap, CapPath, CapRights, ObjectType, VmAttributes};
 use moana_std::moa::cpio::CpioArchive;
 use moana_std::moa::sizes::Sizes;
+use qsupport::boot_info;
 
 const PAGE_SIZE: usize = usize::SZ_4K;
 
 #[moana_std::main]
 fn main() {
     // SAFETY: 根任务的启动参数指向内核提供的 RootBootInfo。
-    let info = unsafe { &*ptr::with_exposed_provenance::<RootBootInfo>(bootarg()) };
+    let info = unsafe { boot_info() };
     let package = &info.app_package;
     let bytes = if package.is_empty() { &[] } else { map_package(info) };
 
@@ -44,11 +45,8 @@ fn main() {
 
 fn map_package(info: &RootBootInfo) -> &[u8] {
     let package = &info.app_package;
-    let table = ptr::from_ref(info).addr() + info.memory.offset as usize;
     // SAFETY: 内核提供的描述符指向根任务启动信息的 BootMemory 尾表。
-    let memory: &[BootMemory] = unsafe {
-        slice::from_raw_parts(ptr::with_exposed_provenance(table), info.memory.count as usize)
-    };
+    let memory = unsafe { info.memory() };
     let shared = memory
         .iter()
         .find(|region| {

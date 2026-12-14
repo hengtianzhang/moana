@@ -1,6 +1,6 @@
 //! 使用根任务启动信息和调用者持有的空槽准备对象、映射和线程。
 
-use core::{ptr, slice};
+use core::ptr;
 
 use moana_std::boot::{BootMemory, BootMemoryKind, InitialCap, RootBootInfo, bootarg};
 use moana_std::cap::{
@@ -10,7 +10,7 @@ use moana_std::cap::{
 };
 use moana_std::ipc::Badge;
 use moana_std::moa::sizes::Sizes;
-use moana_std::moa::time::{NSEC_PER_MSEC, TimeNs};
+use moana_std::moa::time::{TimeNs, msec_to_nsec};
 
 /// 读取本核根任务的启动信息。
 ///
@@ -21,9 +21,9 @@ pub unsafe fn boot_info() -> &'static RootBootInfo {
     unsafe { &*ptr::with_exposed_provenance(bootarg()) }
 }
 
-/// 把毫秒转换为调度配置使用的纳秒。
+/// 把毫秒转换为调度配置使用的纳秒。超出范围时饱和。
 pub const fn millis(value: u64) -> TimeNs {
-    TimeNs::from(value * NSEC_PER_MSEC)
+    TimeNs::from(msec_to_nsec(value))
 }
 
 /// 根线程独占的启动资源。
@@ -49,14 +49,8 @@ impl Setup {
     /// # Safety
     /// `info` 须包含本根任务的有效启动尾表。调用者须独占指定槽及 `IPC buffer`。
     pub unsafe fn new(info: &'static RootBootInfo, first_free_slot: u64) -> Self {
-        let address = ptr::from_ref(info).addr() + info.memory.offset as usize;
         // SAFETY: 调用者保证启动内存尾表与头部在整个示例中有效。
-        let memory = unsafe {
-            slice::from_raw_parts::<BootMemory>(
-                ptr::with_exposed_provenance(address),
-                info.memory.count as usize,
-            )
-        };
+        let memory = unsafe { info.memory() };
         let private = memory
             .iter()
             .filter(|entry| entry.kind == BootMemoryKind::Private)

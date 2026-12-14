@@ -1,7 +1,7 @@
 //! 从示例保留的首个共享内存区间映射协调页。
 
-use core::ptr;
 use core::sync::atomic::AtomicU64;
+use core::{ptr, slice};
 
 use moana_std::boot::BootMemoryKind;
 use moana_std::cap::{self, Cap, CapRights, ObjectType, VmAttributes};
@@ -36,6 +36,6 @@ pub unsafe fn shared_page(setup: &mut Setup, address: usize) -> &'static [Atomic
             VmAttributes::UXN,
         );
         let page = ptr::with_exposed_provenance(address);
-        core::slice::from_raw_parts(page, usize::SZ_4K / size_of::<AtomicU64>())
+        slice::from_raw_parts(page, usize::SZ_4K / size_of::<AtomicU64>())
     }
 }

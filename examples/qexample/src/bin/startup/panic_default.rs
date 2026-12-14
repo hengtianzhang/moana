@@ -5,16 +5,14 @@
 #![no_std]
 #![cfg_attr(not(test), no_main)]
 
-use core::{ptr, slice};
-
-use moana_std::boot::{BootMemory, BootMemoryKind, InitialCap, RootBootInfo, bootarg};
+use moana_std::boot::{BootMemoryKind, InitialCap};
 use moana_std::cap::{
     self, Cap, CapData, CapPath, ObjectType, SchedContextFlags, SchedParams, TcbConfig,
 };
 use moana_std::fault::{self, Fault};
 use moana_std::ipc::Badge;
 use moana_std::moa::sizes::Sizes;
-use moana_std::moa::time::{NSEC_PER_MSEC, TimeNs};
+use qsupport::{boot_info, millis};
 
 const DEFAULT_PANIC_ADDRESS: u64 = 0x0de0;
 
@@ -26,12 +24,7 @@ static mut WORKER_STACK: WorkerStack = WorkerStack([0; usize::SZ_4K]);
 #[moana_std::main]
 fn main() {
     // SAFETY: 根任务的启动参数指向有效的 RootBootInfo 及其内存尾表。
-    let memory = unsafe {
-        let address = bootarg();
-        let info = &*ptr::with_exposed_provenance::<RootBootInfo>(address);
-        let table = ptr::with_exposed_provenance(address + info.memory.offset as usize);
-        slice::from_raw_parts::<BootMemory>(table, info.memory.count as usize)
-    };
+    let memory = unsafe { boot_info().memory() };
     let ram = memory
         .iter()
         .filter(|region| region.kind == BootMemoryKind::Private)
@@ -52,7 +45,7 @@ fn main() {
     let reply = Cap::from(retype(ObjectType::Reply, 0));
     let sched = Cap::from(retype(ObjectType::SchedContext, 2));
     let fp = Cap::from(retype(ObjectType::FpContext, 0));
-    let timeslice = TimeNs::from(NSEC_PER_MSEC);
+    let timeslice = millis(1);
 
     // SAFETY: 工作线程独占静态栈、调度上下文和浮点上下文。
     // 根线程持有配置所需的能力，并使用运行时已经设置的 IPC buffer 接收故障。

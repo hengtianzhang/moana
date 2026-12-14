@@ -5,8 +5,8 @@
 #![no_std]
 #![cfg_attr(not(test), no_main)]
 
-use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering};
+use core::{array, ptr};
 
 use moana_std::boot::InitialCap;
 use moana_std::cap::{self, Cap, Error, Notification, ObjectType, Priority};
@@ -43,12 +43,12 @@ unsafe fn demonstrate() {
         let done = setup.object(ObjectType::Notification, 0);
         let authority = Cap::from(InitialCap::RootTcb.value());
         let limited = setup.object(ObjectType::Tcb, 0);
-        let args: [WorkerArgs; 2] = core::array::from_fn(|index| WorkerArgs {
+        let args: [WorkerArgs; 2] = array::from_fn(|index| WorkerArgs {
             id: index as u64 + 1,
             done,
             gate: setup.object(ObjectType::Notification, 0),
         });
-        let workers = core::array::from_fn::<_, 2, _>(|index| {
+        let workers = array::from_fn::<_, 2, _>(|index| {
             let thread = setup.object(ObjectType::Tcb, 0);
             let config = setup.thread_config(
                 u64::SZ_16M + index as u64 * u64::SZ_4K,

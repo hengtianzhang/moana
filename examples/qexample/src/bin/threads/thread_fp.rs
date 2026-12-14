@@ -6,7 +6,7 @@
 #![cfg_attr(not(test), no_main)]
 
 use core::cell::UnsafeCell;
-use core::ptr;
+use core::{array, ptr};
 
 use moana_std::cap::{self, Cap, FpContext, Notification, ObjectType};
 use moana_std::ipc::{self, IpcBuffer};
@@ -41,7 +41,7 @@ unsafe fn demonstrate() {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let done = setup.object(ObjectType::Notification, 0);
         let mut workers = [(Cap::from(0), Cap::from(0)); 2];
-        let args: [WorkerArgs; 2] = core::array::from_fn(|_| WorkerArgs {
+        let args: [WorkerArgs; 2] = array::from_fn(|_| WorkerArgs {
             observed: UnsafeCell::new([0; 4]),
             done,
             gate: setup.object(ObjectType::Notification, 0),

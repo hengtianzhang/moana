@@ -2,7 +2,7 @@
 //! 加载器传给内核的启动信息。
 
 use core::sync::atomic::{AtomicU32, Ordering};
-use core::{fmt, ptr, result, slice};
+use core::{fmt, result};
 
 use moa_elf::SegmentFlags;
 use moa_types::newtype;
@@ -138,8 +138,8 @@ pub struct BootInfo {
     /// 对应内核链接基址 `__kernel_start` 的实际物理地址。
     /// 内核各 `PT_LOAD` 段使用相同的虚实地址偏移。
     pub kernel_phys_base: PhysAddr,
-    /// 从核由加载器初始化为 [`KernelBootStatus::PENDING`]，收到 ACK 后写入
-    /// [`KernelBootStatus::RELEASED`]。主核交接时直接初始化为 `RELEASED`。
+    /// 加载器将从核状态初始化为 [`KernelBootStatus::PENDING`]，
+    /// 收到 ACK 后写入 [`KernelBootStatus::RELEASED`]。主核交接时直接设为 `RELEASED`。
     /// 固定头部和本字段的可写映射须独立于 `magic` 的值保持有效。
     pub kernel_status: AtomicU32,
     /// 本核开放的调度域数量，至少为一且不超过 [`Self::MAX_DOMAINS`]。
@@ -201,7 +201,7 @@ impl BootInfo {
     #[inline(always)]
     pub unsafe fn cpus(&self) -> &[BootCpu] {
         // SAFETY: 交接协议规定此表的元素为 BootCpu。
-        unsafe { self.table(self.cpus) }
+        unsafe { self.cpus.as_slice(self) }
     }
 
     /// 本核私有 RAM 区间。
@@ -211,7 +211,7 @@ impl BootInfo {
     #[inline(always)]
     pub unsafe fn private_ram(&self) -> &[PhysRange] {
         // SAFETY: 交接协议规定此表的元素为 PhysRange。
-        unsafe { self.table(self.private_ram) }
+        unsafe { self.private_ram.as_slice(self) }
     }
 
     /// 所有内核共用的共享 RAM 区间。
@@ -221,7 +221,7 @@ impl BootInfo {
     #[inline(always)]
     pub unsafe fn shared_ram(&self) -> &[PhysRange] {
         // SAFETY: 交接协议规定此表的元素为 PhysRange。
-        unsafe { self.table(self.shared_ram) }
+        unsafe { self.shared_ram.as_slice(self) }
     }
 
     /// 本核可使用的设备 MMIO 区间。
@@ -231,7 +231,7 @@ impl BootInfo {
     #[inline(always)]
     pub unsafe fn devices(&self) -> &[PhysRange] {
         // SAFETY: 交接协议规定此表的元素为 PhysRange。
-        unsafe { self.table(self.devices) }
+        unsafe { self.devices.as_slice(self) }
     }
 
     /// 本核可领取的 SPI INTID。
@@ -241,7 +241,7 @@ impl BootInfo {
     #[inline(always)]
     pub unsafe fn spi_intids(&self) -> &[u16] {
         // SAFETY: 交接协议规定此表的元素为 u16。
-        unsafe { self.table(self.spi_intids) }
+        unsafe { self.spi_intids.as_slice(self) }
     }
 
     /// 加载器交接的中断控制器私有数据。
@@ -251,15 +251,6 @@ impl BootInfo {
     #[inline(always)]
     pub unsafe fn irqchip_data(&self) -> &[u8] {
         // SAFETY: 交接协议规定此表按字节读取。
-        unsafe { self.table(self.irqchip_data) }
-    }
-
-    #[inline(always)]
-    unsafe fn table<T>(&self, table: BootTable) -> &[T] {
-        let address = ptr::from_ref(self).addr() + table.offset as usize;
-        // SAFETY: 调用方保证尾表在启动块内对齐且可按 T 读取。
-        unsafe {
-            slice::from_raw_parts(ptr::with_exposed_provenance(address), table.count as usize)
-        }
+        unsafe { self.irqchip_data.as_slice(self) }
     }
 }

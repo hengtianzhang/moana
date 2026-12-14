@@ -1,9 +1,9 @@
 //! 从仓库源码和目标配置创建独立 workspace。
 
 use std::fmt::Write as _;
-use std::fs;
+use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{self, Write as _};
+use std::io::{self, Error, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,6 +15,7 @@ use crate::example::{self, BuildTarget, ExampleConfig, ExampleTarget};
 use crate::package;
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+
 include!(concat!(env!("OUT_DIR"), "/examples.rs"));
 
 const KERNEL: &str = include_str!("../templates/kernel.rs");
@@ -53,10 +54,10 @@ impl Kind {
 pub fn create(path: &Path, kind: Kind, local: Option<&Path>, git: bool) -> io::Result<()> {
     let target = kind.target();
     if matches!(kind, Kind::Examples(_)) && Qemu::for_target(target).is_none() {
-        return Err(io::Error::other(format!("{} is not a QEMU example target", target.name())));
+        return Err(Error::other(format!("{} is not a QEMU example target", target.name())));
     }
     let board = Board::new(target)
-        .map_err(|error| io::Error::other(format!("target {}: {error}", target.name())))?;
+        .map_err(|error| Error::other(format!("target {}: {error}", target.name())))?;
     let local = local.map(Path::canonicalize).transpose()?;
     let build = &board.qemu.target.build;
     let manifest = workspace(kind, build, local.as_deref())?;
@@ -144,8 +145,8 @@ fn image_sources(
 fn init_directory(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;
     if path.read_dir()?.next().transpose()?.is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
+        return Err(Error::new(
+            ErrorKind::AlreadyExists,
             format!("destination is not empty: {}", path.display()),
         ));
     }
@@ -160,13 +161,11 @@ fn init_git(path: &Path) -> io::Result<()> {
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_COMMON_DIR")
         .status()
-        .map_err(|error| {
-            io::Error::other(format!("start git init (use --no-git to skip): {error}"))
-        })?;
+        .map_err(|error| Error::other(format!("start git init (use --no-git to skip): {error}")))?;
     if status.success() {
         Ok(())
     } else {
-        Err(io::Error::other(format!("git init in {} exited with {status}", path.display())))
+        Err(Error::other(format!("git init in {} exited with {status}", path.display())))
     }
 }
 
@@ -184,7 +183,7 @@ impl Output<'_> {
         if self.refresh {
             package::write_if_changed(&path, content.as_bytes())
         } else {
-            fs::File::create_new(path)?.write_all(content.as_bytes())
+            File::create_new(path)?.write_all(content.as_bytes())
         }
     }
 }
@@ -270,7 +269,7 @@ fn example_images(output: &Output<'_>, default: TargetId) -> io::Result<()> {
             executable: qemu.executable.to_owned(),
             qemu_args: qemu
                 .args(qemu.cpus.default, &qemu.memory_mib.default.to_string())
-                .map_err(io::Error::other)?,
+                .map_err(Error::other)?,
             kernel: BuildTarget {
                 triple: build.kernel.triple.to_owned(),
                 flags: board.core.rustflags(Scope::Kernel),
@@ -339,7 +338,7 @@ fn target_source(board: &Board) -> String {
         source.push_str("];\n");
     }
     writeln!(source, "\npub(crate) const CPU_COUNT: usize = {};", board.cpus.len()).unwrap();
-    writeln!(source, "pub(crate) const APP_PACKAGE_LIMIT: u64 = {PROJECT_APP_RAM};").unwrap();
+    writeln!(source, "\npub(crate) const APP_PACKAGE_LIMIT: u64 = {PROJECT_APP_RAM};").unwrap();
     source
 }
 
@@ -422,13 +421,13 @@ fn write_dependencies(
         if let Some(root) = local {
             let path = root.join(path);
             if !path.join("Cargo.toml").is_file() {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotFound,
+                return Err(Error::new(
+                    ErrorKind::NotFound,
                     format!("missing package {name} in {}", root.display()),
                 ));
             }
-            let text = path.to_str().ok_or_else(|| io::Error::other("local path must be UTF-8"))?;
-            let escaped = serde_json::to_string(text).map_err(io::Error::other)?;
+            let text = path.to_str().ok_or_else(|| Error::other("local path must be UTF-8"))?;
+            let escaped = serde_json::to_string(text).map_err(Error::other)?;
             writeln!(result, "{name} = {{ path = {escaped}, default-features = false }}").unwrap();
         } else {
             writeln!(result, "{name} = {{ version = {version:?}, default-features = false }}")

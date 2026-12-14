@@ -105,30 +105,6 @@ pub const fn validate_boot_config<C: BootConfig>() {
     );
 }
 
-/// 读取本核通用计数器的硬件频率，单位为 Hz。
-///
-/// # Panics
-///
-/// 在非 `AArch64` 裸机目标上调用时触发。
-#[inline(always)]
-pub fn counter_frequency() -> u32 {
-    core::cfg_select! {
-        all(target_arch = "aarch64", target_os = "none") => {
-            let hz: u32;
-            // SAFETY: 启动代码在 EL1 读取本核系统计数器的频率。
-            unsafe {
-                core::arch::asm!(
-                    "mrs {hz:x}, cntfrq_el0",
-                    hz = out(reg) hz,
-                    options(nomem, nostack, preserves_flags),
-                );
-            }
-            hz
-        }
-        _ => unreachable!(),
-    }
-}
-
 /// 核对读到的硬件频率与板型配置是否一致。
 ///
 /// # Errors

@@ -61,7 +61,7 @@ pub(crate) unsafe fn map_pud_blocks(
                     pgd_entry.write(pud | DESC_TABLE);
                     pud
                 } else {
-                    entry & !(PAGE_SIZE - 1)
+                    align_down(entry, PAGE_SIZE)
                 };
                 (pud as *mut u64).add(block_index).write(phys | flags);
             }

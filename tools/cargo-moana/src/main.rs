@@ -9,11 +9,19 @@ use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Arg, Args, Command, CommandFactory, FromArgMatches, Parser, Subcommand};
 use moatargets::TargetId;
 
-#[derive(Parser)]
-#[command(name = "cargo", bin_name = "cargo", version, propagate_version = true)]
-enum Cargo {
-    /// 创建 Moana 工程
-    Moana(MoanaArgs),
+#[derive(Subcommand)]
+enum Task {
+    /// 创建 Moana 项目
+    New {
+        /// 工程输出目录
+        path: PathBuf,
+        /// 生成 QEMU 示例工程
+        #[arg(short, long)]
+        example: bool,
+        /// 部署目标
+        #[arg(short, long, value_parser = target_parser(), default_value = DEFAULT_TARGET)]
+        target: TargetId,
+    },
 }
 
 #[derive(Args)]
@@ -30,19 +38,11 @@ struct MoanaArgs {
     task: Task,
 }
 
-#[derive(Subcommand)]
-enum Task {
-    /// 创建 Moana 项目
-    New {
-        /// 工程输出目录
-        path: PathBuf,
-        /// 生成 QEMU 示例工程
-        #[arg(short, long)]
-        example: bool,
-        /// 部署目标
-        #[arg(short, long, value_parser = target_parser(), default_value = DEFAULT_TARGET)]
-        target: TargetId,
-    },
+#[derive(Parser)]
+#[command(name = "cargo", bin_name = "cargo", version, propagate_version = true)]
+enum Cargo {
+    /// 创建 Moana 工程
+    Moana(MoanaArgs),
 }
 
 const QEMU_PREFIX: &str = "qemu-virt-cortex-";

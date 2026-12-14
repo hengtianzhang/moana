@@ -10,8 +10,9 @@ use syn::{Error, Fields, ItemStruct, parse_macro_input};
 
 /// 标记实现 `KernelConfig` 的无泛型单元结构体，并在编译期校验板型配置。
 ///
-/// 每个内核镜像标注一次。在 `aarch64-unknown-none-softfloat` 上生成启动入口
-/// `_head` 和电源恢复入口 `__resume`。启动入口保留加载器传入的 `x0`。
+/// 每个内核镜像标注一次。
+/// `aarch64-unknown-none-softfloat` 使用启动入口 `_head` 和恢复入口 `__resume`。
+/// 启动入口保留加载器传入的 `x0`。
 /// 该目标的普通构建还生成停机用的 panic handler。
 ///
 /// 二进制 crate 使用 `#![cfg_attr(not(test), no_main)]`。

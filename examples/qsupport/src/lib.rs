@@ -1,6 +1,7 @@
 //! QEMU 示例显式调用的启动资源、线程配置和 IPC 辅助操作。
 
 #![no_std]
+#![feature(const_trait_impl)]
 #![feature(macro_metavar_expr_concat)]
 
 mod exit_lifecycle;

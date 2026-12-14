@@ -11,8 +11,9 @@ use syn::{Error, Fields, ItemStruct, parse2};
 
 /// 标记实现 `LoaderConfig` 的无泛型单元结构体，并在编译期校验板型配置。
 ///
-/// 每个加载器镜像标注一次。在 `aarch64-unknown-none-softfloat` 上生成
-/// 启动入口 `_head`、各核的启动栈以及板型对应的 panic 和串口输出入口。
+/// 每个加载器镜像标注一次。
+/// `aarch64-unknown-none-softfloat` 使用生成的 `_head` 和各核启动栈。
+/// 宏也生成板型对应的 panic 和串口输出入口。
 ///
 /// 二进制 crate 使用 `#![cfg_attr(not(test), no_main)]`。
 /// 其他目标的普通构建使用占位入口，宿主测试入口由 Rust 生成。

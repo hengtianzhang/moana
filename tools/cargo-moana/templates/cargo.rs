@@ -1,9 +1,10 @@
 //! 从生成工程调用当前工具链的 Cargo。
 
 use std::borrow::Borrow;
+use std::env;
+use std::io::{self, Error};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::{env, io};
 
 pub(crate) fn command() -> Command {
     let program = env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into());
@@ -31,11 +32,11 @@ pub(crate) fn target_directory(root: &Path) -> io::Result<PathBuf> {
         .args(["metadata", "--format-version=1", "--no-deps"])
         .output()?;
     if !output.status.success() {
-        return Err(io::Error::other(String::from_utf8_lossy(&output.stderr).into_owned()));
+        return Err(Error::other(String::from_utf8_lossy(&output.stderr).into_owned()));
     }
     let meta: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     meta["target_directory"]
         .as_str()
         .map(PathBuf::from)
-        .ok_or_else(|| io::Error::other("cargo metadata omitted the target directory"))
+        .ok_or_else(|| Error::other("cargo metadata omitted the target directory"))
 }

@@ -5,7 +5,7 @@
 #![no_std]
 #![cfg_attr(not(test), no_main)]
 
-use core::ptr;
+use core::{array, ptr};
 
 use moana_std::cap::{self, Cap, CapRights, Notification, ObjectType};
 use moana_std::ipc::{self, Endpoint, MessageInfo};
@@ -41,13 +41,13 @@ unsafe fn demonstrate() -> u64 {
         let endpoint = setup.object(ObjectType::Endpoint, 0);
         let cancel = setup.badge(endpoint, CapRights::ALL, CANCEL);
         let keep = setup.badge(endpoint, CapRights::ALL, KEEP);
-        let args: [Sender; 3] = core::array::from_fn(|index| Sender {
+        let args: [Sender; 3] = array::from_fn(|index| Sender {
             endpoint: if index == 1 { keep } else { cancel },
             done: setup.object(ObjectType::Notification, 0),
             value: index as u64 + 1,
         });
         // 先让三个发送者都阻塞在同一端点，再按 badge 取消。
-        let workers: [Worker; 3] = core::array::from_fn(|index| {
+        let workers: [Worker; 3] = array::from_fn(|index| {
             let mut worker = Worker::new(&mut setup, u64::SZ_16M + index as u64 * u64::SZ_4K, send);
             worker.start(ptr::from_ref(&args[index]) as u64);
             worker.run_until_blocked();

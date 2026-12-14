@@ -8,16 +8,6 @@ use serde::Deserialize;
 use crate::error::{Result, XtaskError};
 use crate::{cargo, config};
 
-/// 一个 workspace 成员包。
-#[derive(Deserialize)]
-pub(crate) struct Package {
-    pub(crate) name: String,
-    pub(crate) version: String,
-    pub(crate) manifest_path: PathBuf,
-    pub(crate) publish: Option<Vec<String>>,
-    pub(crate) dependencies: Vec<Dependency>,
-}
-
 /// 用于匹配本地发布依赖的 Cargo 元数据。
 #[derive(Deserialize)]
 pub(crate) struct Dependency {
@@ -26,6 +16,16 @@ pub(crate) struct Dependency {
     pub(crate) kind: Option<String>,
     pub(crate) registry: Option<String>,
     pub(crate) req: String,
+}
+
+/// 一个 workspace 成员包。
+#[derive(Deserialize)]
+pub(crate) struct Package {
+    pub(crate) name: String,
+    pub(crate) version: String,
+    pub(crate) manifest_path: PathBuf,
+    pub(crate) publish: Option<Vec<String>>,
+    pub(crate) dependencies: Vec<Dependency>,
 }
 
 /// `cargo metadata` 输出中用到的字段。

@@ -30,6 +30,28 @@ fn root_boot_info_uses_relative_table_descriptors() {
 }
 
 #[test]
+fn boot_table_borrows_exactly_the_declared_items() {
+    #[repr(C)]
+    struct BootBlock {
+        table: BootTable,
+        values: [u64; 3],
+    }
+
+    let block = BootBlock {
+        table: BootTable {
+            offset: u32::try_from(offset_of!(BootBlock, values)).unwrap(),
+            count: 2,
+        },
+        values: [10, 20, 30],
+    };
+    let _ = ptr::from_ref(&block).expose_provenance();
+    // SAFETY: 暴露的指针覆盖整个启动块，尾表按 u64 对齐且有效。
+    let items = unsafe { block.table.as_slice::<u64>(&block) };
+    assert_eq!(items, &block.values[..2]);
+    assert_eq!(items.as_ptr(), block.values.as_ptr());
+}
+
+#[test]
 fn root_boot_info_reports_the_slot_ranges_for_mapped_objects() {
     assert_eq!(size_of::<BootSlots>(), 16);
     assert_eq!(offset_of!(RootBootInfo, image_frames), 104);

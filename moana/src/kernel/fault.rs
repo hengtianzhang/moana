@@ -205,7 +205,7 @@ impl KernelState {
     ) -> u64 {
         let pc = sender.fault.pc;
         let source = &sender.frame.user;
-        let [first, second, third] = *details;
+        let &[first, second, third] = details;
         let words = match label {
             FaultLabel::UserException => [pc, source.sp, source.spsr, first],
             FaultLabel::Debug => [pc, first, second, third],
