@@ -21,9 +21,13 @@ Moana 承诺硬实时保证，以高性能、低延迟和可预测的执行时�
 Rust 源码时，运行 `cargo xtask verify --all-files`。仅修改不参与构建的文档时，
 检查内容与引用，并运行 `git diff --check`。
 
-涉及启动、系统调用、中断、调度或其他目标侧运行行为时，使用 Release 镜像在 QEMU
-上运行受影响的路径，覆盖相关目标和配置。涉及板级硬件行为或真实时序的结论，
-应在对应实板上验证，并按任务授权执行。交付时记录实际命令、目标、配置和结果。
+涉及启动、系统调用、中断、调度或其他目标侧运行行为时，使用 Release 镜像在 QEMU 上运行受影响的路径，
+覆盖相关目标和配置。从仓库根目录用 `cargo xtask example --list` 查找相关示例。
+例如，核间通知可用 `cargo xtask example --target a53 --example ipi` 验证。
+目标选择和运行方式见 README 的[在 QEMU 上运行](README.md#在-qemu-上运行)。
+
+涉及板级硬件行为或真实时序的结论，应按任务授权在对应实板上验证。
+交付时记录实际命令、目标、配置和结果。
 
 涉及关键路径的性能改动时，使用相同目标、配置和负载对比改动前后的结果，
 记录与改动相关的延迟、吞吐量或资源开销。涉及硬实时保证时，应说明执行时间
@@ -79,7 +83,7 @@ Rust 源码时，运行 `cargo xtask verify --all-files`。仅修改不参与构
 | `crates/`（用户态与内核态共用） | `all(target_arch = "aarch64", target_os = "none")`，不限制 `target_abi` |
 | `moana/` 及内核专用宏生成的目标代码 | 上述条件，并要求 `target_abi = "softfloat"` |
 | `moana_ldr/`（启动加载器）及加载器专用宏生成的目标代码 | 上述条件，并要求 `target_abi = "softfloat"` |
-| `moana_std/` 及用户态专用宏生成的目标代码 | 上述条件，并要求 `target_abi = ""` |
+| `moana_std/`、`examples/` 下的用户态 crate（`qexample`、`qruntime`、`qsupport`）及用户态专用宏生成的目标代码 | 上述条件，并要求 `target_abi = ""` |
 
 - 过程宏自身在宿主运行，目标条件应写在展开后的代码中。
 - `tools/` 按宿主编译，不用目标镜像的 cfg 限制工具自身。生成器和 linker 可以读取
@@ -227,13 +231,15 @@ rustfmt 不负责注释折行（它只能在空格处断行，会把中文句子
 仓库内 crate 在 `[workspace.dependencies]` 中一律声明 `default-features = false`，由使用方按需
 开启 feature；成员 crate 无法关闭 workspace 层已开启的默认 feature。第三方依赖按各自需要声明。
 
-依赖按来源分组，组的先后顺序固定如下：
+根清单和成员清单中的依赖均按来源分组，顺序如下：
 
 1. 仓库内 `crates/` 下的 crate。
-2. 仓库内 `macros/` 下的 crate。
-3. 仓库内 `tools/` 下的 crate。
-4. 第三方 std 依赖。
-5. 第三方过程宏支撑依赖（如 `proc-macro2`、`quote`、`syn`）。
+2. 仓库内 `examples/` 下的 crate。
+3. 仓库内 `macros/` 下的 crate。
+4. 仓库内的用户态运行库 `moana_std`。
+5. 仓库内 `tools/` 下的 crate。
+6. 第三方 std 依赖。
+7. 第三方过程宏支撑依赖（如 `proc-macro2`、`quote`、`syn`）。
 
 - 每组内部按 crate 名的 ASCII 字典序排列。
 - `[workspace.dependencies]` 中每组以示例中的固定注释标题开头，组间空一行；暂无依赖的组保留
@@ -247,11 +253,18 @@ rustfmt 不负责注释折行（它只能在空格处断行，会把中文句子
 # crates
 moa_sizes = { path = "crates/moa_sizes", version = "0.9", default-features = false }
 
+# examples
+qruntime = { path = "examples/qruntime", version = "0.9", default-features = false }
+qsupport = { path = "examples/qsupport", version = "0.9", default-features = false }
+
 # macros
 moa_rt_macros = { path = "macros/moa_rt_macros", version = "0.9", default-features = false }
 
+# moana_std
+moana_std = { path = "moana_std", version = "0.9", default-features = false }
+
 # tools
-moaterm = { path = "tools/moaterm", version = "0.9", default-features = false }
+moalinker_std = { path = "tools/moalinker_std", version = "0.9", default-features = false }
 
 # 第三方依赖（std）
 clap = { version = "4", features = ["derive"] }
@@ -264,12 +277,13 @@ quote = "1.0"
 
 ```toml
 [dependencies]
-moa_sizes.workspace = true
+qruntime.workspace = true
+qsupport.workspace = true
 
-moaterm.workspace = true
+moana_std.workspace = true
 
-clap.workspace = true
-serde_json.workspace = true
+[build-dependencies]
+moalinker_std.workspace = true
 ```
 
 ## 生成文件
