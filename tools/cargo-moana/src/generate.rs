@@ -112,6 +112,9 @@ fn write_workspace(
         member("loader", "moana_ldr.workspace = true", "moalinker_ldr.workspace = true");
     if is_example {
         loader.push_str("\n[features]\n");
+        for id in example::targets() {
+            writeln!(loader, "board-{} = []", example::short_target(id)).unwrap();
+        }
         for (name, _) in EXAMPLES.iter().flat_map(|(_, items)| *items) {
             writeln!(loader, "example-{name} = []").unwrap();
         }

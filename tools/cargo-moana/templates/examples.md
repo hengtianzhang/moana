@@ -50,8 +50,7 @@ cargo xtask run -t a53 -e ipi
 loader ELF。裸机构建使用 Release 和目标的编译选项，从源码构建 `core`，
 内核使用 `panic = "immediate-abort"`。
 
-默认产物保存在 `target/moana/<target>/<example>/`。其中 `build/` 存放 ELF，
-`logs/` 存放构建日志。同一目标的示例共用 `target/moana/<target>/build-cache/`，
-各自保留带有对应启动包的 loader ELF。
+所有目标和示例共用 `target/moana/build-cache/`。启动包、ELF 和构建日志按目标与示例
+保存在 `target/moana/<target>/<example>/`，其中 `build/` 存放 ELF，`logs/` 存放构建日志。
 
 加 `-v` 或 `--verbose` 可以在终端查看完整构建输出和实际执行的 QEMU 命令。

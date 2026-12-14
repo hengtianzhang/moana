@@ -165,12 +165,12 @@ fn run(root: &Path, target: &ExampleTarget, example: &str, verbose: bool) -> io:
         },
         _ => {},
     }
-    let board_dir = cargo::target_directory(root)?.join("moana").join(&target.name);
-    let output = board_dir.join(example);
+    let output_root = cargo::target_directory(root)?.join("moana");
+    let output = output_root.join(&target.name).join(example);
     fs::create_dir_all(&output)?;
     let artifacts = output.join("build");
     let logs = output.join("logs");
-    let cache = board_dir.join("build-cache");
+    let cache = output_root.join("build-cache");
     let build = Build { root, artifacts: &artifacts, cache: &cache };
     let mut user = build.binary("user", example);
     cargo::target(&mut user, &target.user.triple, &target.user.flags);
@@ -184,10 +184,10 @@ fn run(root: &Path, target: &ExampleTarget, example: &str, verbose: bool) -> io:
     let loader_bin = target.binary("loader");
     let mut loader = build.binary("loader", &loader_bin);
     cargo::target(&mut loader, &target.loader.triple, &target.loader.flags);
-    // 每个用例单独记录加载器的启动包输入。
+    // 加载器的构建脚本按板型和示例记录启动包输入。
     loader
         .arg("--features")
-        .arg(format!("example-{example}"))
+        .arg(format!("board-{},example-{example}", target.name))
         .env("MOANA_KERNEL_PACKAGE", &kernel_pkg)
         .env("MOANA_APP_PACKAGE", &app_pkg);
 
