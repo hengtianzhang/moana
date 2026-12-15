@@ -11,7 +11,7 @@ Moana 是一个用 Rust 编写的 AArch64 多内核单核心微内核，面向�
 准备 Git、Rustup 和 QEMU 10.2 或更新版本。确保 `qemu-system-aarch64` 可从 `PATH` 找到。仓库固定 Rust nightly 版本、组件和裸机目标。[rust-toolchain.toml](rust-toolchain.toml)
 
 ```sh
-git clone https://gitee.com/smoana/moana.git
+git clone https://github.com/hengtianzhang/moana.git
 cd moana
 cargo xtask example
 ```

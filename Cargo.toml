@@ -14,7 +14,7 @@ authors = ["Zhang hengtian <hengtian.zhang@foxmail.com>"]
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.97"
-repository = "https://gitee.com/smoana/moana"
+repository = "https://github.com/hengtianzhang/moana"
 
 [workspace.dependencies]
 # crates
