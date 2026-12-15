@@ -42,11 +42,13 @@ unsafe fn demonstrate() {
         let budget = millis(1);
         let ticks = rate.nanos_to_ticks_floor(budget).expect("budget ticks");
         assert!(rate.ticks_to_nanos_floor(ticks).unwrap() <= budget);
+        qruntime::println!("  Budget: {} ns ({} hardware ticks)", budget.value(), ticks.value());
         qruntime::println!(
-            "  {} ns -> {} ticks -> {} ns",
-            budget.value(),
-            ticks.value(),
-            rate.ticks_to_nanos_floor(ticks).unwrap().value()
+            "  {:<12} {:>12} {:>14} {:>14}",
+            "Policy",
+            "Period (ns)",
+            "Elapsed (ns)",
+            "CPU time (ns)"
         );
         for (index, (name, period, flags, extra_refills)) in [
             ("round robin", budget, SchedContextFlags::empty(), 0),
@@ -65,8 +67,7 @@ unsafe fn demonstrate() {
             };
             let elapsed = run(&mut setup, index, &params, &rate);
             qruntime::println!(
-                "  {name}: budget={} ns / period={} ns; elapsed={} ns, consumed={} ns",
-                budget.value(),
+                "  {name:<12} {:>12} {:>14} {:>14}",
                 period.value(),
                 elapsed.0.value(),
                 elapsed.1.value()

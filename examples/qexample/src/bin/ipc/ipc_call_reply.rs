@@ -30,18 +30,9 @@ struct Call {
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 根线程独占服务端的端点、回复对象和新建线程。
-    unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: Request words {:?}, reply words {:?}; the server saw badge {BADGE:#x}",
-            qruntime::cpuid(),
-            &REQUEST,
-            &RESPONSE
-        );
-        qruntime::println!(
-            "  For each 0–4 word combination, the server replied and received the next call"
-        );
+        // SAFETY: 根任务独占本示例建立的对象。
+        unsafe { demonstrate() };
     });
 }
 
@@ -57,6 +48,10 @@ unsafe fn demonstrate() {
         };
         let sender = setup.badge(args.port, CapRights::ALL, BADGE);
         let mut worker = Worker::new(&mut setup, u64::SZ_16M, serve);
+        qruntime::println!(
+            "CPU{}: Client calls a server and waits for its reply",
+            qruntime::cpuid()
+        );
         for requested in 0..=4 {
             for returned in 0..=4 {
                 args.requested = requested;
@@ -66,7 +61,11 @@ unsafe fn demonstrate() {
                 assert_eq!(empty.badge.value(), 0);
                 worker.start(ptr::from_ref(&args) as u64);
                 let header = MessageInfo::new(REQUEST_LABEL, requested as u64);
-                for _ in 0..3 {
+                let show = requested == REQUEST.len() && returned == RESPONSE.len();
+                for call in 1..=3 {
+                    if show {
+                        qruntime::println!("  Client call {call} sends {:?}", &REQUEST);
+                    }
                     let message = exchange_registers!(
                         call,
                         _,
@@ -76,6 +75,9 @@ unsafe fn demonstrate() {
                         &REQUEST
                     );
                     message.check(0, REPLY_LABEL, &RESPONSE[..returned], returned);
+                    if show {
+                        qruntime::println!("  Client gets reply {call} {:?}", &message.words);
+                    }
                 }
                 cap::tcb_suspend(worker.tcb).expect("stop server");
             }
@@ -92,6 +94,12 @@ fn serve(arg: u64) -> ! {
         let response = MessageInfo::new(REPLY_LABEL, returned as u64);
         let request = receive_registers!(recv_call, requested, [port, args.reply]);
         request.check(BADGE, REQUEST_LABEL, &REQUEST[..requested], requested);
+        if requested == REQUEST.len() && returned == RESPONSE.len() {
+            qruntime::println!(
+                "  Server received badge {:#x}; replies and waits for call 2 in one syscall",
+                request.badge.value()
+            );
+        }
         // 第一个回复与下一次接收合并在同一次调用里。
         let next = exchange_registers!(
             reply,

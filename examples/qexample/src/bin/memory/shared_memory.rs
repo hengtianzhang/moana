@@ -25,16 +25,10 @@ const BADGE: u64 = 1;
 #[moana_std::main]
 fn main() {
     // SAFETY: 示例启动配置为各核提供同一段初始为零的共享内存，SGI 14 专用于此交换。
-    let (size, sender, received) = unsafe { exchange() };
-    qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: read {received:#x} from CPU{sender} in {size} bytes of shared RAM; acknowledged its SGI",
-            qruntime::cpuid()
-        );
-    });
+    unsafe { exchange() };
 }
 
-unsafe fn exchange() -> (u64, u64, u64) {
+unsafe fn exchange() {
     // SAFETY: 根线程独占本核的能力槽和页表。共享协议只经原子字访问共同映射。
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
@@ -110,7 +104,11 @@ unsafe fn exchange() -> (u64, u64, u64) {
         let acknowledged = word(1);
         let own = word(cpu + 2);
         let remote = word(prev + 2);
-        own.store(0x1000 + cpu, Ordering::Release);
+        let outgoing = 0x1000 + cpu;
+        own.store(outgoing, Ordering::Release);
+        qruntime::println!(
+            "CPU{cpu}: Wrote {outgoing:#x} to shared RAM; notify CPU{next} with SGI {SGI}"
+        );
         arrive(online, cpus);
         cap::ipi_signal(send);
         assert_eq!(cap::wait(notification).value(), BADGE);
@@ -123,7 +121,9 @@ unsafe fn exchange() -> (u64, u64, u64) {
         cap::ipi_signal(send);
         assert_eq!(cap::wait(notification).value(), BADGE);
         cap::irq_handler_ack(handler).expect("ack confirmation SGI");
-        (size, prev, payload)
+        qruntime::println!(
+            "CPU{cpu}: Received the interrupt and read CPU{prev}'s value {payload:#x} from RAM"
+        );
     }
 }
 

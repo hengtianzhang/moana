@@ -24,14 +24,9 @@ struct WorkerArgs {
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 根任务独占两个 FP 上下文，按通知交替访问线程输出。
-    unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: Two threads kept separate Q16 values across scheduling",
-            qruntime::cpuid()
-        );
-        qruntime::println!("  Both incremented their two lanes; Q16 readback after unbind matched");
+        // SAFETY: 根任务独占本示例建立的对象。
+        unsafe { demonstrate() };
     });
 }
 
@@ -47,6 +42,10 @@ unsafe fn demonstrate() {
             gate: setup.object(ObjectType::Notification, 0),
         });
 
+        qruntime::println!(
+            "CPU{}: Give each worker its own Q16 (two 64-bit lanes)",
+            qruntime::cpuid()
+        );
         for (index, (worker, fp)) in workers.iter_mut().enumerate() {
             *worker = setup.object(ObjectType::Tcb, 0);
             let config = setup.thread_config(
@@ -67,6 +66,7 @@ unsafe fn demonstrate() {
             ipc.set_mr(Q16 + 1, high);
             cap::fp_context_write_registers(*fp, Q16 as u64, 2).expect("seed SIMD lanes");
 
+            qruntime::println!("  Start worker {} with Q16 [{low:#x}, {high:#x}]", index + 1);
             cap::tcb_resume(*worker).expect("run FP worker");
             cap::wait(args[index].done);
             assert_eq!(lane(&args[index], 0), low);
@@ -83,6 +83,10 @@ unsafe fn demonstrate() {
             assert_eq!(lane(&args[index], 3), high);
             cap::fp_context_unbind(*fp).expect("unbind FP and preserve registers");
             assert_saved(*fp, low, high);
+            qruntime::println!(
+                "  Resume worker {}: saved Q16 [{low:#x}, {high:#x}] after incrementing both lanes",
+                index + 1
+            );
         }
     }
 }

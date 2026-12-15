@@ -5,6 +5,7 @@
 macro_rules! exit_lifecycle {
     () => {
         mod exit_lifecycle {
+            use ::core::fmt::Arguments;
             use ::moana_std::boot::InitialCap;
             use ::moana_std::cap::{self, Cap};
 
@@ -25,26 +26,26 @@ macro_rules! exit_lifecycle {
             extern "C" fn construct() {
                 ::qruntime::skip_auto_shutdown();
                 ::qruntime::print_in_cpu_order(|| {
-                    ::qruntime::println!("CPU{}: ctor (before main)", ::qruntime::cpuid());
+                    ::qruntime::println!("CPU{}: Run constructor before main", ::qruntime::cpuid());
                 });
             }
 
-            pub(super) fn enter_main() {
+            pub(super) fn returning(value: &Arguments<'_>) {
                 ::qruntime::print_in_cpu_order(|| {
-                    ::qruntime::println!("CPU{}: main", ::qruntime::cpuid());
+                    ::qruntime::println!("CPU{}: main returns {value}", ::qruntime::cpuid());
                 });
             }
 
             extern "C" fn destruct() {
                 ::qruntime::print_in_cpu_order(|| {
-                    ::qruntime::println!("CPU{}: fini (after main returns)", ::qruntime::cpuid());
+                    ::qruntime::println!("CPU{}: Run destructor after main", ::qruntime::cpuid());
                 });
             }
 
             pub(super) fn complete_exit(code: i32) -> ! {
                 let cpu = ::qruntime::cpuid();
                 ::qruntime::print_in_cpu_order(|| {
-                    ::qruntime::println!("CPU{cpu}: exit({code}) callback");
+                    ::qruntime::println!("CPU{cpu}: Exit callback received status {code}");
                 });
 
                 // SAFETY: 根任务的启动参数指向有效的 RootBootInfo。

@@ -14,10 +14,10 @@ use qsupport::park;
 fn main() -> ! {
     let cpu = qruntime::cpuid();
     // 先让所有根任务报告就绪，再由 CPU0 发出整机命令。
-    qruntime::print_in_cpu_order(|| qruntime::println!("CPU{cpu}: Ready for reset"));
+    qruntime::print_in_cpu_order(|| qruntime::println!("CPU{cpu}: Root task ready for reset"));
     qruntime::print_in_cpu_order(|| {
         if cpu == 0 {
-            qruntime::println!("CPU0 requesting system reset via PowerControl");
+            qruntime::println!("CPU0: Call system_reset (QEMU exits with -no-reboot)");
         }
     });
     // SAFETY: 第二次会合确认各核工作均已结束，CPU0 持整机操作权限。

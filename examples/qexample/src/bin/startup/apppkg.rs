@@ -22,21 +22,22 @@ fn main() {
     // SAFETY: 根任务的启动参数指向内核提供的 RootBootInfo。
     let info = unsafe { boot_info() };
     let package = &info.app_package;
-    let bytes = if package.is_empty() { &[] } else { map_package(info) };
 
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!("CPU{}  App package", qruntime::cpuid());
-        if bytes.is_empty() {
-            qruntime::println!("    No app.pkg");
+        qruntime::println!("CPU{}  Read the boot-time application package", qruntime::cpuid());
+        if package.is_empty() {
+            qruntime::println!("    BootInfo lists no app.pkg");
         } else {
             let start = package.start.value();
             let end = package.end.value();
-            qruntime::println!("    Physical  [{start:#x}, {end:#x})");
+            qruntime::println!("    BootInfo: app.pkg is at physical [{start:#x}, {end:#x})");
+            let bytes = map_package(info);
             qruntime::println!(
-                "    Read-only at {:#x}  ({} bytes)",
+                "    Mapped read-only at virtual {:#x} ({} bytes)",
                 bytes.as_ptr().addr(),
                 bytes.len()
             );
+            qruntime::println!("    CPIO files");
             print_files(bytes);
         }
         qruntime::println!();
@@ -95,10 +96,10 @@ fn print_files(bytes: &[u8]) {
         let entry = entry.expect("read app.pkg CPIO entry");
         if entry.is_file() {
             let name = str::from_utf8(entry.name).expect("UTF-8 file name");
-            qruntime::println!("    {name}  ({} bytes)", entry.data.len());
+            qruntime::println!("      {name} ({} bytes)", entry.data.len());
             if let Ok(text) = str::from_utf8(entry.data) {
                 for line in text.lines() {
-                    qruntime::println!("      {line}");
+                    qruntime::println!("        {line}");
                 }
             }
         }

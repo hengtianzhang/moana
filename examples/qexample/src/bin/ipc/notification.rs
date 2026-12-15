@@ -22,18 +22,13 @@ struct Receiver {
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 根线程持有本例全部通知、端点和工作线程资源。
-    let (merged, bound, pending) = unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: Signals 0x1 and 0x2 merged to {merged:#x}; a bound endpoint wait got {bound:#x}",
-            qruntime::cpuid()
-        );
-        qruntime::println!("  after unbind, {pending:#x} stayed on the notification");
+        // SAFETY: 根任务独占本示例建立的对象。
+        unsafe { demonstrate() };
     });
 }
 
-unsafe fn demonstrate() -> (u64, u64, u64) {
+unsafe fn demonstrate() {
     // SAFETY: 参数存活到线程挂起；通知及接收路径由根线程协调。
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
@@ -41,10 +36,12 @@ unsafe fn demonstrate() -> (u64, u64, u64) {
         let first = setup.badge(notification, CapRights::WRITE, 1);
         let second = setup.badge(notification, CapRights::WRITE, 2);
         // 读取前先发送两次通知，观察 badge 是否合并。
+        qruntime::println!("CPU{}: Send badges 0x1 and 0x2 before waiting", qruntime::cpuid());
         cap::signal(first);
         cap::signal(second);
         let merged = cap::try_wait(notification).value();
         assert_eq!(merged, 3);
+        qruntime::println!("  Notification received the merged badge {merged:#x}");
         assert_eq!(cap::try_wait(notification).value(), 0);
 
         let args = Receiver {
@@ -55,6 +52,7 @@ unsafe fn demonstrate() -> (u64, u64, u64) {
         };
         let direct = setup.badge(args.endpoint, CapRights::WRITE | CapRights::GRANT_REPLY, 0x80);
         let mut worker = Worker::new(&mut setup, u64::SZ_16M, receive);
+        qruntime::println!("  Bind the Notification to a worker waiting on an endpoint");
         cap::tcb_bind_notification(worker.tcb, notification).expect("bind notification");
         worker.start(ptr::from_ref(&args) as u64);
 
@@ -63,6 +61,7 @@ unsafe fn demonstrate() -> (u64, u64, u64) {
         cap::wait(args.ready);
         let bound = args.bound.load(Ordering::Acquire);
         assert_eq!(bound, 1);
+        qruntime::println!("  Worker woke with badge {bound:#x}. Unbind and send again");
 
         // 解除绑定后，直接等待通知，同时核对端点接收者仍在等待消息。
         cap::tcb_unbind_notification(worker.tcb).expect("unbind notification");
@@ -74,7 +73,9 @@ unsafe fn demonstrate() -> (u64, u64, u64) {
         cap::wait(args.ready);
         assert_eq!(args.endpoint_badge.load(Ordering::Acquire), 0x80);
         cap::tcb_suspend(worker.tcb).expect("stop receiver");
-        (merged, bound, pending)
+        qruntime::println!(
+            "  Badge {pending:#x} stayed on the Notification; the worker waited for IPC"
+        );
     }
 }
 

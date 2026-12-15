@@ -25,20 +25,13 @@ struct Transfer {
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 根任务独占接收槽、测试端点和 IPC buffer 配置。
-    let (badge, unwrapped, delivered) = unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: Sender badge {badge:#x}; the transferred Endpoint unwrapped to badge {unwrapped:#x}",
-            qruntime::cpuid()
-        );
-        qruntime::println!(
-            "  The Notification arrived in the receive slot and signaled badge {delivered:#x}"
-        );
+        // SAFETY: 根任务独占本示例建立的对象。
+        unsafe { demonstrate() };
     });
 }
 
-unsafe fn demonstrate() -> (u64, u64, u64) {
+unsafe fn demonstrate() {
     // SAFETY: 每个线程使用独立缓冲区；能力接收槽由根任务保留。
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
@@ -69,6 +62,10 @@ unsafe fn demonstrate() -> (u64, u64, u64) {
         cap::tcb_configure(tcb, &config).expect("configure capability sender");
         setup.bind_timeslice(tcb);
         setup.bind_fp(tcb);
+        qruntime::println!(
+            "CPU{}: Worker sends an Endpoint cap and a Notification cap",
+            qruntime::cpuid()
+        );
         cap::tcb_resume(tcb).expect("start sender");
 
         let (badge, info) = ipc::recv0(port.into());
@@ -77,11 +74,16 @@ unsafe fn demonstrate() -> (u64, u64, u64) {
         // 同端点能力占用一个解包项，实际派生的 Notification 才占用接收槽。
         let unwrapped = IpcBuffer::from_ptr(buffer).badge(0).value();
         assert_eq!(unwrapped, UNWRAPPED_BADGE);
+        qruntime::println!(
+            "  Root received Endpoint badge {unwrapped:#x} and a Notification cap in slot {dest}"
+        );
         cap::signal(Cap::from(dest));
         let delivered = cap::wait(notification).value();
         assert_eq!(delivered, NOTIFICATION_BADGE);
         cap::tcb_suspend(tcb).expect("stop sender");
-        (badge.value(), unwrapped, delivered)
+        qruntime::println!(
+            "  Root signaled through slot {dest}; Notification delivered badge {delivered:#x}"
+        );
     }
 }
 

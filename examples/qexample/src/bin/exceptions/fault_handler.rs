@@ -36,8 +36,17 @@ unsafe fn demonstrate() {
         let mut worker = Worker::new(&mut setup, u64::SZ_16M, trigger);
         cap::tcb_set_fault_endpoint(worker.tcb, dedicated).expect("set dedicated fault endpoint");
         qruntime::println!("CPU{}: Faults received from the supervised worker", qruntime::cpuid());
-        for mode in 0..4 {
-            worker.start(mode);
+        for (mode, action) in [
+            "receive using an invalid capability",
+            "call an unknown syscall",
+            "execute an undefined instruction",
+            "read an unmapped address",
+        ]
+        .iter()
+        .enumerate()
+        {
+            qruntime::println!("  Worker tries to {action}");
+            worker.start(mode as u64);
             let (badge, observed) = fault::recv_fault(port, reply).expect("receive fault");
             assert_eq!(badge.value(), DEDICATED);
             match (&observed, mode) {
@@ -67,6 +76,7 @@ unsafe fn demonstrate() {
         let faults = setup.badge(port, CapRights::ALL, SHARED_FAULT);
         let mut worker = Worker::new(&mut setup, u64::SZ_16M + u64::SZ_4K, send_then_fault);
         cap::tcb_set_fault_endpoint(worker.tcb, faults).expect("route faults to shared endpoint");
+        qruntime::println!("  Send a normal message, then fault on the same endpoint");
         worker.start(business.value());
         let (badge, header, data, ..) = ipc::recv_call4(port.into(), reply);
         assert_eq!((badge.value(), header, data), (BUSINESS, MessageInfo::new(7, 1), 123));

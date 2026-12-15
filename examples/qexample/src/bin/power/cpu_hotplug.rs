@@ -22,13 +22,6 @@ const TARGET: u64 = 1;
 fn main() {
     // SAFETY: 启动配置为各核提供独立的协调页，示例只对 CPU1 发起下线和上线。
     unsafe { demonstrate() };
-    qruntime::print_in_cpu_order(|| {
-        if qruntime::cpuid() == 1 {
-            qruntime::println!(
-                "CPU1 continued from the original offline call and reported its result"
-            );
-        }
-    });
 }
 
 unsafe fn demonstrate() {
@@ -59,6 +52,9 @@ unsafe fn demonstrate() {
                     }
                 }
                 // 恢复后继续使用下线前的局部值，并发布计算结果。
+                qruntime::println!(
+                    "CPU1: Offline call returned after power-on; resumed with local value {before}"
+                );
                 result.store(before * 2, Ordering::Release);
                 phase.store(3, Ordering::Release);
             },
@@ -72,17 +68,16 @@ unsafe fn manage(control: Cap<PowerControl>, phase: &AtomicU64, result: &AtomicU
     // SAFETY: CPU1 已在共享页发布准备状态，由 CPU0 独占本轮上线操作。
     unsafe {
         assert_eq!(cap::cpu_state(control, TARGET).expect("initial CPU1 state"), CpuState::Online);
-        qruntime::println!("CPU0 observed CPU1 online");
+        qruntime::println!("CPU0: CPU1 is online. Ask it to power itself off");
         phase.store(2, Ordering::Release);
         while cap::cpu_state(control, TARGET).expect("poll CPU1 offline") != CpuState::Off {
             assert!(counter() < timeout, "CPU1 did not power off");
             sched::yield_budget();
         }
-        qruntime::println!("CPU0 observed CPU1 off; requesting CPU_ON");
+        qruntime::println!("CPU0: CPU1 is off. Request power-on");
         cap::online(control, TARGET).expect("request CPU1 online");
         // 固件接受请求后仍可能短暂报告 Off，等待电源状态转为 Online。
         let mut state = cap::cpu_state(control, TARGET).expect("query after CPU_ON");
-        qruntime::println!("CPU0 observed {state:?} after CPU_ON");
         while state != CpuState::Online {
             assert!(counter() < timeout, "CPU1 did not come online");
             sched::yield_budget();
@@ -90,8 +85,9 @@ unsafe fn manage(control: Cap<PowerControl>, phase: &AtomicU64, result: &AtomicU
         }
         wait_phase(phase, 3, timeout);
         assert_eq!(cap::cpu_state(control, TARGET).expect("resumed state"), CpuState::Online);
-        assert_eq!(result.load(Ordering::Acquire), 42);
-        qruntime::println!("CPU0 received CPU1's resumed result: 42");
+        let value = result.load(Ordering::Acquire);
+        assert_eq!(value, 42);
+        qruntime::println!("CPU0: CPU1 is online and reported {value} through shared memory");
     }
 }
 

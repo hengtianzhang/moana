@@ -29,17 +29,9 @@ struct Transfer {
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 根线程独占端点、目标槽和新建的工作线程。
-    unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: Endpoint messages carried badge {BADGE:#x} and words from {:?}",
-            qruntime::cpuid(),
-            &WORDS
-        );
-        qruntime::println!(
-            "  Checked 0–4 register words; empty nonblocking operations returned immediately"
-        );
+        // SAFETY: 根任务独占本示例建立的对象。
+        unsafe { demonstrate() };
     });
 }
 
@@ -57,6 +49,7 @@ unsafe fn demonstrate() {
         let mut worker = Worker::new(&mut setup, u64::SZ_16M, send);
         let authority = Cap::from(InitialCap::RootTcb.value());
         let timeout = tick_rate().nanos_to_ticks_ceil(millis(1000)).unwrap();
+        qruntime::println!("CPU{}: Compare nonblocking send with a queued send", qruntime::cpuid());
         for sent in 0..=4 {
             for kept in 0..=4 {
                 transfer.sent = sent;
@@ -66,6 +59,14 @@ unsafe fn demonstrate() {
                 send_registers!(try_send, sent, [transfer.sender.erase(), header], &WORDS);
                 let empty = receive_registers!(try_recv, kept, [port.into()]);
                 assert_eq!(empty.badge.value(), 0);
+                let show = sent == WORDS.len() && kept == WORDS.len();
+                if show {
+                    qruntime::println!(
+                        "  TrySend {:?} with no receiver: endpoint stayed empty",
+                        &WORDS
+                    );
+                    qruntime::println!("  Root waits first; worker tries the same send");
+                }
 
                 // 根线程优先级较高，先进入阻塞接收，再允许发送者运行。
                 cap::tcb_set_priority(worker.tcb, authority, Priority::MIN)
@@ -76,6 +77,10 @@ unsafe fn demonstrate() {
                 cap::wait(transfer.done);
                 cap::tcb_suspend(worker.tcb).expect("stop nonblocking sender");
 
+                if show {
+                    qruntime::println!("  Root received {:?}", &message.words);
+                    qruntime::println!("  Worker sends first and waits; root tries to receive");
+                }
                 // 反转顺序，让阻塞发送者先排队，再尝试接收。
                 transfer.blocking = true;
                 worker.start(ptr::from_ref(&transfer) as u64);
@@ -85,6 +90,9 @@ unsafe fn demonstrate() {
                     let message = receive_registers!(try_recv, kept, [port.into()]);
                     if message.badge.value() != 0 {
                         message.check(BADGE, LABEL, &WORDS[..sent], kept);
+                        if show {
+                            qruntime::println!("  Root received queued words {:?}", &message.words);
+                        }
                         break;
                     }
                     assert!(counter() < deadline, "blocking sender did not enqueue");

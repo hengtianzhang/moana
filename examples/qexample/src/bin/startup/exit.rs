@@ -11,7 +11,7 @@ qsupport::exit_lifecycle!();
 
 #[moana_std::main]
 fn main() -> ExitCode {
-    exit_lifecycle::enter_main();
+    exit_lifecycle::returning(&format_args!("ExitCode(42)"));
     ExitCode::from(42)
 }
 

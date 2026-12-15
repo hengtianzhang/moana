@@ -32,10 +32,19 @@ static DONE: AtomicU64 = AtomicU64::new(0);
 
 #[moana_std::main]
 fn main() {
+    qruntime::print_in_cpu_order(demonstrate);
+}
+
+fn demonstrate() {
     let image = TlsImage::current();
     assert_eq!(image.size(), TlsImage::current_size());
     assert!(image.size() <= usize::SZ_4K && image.align() <= usize::SZ_4K);
 
+    qruntime::println!(
+        "CPU{}: Give each worker its own {}-byte thread-local storage (TLS)",
+        qruntime::cpuid(),
+        image.size()
+    );
     // SAFETY: 所有 TLS 页和栈均单独映射，各工作线程独占自身 TLS。
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
@@ -64,6 +73,7 @@ fn main() {
             buffer.set_mr(TAG_WORD, config.arg0 + 100);
             cap::tcb_write_registers(worker, WriteRegistersFlags::empty(), TP_WORD as u64, 2)
                 .expect("set TP and thread_rodata");
+            qruntime::println!("  Start worker {} with a fresh TLS copy", index + 1);
             cap::tcb_resume(worker).expect("run TLS worker");
             cap::wait(done);
             cap::tcb_suspend(worker).expect("stop TLS worker");
@@ -71,17 +81,7 @@ fn main() {
         assert_eq!((&raw const INITIALIZED).read_volatile(), INITIAL);
         assert_eq!((&raw const ZEROED).read_volatile(), 0);
     }
-    qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: TLS template needs {} bytes, aligned to {} bytes",
-            qruntime::cpuid(),
-            image.size(),
-            image.align()
-        );
-        qruntime::println!(
-            "  Both workers started with .tdata={INITIAL:#x} and .tbss=0; writes stayed thread-local"
-        );
-    });
+    qruntime::println!("  Root still sees its own initial values: {INITIAL:#x} and 0");
 }
 
 fn check_tls(index: u64) -> ! {
@@ -92,6 +92,10 @@ fn check_tls(index: u64) -> ! {
         assert_eq!(thread_rodata(), index + 100);
         (&raw mut INITIALIZED).write_volatile(INITIAL + index);
         (&raw mut ZEROED).write_volatile(index);
+        qruntime::println!(
+            "  Worker {index}: started with {INITIAL:#x} and 0; set its own values to {:#x} and {index}",
+            INITIAL + index
+        );
         let done = Cap::from(DONE.load(Ordering::Relaxed));
         cap::signal(done);
         park()

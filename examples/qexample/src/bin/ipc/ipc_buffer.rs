@@ -16,12 +16,17 @@ use qsupport::{Setup, boot_info, park};
 const STACK: u64 = u64::SZ_16M;
 const BUFFER: usize = usize::SZ_32M;
 const TLS: usize = BUFFER + usize::SZ_4K;
-const WORDS: usize = 12;
+const PAYLOAD: [u64; 12] = [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111];
+const WORDS: usize = PAYLOAD.len();
 const LABEL: u64 = 0x102;
 const TP: usize = mem::offset_of!(UserContext, tpidr_el0) / size_of::<u64>();
 
 #[moana_std::main]
 fn main() {
+    qruntime::print_in_cpu_order(transfer);
+}
+
+fn transfer() {
     // SAFETY: 每个线程独占自己的可写 IPC buffer；映射与 TLS 均由根线程保活。
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
@@ -51,22 +56,14 @@ fn main() {
         // 接收调用只返回 MR0–MR3，其余消息字从根线程的缓冲区读取。
         let (_, info, first, second, third, fourth) = ipc::recv4(endpoint.into());
         assert_eq!(info, MessageInfo::new(LABEL, WORDS as u64));
-        assert_eq!([first, second, third, fourth], [100, 101, 102, 103]);
-        for index in 4..WORDS {
-            assert_eq!(IpcBuffer::from_ptr(root_buffer).mr(index), 100 + index as u64);
-        }
-        let last = IpcBuffer::from_ptr(root_buffer).mr(WORDS - 1);
+        // 保存实收数据，结束对 IPC buffer 的借用后再挂起线程和打印。
+        let buffer = IpcBuffer::from_ptr(root_buffer);
+        let mut received = [0; WORDS];
+        received[..4].copy_from_slice(&[first, second, third, fourth]);
+        received[4..].copy_from_slice(&buffer.msg[4..WORDS]);
+        assert_eq!(received, PAYLOAD);
         cap::tcb_suspend(tcb).expect("stop sender");
-        qruntime::print_in_cpu_order(|| {
-            qruntime::println!(
-                "CPU{} received {} words: {first}, {second}, {third}, {fourth}, …, {last}",
-                qruntime::cpuid(),
-                info.nr_mrs()
-            );
-            qruntime::println!(
-                "  MR0–MR3 arrived in registers; MR4 onward arrived in the receiver's IPC buffer"
-            );
-        });
+        qruntime::println!("      Root received {:?}", &received);
     }
 }
 
@@ -76,10 +73,16 @@ fn send_long(endpoint: u64) -> ! {
         let buffer = ptr::with_exposed_provenance_mut::<IpcBuffer>(BUFFER);
         ipc::set_ipc_buffer(buffer);
         assert_eq!(ipc::ipc_buffer(), buffer);
-        for index in 4..WORDS {
-            IpcBuffer::from_ptr(ipc::ipc_buffer()).set_mr(index, 100 + index as u64);
-        }
-        ipc::send4(Cap::from(endpoint), MessageInfo::new(LABEL, WORDS as u64), 100, 101, 102, 103);
+        IpcBuffer::from_ptr(buffer).msg[4..WORDS].copy_from_slice(&PAYLOAD[4..]);
+        qruntime::println!("CPU{}: Worker sends  {:?}", qruntime::cpuid(), &PAYLOAD);
+        ipc::send4(
+            Cap::from(endpoint),
+            MessageInfo::new(LABEL, WORDS as u64),
+            PAYLOAD[0],
+            PAYLOAD[1],
+            PAYLOAD[2],
+            PAYLOAD[3],
+        );
     }
     park()
 }

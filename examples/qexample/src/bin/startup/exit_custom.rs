@@ -19,7 +19,7 @@ impl Termination for Status {
 
 #[moana_std::main]
 fn main() -> Status {
-    exit_lifecycle::enter_main();
+    exit_lifecycle::returning(&format_args!("Status(9), converted by Termination::report"));
     Status(9)
 }
 

@@ -32,21 +32,20 @@ struct WaiterArgs {
 
 #[moana_std::main]
 fn main() {
+    qruntime::print_in_cpu_order(|| {
+        // SAFETY: 根任务独占本示例建立的对象。
+        unsafe { demonstrate() };
+    });
+}
+
+unsafe fn demonstrate() {
     // SAFETY: 本核独占示例的 IPC 对象、线程及调度能力。
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
+        qruntime::println!("CPU{}: Run workers with borrowed CPU budget", qruntime::cpuid());
         call_server(&mut setup);
         notify_waiter(&mut setup);
     }
-    qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: Passive server replied 7 and 18 using the caller's donated budget",
-            qruntime::cpuid()
-        );
-        qruntime::println!(
-            "  A passive waiter also woke twice using the Notification's scheduling context"
-        );
-    });
 }
 
 unsafe fn call_server(setup: &mut Setup) {
@@ -73,10 +72,14 @@ unsafe fn call_server(setup: &mut Setup) {
         // 用初始预算把服务线程启动到接收位置，然后解绑，使它成为被动线程。
         cap::sched_context_unbind(bootstrap).expect("make endpoint server passive");
 
+        qruntime::println!(
+            "  Server has no budget of its own; each call lends it the caller's budget"
+        );
         for request in [6, 17] {
             let (_, response, value) = ipc::call1_1(args.endpoint.erase(), REQUEST, request);
             assert_eq!(response, RESPONSE);
             assert_eq!(value, request + 1);
+            qruntime::println!("  Call {request} -> reply {value}; budget returned to caller");
         }
         cap::tcb_suspend(server).expect("stop server");
     }
@@ -123,9 +126,11 @@ unsafe fn notify_waiter(setup: &mut Setup) {
             cap::sched_context_unbind_object(sc, waiter.into()),
             Err(Error::IllegalOperation)
         );
-        for _ in 0..2 {
+        qruntime::println!("  Bind budget to a Notification and signal the waiting worker twice");
+        for wakeup in 1..=2 {
             cap::signal(args.source);
             cap::wait(args.done);
+            qruntime::println!("  Signal {wakeup}: worker ran using the Notification's budget");
         }
         cap::tcb_suspend(waiter).expect("stop waiter");
         cap::sched_context_unbind_object(sc, args.source.into())

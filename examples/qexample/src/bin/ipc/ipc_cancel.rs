@@ -23,18 +23,13 @@ struct Sender {
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 根线程控制端点上的所有发送者与各自的栈。
-    let remaining = unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: Queued three sends; canceled the two with badge {CANCEL:#x}",
-            qruntime::cpuid()
-        );
-        qruntime::println!("  received value {remaining} from remaining badge {KEEP:#x}");
+        // SAFETY: 根任务独占本示例建立的对象。
+        unsafe { demonstrate() };
     });
 }
 
-unsafe fn demonstrate() -> u64 {
+unsafe fn demonstrate() {
     // SAFETY: 参数保持有效直到三条线程均已从发送返回并挂起。
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
@@ -53,6 +48,8 @@ unsafe fn demonstrate() -> u64 {
             worker.run_until_blocked();
             worker
         });
+        qruntime::println!("CPU{}: Queued values 1, 2, 3 on one endpoint", qruntime::cpuid());
+        qruntime::println!("  Cancel badge {CANCEL:#x} (values 1 and 3)");
         cap::cnode_cancel_badged_sends(&setup.path(cancel.value())).expect("cancel chosen badge");
         let (badge, info, value) = ipc::recv1(endpoint.into());
         assert_eq!(badge.value(), KEEP);
@@ -60,11 +57,14 @@ unsafe fn demonstrate() -> u64 {
         assert_eq!(value, 2);
         let (empty, _) = ipc::try_recv0(endpoint.into());
         assert_eq!(empty.value(), 0);
+        qruntime::println!(
+            "  Root received {value} from badge {:#x}; queue is now empty",
+            badge.value()
+        );
         for (arg, worker) in args.iter().zip(&workers) {
             cap::wait(arg.done);
             cap::tcb_suspend(worker.tcb).expect("stop sender");
         }
-        value
     }
 }
 

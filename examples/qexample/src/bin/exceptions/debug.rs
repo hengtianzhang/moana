@@ -45,9 +45,13 @@ unsafe fn demonstrate() {
         cap::tcb_set_debug_endpoint(thread, delivery).expect("set dedicated debug endpoint");
         cap::debug_bind(object, thread).expect("bind debug context");
 
-        qruntime::println!("CPU{} debug endpoint badge {DEBUG_BADGE:#x}", qruntime::cpuid());
+        qruntime::println!(
+            "CPU{}: Observe a worker through a debug endpoint (badge {DEBUG_BADGE:#x})",
+            qruntime::cpuid()
+        );
         let specs = [
             (
+                "Stop before executing an instruction",
                 code,
                 BreakpointSpec::Instruction { addr: code },
                 BreakpointState::Instruction { addr: code },
@@ -55,6 +59,7 @@ unsafe fn demonstrate() {
                 code,
             ),
             (
+                "Stop when the worker writes the watched address",
                 watch,
                 BreakpointSpec::Data {
                     addr: address,
@@ -70,6 +75,7 @@ unsafe fn demonstrate() {
                 address,
             ),
             (
+                "Run two instructions in single-step mode",
                 step,
                 BreakpointSpec::SingleStep { count: STEP_COUNT },
                 BreakpointState::SingleStep { remaining: STEP_COUNT },
@@ -78,7 +84,8 @@ unsafe fn demonstrate() {
             ),
         ];
         // 每轮只启用一个调试条件，收到故障后清除它。
-        for (entry, spec, state, kind, hit) in &specs {
+        for (action, entry, spec, state, kind, hit) in &specs {
+            qruntime::println!("  {action}");
             config.pc = *entry;
             cap::tcb_configure(thread, &config).expect("configure probe");
             let id = cap::debug_set_breakpoint(object, spec).expect("install breakpoint");
@@ -100,7 +107,7 @@ unsafe fn demonstrate() {
 fn verify(event: &DebugFault, kind: BreakpointType, address: u64, id: u64) {
     assert_eq!((event.kind, event.address, event.id.value()), (kind, address, id));
     qruntime::println!(
-        "  {:?} id={} at {:#x}, PC={:#x}",
+        "    Root received {:?}: id={}, address={:#x}, PC={:#x}",
         event.kind,
         event.id.value(),
         event.address,

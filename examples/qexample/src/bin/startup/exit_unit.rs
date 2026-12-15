@@ -9,7 +9,7 @@ qsupport::exit_lifecycle!();
 
 #[moana_std::main]
 fn main() {
-    exit_lifecycle::enter_main();
+    exit_lifecycle::returning(&format_args!("()"));
 }
 
 #[moana_std::exit]

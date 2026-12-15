@@ -17,18 +17,13 @@ const SC_BADGE: u64 = 0x84;
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 根线程独占调度上下文和超时处理所用的 IPC 对象。
-    let nanoseconds = unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: Worker exhausted its 1 ms budget; timeout fault reports {nanoseconds} ns consumed",
-            qruntime::cpuid()
-        );
-        qruntime::println!("  Endpoint badge {ENDPOINT_BADGE:#x}, SC badge {SC_BADGE:#x}");
+        // SAFETY: 根任务独占本示例建立的对象。
+        unsafe { demonstrate() };
     });
 }
 
-unsafe fn demonstrate() -> u64 {
+unsafe fn demonstrate() {
     // SAFETY: 工作线程只消耗自己的预算，超时后由独立根线程接收。
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
@@ -56,12 +51,21 @@ unsafe fn demonstrate() -> u64 {
         )
         .expect("configure timeout badge and budget");
         cap::sched_context_bind(sc, thread.into()).expect("bind budget");
+        qruntime::println!("CPU{}: Start a busy worker with 1 ms of CPU budget", qruntime::cpuid());
         cap::tcb_resume(thread).expect("start consuming budget");
         let (badge, timeout) = fault::recv_fault_timeout(endpoint, reply).expect("receive timeout");
         assert_eq!((badge.value(), timeout.badge), (ENDPOINT_BADGE, SC_BADGE));
         assert!(timeout.consumed_ns >= budget);
         cap::tcb_suspend(thread).expect("stop timed-out worker");
-        timeout.consumed_ns.value()
+        qruntime::println!(
+            "  Root received a timeout after {} ns of CPU time",
+            timeout.consumed_ns.value()
+        );
+        qruntime::println!(
+            "  Fault endpoint badge {:#x}, budget badge {:#x}",
+            badge.value(),
+            timeout.badge
+        );
     }
 }
 

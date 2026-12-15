@@ -29,14 +29,14 @@ pub unsafe fn suspend_with_rtc(
     // SAFETY: 调用者独占 RTC、SPI 和所需的根线程资源。
     let outcome = unsafe {
         run(mode, first_free_slot, || {
-            log(&format_args!("CPU0 requests {mode:?} suspend; wake source: PL031 alarm (+2 s)"));
+            log(&format_args!("CPU0: Request {mode:?} suspend with a PL031 alarm set for 2 s"));
             flush();
         })
     };
     match outcome {
         Ok((elapsed, pending)) => {
-            log(&format_args!("{mode:?} suspend returned to the caller after {elapsed} ns"));
-            log(&format_args!("  RTC notification {BADGE:#x} ({pending})"));
+            log(&format_args!("  CPU0 resumed after {elapsed} ns"));
+            log(&format_args!("  Alarm notification badge {BADGE:#x}: {pending}"));
         },
         Err(Error::IllegalOperation) => {
             log(&format_args!("{mode:?} suspend unavailable in this board/firmware configuration"));

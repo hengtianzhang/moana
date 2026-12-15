@@ -18,6 +18,7 @@ static DEMO_PANIC: AtomicBool = AtomicBool::new(false);
 fn main() {
     if qruntime::cpuid() == 0 {
         // 进入 main 后再触发 panic，此时串口运行时已完成初始化。
+        qruntime::println!("CPU0: Trigger an intentional panic in main");
         DEMO_PANIC.store(true, Ordering::Relaxed);
         panic!("example panic");
     }
@@ -27,9 +28,9 @@ fn main() {
 fn on_panic(info: &PanicInfo<'_>) -> ! {
     // 只有在进入 main 后主动触发的 panic 才使用串口运行时。
     if DEMO_PANIC.swap(false, Ordering::Relaxed) {
-        qruntime::println!("CPU0: panic handler: {}", info.message());
+        qruntime::println!("  Custom handler received: {}", info.message());
         if let Some(location) = info.location() {
-            qruntime::println!("CPU0: at {location}");
+            qruntime::println!("  Panic location: {location}");
         }
         qruntime::flush();
         // SAFETY: CPU0 的根任务持有启动电源能力，输出已经写入 UART。

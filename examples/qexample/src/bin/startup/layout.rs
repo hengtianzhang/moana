@@ -11,7 +11,7 @@ use moana_std::section;
 fn main() {
     qruntime::print_in_cpu_order(|| {
         // 按链接顺序输出虚拟地址，结束地址采用开区间。
-        qruntime::println!("CPU{}: User image layout", qruntime::cpuid());
+        qruntime::println!("CPU{}: User image sections in virtual memory", qruntime::cpuid());
         qruntime::println!(
             "    {:<8} {:>18}  {:>18}  {:>8}",
             "Section",

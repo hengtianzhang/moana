@@ -30,17 +30,9 @@ struct Exchange {
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 根线程独占建好的通信对象和工作线程。
-    unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: TrySend found no receiver; receive got words from {:?} with badge {BADGE:#x}",
-            qruntime::cpuid(),
-            &IN
-        );
-        qruntime::println!(
-            "  The call variant kept a reply object and returned the number of received words"
-        );
+        // SAFETY: 根任务独占本示例建立的对象。
+        unsafe { demonstrate() };
     });
 }
 
@@ -63,18 +55,32 @@ unsafe fn demonstrate() {
         let empty_test = args.dropped;
         args.dropped = outgoing;
         let mut worker = Worker::new(&mut setup, u64::SZ_16M, exchange);
+        qruntime::println!(
+            "CPU{}: Worker tries to send, then waits on a different endpoint",
+            qruntime::cpuid()
+        );
         for sent in 0..=4 {
             for received in 0..=4 {
                 args.sent = sent;
                 args.received = received;
                 for reply_expected in [false, true] {
                     args.reply_expected = reply_expected;
+                    let show = sent == OUT.len() && received == IN.len();
+                    if show && !reply_expected {
+                        qruntime::println!(
+                            "  Worker tries {:?} with no receiver; send is dropped",
+                            &OUT
+                        );
+                    }
                     worker.start(ptr::from_ref(&args) as u64);
                     worker.run_until_blocked();
                     let (badge, _) = ipc::try_recv0(empty_test.into());
                     assert_eq!(badge.value(), 0);
                     let header = MessageInfo::new(LABEL, received as u64);
                     if reply_expected {
+                        if show {
+                            qruntime::println!("  Root calls waiting worker with {:?}", &IN);
+                        }
                         let response = exchange_registers!(
                             call,
                             _,
@@ -84,7 +90,19 @@ unsafe fn demonstrate() {
                             &IN
                         );
                         response.check(0, 1, &[received as u64], 1);
+                        if show {
+                            qruntime::println!(
+                                "  Worker replied with the word count {}",
+                                response.words[0]
+                            );
+                        }
                     } else {
+                        if show {
+                            qruntime::println!(
+                                "  Root sends {:?} to the worker's receive endpoint",
+                                &IN
+                            );
+                        }
                         send_registers!(send, received, [incoming.erase(), header], &IN);
                         cap::wait(args.done);
                     }
@@ -113,11 +131,17 @@ fn exchange(arg: u64) -> ! {
                 &OUT
             );
             request.check(BADGE, LABEL, &IN[..received], received);
+            if sent == OUT.len() && received == IN.len() {
+                qruntime::println!("  Worker received call {:?}", &request.words);
+            }
             ipc::reply1(args.reply, MessageInfo::new(1, 1), received as u64);
         } else {
             let message =
                 exchange_registers!(try_send, _recv, sent, received, [port, header, target], &OUT);
             message.check(BADGE, LABEL, &IN[..received], received);
+            if sent == OUT.len() && received == IN.len() {
+                qruntime::println!("  Worker received message {:?}", &message.words);
+            }
             cap::signal(args.done);
         }
     }

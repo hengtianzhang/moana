@@ -87,6 +87,11 @@ unsafe fn demonstrate(info: &'static RootBootInfo) {
         let delivery = setup.badge(notification, CapRights::WRITE, BADGE);
 
         mmio::writel(base + IMSC, 0);
+        writeln!(uart, "CPU0: Send '1', '2', '3' to test UART interrupt {UART_SPI}")
+            .expect("write UART test description");
+        while mmio::readl(base + FR) & BUSY != 0 {
+            cpu_relax();
+        }
         mmio::writel(base + ICR, TX_INTERRUPT);
         cap::irq_control_configure_handler(
             Cap::from(InitialCap::IrqControl.value()),
@@ -116,18 +121,16 @@ unsafe fn demonstrate(info: &'static RootBootInfo) {
         assert_eq!(cap::try_wait(notification).value(), 0);
         mmio::writel(base + IMSC, 0);
         mmio::writel(base + ICR, TX_INTERRUPT);
+        // 中断开启时只发送探测字节，阶段说明会额外触发发送中断。
+        writeln!(uart, "\n  Sent '1': received notification badge {BADGE:#x}")
+            .expect("write first interrupt report");
+        writeln!(uart, "  Sent '2': delivery waited for Ack, then returned badge {BADGE:#x}")
+            .expect("write Ack report");
         writeln!(
             uart,
-            "\nPL011 SPI {UART_SPI}: received badge {BADGE:#x} twice, with an Ack between"
+            "  Sent '3' after unbinding: UART raised an interrupt, root got no notification"
         )
-        .expect("write serial report");
-        writeln!(
-            uart,
-            "  TX writes 1 and 2 raised interrupts; Ack released delivery of the second"
-        )
-        .expect("write Ack report");
-        writeln!(uart, "  TX write 3 raised an interrupt after clear, with no notification")
-            .expect("write clear report");
+        .expect("write clear report");
         while mmio::readl(base + FR) & BUSY != 0 {
             cpu_relax();
         }

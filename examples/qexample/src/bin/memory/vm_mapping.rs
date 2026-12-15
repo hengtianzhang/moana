@@ -42,6 +42,8 @@ unsafe fn demonstrate() {
             Err(Error::FailedLookup { .. })
         ));
 
+        qruntime::println!("CPU0: Map RAM at virtual address {BASE:#x}");
+        qruntime::println!("  No page tables: map failed. Install the tables and retry");
         // 先补齐上级到下级页表，再挂接 4 KiB Frame。
         let upper = setup.object(ObjectType::PageTable, 0);
         let middle = setup.object(ObjectType::PageTable, 0);
@@ -60,11 +62,13 @@ unsafe fn demonstrate() {
         cap::page_unmap(small).expect("unmap writable frame");
         cap::page_map(small, space, BASE, CapRights::READ, VmAttributes::UXN)
             .expect("remap read-only and execute-never");
-        assert_eq!(word.read_volatile(), CANARY);
-        check_permissions(&mut setup);
+        let read = word.read_volatile();
+        assert_eq!(read, CANARY);
         qruntime::println!(
-            "  Read succeeded; write and instruction fetch raised permission faults"
+            "  Remapped read-only and non-executable: read {read:#x}. Try writing and executing"
         );
+        check_permissions(&mut setup);
+        qruntime::println!("  Both attempts raised permission faults");
 
         let large_va = BASE + u64::SZ_2M;
         cap::page_map(large, space, large_va, rw, VmAttributes::NOCACHE | VmAttributes::UXN)

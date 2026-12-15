@@ -21,16 +21,10 @@ const BADGE: u64 = 0x04;
 #[moana_std::main]
 fn main() {
     // SAFETY: 启动配置为本例保留 SGI 13 和初始为零的协调页。
-    let (cpu, cpus) = unsafe { demonstrate() };
-    qruntime::print_in_cpu_order(|| {
-        qruntime::println!("CPU{cpu} delivered SGI {SGI} to itself and a mask of {cpus} CPUs");
-        if cpus > 1 {
-            qruntime::println!("  Single-target mask sent the same SGI to CPU{}", (cpu + 1) % cpus);
-        }
-    });
+    unsafe { demonstrate() };
 }
 
-unsafe fn demonstrate() -> (u64, u64) {
+unsafe fn demonstrate() {
     // SAFETY: 每核独占本地处理器和通知，全体核通过单调的轮次计数协调。
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
@@ -69,13 +63,23 @@ unsafe fn demonstrate() -> (u64, u64) {
         // 按发送核依次执行每种掩码，以便区分预期接收者。
         let mut arrived = 0;
         sync(online, &mut arrived, cpus);
+        // 展示 CPU0 的发送，其余核执行相同的检查。
+        if cpu == 0 {
+            qruntime::println!("CPU0: Send interrupt {SGI} to itself");
+        }
         for source in 0..cpus {
             if source == cpu {
                 cap::ipi_signal(own);
             }
             check_round(online, &mut arrived, cpus, handler, notification, source == cpu);
         }
+        if cpu == 0 {
+            qruntime::println!("  Only the sending CPU received badge {BADGE:#x}");
+        }
         if cpus > 1 {
+            if cpu == 0 {
+                qruntime::println!("CPU0: Send interrupt {SGI} to CPU{next} only");
+            }
             for source in 0..cpus {
                 if source == cpu {
                     cap::ipi_signal(remote);
@@ -89,6 +93,12 @@ unsafe fn demonstrate() -> (u64, u64) {
                     (source + 1) % cpus == cpu,
                 );
             }
+            if cpu == 0 {
+                qruntime::println!("  Only the selected CPU received badge {BADGE:#x}");
+            }
+        }
+        if cpu == 0 {
+            qruntime::println!("CPU0: Send interrupt {SGI} to all {cpus} CPUs");
         }
         for source in 0..cpus {
             if source == cpu {
@@ -96,7 +106,9 @@ unsafe fn demonstrate() -> (u64, u64) {
             }
             check_round(online, &mut arrived, cpus, handler, notification, true);
         }
-        (cpu, cpus)
+        if cpu == 0 {
+            qruntime::println!("  All {cpus} CPUs received badge {BADGE:#x}");
+        }
     }
 }
 

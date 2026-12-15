@@ -13,17 +13,9 @@ use qsupport::{Setup, boot_info};
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 根线程独占全部新 CNode 和通知对象。
-    unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!("CPU{}: Two-level CSpace lookup", qruntime::cpuid());
-        qruntime::println!("  The old guard and the wrong lookup depth both failed");
-        qruntime::println!(
-            "  A read-only copy could not signal; the writable copy delivered badge 0x22"
-        );
-        qruntime::println!(
-            "  Lookup succeeded after rotating the CNode caps; revoke removed the derived caps"
-        );
+        // SAFETY: 根任务独占本示例建立的对象。
+        unsafe { demonstrate() };
     });
 }
 
@@ -42,6 +34,12 @@ unsafe fn demonstrate() {
             depth: 6,
         };
         let temp = setup.slots(4);
+        qruntime::println!(
+            "CPU{}  Find a Notification in a two-level capability table",
+            qruntime::cpuid()
+        );
+        qruntime::println!("  Path fields: top slot / guard / leaf slot");
+        qruntime::println!("  Install Notification at 1/2/0; move it to 1/2/1");
         cap::cnode_mint(
             &top_slot(1),
             &setup.path(leaf.value()),
@@ -57,6 +55,7 @@ unsafe fn demonstrate() {
         )
         .expect("mint badged notification into leaf");
         cap::cnode_move(&leaf_slot(1, 2, 1), &leaf_slot(1, 2, 0)).expect("move within leaf");
+        qruntime::println!("  Move leaf table to top slot 2 and set guard to 3");
         cap::cnode_mutate(&top_slot(2), &top_slot(1), CapData::cnode(3, 2))
             .expect("move leaf and change guard");
         // 用原 guard 和错误深度分别发起查询，再用正确路径复制能力。
@@ -73,21 +72,27 @@ unsafe fn demonstrate() {
             ),
             Err(Error::FailedLookup { is_source: true, reason: LookupError::DepthMismatch { .. } })
         ));
+        qruntime::println!("  Lookup 2/2/1: wrong guard. A one-bit path: too short");
         // 用更宽的掩码复制只读能力，观察写权限能否恢复。
         cap::cnode_copy(&setup.path(temp), &from_leaf, CapRights::READ).expect("remove Write");
+        qruntime::println!("  Lookup 2/3/1: found. Try signaling with a read-only copy");
         cap::cnode_copy(&setup.path(temp + 1), &setup.path(temp), CapRights::ALL)
             .expect("copy with a wider mask");
         cap::signal(Cap::from(temp + 1));
         assert_eq!(cap::try_wait(notification).value(), 0);
 
+        qruntime::println!("  No notification. Try again with a writable copy");
         cap::cnode_copy(&setup.path(temp + 2), &from_leaf, CapRights::WRITE)
             .expect("copy badged sender");
         cap::signal(Cap::from(temp + 2));
-        assert_eq!(cap::wait(Cap::from(temp + 1)).value(), 0x22);
+        let badge = cap::wait(Cap::from(temp + 1)).value();
+        assert_eq!(badge, 0x22);
+        qruntime::println!("  Receiver got badge {badge:#x}");
         cap::cnode_delete(&setup.path(temp + 2)).expect("delete sender copy");
 
         // 使用 CNode 轮换，保留两份 leaf 能力并分别设置 guard。
         cap::cnode_copy(&top_slot(3), &top_slot(2), CapRights::ALL).expect("copy leaf");
+        qruntime::println!("  Rotate leaf capabilities, then look up 2/1/1");
         cap::cnode_rotate(
             &top_slot(1),
             &top_slot(2),
@@ -96,15 +101,23 @@ unsafe fn demonstrate() {
             CapData::cnode(1, 2),
         )
         .expect("rotate leaf capabilities");
-        cap::cnode_copy(&setup.path(temp + 3), &leaf_slot(2, 1, 1), CapRights::WRITE)
+        let rotated = leaf_slot(2, 1, 1);
+        cap::cnode_copy(&setup.path(temp + 3), &rotated, CapRights::WRITE)
             .expect("resolve rotated leaf");
         cap::signal(Cap::from(temp + 3));
         assert_eq!(cap::wait(notification).value(), 0x22);
+        qruntime::println!("  Found the same Notification. Revoke its derived capabilities");
         cap::cnode_revoke(&setup.path(notification.value())).expect("revoke badged descendants");
-        assert!(matches!(
-            cap::cnode_copy(&setup.path(temp + 2), &leaf_slot(1, 3, 1), CapRights::ALL),
-            Err(Error::FailedLookup { is_source: true, .. })
-        ));
+        for path in &[rotated, leaf_slot(1, 3, 1)] {
+            assert_eq!(
+                cap::cnode_copy(&setup.path(temp + 2), path, CapRights::ALL),
+                Err(Error::FailedLookup {
+                    is_source: true,
+                    reason: LookupError::MissingCapability { bits_left: 0 },
+                }),
+            );
+        }
         assert_eq!(cap::try_wait(notification).value(), 0);
+        qruntime::println!("  Look up 2/1/1 again: the leaf slot is empty");
     }
 }

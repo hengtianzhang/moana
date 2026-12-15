@@ -22,16 +22,9 @@ static VISITED: AtomicU64 = AtomicU64::new(0);
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 根任务独占本核的调度域配置和示例工作线程。
-    unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: Domain 1 (10 ms) alternated with domain 0 (20 ms)",
-            qruntime::cpuid()
-        );
-        qruntime::println!(
-            "  The domain 1 worker ran only after its first and next windows opened"
-        );
+        // SAFETY: 根任务独占本示例建立的对象。
+        unsafe { demonstrate() };
     });
 }
 
@@ -56,6 +49,11 @@ unsafe fn demonstrate() {
         let window = rate.nanos_to_ticks_floor(duration).unwrap();
         cap::domain_schedule_configure(control, 0, 1, duration).expect("domain 1 window");
         cap::domain_schedule_configure(control, 1, 0, millis(20)).expect("domain 0 window");
+        qruntime::println!(
+            "CPU{}: Worker queued in domain 1; root runs in domain 0",
+            qruntime::cpuid()
+        );
+        qruntime::println!("  Start the cycle: domain 1 for 10 ms, domain 0 for 20 ms");
         let before = counter();
         cap::domain_schedule_set_start(control, 0).expect("select domain 1 entry");
         let after = counter();
@@ -63,6 +61,7 @@ unsafe fn demonstrate() {
         assert!(after - before >= window);
         check_window(before, after);
 
+        qruntime::println!("  Worker ran in the first domain 1 window. Wait for the next window");
         // 回到域 0 后发出新标记，等域 1 的下一窗口再观察。
         let between = counter();
         REQUESTED.store(2, Ordering::Release);
@@ -71,6 +70,7 @@ unsafe fn demonstrate() {
         }
         let resumed = counter();
         check_window(between, resumed);
+        qruntime::println!("  Worker ran again when domain 1 reopened");
         cap::tcb_suspend(thread).expect("stop domain worker");
     }
 }

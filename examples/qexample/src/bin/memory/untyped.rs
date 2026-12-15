@@ -18,6 +18,9 @@ fn main() {
             // SAFETY: CPU0 根线程独占 Untyped、目标能力槽和 IPC buffer。
             unsafe {
                 let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
+                qruntime::println!(
+                    "CPU0: Use raw memory (Untyped) to create kernel objects and frames"
+                );
                 private(&mut setup);
                 restricted(&mut setup, BootMemoryKind::Shared, u64::SZ_64K);
                 restricted(&mut setup, BootMemoryKind::Device, 0x0902_0000);
@@ -48,6 +51,9 @@ unsafe fn private(setup: &mut Setup) {
         assert_eq!(next_pa - first_pa, u64::SZ_16K);
         assert_eq!(next, aligned + u64::SZ_4K);
 
+        qruntime::println!(
+            "  Private RAM: Notification and three frames allocated; first frame at {first_pa:#x}"
+        );
         // 撤销子能力后重复同一批分配，检查是否回到原物理地址。
         cap::cnode_revoke(&setup.path(child.value())).expect("revoke child allocations");
         assert_eq!(retype(ObjectType::Notification, notification, 1, 0), small);
@@ -56,10 +62,7 @@ unsafe fn private(setup: &mut Setup) {
             cap::page_get_address(Cap::from(first)).expect("reused frame").value(),
             first_pa
         );
-        qruntime::println!(
-            "Private Untyped offsets: after Notification {small:#x}, aligned batch {aligned:#x}, next page {next:#x}"
-        );
-        qruntime::println!("  Revoke freed the aligned frame at {first_pa:#x} for reuse");
+        qruntime::println!("  Revoke and allocate again: reused the frame at {first_pa:#x}");
     }
 }
 
@@ -96,7 +99,7 @@ unsafe fn restricted(setup: &mut Setup, kind: BootMemoryKind, selector: u64) {
         let physical = cap::page_get_address(Cap::from(frame)).expect("frame physical address");
         assert_eq!(physical, region.range.start);
         qruntime::println!(
-            "{kind:?} Untyped: derived a child and Frame at {:#x}; Notification and PageTable rejected",
+            "  {kind:?} memory: rejected Notification and PageTable, allocated a frame at {:#x}",
             physical.value()
         );
     }

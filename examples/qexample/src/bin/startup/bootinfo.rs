@@ -20,8 +20,7 @@ fn main() {
 }
 
 fn print_bootinfo(info: &RootBootInfo, memory: &[BootMemory], spi_intids: &[u16]) {
-    line(format_args!("CPU{}  Boot information", info.cpuid));
-    line(format_args!("======================"));
+    line(format_args!("CPU{}  Root task boot information supplied by the kernel", info.cpuid));
     print_startup(info);
     print_caps(info);
     print_memory(memory);
@@ -89,10 +88,10 @@ fn print_caps(info: &RootBootInfo) {
 
 fn print_memory(memory: &[BootMemory]) {
     qruntime::println!();
-    line(format_args!("  Memory map  ({} regions)", memory.len()));
+    line(format_args!("  Physical memory grants ({} regions)", memory.len()));
     line(format_args!(
         "    {:<8} {:<14}  {:<15}  {:>12}  {:>7}",
-        "Type", "Start", "End (exclusive)", "Bytes", "Untyped"
+        "Type", "Start", "End (exclusive)", "Bytes", "Cap slot"
     ));
     for region in memory {
         let kind = match region.kind {

@@ -23,6 +23,10 @@ static mut WORKER_STACK: WorkerStack = WorkerStack([0; usize::SZ_4K]);
 
 #[moana_std::main]
 fn main() {
+    qruntime::print_in_cpu_order(demonstrate);
+}
+
+fn demonstrate() {
     // SAFETY: 根任务的启动参数指向有效的 RootBootInfo 及其内存尾表。
     let memory = unsafe { boot_info().memory() };
     let ram = memory
@@ -78,6 +82,10 @@ fn main() {
         .expect("configure worker budget");
         cap::sched_context_bind(sched, worker.into()).expect("bind worker budget");
         cap::fp_context_bind(fp, worker).expect("bind worker FP context");
+        qruntime::println!(
+            "CPU{}: Start a worker that panics without a custom handler",
+            qruntime::cpuid()
+        );
         cap::tcb_resume(worker).expect("start panic worker");
         fault::recv_fault(endpoint, reply).expect("receive worker fault")
     };
@@ -87,12 +95,9 @@ fn main() {
     assert_eq!((*pc, *address), (DEFAULT_PANIC_ADDRESS, DEFAULT_PANIC_ADDRESS));
     // SAFETY: 根线程收到工作线程的故障，挂起该线程并结束回复关系。
     unsafe { cap::tcb_suspend(worker) }.expect("stop faulted worker");
-    qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: default panic: instruction fault at {address:#x} (PC {pc:#x})",
-            qruntime::cpuid()
-        );
-    });
+    qruntime::println!(
+        "  Root caught an instruction fetch at unmapped {address:#x} and stopped the worker"
+    );
 }
 
 fn panic_worker() -> ! {

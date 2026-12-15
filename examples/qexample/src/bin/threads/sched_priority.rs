@@ -23,16 +23,9 @@ struct WorkerArgs {
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 本核独占新建的线程及其通知对象。
-    unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: Worker order was 1, 2; after swapping priorities it was 2, 1",
-            qruntime::cpuid()
-        );
-        qruntime::println!(
-            "  Authority capped at 100 could set 100, but requests for 150 were rejected"
-        );
+        // SAFETY: 根任务独占本示例建立的对象。
+        unsafe { demonstrate() };
     });
 }
 
@@ -65,6 +58,10 @@ unsafe fn demonstrate() {
 
         let low = Priority::from(100);
         let high = Priority::from(150);
+        qruntime::println!(
+            "CPU{}: Run two ready workers at priorities 100 and 150",
+            qruntime::cpuid()
+        );
         // 先降低授权 TCB 的控制上限，再尝试设置优先级。
         cap::tcb_set_mc_priority(limited, authority, low).expect("limit delegated authority");
         assert_eq!(
@@ -81,6 +78,7 @@ unsafe fn demonstrate() {
         cap::wait(done);
         assert_eq!(ORDER.swap(0, Ordering::AcqRel), 12);
 
+        qruntime::println!("  Worker 1 had priority 150: ran 1 then 2. Swap the priorities");
         // 让两个工作线程同时就绪后，交换优先级再观察顺序。
         for arg in &args {
             cap::signal(arg.gate);
@@ -90,6 +88,8 @@ unsafe fn demonstrate() {
         cap::wait(done);
         cap::wait(done);
         assert_eq!(ORDER.load(Ordering::Acquire), 21);
+        qruntime::println!("  Worker 2 had priority 150: ran 2 then 1");
+        qruntime::println!("  A delegated priority limit of 100 allowed 100 and rejected 150");
         for &worker in &workers {
             cap::tcb_suspend(worker).expect("stop priority worker");
         }

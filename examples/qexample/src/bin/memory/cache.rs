@@ -6,7 +6,7 @@
 #![no_std]
 #![cfg_attr(not(test), no_main)]
 
-use core::{array, ptr, slice};
+use core::{array, fmt, ptr, slice, str};
 
 use moana_std::boot::BootMemoryKind;
 use moana_std::cap::{self, Cap, CapRights, ObjectType, VmAttributes};
@@ -47,6 +47,8 @@ fn main() {
             // SAFETY: 核心独占代码测试页、设备和 DMA 缓冲区。
             unsafe {
                 let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
+                qruntime::println!("CPU0  Cache maintenance");
+                print_row("Check", "Operation", &format_args!("Observed"));
                 demonstrate(&mut setup);
                 demonstrate_dma(&mut setup);
             }
@@ -70,7 +72,8 @@ unsafe fn demonstrate(setup: &mut Setup) {
         assert_eq!(data.read_volatile(), 31);
         data.write_volatile(32);
         cap::page_clean_invalidate_data(frame, 0, bytes).expect("Frame clean+invalidate");
-        assert_eq!(data.read_volatile(), 32);
+        let frame_readback = data.read_volatile();
+        assert_eq!(frame_readback, 32);
 
         data.write_volatile(41);
         cap::vspace_clean_data(space, base, end).expect("VSpace clean");
@@ -78,7 +81,14 @@ unsafe fn demonstrate(setup: &mut Setup) {
         assert_eq!(data.read_volatile(), 41);
         data.write_volatile(42);
         cap::vspace_clean_invalidate_data(space, base, end).expect("VSpace clean+invalidate");
-        assert_eq!(data.read_volatile(), 42);
+        let vspace_readback = data.read_volatile();
+        assert_eq!(vspace_readback, 42);
+
+        print_row(
+            "Data cache",
+            "Write, clean and invalidate",
+            &format_args!("Read back {frame_readback} (Frame), {vspace_readback} (VSpace)"),
+        );
 
         // 写入第一版指令并同步，再把 Frame 改为可执行。
         let code = data.cast::<u32>();
@@ -87,7 +97,8 @@ unsafe fn demonstrate(setup: &mut Setup) {
         cap::page_unify_instruction(frame, 0, bytes).expect("Frame instruction unify");
         cap::page_map(frame, space, base, CapRights::READ, VmAttributes::DEFAULT)
             .expect("make code executable");
-        assert_eq!(execute(), 7);
+        let first = execute();
+        assert_eq!(first, 7);
 
         cap::page_map(frame, space, base, CapRights::READ | CapRights::WRITE, VmAttributes::UXN)
             .expect("make code writable");
@@ -96,9 +107,12 @@ unsafe fn demonstrate(setup: &mut Setup) {
         cap::vspace_unify_instruction(space, base, end).expect("VSpace instruction unify");
         cap::page_map(frame, space, base, CapRights::READ, VmAttributes::DEFAULT)
             .expect("make rewritten code executable");
-        assert_eq!(execute(), 19);
-        qruntime::println!(
-            "Frame and VSpace: cleaned and invalidated data; synchronized code returned 7, then 19"
+        let rewritten = execute();
+        assert_eq!(rewritten, 19);
+        print_row(
+            "Instruction cache",
+            "Rewrite and sync a function",
+            &format_args!("Returned {first} before, {rewritten} after"),
         );
     }
 }
@@ -118,7 +132,7 @@ unsafe fn demonstrate_dma(setup: &mut Setup) {
     let Some(region) = setup.memory.iter().find(|region| {
         region.kind == BootMemoryKind::Device && region.range.start.value() == FW_CFG_PA
     }) else {
-        qruntime::println!("fw_cfg DMA skipped: this boot configuration grants no device page");
+        print_row("DMA", "Read fw_cfg into RAM", &format_args!("Skipped: no fw_cfg device page"));
         return;
     };
     // SAFETY: CPU0 的启动配置独占 fw_cfg MMIO 页，DMA 仅写入示例分配的页。
@@ -162,9 +176,19 @@ unsafe fn demonstrate_dma(setup: &mut Setup) {
             assert!(counter() < deadline, "fw_cfg DMA did not complete");
         }
         cap::page_invalidate_data(frame, data_offset as u64, end).expect("read DMA result");
-        assert_eq!(slice::from_raw_parts(target, PAYLOAD.len()), PAYLOAD);
-        qruntime::println!("  fw_cfg DMA: received moana-dma");
+        let received = slice::from_raw_parts(target, PAYLOAD.len());
+        assert_eq!(received, PAYLOAD);
+        let text = str::from_utf8(received).expect("UTF-8 DMA payload");
+        print_row(
+            "DMA",
+            "fw_cfg writes directly to RAM",
+            &format_args!("CPU read {text:?} after invalidation"),
+        );
     }
+}
+
+fn print_row(check: &str, operation: &str, observed: &fmt::Arguments<'_>) {
+    qruntime::println!("  {check:<18}  {operation:<29}  {observed}");
 }
 
 unsafe fn file_selector() -> u16 {

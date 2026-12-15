@@ -20,17 +20,13 @@ const STACK: u64 = u64::SZ_16M;
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 配置和启动两个受控线程，所有映射均由根线程保活。
-    let (first, second) = unsafe { demonstrate() };
     qruntime::print_in_cpu_order(|| {
-        qruntime::println!(
-            "CPU{}: virtual address {DATA:#x} reads {first:#x} in the first VSpace and {second:#x} in the second",
-            qruntime::cpuid()
-        );
+        // SAFETY: 根任务独占本示例建立的对象。
+        unsafe { demonstrate() };
     });
 }
 
-unsafe fn demonstrate() -> (u64, u64) {
+unsafe fn demonstrate() {
     // SAFETY: 两个线程只访问映射的入口、独占栈和数据页。
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
@@ -45,8 +41,11 @@ unsafe fn demonstrate() -> (u64, u64) {
         // 两个隔离线程共用入口所在的物理代码页。
         let code_slot = setup.info.image_frames.start + (code - text) / u64::SZ_4K;
 
-        let mut results = [0; 2];
-        for (index, (value, result)) in [0x1122, 0x3344].iter().zip(&mut results).enumerate() {
+        qruntime::println!(
+            "CPU{}: Map different pages at the same virtual address {DATA:#x}",
+            qruntime::cpuid()
+        );
+        for (index, &value) in [0x1122, 0x3344].iter().enumerate() {
             let space = setup.object(ObjectType::VSpace, 0);
             cap::asid_pool_assign(pool, space).expect("assign ASID");
             let copy = setup.slots(1);
@@ -64,7 +63,7 @@ unsafe fn demonstrate() -> (u64, u64) {
             cap::cnode_copy(&setup.path(alias), &setup.path(frame.value()), rw).expect("copy data");
             setup.map(Cap::from(alias), space, DATA, rw, VmAttributes::UXN);
             let data = ptr::with_exposed_provenance_mut::<u64>(usize::try_from(local).unwrap());
-            data.write_volatile(*value);
+            data.write_volatile(value);
             data.add(1).write_volatile(0);
             data.add(2).write_volatile(done.value());
 
@@ -81,13 +80,17 @@ unsafe fn demonstrate() -> (u64, u64) {
             })
             .expect("configure isolated worker");
             setup.bind_timeslice(worker);
+            qruntime::println!(
+                "  Address space {}: mapped a page holding {value:#x}; start worker",
+                index + 1
+            );
             cap::tcb_resume(worker).expect("start isolated worker");
             cap::wait(done);
-            *result = data.add(1).read_volatile();
-            assert_eq!(*result, *value);
+            let read = data.add(1).read_volatile();
+            assert_eq!(read, value);
+            qruntime::println!("  Worker {} read {read:#x} from {DATA:#x}", index + 1);
             cap::tcb_suspend(worker).expect("stop isolated worker");
         }
-        (results[0], results[1])
     }
 }
 
