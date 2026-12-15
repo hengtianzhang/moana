@@ -178,9 +178,7 @@ Evtstrm => CapabilityDef { id: "features.evtstrm", status: Status::Implemented,
 //
 //
 // kernel:
-// aarch64_fpsimd_aes 选择 AES 的逐核启动检查及用户可用能力处理；硬件检测和判断逻辑实现在内核中。
-// aarch64_fpsimd 负责基础 FP 检查、访问授权及共用状态管理；ASIMD 由 aarch64_fpsimd_asimd 检查，
-// 要求的能力缺失时停止启动。
+// 目标通过 CPU_CAP.has_aes 选择该能力。内核逐核校验，能力缺失时停止启动。
 // 沿用 FP/ASIMD 的 V0–V31、FPCR、FPSR 状态管理，保证任务切换、抢占及跨核迁移时状态隔离。
 // AES 没有独立的任务寄存器存档，也无需单独的 AES 使能寄存器；不向普通 softfloat 内核代码追加 +aes。
 // 状态存储提前准备，切换路径不分配；采用惰性 FPSIMD 管理时，首次使用路径的异常处理开销仍需计入。
@@ -189,13 +187,11 @@ Evtstrm => CapabilityDef { id: "features.evtstrm", status: Status::Implemented,
 // user:
 // 通过密码库、AES intrinsic 或汇编组织轮运算、密钥扩展和工作模式；
 // 开启指令特性不会自动把普通软件算法替换成硬件 AES。
-// 无需自行配置特权寄存器；依赖内核完成访问授权和寄存器状态管理。
-// 本配置采用静态选择，运行前必须满足 AES 和 PMULL 条件；
-// 只有 AES 而没有 PMULL 的 CPU 不能使用此全局 +aes 配置。
+// 用户态通过 HWCAP_AES 选择指令路径，运行线程须绑定 FP 上下文。
 // 算法实现仍须用已知答案测试核验正确性，并评估具体负载的吞吐和延迟；
 // 硬件指令支持不等于完整算法已正确实现。
-Aes => CapabilityDef { id: "features.aes", status: Status::Unimplemented,
- requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_AES"), user: Implementation::constant("FPSIMD_AES") },
+Aes => CapabilityDef { id: "features.aes", status: Status::Implemented,
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hwcap:
 // HWCAP_PMULL
@@ -217,10 +213,7 @@ Aes => CapabilityDef { id: "features.aes", status: Status::Unimplemented,
 //
 //
 // kernel:
-// aarch64_fpsimd_pmull 选择 PMULL 的逐核启动检查及用户可用能力处理；
-// 硬件检测和判断逻辑实现在内核中。
-// aarch64_fpsimd 负责基础 FP 检查、访问授权及共用状态管理；ASIMD 由 aarch64_fpsimd_asimd 检查，
-// 要求的能力缺失时停止启动。
+// 目标通过 CPU_CAP.has_pmull 选择该能力。内核逐核校验，能力缺失时停止启动。
 // 沿用 FP/ASIMD 的 V0–V31、FPCR、FPSR 状态管理，保证任务切换、抢占及跨核迁移时状态隔离。
 // PMULL 没有独立的任务寄存器存档，也无需单独的 PMULL 使能寄存器；
 // 不向普通 softfloat 内核代码追加 +aes。
@@ -232,10 +225,10 @@ Aes => CapabilityDef { id: "features.aes", status: Status::Unimplemented,
 // 完整的 GHASH 等算法还需软件组织分块运算与多项式约简。
 // 普通整数乘法不是无进位乘法；开启该编译特性不会自动把任意软件算法替换成 PMULL，
 // 也不会自动完成 AES 加解密。
-// 无需自行配置特权寄存器；本配置采用静态选择，运行前必须满足 AES、PMULL 和内核 FPSIMD 支持条件。
+// 用户态通过 HWCAP_PMULL 选择指令路径，运行线程须绑定 FP 上下文。
 // 算法实现须用已知答案测试核验正确性，并测量具体负载的吞吐和延迟；指令可用不代表完整算法已验证。
-Pmull => CapabilityDef { id: "features.pmull", status: Status::Unimplemented,
- requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_PMULL"), user: Implementation::constant("FPSIMD_PMULL") },
+Pmull => CapabilityDef { id: "features.pmull", status: Status::Implemented,
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hwcap:
 // HWCAP_SHA1
@@ -251,8 +244,8 @@ Pmull => CapabilityDef { id: "features.pmull", status: Status::Unimplemented,
 //
 //
 // kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
+// 目标通过 CPU_CAP.has_sha1 选择该能力。内核逐核校验，能力缺失时停止启动。
+// 复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复。
 // 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
 // 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
 //
@@ -260,8 +253,8 @@ Pmull => CapabilityDef { id: "features.pmull", status: Status::Unimplemented,
 // user:
 // 用 SHA1C/SHA1P/SHA1M、SHA1H 及消息扩展指令实现 SHA-1 压缩轮；填充、
 // 分块和完整摘要流程仍由软件完成。
-Sha1 => CapabilityDef { id: "features.sha1", status: Status::Unimplemented,
- requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SHA1"), user: Implementation::constant("FPSIMD_SHA1") },
+Sha1 => CapabilityDef { id: "features.sha1", status: Status::Implemented,
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hwcap:
 // HWCAP_SHA2
@@ -277,8 +270,8 @@ Sha1 => CapabilityDef { id: "features.sha1", status: Status::Unimplemented,
 //
 //
 // kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
+// 目标通过 CPU_CAP.has_sha2 选择该能力。内核逐核校验，能力缺失时停止启动。
+// 复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复。
 // 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
 // 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
 //
@@ -286,8 +279,8 @@ Sha1 => CapabilityDef { id: "features.sha1", status: Status::Unimplemented,
 // user:
 // 用 SHA256H/SHA256H2、SHA256SU0/SHA256SU1 实现 SHA-256 压缩及消息扩展；
 // 输入分块与完整摘要流程仍由软件完成。
-Sha2 => CapabilityDef { id: "features.sha2", status: Status::Unimplemented,
- requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SHA2"), user: Implementation::constant("FPSIMD_SHA2") },
+Sha2 => CapabilityDef { id: "features.sha2", status: Status::Implemented,
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hwcap:
 // HWCAP_CRC32

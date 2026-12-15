@@ -104,14 +104,14 @@ capabilities! {
     Evtstrm(has_evtstrm, hwcap = 2, when_enabled),
     /// `AArch64` 用户态 `AES` 指令能力，提供 `AESE`、`AESD`、`AESMC`、`AESIMC` 等轮运算；
     /// 完整加解密算法由软件组织，`PMULL` 能力单独定义。
-    Aes(has_aes, hwcap = 3),
+    Aes(has_aes, hwcap = 3, when_enabled),
     /// `AArch64` 用户态 64 位多项式无进位长乘法，提供 `PMULL`/`PMULL2` 的 64×64→128 位运算，
     /// 常用于 `GCM` 的 `GHASH` 等算法；不等同于普通整数乘法或 `AES` 轮运算。
-    Pmull(has_pmull, hwcap = 4),
+    Pmull(has_pmull, hwcap = 4, when_enabled),
     /// `SHA`-1 指令
-    Sha1(has_sha1, hwcap = 5),
+    Sha1(has_sha1, hwcap = 5, when_enabled),
     /// `SHA`-256 指令
-    Sha2(has_sha2, hwcap = 6),
+    Sha2(has_sha2, hwcap = 6, when_enabled),
     /// `CRC32`/`CRC32C`
     Crc32(has_crc32, hwcap = 7, when_enabled),
     /// `LSE` 原子指令

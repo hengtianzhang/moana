@@ -171,7 +171,7 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
     }
 
     let blockers: Vec<_> = target.unimplemented_capabilities().collect();
-    assert_eq!(blockers.first(), Some(&(0, Capability::Aes)));
+    assert_eq!(blockers.first(), Some(&(0, Capability::GicPrioMasking)));
     for capability in [Capability::Erratum843419, Capability::ErratumA53835769] {
         assert!(blockers.contains(&(0, capability)));
         assert!(!blockers.contains(&(1, capability)));
@@ -186,7 +186,10 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
         assert!(blockers.contains(&(group, Capability::ErratumRk3399Gic)));
         assert!(blockers.contains(&(group, Capability::MitigationSls)));
     }
-    assert_eq!(id.spec().build_plan().unwrap_err(), ConfigError::Unimplemented(Capability::Aes));
+    assert_eq!(
+        id.spec().build_plan().unwrap_err(),
+        ConfigError::Unimplemented(Capability::GicPrioMasking)
+    );
 }
 
 #[test]
@@ -341,6 +344,10 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                 Capability::Fp
                     | Capability::Asimd
                     | Capability::Evtstrm
+                    | Capability::Aes
+                    | Capability::Pmull
+                    | Capability::Sha1
+                    | Capability::Sha2
                     | Capability::Crc32
                     | Capability::Atomics
                     | Capability::Gicv3

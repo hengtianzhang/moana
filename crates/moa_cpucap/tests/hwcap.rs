@@ -28,6 +28,10 @@ fn user_hwcap_exposes_only_baseline_and_enabled_supported_capabilities() {
     };
     assert_eq!(base.user_hwcap(), [0x3, 0, 0]);
     assert_eq!(CpuCap { has_evtstrm: true, ..base }.user_hwcap(), [0x7, 0, 0]);
+    assert_eq!(CpuCap { has_aes: true, ..base }.user_hwcap(), [0xb, 0, 0]);
+    assert_eq!(CpuCap { has_pmull: true, ..base }.user_hwcap(), [0x13, 0, 0]);
+    assert_eq!(CpuCap { has_sha1: true, ..base }.user_hwcap(), [0x23, 0, 0]);
+    assert_eq!(CpuCap { has_sha2: true, ..base }.user_hwcap(), [0x43, 0, 0]);
     assert_eq!(CpuCap { has_crc32: true, ..base }.user_hwcap(), [0x83, 0, 0]);
     assert_eq!(CpuCap { has_atomics: true, ..base }.user_hwcap(), [0x103, 0, 0]);
 }

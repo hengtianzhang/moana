@@ -30,11 +30,22 @@ fn check_fp_asimd_and_gicv3_interface<C: KernelConfig>() -> Result<()> {
 
 #[inline(always)]
 fn check_instruction_set_extensions<C: KernelConfig>() -> Result<()> {
-    if C::CPU_CAP.has_crc32 || C::CPU_CAP.has_atomics || C::CPU_CAP.has_tlb_range {
+    if C::CPU_CAP.has_aes
+        || C::CPU_CAP.has_crc32
+        || C::CPU_CAP.has_atomics
+        || C::CPU_CAP.has_pmull
+        || C::CPU_CAP.has_sha1
+        || C::CPU_CAP.has_sha2
+        || C::CPU_CAP.has_tlb_range
+    {
         let isar0 = Isar0::read();
-        let valid = (!C::CPU_CAP.has_crc32 || isar0.has_crc32)
-            && (!C::CPU_CAP.has_atomics || isar0.has_atomics)
-            && (!C::CPU_CAP.has_tlb_range || isar0.has_tlb_range);
+        let valid = (!C::CPU_CAP.has_aes || isar0.has_aes())
+            && (!C::CPU_CAP.has_crc32 || isar0.has_crc32())
+            && (!C::CPU_CAP.has_atomics || isar0.has_atomics())
+            && (!C::CPU_CAP.has_pmull || isar0.has_pmull())
+            && (!C::CPU_CAP.has_sha1 || isar0.has_sha1())
+            && (!C::CPU_CAP.has_sha2 || isar0.has_sha2())
+            && (!C::CPU_CAP.has_tlb_range || isar0.has_tlb_range());
         return valid.then_some(()).ok_or(KernelBootStatus::CPU_CAP_MISMATCH);
     }
     Ok(())

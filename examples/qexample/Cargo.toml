@@ -53,6 +53,10 @@ path = "src/bin/startup/panic_default.rs"
 
 # CPU 能力
 [[bin]]
+name = "aes"
+path = "src/bin/cpu/aes.rs"
+
+[[bin]]
 name = "atomics"
 path = "src/bin/cpu/atomics.rs"
 
@@ -63,6 +67,18 @@ path = "src/bin/cpu/crc32.rs"
 [[bin]]
 name = "evtstrm"
 path = "src/bin/cpu/evtstrm.rs"
+
+[[bin]]
+name = "pmull"
+path = "src/bin/cpu/pmull.rs"
+
+[[bin]]
+name = "sha1"
+path = "src/bin/cpu/sha1.rs"
+
+[[bin]]
+name = "sha2"
+path = "src/bin/cpu/sha2.rs"
 
 # 能力空间与虚拟内存
 [[bin]]

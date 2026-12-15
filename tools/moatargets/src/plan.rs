@@ -393,12 +393,16 @@ fn boot_constants(
 ) -> Vec<ConstItem> {
     let platform = target.parameters;
     let cpu_cap = CpuCap {
+        has_aes: has(Capability::Aes),
         has_atomics: has(Capability::Atomics),
         has_cache_dic: has(Capability::CacheDic),
         has_cache_idc: has(Capability::CacheIdc),
         has_crc32: has(Capability::Crc32),
         has_evtstrm: has(Capability::Evtstrm),
         has_gicv3: has(Capability::Gicv3),
+        has_pmull: has(Capability::Pmull),
+        has_sha1: has(Capability::Sha1),
+        has_sha2: has(Capability::Sha2),
         has_tlb_range: has(Capability::TlbRange),
         ..CpuCap::NONE
     };
@@ -574,7 +578,7 @@ mod tests {
                 ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
             },
             CoreGroup {
-                enable: &[Capability::Crc32, Capability::Aes, Capability::Pmull],
+                enable: &[Capability::Crc32, Capability::Pmuv3],
                 ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
             },
         ];
@@ -583,17 +587,17 @@ mod tests {
         target.core_groups = CORE_GROUPS;
         target.cpus = TWO_GROUP_CPUS;
         target.validate().unwrap();
-        assert!(target.unimplemented_capabilities().any(|entry| entry == (1, Capability::Aes)));
+        assert!(target.unimplemented_capabilities().any(|entry| entry == (1, Capability::Pmuv3)));
         assert_eq!(
             BuildPlan::new(&target).unwrap_err(),
-            ConfigError::Unimplemented(Capability::Aes)
+            ConfigError::Unimplemented(Capability::Pmuv3)
         );
     }
 
     #[test]
     fn heterogeneous_plan_outputs_follow_each_core_group() {
         const A72: CoreGroup = CoreGroup {
-            enable: &[Capability::Crc32],
+            enable: &[Capability::Crc32, Capability::Aes, Capability::Sha1],
             ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
         };
         const CORE_GROUPS: &[CoreGroup] = &[A72, CoreGroup {
@@ -610,6 +614,8 @@ mod tests {
                 Capability::Atomics,
                 Capability::CacheDic,
                 Capability::Evtstrm,
+                Capability::Pmull,
+                Capability::Sha2,
                 Capability::TlbRange,
             ],
             kernel_codegen: &[Codegen::Crc, Codegen::Lse],
@@ -629,9 +635,13 @@ mod tests {
         };
         assert!(first_cap.has_gicv3 && second_cap.has_gicv3);
         assert!(first_cap.has_crc32 && second_cap.has_crc32);
+        assert!(first_cap.has_aes && !second_cap.has_aes);
         assert!(!first_cap.has_atomics && second_cap.has_atomics);
         assert!(!first_cap.has_cache_dic && second_cap.has_cache_dic);
         assert!(!first_cap.has_evtstrm && second_cap.has_evtstrm);
+        assert!(!first_cap.has_pmull && second_cap.has_pmull);
+        assert!(first_cap.has_sha1 && !second_cap.has_sha1);
+        assert!(!first_cap.has_sha2 && second_cap.has_sha2);
         assert!(!first_cap.has_tlb_range && second_cap.has_tlb_range);
         // ASID 位宽按组生成。
         assert_eq!(value(first, "ASID_BITS"), ConstValue::U8(16));

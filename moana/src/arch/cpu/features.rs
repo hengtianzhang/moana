@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 本核报告的硬件能力，用于验证内核启动配置。
 
+use moa_types::newtype;
+
 use crate::arch::regs;
 
 /// `ID_AA64PFR0_EL1` 报告的处理器能力。
@@ -22,24 +24,60 @@ impl Pfr0 {
     }
 }
 
-/// `ID_AA64ISAR0_EL1` 报告的指令集扩展。
-pub(crate) struct Isar0 {
-    pub(crate) has_crc32: bool,
-    pub(crate) has_atomics: bool,
-    pub(crate) has_tlb_range: bool,
+newtype! {
+    /// `ID_AA64ISAR0_EL1` 的指令集扩展字段。
+    pub(crate) struct Isar0(u64);
 }
 
 impl Isar0 {
+    const AES_SHIFT: u32 = 4;
+    const SHA1_SHIFT: u32 = 8;
+    const SHA2_SHIFT: u32 = 12;
+    const CRC32_SHIFT: u32 = 16;
+    const ATOMICS_SHIFT: u32 = 20;
+    const TLB_SHIFT: u32 = 56;
+
+    const AES: u64 = 1;
+    const AES_PMULL: u64 = 2;
+    const SHA256: u64 = 1;
+    const SHA256_SHA512: u64 = 2;
+    const TLB_RANGE: u64 = 2;
+
     #[inline]
     pub(crate) fn read() -> Self {
-        const TLB_SHIFT: u32 = 56;
-        const TLB_RANGE: u64 = 2;
-        let isar0 = regs::id_aa64isar0_el1();
-        Self {
-            has_crc32: (isar0 >> 16) & 0xf == 1,
-            has_atomics: matches!((isar0 >> 20) & 0xf, 2 | 3),
-            has_tlb_range: (isar0 >> TLB_SHIFT) & 0xf == TLB_RANGE,
-        }
+        Self::from(regs::id_aa64isar0_el1())
+    }
+
+    pub(crate) const fn has_aes(self) -> bool {
+        matches!(self.field(Self::AES_SHIFT), Self::AES | Self::AES_PMULL)
+    }
+
+    pub(crate) const fn has_pmull(self) -> bool {
+        self.field(Self::AES_SHIFT) == Self::AES_PMULL
+    }
+
+    pub(crate) const fn has_sha1(self) -> bool {
+        self.field(Self::SHA1_SHIFT) == 1
+    }
+
+    pub(crate) const fn has_sha2(self) -> bool {
+        matches!(self.field(Self::SHA2_SHIFT), Self::SHA256 | Self::SHA256_SHA512)
+    }
+
+    pub(crate) const fn has_crc32(self) -> bool {
+        self.field(Self::CRC32_SHIFT) == 1
+    }
+
+    pub(crate) const fn has_atomics(self) -> bool {
+        matches!(self.field(Self::ATOMICS_SHIFT), 2 | 3)
+    }
+
+    pub(crate) const fn has_tlb_range(self) -> bool {
+        self.field(Self::TLB_SHIFT) == Self::TLB_RANGE
+    }
+
+    const fn field(self, shift: u32) -> u64 {
+        (self.value() >> shift) & 0xf
     }
 }
 
@@ -100,5 +138,24 @@ impl Ctr {
     /// L1 指令缓存是否按物理地址索引和标记。
     pub(crate) const fn icache_pipt(&self) -> bool {
         (self.raw >> 14) & 3 == 3
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Isar0;
+
+    #[test]
+    fn sha_extensions_follow_their_own_fields() {
+        for (sha1, sha2, expected) in [
+            (0, 0, (false, false)),
+            (1, 0, (true, false)),
+            (0, 1, (false, true)),
+            (1, 2, (true, true)),
+            (2, 3, (false, false)),
+        ] {
+            let isar0 = Isar0::from((sha1 << Isar0::SHA1_SHIFT) | (sha2 << Isar0::SHA2_SHIFT));
+            assert_eq!((isar0.has_sha1(), isar0.has_sha2()), expected);
+        }
     }
 }
