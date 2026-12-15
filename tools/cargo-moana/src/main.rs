@@ -4,10 +4,12 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use cargo_moana::{Kind, create};
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Arg, Args, Command, CommandFactory, FromArgMatches, Parser, Subcommand};
+use moascaffold::{Assets, Kind, create};
 use moatargets::TargetId;
+
+include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
 #[derive(Subcommand)]
 enum Task {
@@ -111,7 +113,8 @@ fn run() -> io::Result<()> {
     let Cargo::Moana(args) = Cargo::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     let Task::New { path, example, target } = args.task;
     let kind = if example { Kind::Examples(target) } else { Kind::Project(target) };
-    create(&path, kind, args.local.as_deref(), !args.no_git, EXAMPLE_ASSETS)
+    let assets = Assets::embedded(FILES);
+    create(&path, kind, args.local.as_deref(), !args.no_git, &assets, EXAMPLE_ASSETS)
 }
 
 fn main() -> ExitCode {

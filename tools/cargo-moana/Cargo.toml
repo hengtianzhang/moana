@@ -7,23 +7,16 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 description = "Moana 示例工程与项目脚手架"
-include = ["/assets/", "/build.rs", "/README.md", "/src/", "/templates/"]
+include = ["/assets/", "/build.rs", "/README.md", "/src/"]
 
 [dependencies]
-moa_align.workspace = true
-moa_boot.workspace = true
-moa_sizes.workspace = true
-
-moaqemu.workspace = true
+moascaffold.workspace = true
 moatargets.workspace = true
-moaterm.workspace = true
 
 clap.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 
 [build-dependencies]
-toml.workspace = true
+moascaffold.workspace = true
 
 [lints]
 workspace = true

@@ -47,11 +47,11 @@ moa_sec_macros = { path = "macros/moa_sec_macros", version = "0.10", default-fea
 moana_std = { path = "moana_std", version = "0.10", default-features = false }
 
 # tools
-cargo-moana = { path = "tools/cargo-moana", version = "0.10", default-features = false }
 moalinker = { path = "tools/moalinker", version = "0.10", default-features = false }
 moalinker_ldr = { path = "tools/moalinker_ldr", version = "0.10", default-features = false }
 moalinker_std = { path = "tools/moalinker_std", version = "0.10", default-features = false }
 moaqemu = { path = "tools/moaqemu", version = "0.10", default-features = false }
+moascaffold = { path = "tools/moascaffold", version = "0.10", default-features = false }
 moatargets = { path = "tools/moatargets", version = "0.10", default-features = false }
 moaterm = { path = "tools/moaterm", version = "0.10", default-features = false }
 

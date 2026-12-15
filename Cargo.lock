@@ -69,15 +69,8 @@ name = "cargo-moana"
 version = "0.10.0"
 dependencies = [
  "clap",
- "moa_align",
- "moa_boot",
- "moa_sizes",
- "moaqemu",
+ "moascaffold",
  "moatargets",
- "moaterm",
- "serde",
- "serde_json",
- "toml",
 ]
 
 [[package]]
@@ -513,6 +506,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "moascaffold"
+version = "0.10.0"
+dependencies = [
+ "clap",
+ "moa_align",
+ "moa_boot",
+ "moa_sizes",
+ "moaqemu",
+ "moatargets",
+ "moaterm",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "moatargets"
 version = "0.10.0"
 dependencies = [
@@ -880,9 +889,9 @@ dependencies = [
 name = "xtask"
 version = "0.10.0"
 dependencies = [
- "cargo-moana",
  "clap",
  "httpdate",
+ "moascaffold",
  "moatargets",
  "moaterm",
  "serde",

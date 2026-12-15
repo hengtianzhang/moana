@@ -143,9 +143,11 @@ pub fn exit(attr: TokenStream, input: TokenStream) -> TokenStream {
 
         const _: fn(i32) -> ! = #name;
 
-        #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = ""))]
         const _: () = {
-            #[unsafe(export_name = "__moana_user_exit")]
+            #[cfg_attr(
+                all(target_arch = "aarch64", target_os = "none", target_abi = ""),
+                unsafe(export_name = "__moana_user_exit")
+            )]
             fn #wrapper(#code: i32) -> ! {
                 (#name as fn(i32) -> !)(#code)
             }
@@ -182,9 +184,11 @@ pub fn panic(attr: TokenStream, input: TokenStream) -> TokenStream {
 
             const _: fn(&#info_type<'_>) -> ! = #name;
 
-            #[cfg(all(target_arch = "aarch64", target_os = "none", target_abi = ""))]
             #[cold]
-            #[unsafe(export_name = "__moana_user_panic")]
+            #[cfg_attr(
+                all(target_arch = "aarch64", target_os = "none", target_abi = ""),
+                unsafe(export_name = "__moana_user_panic")
+            )]
             fn #wrapper(#info: &#info_type<'_>) -> ! {
                 (#name as fn(&#info_type<'_>) -> !)(#info)
             }

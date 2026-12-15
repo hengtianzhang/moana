@@ -10,13 +10,10 @@ use std::process::Command;
 use moaqemu::Qemu;
 use moatargets::{BuildConfig, Scope, TargetId};
 
+use crate::assets::Assets;
 use crate::board::{Board, PROJECT_APP_RAM};
-use crate::example::{self, BuildTarget, ExampleConfig, ExampleTarget};
-use crate::package;
-
-include!(concat!(env!("OUT_DIR"), "/assets.rs"));
-
-include!(concat!(env!("OUT_DIR"), "/examples.rs"));
+use crate::example::{self, BuildTarget, ExampleConfig, ExampleGroup, ExampleTarget};
+use crate::{catalog, package};
 
 const KERNEL: &str = include_str!("../templates/kernel.rs");
 const KERNEL_BUILD: &str = include_str!("../templates/kernel_build.rs");
@@ -58,6 +55,7 @@ pub fn create(
     kind: Kind,
     local: Option<&Path>,
     git: bool,
+    assets: &Assets<'_>,
     example_assets: &[(&str, &[u8])],
 ) -> io::Result<()> {
     let target = kind.target();
@@ -68,13 +66,15 @@ pub fn create(
         .map_err(|error| Error::other(format!("target {}: {error}", target.name())))?;
     let local = local.map(Path::canonicalize).transpose()?;
     let build = &board.qemu.target.build;
-    let manifest = workspace(kind, build, local.as_deref())?;
+    let manifest = workspace(kind, build, local.as_deref(), assets)?;
+    let catalog =
+        if matches!(kind, Kind::Examples(_)) { catalog::read(assets)? } else { Vec::new() };
     init_directory(path)?;
     if git {
         init_git(path)?;
     }
     let output = Output { root: path, refresh: false };
-    write_workspace(&output, kind, &board, &manifest)?;
+    write_workspace(&output, kind, &board, &manifest, assets, &catalog)?;
     if matches!(kind, Kind::Examples(_)) {
         for &(name, bytes) in example_assets {
             output.write_bytes(name, bytes)?;
@@ -84,9 +84,14 @@ pub fn create(
     Ok(())
 }
 
-pub(crate) fn refresh_examples(repo: &Path, target_dir: &Path) -> io::Result<PathBuf> {
+pub(crate) fn refresh_examples(
+    repo: &Path,
+    target_dir: &Path,
+    assets: &Assets<'_>,
+    catalog: &[ExampleGroup],
+) -> io::Result<PathBuf> {
     let mut layout = DefaultHasher::new();
-    for (file, _) in FILES {
+    for (file, _) in assets.files().filter(|(file, _)| *file != "workspace.toml") {
         file.hash(&mut layout);
     }
     for id in example::targets() {
@@ -97,9 +102,9 @@ pub(crate) fn refresh_examples(repo: &Path, target_dir: &Path) -> io::Result<Pat
     let default = TargetId::QemuVirtCortexA53Up;
     let kind = Kind::Examples(default);
     let board = Board::new(default)?;
-    let manifest = workspace(kind, &board.qemu.target.build, Some(repo))?;
+    let manifest = workspace(kind, &board.qemu.target.build, Some(repo), assets)?;
     let output = Output { root: &root, refresh: true };
-    write_workspace(&output, kind, &board, &manifest)?;
+    write_workspace(&output, kind, &board, &manifest, assets, catalog)?;
     Ok(root)
 }
 
@@ -108,11 +113,13 @@ fn write_workspace(
     kind: Kind,
     board: &Board,
     manifest: &str,
+    assets: &Assets<'_>,
+    catalog: &[ExampleGroup],
 ) -> io::Result<()> {
     output.write("Cargo.toml", manifest)?;
     output.write(".gitignore", "/target\n")?;
     for file in [".editorconfig", ".gitattributes", "rust-toolchain.toml"] {
-        output.write(file, asset(file))?;
+        output.write(file, assets.get(file)?)?;
     }
     output.write(".cargo/config.toml", CARGO_CONFIG)?;
     let is_example = matches!(kind, Kind::Examples(_));
@@ -128,7 +135,7 @@ fn write_workspace(
         for id in example::targets() {
             writeln!(loader, "board-{} = []", example::short_target(id)).unwrap();
         }
-        for (name, _) in EXAMPLES.iter().flat_map(|(_, items)| *items) {
+        for (name, _) in catalog.iter().flat_map(|group| &group.items) {
             writeln!(loader, "example-{name} = []").unwrap();
         }
     }
@@ -138,11 +145,11 @@ fn write_workspace(
         &format!("{LOADER_BUILD}\nconst LOAD_ADDRESS: u64 = {:#x};\n", Qemu::KERNEL_LOAD_ADDRESS),
     )?;
     match kind {
-        Kind::Examples(target) => examples(output, target),
+        Kind::Examples(target) => examples(output, target, assets, catalog),
         Kind::Project(_) => {
             image_sources(output, board, "kernel/src/main.rs", "loader/src/main.rs", false)?;
             output.write("xtask/src/targets.rs", &target_source(board))?;
-            project(output, board)
+            project(output, board, assets)
         },
     }
 }
@@ -208,15 +215,8 @@ impl Output<'_> {
     }
 }
 
-fn asset(name: &str) -> &'static str {
-    FILES
-        .iter()
-        .find_map(|(key, text)| (*key == name).then_some(*text))
-        .unwrap_or_else(|| panic!("missing bundled file {name}"))
-}
-
-fn copy_tree(output: &Output<'_>, source: &str, dest: &str) -> io::Result<()> {
-    for (path, text) in FILES {
+fn copy_tree(output: &Output<'_>, assets: &Assets<'_>, source: &str, dest: &str) -> io::Result<()> {
+    for (path, text) in assets.files() {
         let Some(file) = path.strip_prefix(source).and_then(|tail| tail.strip_prefix('/')) else {
             continue;
         };
@@ -260,19 +260,18 @@ fn xtask(output: &Output<'_>, examples: bool) -> io::Result<()> {
     output.write("xtask/src/package.rs", PACKAGE)
 }
 
-fn examples(output: &Output<'_>, target: TargetId) -> io::Result<()> {
-    copy_tree(output, "examples/qruntime", "crates/qruntime")?;
-    copy_tree(output, "examples/qsupport", "crates/qsupport")?;
-    copy_tree(output, "examples/qexample", "user")?;
+fn examples(
+    output: &Output<'_>,
+    target: TargetId,
+    assets: &Assets<'_>,
+    catalog: &[ExampleGroup],
+) -> io::Result<()> {
+    copy_tree(output, assets, "examples/qruntime", "crates/qruntime")?;
+    copy_tree(output, assets, "examples/qsupport", "crates/qsupport")?;
+    copy_tree(output, assets, "examples/qexample", "user")?;
     xtask(output, true)?;
     output.write("xtask/src/example.rs", EXAMPLE_RUNNER)?;
-    output.write(
-        "xtask/src/catalog.rs",
-        concat!(
-            "//! 来自示例入口注释的目录。\n\n",
-            include_str!(concat!(env!("OUT_DIR"), "/examples.rs"))
-        ),
-    )?;
+    output.write("xtask/catalog.json", &serde_json::to_string_pretty(catalog)?)?;
     example_images(output, target)?;
     output.write("README.md", include_str!("../templates/examples.md"))
 }
@@ -317,16 +316,17 @@ fn example_images(output: &Output<'_>, default: TargetId) -> io::Result<()> {
     output.write("xtask/targets.json", &serde_json::to_string_pretty(&config)?)
 }
 
-fn project(output: &Output<'_>, board: &Board) -> io::Result<()> {
-    output.write("rustfmt.toml", asset("rustfmt.toml"))?;
-    output.write("clippy.toml", asset("clippy.toml"))?;
+fn project(output: &Output<'_>, board: &Board, assets: &Assets<'_>) -> io::Result<()> {
+    output.write("rustfmt.toml", assets.get("rustfmt.toml")?)?;
+    output.write("clippy.toml", assets.get("clippy.toml")?)?;
     xtask(output, false)?;
     for name in ["root", "apps"] {
         output.write(
             &format!("user/{name}/Cargo.toml"),
             &member(name, "moana_std.workspace = true", "moalinker_std.workspace = true"),
         )?;
-        let build = asset("examples/qexample/build.rs")
+        let build = assets
+            .get("examples/qexample/build.rs")?
             .replace("生成示例根任务的链接脚本", "生成用户程序的链接脚本");
         output.write(&format!("user/{name}/build.rs"), &build)?;
     }
@@ -362,7 +362,12 @@ fn target_source(board: &Board) -> String {
     source
 }
 
-fn workspace(kind: Kind, build: &BuildConfig, local: Option<&Path>) -> io::Result<String> {
+fn workspace(
+    kind: Kind,
+    build: &BuildConfig,
+    local: Option<&Path>,
+    assets: &Assets<'_>,
+) -> io::Result<String> {
     let members = match kind {
         Kind::Examples(_) => "[\"crates/*\", \"kernel\", \"loader\", \"user\", \"xtask\"]",
         Kind::Project(_) => "[\"kernel\", \"loader\", \"user/root\", \"user/apps\", \"xtask\"]",
@@ -373,7 +378,8 @@ fn workspace(kind: Kind, build: &BuildConfig, local: Option<&Path>) -> io::Resul
         env!("CARGO_PKG_RUST_VERSION"),
     );
     dependencies(&mut result, kind, local)?;
-    writeln!(result, "\n{LINTS}").unwrap();
+    let lints = workspace_lints(assets.get("workspace.toml")?);
+    writeln!(result, "\n{}", lints.trim()).unwrap();
     let p = &build.release;
     writeln!(result,
         "\n[profile.release]\nopt-level = {}\ndebug = {}\nsplit-debuginfo = {:?}\nstrip = {:?}\ndebug-assertions = {}\noverflow-checks = {}\npanic = {:?}\nlto = {:?}\nincremental = {}\ncodegen-units = {}\ntrim-paths = {:?}",
@@ -381,6 +387,21 @@ fn workspace(kind: Kind, build: &BuildConfig, local: Option<&Path>) -> io::Resul
         p.panic, p.lto, p.incremental, p.codegen_units, p.trim_paths
     ).unwrap();
     Ok(result)
+}
+
+fn workspace_lints(manifest: &str) -> String {
+    let mut lints = String::new();
+    let mut in_lints = false;
+    for line in manifest.split_inclusive('\n') {
+        let header = line.trim_start();
+        if header.starts_with('[') {
+            in_lints = header.starts_with("[workspace.lints.");
+        }
+        if in_lints {
+            lints.push_str(line);
+        }
+    }
+    lints
 }
 
 fn dependencies(result: &mut String, kind: Kind, local: Option<&Path>) -> io::Result<()> {

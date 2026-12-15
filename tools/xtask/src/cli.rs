@@ -5,8 +5,8 @@
 
 use std::fmt;
 
-use cargo_moana::ExampleArgs;
 use clap::{Args, Parser, Subcommand};
+use moascaffold::ExampleArgs;
 
 /// 格式化参数，`fmt` 与 `verify` 共用。
 #[derive(Clone, Copy, Args)]

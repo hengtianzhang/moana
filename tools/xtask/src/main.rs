@@ -14,8 +14,8 @@ mod workspace;
 use std::path::Path;
 use std::process::ExitCode;
 
-use cargo_moana::run_repository_example;
 use clap::Parser;
+use moascaffold::run_repository_example;
 use moaterm::Runner;
 
 use crate::cli::{Cli, Cmd};

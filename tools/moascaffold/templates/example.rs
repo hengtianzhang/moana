@@ -81,7 +81,11 @@ pub(crate) struct Workspace {
     pub(crate) user_assets: PathBuf,
 }
 
-type Catalog<'a> = [(&'a str, &'a [(&'a str, &'a str)])];
+#[derive(Deserialize, Serialize)]
+pub(crate) struct ExampleGroup {
+    pub(crate) title: String,
+    pub(crate) items: Vec<(String, String)>,
+}
 
 struct Build<'a> {
     root: &'a Path,
@@ -109,7 +113,7 @@ impl Build<'_> {
 pub(crate) fn execute(
     args: &ExampleArgs,
     verbose: bool,
-    catalog: &Catalog<'_>,
+    catalog: &[ExampleGroup],
     workspace: impl FnOnce() -> io::Result<Workspace>,
 ) -> bool {
     match try_execute(args, verbose, catalog, workspace) {
@@ -124,13 +128,13 @@ pub(crate) fn execute(
 fn try_execute(
     args: &ExampleArgs,
     verbose: bool,
-    catalog: &Catalog<'_>,
+    catalog: &[ExampleGroup],
     workspace: impl FnOnce() -> io::Result<Workspace>,
 ) -> io::Result<bool> {
     if args.list {
-        for (category, items) in catalog {
-            println!("{category}");
-            for (name, description) in *items {
+        for group in catalog {
+            println!("{}", group.title);
+            for (name, description) in &group.items {
                 println!("  {name:<22} {description}");
             }
             println!();
@@ -138,7 +142,7 @@ fn try_execute(
         return Ok(true);
     }
     let name = args.example.replace('-', "_");
-    if !catalog.iter().flat_map(|(_, items)| *items).any(|(entry, _)| *entry == name) {
+    if !catalog.iter().flat_map(|group| &group.items).any(|(entry, _)| *entry == name) {
         return Err(Error::other(format!(
             "unknown example {:?}. Use --list to see the available examples.",
             args.example
