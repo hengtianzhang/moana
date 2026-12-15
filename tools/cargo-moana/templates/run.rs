@@ -32,7 +32,8 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let Task::Run(args) = cli.task;
     if example::execute(&args, cli.verbose, catalog::EXAMPLES, || {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("..").canonicalize()
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").canonicalize()?;
+        Ok(example::Workspace { user_assets: root.join("user/assets"), root })
     }) {
         ExitCode::SUCCESS
     } else {

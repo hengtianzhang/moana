@@ -48,6 +48,10 @@ enum Cargo {
 const QEMU_PREFIX: &str = "qemu-virt-cortex-";
 const DEFAULT_TARGET: &str = "a53-up";
 
+// 示例数据由发布的命令行程序携带。仓库运行器打包时直接读取工作树。
+const EXAMPLE_ASSETS: &[(&str, &[u8])] =
+    &[("user/assets/apppkg/message.txt", include_bytes!("../assets/apppkg-message.txt"))];
+
 fn target_parser() -> impl TypedValueParser<Value = TargetId> {
     let values = TargetId::ALL.iter().copied().map(|target| {
         let name = target.name();
@@ -107,7 +111,7 @@ fn run() -> io::Result<()> {
     let Cargo::Moana(args) = Cargo::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     let Task::New { path, example, target } = args.task;
     let kind = if example { Kind::Examples(target) } else { Kind::Project(target) };
-    create(&path, kind, args.local.as_deref(), !args.no_git)
+    create(&path, kind, args.local.as_deref(), !args.no_git, EXAMPLE_ASSETS)
 }
 
 fn main() -> ExitCode {

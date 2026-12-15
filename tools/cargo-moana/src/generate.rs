@@ -49,9 +49,17 @@ impl Kind {
 
 /// 生成独立的 Moana workspace。
 ///
+/// `example_assets` 以生成的工作区为根目录，仅写入示例工程。
+///
 /// # Errors
 /// 目标或本地仓库无效、输出目录非空、写入失败或 Git 初始化失败时返回错误。
-pub fn create(path: &Path, kind: Kind, local: Option<&Path>, git: bool) -> io::Result<()> {
+pub fn create(
+    path: &Path,
+    kind: Kind,
+    local: Option<&Path>,
+    git: bool,
+    example_assets: &[(&str, &[u8])],
+) -> io::Result<()> {
     let target = kind.target();
     if matches!(kind, Kind::Examples(_)) && Qemu::for_target(target).is_none() {
         return Err(Error::other(format!("{} is not a QEMU example target", target.name())));
@@ -67,6 +75,11 @@ pub fn create(path: &Path, kind: Kind, local: Option<&Path>, git: bool) -> io::R
     }
     let output = Output { root: path, refresh: false };
     write_workspace(&output, kind, &board, &manifest)?;
+    if matches!(kind, Kind::Examples(_)) {
+        for &(name, bytes) in example_assets {
+            output.write_bytes(name, bytes)?;
+        }
+    }
     println!("Created workspace at {}", path.display());
     Ok(())
 }
@@ -179,14 +192,18 @@ struct Output<'a> {
 
 impl Output<'_> {
     fn write(&self, file: &str, content: &str) -> io::Result<()> {
+        self.write_bytes(file, content.as_bytes())
+    }
+
+    fn write_bytes(&self, file: &str, bytes: &[u8]) -> io::Result<()> {
         let path = self.root.join(file);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
         if self.refresh {
-            package::write_if_changed(&path, content.as_bytes())
+            package::write_if_changed(&path, bytes)
         } else {
-            File::create_new(path)?.write_all(content.as_bytes())
+            File::create_new(path)?.write_all(bytes)
         }
     }
 }

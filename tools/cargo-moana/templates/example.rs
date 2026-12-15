@@ -76,6 +76,11 @@ pub(crate) struct ExampleConfig {
     pub(crate) targets: Vec<ExampleTarget>,
 }
 
+pub(crate) struct Workspace {
+    pub(crate) root: PathBuf,
+    pub(crate) user_assets: PathBuf,
+}
+
 type Catalog<'a> = [(&'a str, &'a [(&'a str, &'a str)])];
 
 struct Build<'a> {
@@ -105,7 +110,7 @@ pub(crate) fn execute(
     args: &ExampleArgs,
     verbose: bool,
     catalog: &Catalog<'_>,
-    workspace: impl FnOnce() -> io::Result<PathBuf>,
+    workspace: impl FnOnce() -> io::Result<Workspace>,
 ) -> bool {
     match try_execute(args, verbose, catalog, workspace) {
         Ok(success) => success,
@@ -120,7 +125,7 @@ fn try_execute(
     args: &ExampleArgs,
     verbose: bool,
     catalog: &Catalog<'_>,
-    workspace: impl FnOnce() -> io::Result<PathBuf>,
+    workspace: impl FnOnce() -> io::Result<Workspace>,
 ) -> io::Result<bool> {
     if args.list {
         for (category, items) in catalog {
@@ -139,9 +144,9 @@ fn try_execute(
             args.example
         )));
     }
-    let root = workspace()?;
+    let workspace = workspace()?;
     let config: ExampleConfig =
-        serde_json::from_reader(File::open(root.join("xtask/targets.json"))?)?;
+        serde_json::from_reader(File::open(workspace.root.join("xtask/targets.json"))?)?;
     let selected = match args.target {
         Some(id) => short_target(id),
         None => config.default_target.as_str(),
@@ -151,10 +156,15 @@ fn try_execute(
         .iter()
         .find(|target| target.name == selected)
         .ok_or_else(|| Error::other(format!("workspace has no QEMU target {selected:?}")))?;
-    run(&root, target, &name, verbose)
+    run(&workspace, target, &name, verbose)
 }
 
-fn run(root: &Path, target: &ExampleTarget, example: &str, verbose: bool) -> io::Result<bool> {
+fn run(
+    workspace: &Workspace,
+    target: &ExampleTarget,
+    example: &str,
+    verbose: bool,
+) -> io::Result<bool> {
     let cpus = target.cpus;
     match example {
         "shared_memory" | "cpu_hotplug" if cpus < 2 => {
@@ -165,6 +175,7 @@ fn run(root: &Path, target: &ExampleTarget, example: &str, verbose: bool) -> io:
         },
         _ => {},
     }
+    let root = &workspace.root;
     let output_root = cargo::target_directory(root)?.join("moana");
     let output = output_root.join(&target.name).join(example);
     fs::create_dir_all(&output)?;
@@ -196,7 +207,7 @@ fn run(root: &Path, target: &ExampleTarget, example: &str, verbose: bool) -> io:
 
     let kernel_elf = build.artifact(&target.kernel.triple, &kernel_bin);
     let user_elf = build.artifact(&target.user.triple, example);
-    let fixture = root.join("user/assets/apppkg/message.txt");
+    let fixture = workspace.user_assets.join("apppkg/message.txt");
     let with_app = example == "apppkg";
     let packages = Step::action("package", "boot", move || {
         package::write_kernel(&kernel_pkg, &kernel_elf, &user_elf, cpus)?;

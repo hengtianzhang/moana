@@ -27,6 +27,7 @@ pub fn run_repository_example(repo: &Path, args: &ExampleArgs, verbose: bool) ->
     example::execute(args, verbose, generate::EXAMPLES, || {
         let repo = repo.canonicalize()?;
         let target_dir = cargo::target_directory(&repo)?;
-        generate::refresh_examples(&repo, &target_dir)
+        let root = generate::refresh_examples(&repo, &target_dir)?;
+        Ok(example::Workspace { root, user_assets: repo.join("examples/qexample/assets") })
     })
 }
