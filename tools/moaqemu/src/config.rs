@@ -107,6 +107,7 @@ impl Qemu {
             TargetId::QemuVirtCortexA53 => Some(profiles::A53),
             TargetId::QemuVirtCortexA72 => Some(profiles::A72),
             TargetId::QemuVirtCortexA76 => Some(profiles::A76),
+            TargetId::QemuVirtCortexA76NoCap => Some(profiles::A76_NOCAP),
             _ => None,
         }
     }

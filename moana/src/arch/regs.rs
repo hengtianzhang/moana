@@ -4,7 +4,7 @@
 /// 定义内核在 EL1 读取本核系统寄存器的函数。
 macro_rules! read_register {
     ($reg:ident $(, $vis:vis)?) => {
-        #[inline]
+        #[inline(always)]
         $($vis)? fn $reg() -> u64 {
             cfg_select! {
                 all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
@@ -35,3 +35,5 @@ read_register!(clidr_el1, pub(super));
 read_register!(esr_el1, pub(super));
 read_register!(far_el1, pub(super));
 read_register!(tcr_el1, pub(super));
+read_register!(cntkctl_el1, pub(super));
+read_register!(sctlr_el1, pub(super));

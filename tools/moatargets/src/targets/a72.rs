@@ -33,7 +33,7 @@ pub(crate) const A72: TargetSpec = TargetSpec {
         dma_cache_alignment_bytes: None,
     },
     irqchip: qemu_gicv3::<CPU_COUNT>(),
-    enable: &[Capability::Gicv3],
+    enable: &[Capability::Gicv3, Capability::GicPrioMasking, Capability::GicRelaxedSync],
     core_groups: &[CoreGroup {
         model: CpuModel::CortexA72,
         parameters: CoreParameters {
@@ -47,7 +47,15 @@ pub(crate) const A72: TargetSpec = TargetSpec {
             icache_maintenance_step_bytes: u32::SZ_64,
             dcache_maintenance_step_bytes: u32::SZ_64,
         },
-        enable: &[Capability::Crc32],
+        enable: &[
+            Capability::Evtstrm,
+            Capability::Aes,
+            Capability::Pmull,
+            Capability::Sha1,
+            Capability::Sha2,
+            Capability::Crc32,
+            Capability::Pmuv3,
+        ],
         kernel_codegen: &[Codegen::Crc],
         user_codegen: &[Codegen::Crc],
     }],

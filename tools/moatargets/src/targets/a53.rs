@@ -8,6 +8,9 @@ use crate::{
     TargetSpec, TranslationMode,
 };
 
+// 处理器表覆盖 QEMU 可配置的核数上限。
+const CPU_COUNT: usize = 8;
+
 /// QEMU virt 的单簇 Cortex-A53 配置，使用 `GICv2`。
 pub(crate) const A53: TargetSpec = TargetSpec {
     name: "qemu-virt-cortex-a53",
@@ -36,9 +39,21 @@ pub(crate) const A53: TargetSpec = TargetSpec {
             icache_maintenance_step_bytes: u32::SZ_64,
             dcache_maintenance_step_bytes: u32::SZ_64,
         },
-        enable: &[Capability::Crc32],
+        enable: &[
+            Capability::Evtstrm,
+            Capability::Aes,
+            Capability::Pmull,
+            Capability::Sha1,
+            Capability::Sha2,
+            Capability::Crc32,
+            Capability::Pmuv3,
+        ],
         kernel_codegen: &[Codegen::Crc],
         user_codegen: &[Codegen::Crc],
     }],
-    cpus: &Cpu::sequential::<8>(),
+    cpus: &Cpu::sequential::<CPU_COUNT>(),
 };
+
+/// QEMU virt 的单核 Cortex-A53 配置。
+pub(crate) const A53_UP: TargetSpec =
+    TargetSpec { name: "qemu-virt-cortex-a53-up", cpus: &Cpu::sequential::<1>(), ..A53 };

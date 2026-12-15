@@ -140,6 +140,8 @@ catalog! {
     QemuVirtCortexA72 => targets::A72,
     /// QEMU Cortex-A76，使用 `GICv3`。
     QemuVirtCortexA76 => targets::A76,
+    /// QEMU Cortex-A76 的基础能力配置。
+    QemuVirtCortexA76NoCap => targets::A76_NOCAP,
     /// `Rockchip` `RK3399` 实体平台的六核配置。
     Rk3399 => targets::RK3399,
 }

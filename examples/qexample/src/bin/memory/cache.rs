@@ -1,7 +1,7 @@
-//! 演示通过 Frame 或 `VSpace` 清理、失效缓存并同步指令。
+//! 演示通过 `Frame` 和 `VSpace` 清理、失效数据缓存，并同步新写入的指令。
 //!
-//! 执行两版刚写入的指令，分别得到 7 和 19。
-//! 授予 `fw_cfg` 设备页时，还读取 `opt/moana/cache` 中的 DMA 数据。
+//! 分别通过两种接口校验数据范围两端的内容，以及改写代码后的返回值。
+//! 提供 `fw_cfg` 设备页时，还演示 DMA 传输前后的缓存维护。
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -63,31 +63,40 @@ unsafe fn demonstrate(setup: &mut Setup) {
         let space = Setup::vspace();
         let frame = setup.page(base);
         let data = ptr::with_exposed_provenance_mut::<u64>(BASE);
-        let bytes = size_of::<u64>() as u64;
+        let bytes = u64::SZ_256;
         let end = base + bytes;
+        let tail = data.add(usize::SZ_256 / size_of::<u64>() - 1);
 
         data.write_volatile(31);
+        tail.write_volatile(71);
         cap::page_clean_data(frame, 0, bytes).expect("Frame clean");
         cap::page_invalidate_data(frame, 0, bytes).expect("Frame invalidate");
         assert_eq!(data.read_volatile(), 31);
+        assert_eq!(tail.read_volatile(), 71);
         data.write_volatile(32);
+        tail.write_volatile(72);
         cap::page_clean_invalidate_data(frame, 0, bytes).expect("Frame clean+invalidate");
         let frame_readback = data.read_volatile();
         assert_eq!(frame_readback, 32);
+        assert_eq!(tail.read_volatile(), 72);
 
         data.write_volatile(41);
+        tail.write_volatile(81);
         cap::vspace_clean_data(space, base, end).expect("VSpace clean");
         cap::vspace_invalidate_data(space, base, end).expect("VSpace invalidate");
         assert_eq!(data.read_volatile(), 41);
+        assert_eq!(tail.read_volatile(), 81);
         data.write_volatile(42);
+        tail.write_volatile(82);
         cap::vspace_clean_invalidate_data(space, base, end).expect("VSpace clean+invalidate");
         let vspace_readback = data.read_volatile();
         assert_eq!(vspace_readback, 42);
+        assert_eq!(tail.read_volatile(), 82);
 
         print_row(
             "Data cache",
-            "Write, clean and invalidate",
-            &format_args!("Read back {frame_readback} (Frame), {vspace_readback} (VSpace)"),
+            "Clean and invalidate a range",
+            &format_args!("{bytes} bytes via Frame and VSpace, both ends checked"),
         );
 
         // 写入第一版指令并同步，再把 Frame 改为可执行。

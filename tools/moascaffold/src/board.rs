@@ -29,6 +29,11 @@ impl Board {
         let qemu = Qemu::for_target(target).ok_or_else(|| {
             Error::other(format!("no QEMU board configuration for {}", target.name()))
         })?;
+        Self::from_qemu(&qemu)
+            .map_err(|error| Error::other(format!("target {}: {error}", target.name())))
+    }
+
+    fn from_qemu(qemu: &Qemu) -> io::Result<Self> {
         qemu.validate_run(qemu.cpus.default, qemu.memory_mib.default).map_err(Error::other)?;
         let mut spec = qemu.target;
         let cpus = &spec.cpus[..qemu.cpus.default];
@@ -46,7 +51,7 @@ impl Board {
         let affinities: Vec<_> = cpus.iter().map(|cpu| cpu.mpidr_affinity).collect();
         let loader =
             spec.loader_plan(&affinities, LoaderRequirements::default()).map_err(Error::other)?;
-        Ok(Self { qemu, core, loader, cpus })
+        Ok(Self { qemu: *qemu, core, loader, cpus })
     }
 
     pub(crate) fn kernel_source(&self, examples: bool) -> String {
@@ -185,14 +190,27 @@ fn cpu_devices(source: &mut String, cpu: usize, examples: bool) {
 #[cfg(test)]
 mod tests {
     use moa_boot::{GicV3Config, IrqchipConfig};
-    use moatargets::{ConstValue, TargetId};
+    use moaqemu::Qemu;
+    use moatargets::{Capability, ConstValue, CoreGroup, TargetId};
 
     use super::Board;
 
     #[test]
     fn generated_gicr_tables_match_qemu_cpu_topology() {
-        for id in [TargetId::QemuVirtCortexA72, TargetId::QemuVirtCortexA76] {
-            let board = Board::new(id).unwrap();
+        const A72: TargetId = TargetId::QemuVirtCortexA72;
+        const A76: TargetId = TargetId::QemuVirtCortexA76;
+        const CASES: &[(TargetId, &[CoreGroup])] = &[
+            (A72, &[CoreGroup { enable: &[Capability::Crc32], ..A72.spec().core_groups[0] }]),
+            (A76, &[CoreGroup {
+                enable: &[Capability::Crc32, Capability::Atomics],
+                ..A76.spec().core_groups[0]
+            }]),
+        ];
+        for &(id, groups) in CASES {
+            let mut qemu = Qemu::for_target(id).unwrap();
+            qemu.target.enable = &[Capability::Gicv3];
+            qemu.target.core_groups = groups;
+            let board = Board::from_qemu(&qemu).unwrap();
             let IrqchipConfig::GicV3(config) = &board.qemu.target.irqchip else {
                 panic!("expected GICv3 for {}", id.name());
             };

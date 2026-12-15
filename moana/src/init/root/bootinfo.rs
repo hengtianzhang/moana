@@ -4,13 +4,13 @@
 use moa_boot::BootInfo;
 use moa_sizes::Sizes;
 use moa_uapi::{
-    BootMemory, BootMemoryKind, BootTable, HwCap, IpcBuffer, ObjectType, PhysAddr, PhysRange,
+    BootMemory, BootMemoryKind, BootTable, IpcBuffer, ObjectType, PhysAddr, PhysRange,
     RootBootInfo, UntypedOp,
 };
 
 use super::cap::MappingSlots;
 use crate::arch;
-use crate::config::{CpuCap, KernelConfig};
+use crate::config::KernelConfig;
 use crate::init::memblock::Memblock;
 use crate::init::paging::RootPages;
 use crate::kernel::CapabilitySlot;
@@ -51,18 +51,6 @@ fn memory_regions(
     count
 }
 
-/// 本核启动校验通过后可向 EL0 通告的能力。
-const fn user_hwcap(cap: &CpuCap) -> [u64; HwCap::WORDS] {
-    let mut hwcap = HwCap::Fp.word_mask() | HwCap::Asimd.word_mask();
-    if cap.has_crc32 {
-        hwcap |= HwCap::Crc32.word_mask();
-    }
-    if cap.has_atomics {
-        hwcap |= HwCap::Atomics.word_mask();
-    }
-    [hwcap, 0, 0]
-}
-
 /// 从栈区上界向下紧排启动信息，保持初始 SP 对齐。
 #[moa_sec_macros::init]
 fn bootinfo_offset(bytes: usize) -> Option<usize> {
@@ -95,7 +83,7 @@ pub(super) unsafe fn prepare_bootinfo<C: KernelConfig>(
         cpu_count: u64::from(boot.cpus.count),
         app_package: boot.app_package,
         dma_cache_alignment: C::DMA_CACHE_ALIGNMENT,
-        hwcap: const { user_hwcap(&C::CPU_CAP) },
+        hwcap: const { C::CPU_CAP.user_hwcap() },
         image_frames: mappings.image_frames,
         stack_frames: mappings.stack_frames,
         page_tables: mappings.page_tables,
@@ -144,7 +132,7 @@ mod tests {
     use moa_sizes::Sizes;
     use moa_uapi::{BootMemoryKind, PhysRange};
 
-    use super::{CpuCap, Memblock, bootinfo_offset, memory_regions, user_hwcap};
+    use super::{Memblock, bootinfo_offset, memory_regions};
     use crate::arch::RAM_WINDOW_SIZE;
 
     #[test]
@@ -186,13 +174,5 @@ mod tests {
             assert_eq!(kind, BootMemoryKind::Private);
         });
         assert_eq!(count, 1);
-    }
-
-    #[test]
-    fn user_hwcap_adds_only_enabled_and_supported_extensions_to_the_abi() {
-        let base = CpuCap { has_gicv3: true, has_sve: true, ..CpuCap::NONE };
-        assert_eq!(user_hwcap(&base), [0x3, 0, 0]);
-        assert_eq!(user_hwcap(&CpuCap { has_crc32: true, ..base }), [0x83, 0, 0]);
-        assert_eq!(user_hwcap(&CpuCap { has_atomics: true, ..base }), [0x103, 0, 0]);
     }
 }

@@ -62,8 +62,10 @@ fn qemu_targets_have_expected_cache_settings() {
         TargetId::QemuVirtCortexA53Up,
         TargetId::QemuVirtCortexA72,
         TargetId::QemuVirtCortexA76,
+        TargetId::QemuVirtCortexA76NoCap,
     ] {
-        let target = id.spec().build_plan().unwrap().target();
+        let target = id.spec();
+        target.validate().unwrap();
         assert_eq!(target.parameters.va_bits, 48);
         assert_eq!(target.parameters.dma_cache_alignment_bytes, None, "{}", target.name);
         for &core in target.core_groups {
@@ -80,6 +82,64 @@ fn qemu_targets_have_expected_cache_settings() {
                 target.name
             );
             assert!(!target.has(core, Capability::CacheDic), "{}", target.name);
+        }
+    }
+}
+
+#[test]
+fn a76_nocap_builds_with_only_baseline_capabilities() {
+    let target = TargetId::QemuVirtCortexA76NoCap.spec();
+    let plan = target.build_plan().unwrap();
+    let core = plan.core_groups().next().unwrap();
+    let enabled: Vec<_> = Capability::ALL.iter().copied().filter(|&cap| core.has(cap)).collect();
+    assert_eq!(enabled, [
+        Capability::Fp,
+        Capability::Asimd,
+        Capability::Gicv3,
+        Capability::CacheGeometry
+    ]);
+    assert!(core.core_group().kernel_codegen.is_empty());
+    assert!(core.core_group().user_codegen.is_empty());
+}
+
+#[test]
+fn qemu_targets_select_reported_capabilities_and_require_implementations() {
+    for id in [
+        TargetId::QemuVirtCortexA53,
+        TargetId::QemuVirtCortexA53Up,
+        TargetId::QemuVirtCortexA72,
+        TargetId::QemuVirtCortexA76,
+    ] {
+        let target = id.spec();
+        let [core] = target.core_groups else { panic!("expected one core group") };
+        for capability in [
+            Capability::Evtstrm,
+            Capability::Aes,
+            Capability::Pmull,
+            Capability::Sha1,
+            Capability::Sha2,
+            Capability::Pmuv3,
+        ] {
+            assert!(target.has(*core, capability), "{}: {capability:?}", target.name);
+        }
+        for capability in [
+            Capability::Fphp,
+            Capability::Asimdhp,
+            Capability::Asimddp,
+            Capability::Lrcpc,
+            Capability::Pan,
+            Capability::HwAf,
+            Capability::HwDbm,
+        ] {
+            assert_eq!(target.has(*core, capability), core.model == CpuModel::CortexA76);
+        }
+        for capability in [Capability::GicPrioMasking, Capability::GicRelaxedSync] {
+            assert_eq!(target.has(*core, capability), target.irqchip.version() == 3);
+        }
+        if let Some((_, blocker)) = target.unimplemented_capabilities().next() {
+            assert_eq!(target.build_plan().unwrap_err(), ConfigError::Unimplemented(blocker));
+        } else {
+            target.build_plan().unwrap();
         }
     }
 }
@@ -111,16 +171,22 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
     }
 
     let blockers: Vec<_> = target.unimplemented_capabilities().collect();
-    assert_eq!(blockers.first(), Some(&(0, Capability::Evtstrm)));
-    assert!(blockers.contains(&(0, Capability::Erratum843419)));
-    assert!(!blockers.contains(&(1, Capability::Erratum843419)));
-    for group in 0..2 {
-        assert!(blockers.contains(&(group, Capability::ErratumRk3399Gic)));
+    assert_eq!(blockers.first(), Some(&(0, Capability::Aes)));
+    for capability in [Capability::Erratum843419, Capability::ErratumA53835769] {
+        assert!(blockers.contains(&(0, capability)));
+        assert!(!blockers.contains(&(1, capability)));
     }
-    assert_eq!(
-        id.spec().build_plan().unwrap_err(),
-        ConfigError::Unimplemented(Capability::Evtstrm)
-    );
+    assert!(!blockers.contains(&(0, Capability::MitigationV3a)));
+    assert!(blockers.contains(&(1, Capability::MitigationV3a)));
+    for group in 0..2 {
+        assert!(target.has(target.core_groups[group], Capability::Evtstrm));
+        assert!(!blockers.contains(&(group, Capability::Evtstrm)));
+        assert!(blockers.contains(&(group, Capability::GicPrioMasking)));
+        assert!(blockers.contains(&(group, Capability::GicRelaxedSync)));
+        assert!(blockers.contains(&(group, Capability::ErratumRk3399Gic)));
+        assert!(blockers.contains(&(group, Capability::MitigationSls)));
+    }
+    assert_eq!(id.spec().build_plan().unwrap_err(), ConfigError::Unimplemented(Capability::Aes));
 }
 
 #[test]
@@ -274,6 +340,7 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                 capability,
                 Capability::Fp
                     | Capability::Asimd
+                    | Capability::Evtstrm
                     | Capability::Crc32
                     | Capability::Atomics
                     | Capability::Gicv3

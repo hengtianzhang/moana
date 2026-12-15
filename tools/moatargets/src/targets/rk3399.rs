@@ -20,10 +20,17 @@ const CPUS: &[Cpu] = &[
 /// CPU 拓扑、缓存行、GICv3 和 PSCI 通道参考 [Linux 设备树]。
 /// 系统计数器频率参考 [TF-A 平台定义]。
 /// Cortex-A72 的 Spectre-v4 和 BHB 缓解参考 [TF-A Cortex-A72 实现]。
+/// Cortex-A53 r0p3 及更新修订依赖固件在复位时应用 855873 规避。
+/// [TF-A RK3399 构建配置]默认启用该规避。
+///
+/// GIC 优先级屏蔽依赖固件提供可用的安全配置，参见 [Linux RK3399 规避]。
+/// 同步优化只在优先级屏蔽生效且 `ICC_CTLR_EL1.PMHE=0` 时使用。
 ///
 /// [Linux 设备树]: https://github.com/torvalds/linux/blob/v7.0/arch/arm64/boot/dts/rockchip/rk3399-base.dtsi
+/// [Linux RK3399 规避]: https://github.com/torvalds/linux/blob/v7.0/drivers/irqchip/irq-gic-v3.c#L168-L190
 /// [TF-A 平台定义]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/plat/rockchip/rk3399/rk3399_def.h
 /// [TF-A Cortex-A72 实现]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/lib/cpus/aarch64/cortex_a72.S
+/// [TF-A RK3399 构建配置]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/plat/rockchip/rk3399/platform.mk
 pub(crate) const RK3399: TargetSpec = TargetSpec {
     name: "rk3399",
     build: AARCH64,
@@ -41,7 +48,12 @@ pub(crate) const RK3399: TargetSpec = TargetSpec {
         PhysAddr::from(0xfee0_0000),
         &GicV3Config::contiguous_redistributors::<{ CPUS.len() }>(PhysAddr::from(0xfef0_0000)),
     )),
-    enable: &[Capability::Gicv3, Capability::ErratumRk3399Gic],
+    enable: &[
+        Capability::Gicv3,
+        Capability::GicPrioMasking,
+        Capability::GicRelaxedSync,
+        Capability::ErratumRk3399Gic,
+    ],
     core_groups: &[
         CoreGroup {
             model: CpuModel::CortexA53,
@@ -54,9 +66,11 @@ pub(crate) const RK3399: TargetSpec = TargetSpec {
                 Capability::Sha2,
                 Capability::Crc32,
                 Capability::Pmuv3,
-                // 目标配置涵盖仍受此勘误影响的修订版，须使用链接器规避。
+                // 保守覆盖仍受 843419 和 835769 影响的修订。
                 Capability::Erratum843419,
+                Capability::ErratumA53835769,
                 Capability::MitigationV1,
+                Capability::MitigationSls,
             ],
             kernel_codegen: &[Codegen::Crc],
             user_codegen: USER_CODEGEN,
@@ -74,8 +88,10 @@ pub(crate) const RK3399: TargetSpec = TargetSpec {
                 Capability::Pmuv3,
                 Capability::MitigationV1,
                 Capability::MitigationV2,
+                Capability::MitigationV3a,
                 Capability::MitigationV4,
                 Capability::MitigationBhb,
+                Capability::MitigationSls,
             ],
             kernel_codegen: &[Codegen::Crc],
             user_codegen: USER_CODEGEN,

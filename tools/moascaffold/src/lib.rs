@@ -34,7 +34,8 @@ pub fn run_repository_example(repo: &Path, args: &ExampleArgs, verbose: bool) ->
         let catalog = catalog::read(&assets)?;
         Ok(example::execute(args, verbose, &catalog, || {
             let target_dir = cargo::target_directory(&repo)?;
-            let root = generate::refresh_examples(&repo, &target_dir, &assets, &catalog)?;
+            let root =
+                generate::refresh_examples(&repo, &target_dir, args.target, &assets, &catalog)?;
             Ok(example::Workspace { root, user_assets: repo.join("examples/qexample/assets") })
         }))
     };

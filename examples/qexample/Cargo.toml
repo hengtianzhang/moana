@@ -51,6 +51,19 @@ path = "src/bin/startup/panic.rs"
 name = "panic_default"
 path = "src/bin/startup/panic_default.rs"
 
+# CPU 能力
+[[bin]]
+name = "atomics"
+path = "src/bin/cpu/atomics.rs"
+
+[[bin]]
+name = "crc32"
+path = "src/bin/cpu/crc32.rs"
+
+[[bin]]
+name = "evtstrm"
+path = "src/bin/cpu/evtstrm.rs"
+
 # 能力空间与虚拟内存
 [[bin]]
 name = "cache"
@@ -63,6 +76,10 @@ path = "src/bin/memory/cspace.rs"
 [[bin]]
 name = "shared_memory"
 path = "src/bin/memory/shared_memory.rs"
+
+[[bin]]
+name = "tlb_range"
+path = "src/bin/memory/tlb_range.rs"
 
 [[bin]]
 name = "untyped"

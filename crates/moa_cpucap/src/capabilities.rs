@@ -4,7 +4,7 @@ use moa_types::repr_enum;
 
 /// 用同一份目录定义能力枚举、配置字段和通告位。
 macro_rules! capabilities {
-    ($($(#[$doc:meta])* $name:ident($field:ident $(, hwcap = $bit:literal)?),)*) => {
+    ($($(#[$doc:meta])* $name:ident($field:ident $(, hwcap = $bit:literal $(, $publish:ident)?)?),)*) => {
         repr_enum! {
             /// 用户态能力通告的位号。
             ///
@@ -64,6 +64,19 @@ macro_rules! capabilities {
             /// 所有条目均关闭的配置。
             pub const NONE: Self = Self { $($field: false,)* };
 
+            /// 生成 Moana 用户 ABI 的能力位图，供本核启动校验和初始化完成后发布。
+            /// 基础能力始终通告。其余条目须在目录中允许通告，并且已由本镜像启用。
+            pub const fn user_hwcap(&self) -> [u64; HwCap::WORDS] {
+                let mut words = [0; HwCap::WORDS];
+                $($($(
+                    if capabilities!(@publish $publish, self.$field) {
+                        let hwcap = HwCap::$name;
+                        words[hwcap.word_index()] |= hwcap.word_mask();
+                    }
+                )?)?)*
+                words
+            }
+
             /// 按能力目录顺序返回取值为 `true` 的 Rust 字段名。
             pub fn enabled_fields(&self) -> impl Iterator<Item = &'static str> {
                 Capability::ALL.iter().filter_map(|capability| match capability {
@@ -74,19 +87,21 @@ macro_rules! capabilities {
     };
     (@hwcap $name:ident, $bit:literal) => { Some(HwCap::$name) };
     (@hwcap $name:ident) => { None };
+    (@publish baseline, $enabled:expr) => { true };
+    (@publish when_enabled, $enabled:expr) => { $enabled };
 }
 
 capabilities! {
     /// `AArch64` 用户态基础标量浮点能力，包括单精度、双精度运算及 `FPCR`/`FPSR`；
     /// 半精度和向量扩展单独定义。
-    Fp(has_fp, hwcap = 0),
+    Fp(has_fp, hwcap = 0, baseline),
     /// `AArch64` 用户态 `Advanced` `SIMD`（`NEON`）能力，
     /// 使用 `V0`–`V31` 进行固定宽度的整数和浮点向量运算；`FP16`、`BF16`、
     /// 点积及 `SVE` 等扩展单独定义。
-    Asimd(has_asimd, hwcap = 1),
+    Asimd(has_asimd, hwcap = 1, baseline),
     /// 通用计时器事件流：周期性产生可使 `WFE` 等待退出的事件；事件本身不投递定时器中断，
     /// 也不等同于调度器唤醒任务。
-    Evtstrm(has_evtstrm, hwcap = 2),
+    Evtstrm(has_evtstrm, hwcap = 2, when_enabled),
     /// `AArch64` 用户态 `AES` 指令能力，提供 `AESE`、`AESD`、`AESMC`、`AESIMC` 等轮运算；
     /// 完整加解密算法由软件组织，`PMULL` 能力单独定义。
     Aes(has_aes, hwcap = 3),
@@ -98,9 +113,9 @@ capabilities! {
     /// `SHA`-256 指令
     Sha2(has_sha2, hwcap = 6),
     /// `CRC32`/`CRC32C`
-    Crc32(has_crc32, hwcap = 7),
+    Crc32(has_crc32, hwcap = 7, when_enabled),
     /// `LSE` 原子指令
-    Atomics(has_atomics, hwcap = 8),
+    Atomics(has_atomics, hwcap = 8, when_enabled),
     /// 标量半精度浮点
     Fphp(has_fphp, hwcap = 9),
     /// `SIMD` 半精度浮点

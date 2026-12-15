@@ -25,7 +25,7 @@ pub(crate) const A76: TargetSpec = TargetSpec {
         dma_cache_alignment_bytes: None,
     },
     irqchip: qemu_gicv3::<CPU_COUNT>(),
-    enable: &[Capability::Gicv3],
+    enable: &[Capability::Gicv3, Capability::GicPrioMasking, Capability::GicRelaxedSync],
     core_groups: &[CoreGroup {
         model: CpuModel::CortexA76,
         parameters: CoreParameters {
@@ -39,9 +39,43 @@ pub(crate) const A76: TargetSpec = TargetSpec {
             icache_maintenance_step_bytes: u32::SZ_64,
             dcache_maintenance_step_bytes: u32::SZ_64,
         },
-        enable: &[Capability::Crc32, Capability::Atomics, Capability::CacheIdc],
+        enable: &[
+            Capability::Evtstrm,
+            Capability::Aes,
+            Capability::Pmull,
+            Capability::Sha1,
+            Capability::Sha2,
+            Capability::Crc32,
+            Capability::Atomics,
+            Capability::Fphp,
+            Capability::Asimdhp,
+            Capability::Asimdrdm,
+            Capability::Lrcpc,
+            Capability::Dcpop,
+            Capability::Asimddp,
+            Capability::CacheIdc,
+            Capability::Cnp,
+            Capability::Pan,
+            Capability::Pmuv3,
+            Capability::Ras,
+            Capability::HwDbm,
+            Capability::HwAf,
+        ],
         kernel_codegen: &[Codegen::Crc, Codegen::Lse],
         user_codegen: &[Codegen::Crc, Codegen::Lse],
     }],
     cpus: &Cpu::sequential::<CPU_COUNT>(),
+};
+
+/// QEMU virt 的 Cortex-A76 基础配置，使用 `GICv3`。
+pub(crate) const A76_NOCAP: TargetSpec = TargetSpec {
+    name: "qemu-virt-cortex-a76-nocap",
+    enable: &[Capability::Gicv3],
+    core_groups: &[CoreGroup {
+        enable: &[],
+        kernel_codegen: &[],
+        user_codegen: &[],
+        ..A76.core_groups[0]
+    }],
+    ..A76
 };

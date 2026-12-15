@@ -155,8 +155,8 @@ Asimd => CapabilityDef { id: "features.asimd", status: Status::Implemented,
 // 可在等待循环中使用 WFE，由事件流提供周期性的再次检查机会；无需自行配置计时器或开启硬件功能。
 // WFE 可能提前返回或被其他事件唤醒，每次返回后仍须重新检查等待条件，并使用正确的原子操作和内存序。
 // 事件周期不提供精确超时或硬实时保证；不依赖该事件流的等待方式无需启用本项。
-Evtstrm => CapabilityDef { id: "features.evtstrm", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("EVTSTRM"), user: Implementation::NONE },
+Evtstrm => CapabilityDef { id: "features.evtstrm", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hwcap:
 // HWCAP_AES
@@ -4416,7 +4416,7 @@ ErratumRk3399Gic => CapabilityDef { id: "errata.rk3399_gic", status: Status::Uni
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_RK3399_GIC"), user: Implementation::NONE },
 
 // affected:
-// Cortex-A53；精确受影响修订仍需厂商勘误文档确认。
+// TF-A 匹配 Cortex-A53 r0p0–r0p4，其中 r0p2–r0p4 且 REVIDR bit7 置位者已修复。
 //
 // compiler:
 // LLVM 列出 fix-cortex-a53-835769 候选后端开关，但尚未确认本项目 rustc 的可用、无诊断传参方式。

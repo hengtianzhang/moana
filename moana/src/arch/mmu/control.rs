@@ -41,13 +41,9 @@ pub(crate) unsafe fn install_root_mmu<C: KernelConfig>(pgd: PhysAddr) {
                     "msr ttbr0_el1, {base}",
                     "isb",
                     "msr tcr_el1, {tcr}",
-                    "mrs {tmp}, cntkctl_el1",
-                    "orr {tmp}, {tmp}, #3",
-                    "msr cntkctl_el1, {tmp}",
                     "isb",
                     base = in(reg) mmu_value(pgd, 1),
                     tcr = in(reg) tcr,
-                    tmp = out(reg) _,
                     options(nostack, preserves_flags),
                 );
             }

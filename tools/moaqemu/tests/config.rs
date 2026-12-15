@@ -10,6 +10,7 @@ fn profiles_match_the_registered_targets() {
         (TargetId::QemuVirtCortexA53, "cortex-a53", 2, 512),
         (TargetId::QemuVirtCortexA72, "cortex-a72", 4, 2048),
         (TargetId::QemuVirtCortexA76, "cortex-a76", 8, 4096),
+        (TargetId::QemuVirtCortexA76NoCap, "cortex-a76", 8, 4096),
     ] {
         let qemu = Qemu::for_target(id).unwrap();
         assert_eq!(qemu.target.name, id.name());

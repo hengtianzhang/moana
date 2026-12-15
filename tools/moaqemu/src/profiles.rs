@@ -77,3 +77,5 @@ pub(super) const A76: Qemu = Qemu {
     },
     topology: QemuTopology { sockets: 2, clusters_per_socket: 2, threads_per_core: 1 },
 };
+
+pub(super) const A76_NOCAP: Qemu = Qemu { target: TargetId::QemuVirtCortexA76NoCap.spec(), ..A76 };

@@ -397,6 +397,7 @@ fn boot_constants(
         has_cache_dic: has(Capability::CacheDic),
         has_cache_idc: has(Capability::CacheIdc),
         has_crc32: has(Capability::Crc32),
+        has_evtstrm: has(Capability::Evtstrm),
         has_gicv3: has(Capability::Gicv3),
         has_tlb_range: has(Capability::TlbRange),
         ..CpuCap::NONE
@@ -567,12 +568,18 @@ mod tests {
 
     #[test]
     fn build_diagnostics_include_unimplemented_capabilities_in_other_groups() {
-        const CORE_GROUPS: &[CoreGroup] =
-            &[TargetId::QemuVirtCortexA72.spec().core_groups[0], CoreGroup {
+        const CORE_GROUPS: &[CoreGroup] = &[
+            CoreGroup {
+                enable: &[Capability::Crc32],
+                ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
+            },
+            CoreGroup {
                 enable: &[Capability::Crc32, Capability::Aes, Capability::Pmull],
                 ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
-            }];
+            },
+        ];
         let mut target = TargetId::QemuVirtCortexA72.spec();
+        target.enable = &[Capability::Gicv3];
         target.core_groups = CORE_GROUPS;
         target.cpus = TWO_GROUP_CPUS;
         target.validate().unwrap();
@@ -585,7 +592,10 @@ mod tests {
 
     #[test]
     fn heterogeneous_plan_outputs_follow_each_core_group() {
-        const A72: CoreGroup = TargetId::QemuVirtCortexA72.spec().core_groups[0];
+        const A72: CoreGroup = CoreGroup {
+            enable: &[Capability::Crc32],
+            ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
+        };
         const CORE_GROUPS: &[CoreGroup] = &[A72, CoreGroup {
             model: CpuModel::CortexA76,
             parameters: CoreParameters {
@@ -599,6 +609,7 @@ mod tests {
                 Capability::Crc32,
                 Capability::Atomics,
                 Capability::CacheDic,
+                Capability::Evtstrm,
                 Capability::TlbRange,
             ],
             kernel_codegen: &[Codegen::Crc, Codegen::Lse],
@@ -620,6 +631,7 @@ mod tests {
         assert!(first_cap.has_crc32 && second_cap.has_crc32);
         assert!(!first_cap.has_atomics && second_cap.has_atomics);
         assert!(!first_cap.has_cache_dic && second_cap.has_cache_dic);
+        assert!(!first_cap.has_evtstrm && second_cap.has_evtstrm);
         assert!(!first_cap.has_tlb_range && second_cap.has_tlb_range);
         // ASID 位宽按组生成。
         assert_eq!(value(first, "ASID_BITS"), ConstValue::U8(16));

@@ -27,7 +27,7 @@ pub struct ExampleArgs {
 
     /// QEMU target.
     #[arg(short, long, value_parser = target_parser())]
-    target: Option<TargetId>,
+    pub(crate) target: Option<TargetId>,
 }
 
 pub(crate) fn targets() -> impl Iterator<Item = TargetId> {

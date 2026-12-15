@@ -16,6 +16,7 @@ pub(crate) fn read(assets: &Assets<'_>) -> io::Result<Vec<ExampleGroup>> {
         .ok_or_else(|| Error::other("missing example binaries"))?;
     let mut categories = [
         ("startup", "启动与运行时", Vec::new()),
+        ("cpu", "CPU 能力", Vec::new()),
         ("memory", "能力空间与虚拟内存", Vec::new()),
         ("threads", "线程与调度", Vec::new()),
         ("ipc", "IPC 与通知", Vec::new()),

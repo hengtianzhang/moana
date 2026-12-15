@@ -62,8 +62,7 @@ pub fn create(
     if matches!(kind, Kind::Examples(_)) && Qemu::for_target(target).is_none() {
         return Err(Error::other(format!("{} is not a QEMU example target", target.name())));
     }
-    let board = Board::new(target)
-        .map_err(|error| Error::other(format!("target {}: {error}", target.name())))?;
+    let board = Board::new(target)?;
     let local = local.map(Path::canonicalize).transpose()?;
     let build = &board.qemu.target.build;
     let manifest = workspace(kind, build, local.as_deref(), assets)?;
@@ -87,25 +86,30 @@ pub fn create(
 pub(crate) fn refresh_examples(
     repo: &Path,
     target_dir: &Path,
+    requested: Option<TargetId>,
     assets: &Assets<'_>,
     catalog: &[ExampleGroup],
 ) -> io::Result<PathBuf> {
+    let default = TargetId::QemuVirtCortexA53Up;
+    let board = Board::new(requested.unwrap_or(default))?;
     let mut layout = DefaultHasher::new();
     for (file, _) in assets.files().filter(|(file, _)| *file != "workspace.toml") {
         file.hash(&mut layout);
     }
-    for id in example::targets() {
+    for id in buildable_example_targets() {
         id.name().hash(&mut layout);
     }
     // 文件改名或删除时使用新的工作区路径。文件内容更新时继续复用原路径和 Cargo 缓存。
     let root = target_dir.join("moana/examples").join(format!("{:016x}", layout.finish()));
-    let default = TargetId::QemuVirtCortexA53Up;
     let kind = Kind::Examples(default);
-    let board = Board::new(default)?;
     let manifest = workspace(kind, &board.qemu.target.build, Some(repo), assets)?;
     let output = Output { root: &root, refresh: true };
     write_workspace(&output, kind, &board, &manifest, assets, catalog)?;
     Ok(root)
+}
+
+fn buildable_example_targets() -> impl Iterator<Item = TargetId> {
+    example::targets().filter(|&id| id.spec().unimplemented_capabilities().next().is_none())
 }
 
 fn write_workspace(
@@ -132,7 +136,7 @@ fn write_workspace(
         member("loader", "moana_ldr.workspace = true", "moalinker_ldr.workspace = true");
     if is_example {
         loader.push_str("\n[features]\n");
-        for id in example::targets() {
+        for id in buildable_example_targets() {
             writeln!(loader, "board-{} = []", example::short_target(id)).unwrap();
         }
         for (name, _) in catalog.iter().flat_map(|group| &group.items) {
@@ -278,7 +282,7 @@ fn examples(
 
 fn example_images(output: &Output<'_>, default: TargetId) -> io::Result<()> {
     let mut targets = Vec::new();
-    for id in example::targets() {
+    for id in buildable_example_targets() {
         let board = Board::new(id)?;
         let qemu = &board.qemu;
         let build = &qemu.target.build;

@@ -1,6 +1,6 @@
 //! 用户态能力通告的目录和位图布局。
 
-use moa_cpucap::{Capability, HwCap};
+use moa_cpucap::{Capability, CpuCap, HwCap};
 
 #[test]
 fn hwcap_bits_keep_their_word_positions() {
@@ -15,4 +15,19 @@ fn hwcap_bits_keep_their_word_positions() {
         assert_eq!(hwcap.word_mask(), mask);
     }
     assert_eq!(Capability::Gicv3.hwcap(), None);
+}
+
+#[test]
+fn user_hwcap_exposes_only_baseline_and_enabled_supported_capabilities() {
+    let base = CpuCap {
+        has_gicv3: true,
+        has_sve: true,
+        has_dcpodp: true,
+        has_mte_far: true,
+        ..CpuCap::NONE
+    };
+    assert_eq!(base.user_hwcap(), [0x3, 0, 0]);
+    assert_eq!(CpuCap { has_evtstrm: true, ..base }.user_hwcap(), [0x7, 0, 0]);
+    assert_eq!(CpuCap { has_crc32: true, ..base }.user_hwcap(), [0x83, 0, 0]);
+    assert_eq!(CpuCap { has_atomics: true, ..base }.user_hwcap(), [0x103, 0, 0]);
 }
