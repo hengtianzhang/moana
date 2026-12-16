@@ -308,7 +308,7 @@ unsafe fn mask_for_suspend<I: IrqchipPower>(
         }
         let local = awaiting[0];
         if local != 0 {
-            I::mask_local(config, kernel.cpuid, local, timeout);
+            I::mask_local(config, kernel.cpuid(), local, timeout);
         }
         if spis_written && I::DISTRIBUTOR_RWP != 0 {
             wait_rwp(base, I::DISTRIBUTOR_RWP, timeout);
@@ -353,7 +353,7 @@ unsafe fn suspend_with<I: IrqchipPower, C: KernelConfig>(
     alarm: Option<&Tick>,
     enter: impl FnOnce(&mut KernelState) -> Result<i32>,
 ) -> Result<i32> {
-    let cpuid = kernel.cpuid;
+    let cpuid = kernel.cpuid();
     let irq_count = kernel.irq.lines.len();
     let busy = InvocationError::new(ErrorCode::ResourceBusy);
     let base = I::distributor(config);

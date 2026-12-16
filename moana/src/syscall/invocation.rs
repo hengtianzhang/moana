@@ -84,10 +84,13 @@ impl Invocation {
         self.extra_count as usize
     }
 
-    pub(crate) const fn require(&self, words: usize, caps: usize) -> Result<()> {
+    #[inline(always)]
+    pub(crate) fn require(&self, words: usize, caps: usize) -> Result<()> {
         if self.length() < words || self.extra_count() < caps {
             Err(InvocationError::new(ErrorCode::TruncatedMessage))
         } else {
+            // 一次校验覆盖后续读取的消息字及附带能力。
+            arch::speculation_barrier();
             Ok(())
         }
     }

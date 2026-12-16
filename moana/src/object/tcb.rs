@@ -609,6 +609,8 @@ impl KernelState {
         if count > UserContext::WORDS - start {
             return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
         }
+        let start = arch::mask_index_for_speculation(start, UserContext::WORDS + 1);
+        let count = arch::mask_index_for_speculation(count, UserContext::WORDS - start + 1);
         Ok(start.truncate()..(start + count).truncate())
     }
 

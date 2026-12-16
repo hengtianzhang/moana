@@ -23,7 +23,7 @@ pub(super) unsafe fn init_runtime<C: KernelConfig>(
     // SAFETY: 调用方保活启动信息，本核独占分配器及其返回的存储。
     unsafe {
         let mut k = KERNEL.fake_lock();
-        k.cpuid = boot.cpuid as usize;
+        k.cpuid = boot.cpuid;
         k.context.debug.slot_counts = arch::read_debug_slots();
         k.context.debug.reset();
         if C::CPU_CAP.has_pmuv3 {

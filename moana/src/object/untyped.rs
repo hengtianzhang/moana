@@ -385,6 +385,7 @@ impl KernelState {
             if count > slots - offset {
                 return Err(InvocationError::range(1, slots - offset));
             }
+            arch::speculation_barrier();
             Ok((root.slots::<C>().add(arch::word_to_usize(offset)), count))
         }
     }
@@ -447,6 +448,7 @@ impl KernelState {
                 }
                 (start, 0)
             };
+            arch::speculation_barrier();
             let next = start + bytes;
             let physical = base + start;
             let clear = if !ObjectLayout::needs_clear(*kind) {

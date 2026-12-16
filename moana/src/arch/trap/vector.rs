@@ -4,6 +4,7 @@
 //! `EL1h` 同步异常和 `SError` 使本核停机，`EL1h` IRQ 仅从 idle 进入。
 
 use super::{dispatch, fault, syscall};
+use crate::arch::ErrataState;
 use crate::config::KernelConfig;
 
 cfg_select! {
@@ -13,7 +14,9 @@ cfg_select! {
         use moa_uapi::Syscall;
 
         use super::{frame::TrapFrame, status};
-        use crate::{arch, object::Tcb};
+        use crate::arch;
+        use crate::kernel::{KERNEL, KernelState};
+        use crate::object::Tcb;
 
         macro_rules! kernel_stack {
             () => {
@@ -57,6 +60,35 @@ cfg_select! {
             };
         }
 
+        macro_rules! harden_branches {
+            () => {
+                r"
+                // 用户入口尚未取得内核状态的独占借用。
+                adrp x0, {kernel} + {ERRATA_OFFSET}
+                add  x0, x0, :lo12:({kernel} + {ERRATA_OFFSET})
+                bl   {harden}
+                "
+            };
+        }
+
+        macro_rules! dispatch_el0_sync {
+            ($switch_stack:expr) => {
+                concat!(
+                    r"
+                    mrs x25, esr_el1
+                    lsr w24, w25, #{ESR_EC_SHIFT}
+                    cmp w24, #{ESR_EC_LEL_SVC64}
+                    b.ne {user_exception}
+                    ",
+                    $switch_stack,
+                    r"
+                    cmp x8, #{SYSCALL_CALL}
+                    b.eq {handle_call}
+                    ",
+                )
+            };
+        }
+
         macro_rules! kernel_ventry {
             () => {
                 concat!(
@@ -80,13 +112,9 @@ cfg_select! {
 
                     .macro enter_el0_sync
                         save_user_frame
-                        mrs x25, esr_el1
-                        lsr w24, w25, #{ESR_EC_SHIFT}
-                        cmp w24, #{ESR_EC_LEL_SVC64}
-                        b.ne {user_exception}
-                        switch_stack
-                        cmp x8, #{SYSCALL_CALL}
-                        b.eq {handle_call}
+                    "#,
+                    dispatch_el0_sync!("switch_stack\n"),
+                    r#"
                     .endm
 
                     .macro enter_el0_irq
@@ -135,8 +163,13 @@ cfg_select! {
             kernel_ventry {invalid_trap}                         // EL1 FIQ
             kernel_ventry {invalid_trap}                         // EL1 SError
 
+            .if {HARDEN_BRANCHES}
+            kernel_ventry {hardened_sync}                       // EL0 64-bit Synchronous
+            kernel_ventry {hardened_irq}                        // EL0 64-bit IRQ
+            .else
             kernel_ventry {other_svc}, enter_el0_sync            // EL0 64-bit Synchronous
             kernel_ventry {handle_interrupt}, enter_el0_irq      // EL0 64-bit IRQ
+            .endif
             kernel_ventry {invalid_trap}                         // EL0 64-bit FIQ
             kernel_ventry {user_error}                           // EL0 64-bit SError
 
@@ -150,6 +183,7 @@ cfg_select! {
             ELR_EL1 = const TrapFrame::PC,
             TPIDR_EL0 = const TrapFrame::TPIDR_EL0,
             TCB_FRAME = const offset_of!(Tcb, frame),
+            HARDEN_BRANCHES = const (C::CPU_CAP.has_mitigation_v2 || C::CPU_CAP.has_mitigation_bhb) as u8,
             ESR_EC_SHIFT = const status::ESR_EC_SHIFT,
             ESR_EC_LEL_SVC64 = const status::ESR_EC_LEL_SVC64,
             SYSCALL_CALL = const Syscall::Call.value(),
@@ -158,7 +192,46 @@ cfg_select! {
             user_exception = sym user_exception::<C>,
             handle_call = sym syscall::handle_call::<C>,
             other_svc = sym other_svc::<C>,
-            user_error = sym user_error,
+            user_error = sym user_error::<C>,
+            hardened_sync = sym hardened_el0::<C, false>,
+            hardened_irq = sym hardened_el0::<C, true>,
+            );
+        }
+
+        // 该入口使用独立的函数段，链接器可移除未选中的规避入口。
+        #[moa_sec_macros::naked]
+        unsafe extern "C" fn hardened_el0<C: KernelConfig, const IRQ: bool>() -> ! {
+            core::arch::naked_asm!(
+                kernel_enter!(),
+                "mov x20, sp",
+                kernel_stack!(),
+                harden_branches!(),
+                ".if {IRQ}",
+                "sub x0, x20, #{TCB_FRAME}",
+                "b {handle_interrupt}",
+                ".else",
+                // 系统调用快捷入口继续使用原 x0、x1、x6 和 x8。
+                "ldp x0, x1, [x20]",
+                "ldr x6, [x20, #16 * 3]",
+                "ldr x8, [x20, #16 * 4]",
+                dispatch_el0_sync!(""),
+                "b {other_svc}",
+                ".endif",
+                IRQ = const IRQ as u8,
+                LR = const TrapFrame::LR,
+                ELR_EL1 = const TrapFrame::PC,
+                TPIDR_EL0 = const TrapFrame::TPIDR_EL0,
+                TCB_FRAME = const offset_of!(Tcb, frame),
+                ESR_EC_SHIFT = const status::ESR_EC_SHIFT,
+                ESR_EC_LEL_SVC64 = const status::ESR_EC_LEL_SVC64,
+                SYSCALL_CALL = const Syscall::Call.value(),
+                kernel = sym KERNEL,
+                ERRATA_OFFSET = const offset_of!(KernelState, errata),
+                harden = sym ErrataState::harden_user_entry::<C>,
+                handle_interrupt = sym dispatch::handle_interrupt::<C>,
+                user_exception = sym user_exception::<C>,
+                handle_call = sym syscall::handle_call::<C>,
+                other_svc = sym other_svc::<C>,
             );
         }
 
@@ -204,14 +277,21 @@ cfg_select! {
 
         #[moa_sec_macros::naked]
         #[moa_sec_macros::trap]
-        unsafe extern "C" fn user_error() -> ! {
+        unsafe extern "C" fn user_error<C: KernelConfig>() -> ! {
             core::arch::naked_asm!(
                 kernel_enter!(),
                 kernel_stack!(),
+                ".if {HARDEN_BRANCHES}",
+                harden_branches!(),
+                ".endif",
                 "b   {handle_user_serror}",
                 LR = const TrapFrame::LR,
                 ELR_EL1 = const TrapFrame::PC,
                 TPIDR_EL0 = const TrapFrame::TPIDR_EL0,
+                HARDEN_BRANCHES = const (C::CPU_CAP.has_mitigation_v2 || C::CPU_CAP.has_mitigation_bhb) as u8,
+                kernel = sym KERNEL,
+                ERRATA_OFFSET = const offset_of!(KernelState, errata),
+                harden = sym ErrataState::harden_user_entry::<C>,
                 handle_user_serror = sym fault::handle_user_serror,
             );
         }
@@ -221,6 +301,7 @@ cfg_select! {
         // 这些目标仅在编译期引用向量表的 Rust 处理函数。
         pub(crate) unsafe extern "C" fn vector<C: KernelConfig>() -> ! {
             let _ = (
+                ErrataState::harden_user_entry::<C>,
                 dispatch::handle_interrupt::<C>,
                 fault::handle_user_exception::<C>,
                 syscall::handle_call::<C>,

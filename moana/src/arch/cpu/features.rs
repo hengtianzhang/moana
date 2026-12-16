@@ -42,6 +42,10 @@ impl Pfr0 {
         matches!((self.value() >> 28) & 0xf, 1..=3)
     }
 
+    pub(crate) const fn has_csv2(self) -> bool {
+        matches!((self.value() >> 56) & 0xf, 1..=3)
+    }
+
     const fn fp(self) -> u64 {
         (self.value() >> 16) & 0xf
     }
@@ -168,22 +172,6 @@ pub(crate) fn check_pan<C: KernelConfig>() -> Result<()> {
         }
         _ => unreachable!(),
     }
-}
-
-/// 核验并启用本核由固件管理的 Spectre v4 缓解。
-pub(crate) fn check_ssbd<C: KernelConfig>() -> Result<()> {
-    const SSBS_SHIFT: u32 = 4;
-
-    if const { !C::CPU_CAP.has_mitigation_v4 } {
-        return Ok(());
-    }
-    // 带架构 SSBS 的核心可以由操作系统管理，所需的状态维护与固件路径不同。
-    if (regs::id_aa64pfr1_el1() >> SSBS_SHIFT) & 0xf != 0 {
-        return Err(KernelBootStatus::CPU_CAP_MISMATCH);
-    }
-    // SAFETY: 本核没有架构 SSBS，且在 EL1 使用板型配置的固件通道。
-    let enabled = unsafe { C::PSCI_CONDUIT.enable_firmware_ssbd() };
-    enabled.then_some(()).ok_or(KernelBootStatus::CPU_CAP_MISMATCH)
 }
 
 /// 读取本核 `ID_AA64MMFR0_EL1.ASIDBits` 支持的位宽，保留编码返回 `None`。

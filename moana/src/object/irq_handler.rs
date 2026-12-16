@@ -84,11 +84,12 @@ impl KernelState {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             let number = request.word(0);
-            let index = arch::word_to_usize(number);
             let irq_count = self.irq.lines.len() as u64;
-            let Some(line) = self.irq.lines.get_mut(index) else {
+            if number >= irq_count {
                 return Err(InvocationError::range(0, irq_count - 1));
-            };
+            }
+            let index = arch::word_to_usize(arch::mask_index_for_speculation(number, irq_count));
+            let line = self.irq.lines.get_unchecked_mut(index);
             let pmu_irq = C::CPU_CAP.has_pmuv3 && index == usize::from(C::PMU_INTID);
             if index == usize::from(C::TIMER_INTID)
                 || pmu_irq
@@ -145,7 +146,7 @@ impl KernelState {
         unsafe {
             let state = &mut *handler.state::<C>();
             match state.status {
-                IrqStatus::Disabled => arch::irqchip_unmask::<C>(self.cpuid, handler.intid()),
+                IrqStatus::Disabled => arch::irqchip_unmask::<C>(self.cpuid(), handler.intid()),
                 IrqStatus::Enabled => return,
                 IrqStatus::AwaitingAck(token) => {
                     // 设备侧中断源的清除写须先于 DIR 完成。
@@ -167,7 +168,7 @@ impl KernelState {
         unsafe {
             let state = &mut *handler.state::<C>();
             if !matches!(state.status, IrqStatus::Disabled) {
-                arch::irqchip_mask::<C>(self.cpuid, intid);
+                arch::irqchip_mask::<C>(self.cpuid(), intid);
                 if let IrqStatus::AwaitingAck(token) = state.status {
                     arch::irqchip_end::<C>(token);
                 }

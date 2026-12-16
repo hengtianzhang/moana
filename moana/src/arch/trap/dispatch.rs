@@ -36,9 +36,9 @@ pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
         let thread = kernel.schedule(ptr::null_mut());
         kernel.context.fp.init_fp();
         kernel.context.timer.reset();
-        irq::irqchip_unmask::<C>(kernel.cpuid, u32::from(C::TIMER_INTID));
+        irq::irqchip_unmask::<C>(kernel.cpuid(), u32::from(C::TIMER_INTID));
         if C::CPU_CAP.has_pmuv3 {
-            irq::irqchip_unmask::<C>(kernel.cpuid, u32::from(C::PMU_INTID));
+            irq::irqchip_unmask::<C>(kernel.cpuid(), u32::from(C::PMU_INTID));
         }
         let deadline = kernel.next_deadline(thread);
         kernel.context.timer.update(deadline);

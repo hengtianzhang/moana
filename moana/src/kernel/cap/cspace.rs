@@ -128,9 +128,11 @@ impl<'a, C: KernelConfig> CSpaceLookup<'a, C> {
     }
 
     #[inline(always)]
-    const unsafe fn root_slot(&self, index: u64) -> *mut CapabilitySlot {
-        // SAFETY: 根槽表存活，调用方验证了索引位宽。
-        unsafe { self.base.add(arch::word_to_usize(index)) }
+    fn root_slot(&self, index: u64, guard_mismatch: u64) -> *mut CapabilitySlot {
+        let mismatch = guard_mismatch | u64::from(!self.single_level);
+        // 先约束候选槽的最终地址。索引未经校验时，候选地址可能跨越槽表边界。
+        let slot = self.base.wrapping_add(arch::word_to_usize(index));
+        arch::mask_pointer_for_speculation(slot, mismatch)
     }
 
     /// 快路径查找。失败时返回空指针。
@@ -139,14 +141,14 @@ impl<'a, C: KernelConfig> CSpaceLookup<'a, C> {
     /// 查找期间须保活根及其可达的槽表，并保持布局有效。
     #[inline(always)]
     pub(crate) unsafe fn find_slot(&self, path: u64) -> *mut CapabilitySlot {
-        // SAFETY: 调用方保活可达节点，一级和逐层查找使用同一个根。
-        unsafe {
-            if !self.single_level {
-                return find_nested_slot::<C>(self.root, path);
-            }
-            let index = path ^ (self.guard << self.radix);
-            if index >> self.radix == 0 { self.root_slot(index) } else { ptr::null_mut() }
+        let index = path ^ (self.guard << self.radix);
+        let guard_mismatch = index >> self.radix;
+        let slot = self.root_slot(index, guard_mismatch);
+        if !self.single_level {
+            // SAFETY: 调用方保活可达节点，一级和逐层查找使用同一个根。
+            return unsafe { find_nested_slot::<C>(self.root, path) };
         }
+        if guard_mismatch != 0 { ptr::null_mut() } else { slot }
     }
 
     /// 查找同一根节点下的两条能力路径，共用一级或多级的判断。
@@ -160,18 +162,20 @@ impl<'a, C: KernelConfig> CSpaceLookup<'a, C> {
         first: u64,
         second: u64,
     ) -> (*mut CapabilitySlot, *mut CapabilitySlot) {
-        // SAFETY: 调用方保活可达节点。根覆盖完整地址时，guard 不匹配直接失败。
-        unsafe {
-            if self.single_level {
-                let prefix = self.guard << self.radix;
-                let first = first ^ prefix;
-                let second = second ^ prefix;
-                if (first | second) >> self.radix != 0 {
-                    return (ptr::null_mut(), ptr::null_mut());
-                }
-                return (self.root_slot(first), self.root_slot(second));
+        let prefix = self.guard << self.radix;
+        let first_index = first ^ prefix;
+        let second_index = second ^ prefix;
+        let guard_mismatch = (first_index | second_index) >> self.radix;
+        let first_slot = self.root_slot(first_index, guard_mismatch);
+        let second_slot = self.root_slot(second_index, guard_mismatch);
+        if self.single_level {
+            if guard_mismatch != 0 {
+                return (ptr::null_mut(), ptr::null_mut());
             }
-
+            return (first_slot, second_slot);
+        }
+        // SAFETY: 调用方保活根及可达的节点。
+        unsafe {
             let first_slot = find_nested_slot::<C>(self.root, first);
             if first_slot.is_null() {
                 return (ptr::null_mut(), ptr::null_mut());
@@ -195,22 +199,24 @@ impl<'a, C: KernelConfig> CSpaceLookup<'a, C> {
         path: u64,
         exact: bool,
     ) -> result::Result<*mut CapabilitySlot, LookupError> {
-        // SAFETY: 一级查找和逐层查找使用同一个有效根。
-        unsafe {
-            if !self.single_level {
-                return walk_cspace::<C, _>(self.root, path, CAP_ADDRESS_BITS, exact, Ok, Err);
-            }
-            let index = path ^ (self.guard << self.radix);
-            if index >> self.radix == 0 {
-                Ok(self.root_slot(index))
-            } else {
-                let data = CNodeCap::decode_guard(self.root);
-                Err(LookupError::GuardMismatch {
-                    bits_left: CAP_ADDRESS_BITS.truncate(),
-                    guard_bits: data.guard_size().truncate(),
-                    guard: self.guard,
-                })
-            }
+        let index = path ^ (self.guard << self.radix);
+        let guard_mismatch = index >> self.radix;
+        let slot = self.root_slot(index, guard_mismatch);
+        if !self.single_level {
+            // SAFETY: 一级查找和逐层查找使用同一个有效根。
+            return unsafe {
+                walk_cspace::<C, _>(self.root, path, CAP_ADDRESS_BITS, exact, Ok, Err)
+            };
+        }
+        if guard_mismatch == 0 {
+            Ok(slot)
+        } else {
+            let data = CNodeCap::decode_guard(self.root);
+            Err(LookupError::GuardMismatch {
+                bits_left: CAP_ADDRESS_BITS.truncate(),
+                guard_bits: data.guard_size().truncate(),
+                guard: self.guard,
+            })
         }
     }
 }
@@ -286,6 +292,8 @@ unsafe fn walk_cspace<C: KernelConfig, T>(
                 required_bits: (guard_bits + radix).truncate(),
             });
         }
+        // 先确认节点类型、guard 和深度，再使用该能力的地址及用户提供的槽号。
+        arch::speculation_barrier();
         remaining -= guard_bits + radix;
         let index = arch::word_to_usize((path >> remaining) & mask(radix));
         // SAFETY: radix 限制槽下标，CNode 存储的有效性由调用方保证。

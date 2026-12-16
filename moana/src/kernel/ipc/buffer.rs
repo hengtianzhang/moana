@@ -19,10 +19,12 @@ impl FrameCap {
 }
 
 impl Tcb {
-    pub(crate) const fn ipc_buffer(&self, write: bool) -> *mut IpcBuffer {
+    #[inline(always)]
+    pub(crate) fn ipc_buffer(&self, write: bool) -> *mut IpcBuffer {
         let required =
             if write { CapRights::READ.union(CapRights::WRITE) } else { CapRights::READ };
         if self.cap(TcbSlot::IpcBuffer).permits(CapabilityKind::Frame, required) {
+            arch::speculation_barrier();
             self.ipcbuf
         } else {
             ptr::null_mut()

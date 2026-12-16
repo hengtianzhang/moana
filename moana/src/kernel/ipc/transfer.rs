@@ -76,7 +76,9 @@ impl KernelState {
                 if length == 5 {
                     to.write(from.read());
                 } else {
-                    ptr::copy_nonoverlapping(from, to, arch::word_to_usize(length - 4));
+                    let count =
+                        arch::mask_index_for_speculation(length - 4, MessageInfo::MAX_MRS - 3);
+                    ptr::copy_nonoverlapping(from, to, arch::word_to_usize(count));
                 }
             }
         }

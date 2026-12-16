@@ -8,12 +8,15 @@ use crate::arch::{
     check_user_cache_maintenance, check_user_counter,
 };
 use crate::config::KernelConfig;
+use crate::kernel::KERNEL;
 
 #[moa_sec_macros::init]
 pub(super) fn check<C: KernelConfig>() -> Result<()> {
     let pfr0 = Pfr0::read();
     check_fp_asimd_and_gicv3_interface::<C>(pfr0)?;
     check_ras::<C>(pfr0)?;
+    // SAFETY: 调用方保证启动期间本核独占勘误状态。
+    unsafe { KERNEL.fake_lock() }.errata.check_branch_mitigation::<C>(pfr0)?;
 
     check_instruction_set_extensions::<C>()?;
     check_asid_bits::<C>()?;

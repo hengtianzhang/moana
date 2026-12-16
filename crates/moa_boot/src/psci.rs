@@ -28,6 +28,18 @@ repr_enum! {
     }
 }
 
+repr_enum! {
+    /// SMCCC 体系结构缓解调用，查询时用作 ARCH_FEATURES 的参数。
+    pub enum SmcccWorkaround: u32 {
+        /// 清理分支预测器。
+        BranchPredictor = 0x8000_8000,
+        /// 控制推测存储绕过。
+        StoreBypass = 0x8000_7fff,
+        /// 清理分支历史及分支预测器。
+        BranchHistory = 0x8000_3fff,
+    }
+}
+
 /// 固件约定的 `PSCI` 调用通道。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PsciConduit {
@@ -75,28 +87,26 @@ impl PsciConduit {
         unsafe { self.call(function.value(), a, b, c) }
     }
 
-    /// 为本核启用固件管理的 Speculative Store Bypass Disable。
-    /// 固件报告无需调用或本核不受影响时，也返回 `true`。
+    /// 通过 SMCCC ARCH_FEATURES 查询本核的体系结构缓解。
     ///
     /// # Safety
-    /// 调用者须使用板型指定的 SMCCC 通道，并确认本核由固件管理此缓解。
-    /// 由操作系统管理的 `FEAT_SSBS` 须使用相应的体系结构接口。
-    pub unsafe fn enable_firmware_ssbd(self) -> bool {
+    /// 调用者须在特权态使用平台指定的 SMCCC 通道。
+    pub unsafe fn workaround_status(self, workaround: SmcccWorkaround) -> i32 {
         const ARCH_FEATURES: u32 = 0x8000_0001;
-        const ARCH_WORKAROUND_2: u32 = 0x8000_7fff;
-        const NOT_REQUIRED: i32 = -2;
-        const UNAFFECTED: i32 = 1;
 
-        // SAFETY: 调用方保证通道和缓解方式有效。
-        match unsafe { self.call(ARCH_FEATURES, u64::from(ARCH_WORKAROUND_2), 0, 0) } {
-            0 => {
-                // SAFETY: 查询确认支持 WA2，参数 1 请求启用缓解。
-                unsafe { self.call(ARCH_WORKAROUND_2, 1, 0, 0) };
-                true
-            },
-            NOT_REQUIRED | UNAFFECTED => true,
-            _ => false,
-        }
+        // SAFETY: 调用者已选择有效固件通道，参数是定义过的体系结构调用编号。
+        unsafe { self.call(ARCH_FEATURES, u64::from(workaround.value()), 0, 0) }
+    }
+
+    /// 执行已确认可用的体系结构缓解。
+    ///
+    /// # Safety
+    /// 调用者须先确认本核支持该固件调用，并使用平台指定的通道。
+    #[inline]
+    pub unsafe fn apply_workaround(self, workaround: SmcccWorkaround) {
+        let enable = u64::from(matches!(workaround, SmcccWorkaround::StoreBypass));
+        // SAFETY: 调用方已核验该缓解的固件接口，WA2 使用参数 1 启用缓解。
+        unsafe { self.call(workaround.value(), enable, 0, 0) };
     }
 
     #[inline]

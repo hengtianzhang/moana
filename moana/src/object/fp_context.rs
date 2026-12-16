@@ -131,6 +131,8 @@ unsafe fn register_range(request: &Invocation) -> Result<(usize, usize)> {
     if count == 0 || count > UserFpContext::WORDS - start {
         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
     }
+    let start = arch::mask_index_for_speculation(start, UserFpContext::WORDS);
+    let count = arch::mask_index_for_speculation(count, UserFpContext::WORDS - start + 1);
     Ok((arch::word_to_usize(start), arch::word_to_usize(count)))
 }
 

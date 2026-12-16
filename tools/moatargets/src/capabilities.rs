@@ -4337,70 +4337,30 @@ ErratumRk3399Gic => CapabilityDef { id: "errata.rk3399_gic", status: Status::Imp
 ErratumA53835769 => CapabilityDef { id: "errata.a53_835769", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { target_spec_features: &["+fix-cortex-a53-835769"], ..Implementation::NONE }, user: Implementation { target_spec_features: &["+fix-cortex-a53-835769"], ..Implementation::NONE } },
 
-// affected:
-// 具有相关推测执行行为的 CPU，以及使用不可信索引、长度或指针访问敏感数据的代码。
-// 适用性同时取决于硬件和具体访问路径；CSV2、SSBS 或普通边界检查不能证明本项已被缓解。
-//
-//
-// compiler:
-// 没有一个全局 target-feature 能完成 Spectre-v1 防护；受控汇编须表达正确的操作数、
-// 依赖与编译器约束。
-// 如采用 SB 指令，须另行核验其硬件支持；支持某条屏障指令不表示全部敏感路径已获保护。
-//
-//
 // kernel:
-// 审计系统调用参数、uaccess 和攻击者可控索引等路径，
-// 使用保留数据依赖的索引/指针约束与所需 CSDB 等序列。
-// 逐一检查最终指令，避免编译器优化破坏约束；普通 Rust 越界检查、
-// volatile 或内存排序屏障不等同于推测访问防护。
-// 代价主要落在敏感访问路径；避免无差别地给所有内存访问添加屏障。
-//
+// 对寄存器区间、IPC 复制长度及受控索引使用数据依赖与 CSDB。
+// 一级 CSpace 用数据依赖与 CSDB 约束最终槽地址。
+// CSpace 逐级查找、IPC 缓冲区权限、消息长度及 Untyped 区间校验后使用 DSB SY 和 ISB。
+// 通过 moa_harden_v1 随内核镜像启用。重屏障的等待成本计入相关系统调用的时延预算。
 //
 // user:
-// 用户运行库及应用自身处理不可信输入、解释执行或进程内隔离时，也须保护相应的敏感访问路径。
-// 内核防护不能自动保护用户地址空间内的秘密；cfg 仅选择已编写的防护实现，
-// 不会自动审计或改写第三方代码。
-MitigationV1 => CapabilityDef { id: "mitigations.v1", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MITIGATION_V1"), user: Implementation::constant("MITIGATION_V1") },
+// 应用在同一地址空间处理不可信输入时，须自行保护其敏感访问路径。
+MitigationV1 => CapabilityDef { id: "mitigations.v1", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { compile_cfgs: &["moa_harden_v1"], ..Implementation::NONE }, user: Implementation::NONE },
 
-// affected:
-// 逐核结合型号/修订、ID_AA64PFR0_EL1.CSV2 的定义及固件信息判断；
-// CSV2 的硬件保证与 BHB 风险须分别核验。
-// 未确认硬件不受影响时，
-// 核验 SMCCC ARCH_FEATURES 对 ARCH_WORKAROUND_1 的返回值及实际 SMC/HVC 调用通道。
-// 固件未提供接口不等于 CPU 不受影响；异构系统须覆盖每类 CPU。
-//
-//
-// compiler:
-// BTI、PAC、SLS 硬化或设置 target-cpu 都不等同于完成 Spectre-v2 缓解。
-// 异常入口及跳板若参与规避，须核验最终向量布局、指令顺序与屏障位置。
-//
-//
 // kernel:
-// 按 CPU 与固件的约定落实预测器缓解，在用户进入内核和地址空间切换等信任边界执行。
-// 具体使用 ARCH_WORKAROUND_1 或已核实的 CPU 专用序列；
-// 专用序列不能自动替代更高异常级别所需的固件修复。
-// 硬件已保证不受影响的 CPU 只需完成核验；其他 CPU 的清理或固件调用会增加入口和切换延迟。
-// 与 BHB 缓解联合审核，确认可以替代后合并重复调用，不能仅因接口名称类似而省略。
-//
-//
-// user:
-// 进程之间及用户/内核之间的相应边界由内核落实；普通用户程序无需输出额外 target-feature。
-// 同一进程内执行不可信代码时仍须独立设计预测器隔离，不能把内核边界防护视为进程内沙箱保证。
-MitigationV2 => CapabilityDef { id: "mitigations.v2", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MITIGATION_V2"), user: Implementation::NONE },
+// 在每次 EL0 异常进入时按本核策略清理预测器，随后可返回同一或另一地址空间。
+// 支持 CSV2 或固件报告本核不受影响时可跳过 WA1。
+// 否则须确认固件支持 WA1。启用 BHB 时也可回退到同时缓解两者的 WA3。
+MitigationV2 => CapabilityDef { id: "mitigations.v2", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// affected:
-// 参考 CPU 匹配包括 Cortex-A57、Cortex-A72 的全部修订。
-// Linux 对应处理通过 EL2 间接向量跳板，避免 guest 利用 VBAR_EL2 泄漏 hypervisor 地址布局。
-// 该处理不能直接作为 Moana 纯 EL1 的规避；EL0 对 EL1 的具体寄存器风险及可用方案仍须核验。
-//
-//
 // kernel:
-// 先确认 CPU、运行异常级别及需保护的系统寄存器，再确定 EL1 的软件与固件职责。
-// 目前没有已确认的 Moana EL1 完整方案，因此不分配规避 cfg，也不把 Linux 的 EL2 跳板当作现成实现。
-// 固件或更高异常级别的保护须由其自身落实；本条保持未实现，不能用选择开关宣称已缓解。
-MitigationV3a => CapabilityDef { id: "mitigations.v3a", status: Status::Unimplemented,
+// Cortex-A72 的 v3a 涉及特权系统寄存器值的推测泄漏。
+// Linux 为 KVM 的 VBAR_EL2 使用间接向量以保护 hypervisor 的随机化布局。
+// Moana 常驻在 EL1，VBAR_EL1 指向公开的固定链接地址，内核无须隐藏该地址。
+// EL2 和 EL3 的寄存器保护由各自的固件或监控程序负责。
+MitigationV3a => CapabilityDef { id: "mitigations.v3a", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // kernel:
@@ -4411,35 +4371,12 @@ MitigationV3a => CapabilityDef { id: "mitigations.v3a", status: Status::Unimplem
 MitigationV4 => CapabilityDef { id: "mitigations.v4", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// affected:
-// 逐核检查型号/修订、CSV2.3 的硬件保证、ID_AA64MMFR1_EL1.ECBHB 及 CLRBHB 指令能力。
-// 较早的 CSV2 保证不能单独排除 BHB；支持 ECBHB 表示异常进入时有硬件清理，也须核对实际受保护边界。
-// 软件循环及迭代次数取决于 CPU；不能把一个型号的序列当成全部 AArch64 的通用清理。
-// 固件路径须核验 ARCH_WORKAROUND_3 的可用性和实际 SMC/HVC 调用通道。
-//
-//
-// compiler:
-// 不输出 LLVM 候选 +clrbhb；允许编译器识别该指令不会自动在异常向量中插入正确的清理序列。
-// 专用汇编须核验指令编码、CPU 支持、同步要求及向量布局；
-// HINT 编码在旧 CPU 上不报错也不能证明清理有效。
-//
-//
 // kernel:
-// 在相应异常入口尽早落实历史清理，避免在清理前执行受污染历史影响的敏感间接分支。
-// 按硬件保证采用无需软件清理的路径，或使用已核实的 CLRBHB 序列、CPU 专用固定次数循环、
-// ARCH_WORKAROUND_3。
-// 循环次数与具体指令序列作为该 CPU 实现的固定常量；CPU 对应关系及实现未确认前不能开放该路径。
-// 本项要求 v2 策略同时完成硬件核验或软件缓解；只清理 BHB 不能覆盖仍存在的普通 v2 风险。
-// ARCH_WORKAROUND_3 可按接口保证替代相应 ARCH_WORKAROUND_1 调用，避免重复开销；
-// 不能一并删除其他必要的 CPU 专用操作。
-// 清理循环、指令及固件调用的成本进入系统调用和异常入口预算；用户进程间所需边界也须逐一核对。
-//
-//
-// user:
-// 普通用户程序依赖内核落实相应边界，无需全局开启 clrbhb 编译参数。
-// 进程内沙箱的信任切换仍需独立方案；不能认为发生过一次系统调用便使后续所有分支历史都可信。
-MitigationBhb => CapabilityDef { id: "mitigations.bhb", status: Status::Unimplemented,
- requires: &[Capability::MitigationV2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MITIGATION_BHB"), user: Implementation::NONE },
+// Cortex-A72 在 EL0 异常入口执行八次分支循环和同步屏障，独立确认 v2 缓解。
+// 本核需要固件缓解 v2 且缺少 WA1 时，使用同时缓解两者的 WA3。
+// 循环、屏障及可能的固件调用成本计入异常入口的时延预算。
+MitigationBhb => CapabilityDef { id: "mitigations.bhb", status: Status::Implemented,
+ requires: &[Capability::MitigationV2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // compiler:
 // 通过 Rust 目标规范为 RET、BR 和 BLR 启用 LLVM 的 SLS 缓解。

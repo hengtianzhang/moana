@@ -9,7 +9,9 @@ use moa_sync::FakeLock;
 use super::irq::Interrupts;
 use super::sched::Scheduler;
 use super::vm::VmState;
-use crate::arch::{DebugRegisterState, FpRegisterState, PmuRegisterState, PowerState, Timer};
+use crate::arch::{
+    DebugRegisterState, ErrataState, FpRegisterState, PmuRegisterState, PowerState, Timer,
+};
 use crate::syscall::SyscallState;
 
 /// 切换用户线程时要核对的硬件状态。
@@ -58,7 +60,8 @@ pub(crate) struct KernelState {
     pub(crate) irq: Interrupts,
     pub(crate) power: PowerState,
     pub(crate) topology: CpuTopology,
-    pub(crate) cpuid: usize,
+    pub(crate) cpuid: u32,
+    pub(crate) errata: ErrataState,
 }
 
 impl KernelState {
@@ -72,7 +75,13 @@ impl KernelState {
             power: PowerState::new(),
             topology: CpuTopology::new(),
             cpuid: 0,
+            errata: ErrataState::new(),
         }
+    }
+
+    #[inline(always)]
+    pub(crate) const fn cpuid(&self) -> usize {
+        self.cpuid as usize
     }
 }
 

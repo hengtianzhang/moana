@@ -60,19 +60,24 @@ impl KernelState {
         }
         match op {
             PowerControlOp::CpuState | PowerControlOp::Online => {
-                let cpu = arch::word_to_usize(unsafe { request.word(0) });
-                let Some(target) = self.topology.cpus.get(cpu) else {
+                let cpu = unsafe { request.word(0) };
+                let cpus = self.topology.cpus;
+                if cpu >= cpus.len() as u64 {
                     return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
-                };
+                }
+                let cpu =
+                    arch::word_to_usize(arch::mask_index_for_speculation(cpu, cpus.len() as u64));
+                // SAFETY: 掩码保持已校验的下标不变。
+                let target = unsafe { cpus.get_unchecked(cpu) };
                 if op == PowerControlOp::CpuState {
-                    let state = if cpu == self.cpuid {
+                    let state = if cpu == self.cpuid() {
                         CpuState::Online
                     } else {
                         Self::remote_cpu_state::<C>(target.affinity)?
                     };
                     self.syscall.set_word_reply(state.value());
                 } else {
-                    if cpu == self.cpuid {
+                    if cpu == self.cpuid() {
                         return Err(InvocationError::new(ErrorCode::ResourceBusy));
                     }
                     // SAFETY: 目标和常驻入口来自同一条启动记录，恢复现场由目标核自行取得。
@@ -104,7 +109,7 @@ impl KernelState {
             PowerControlOp::SuspendDeep => {
                 let state = C::SUSPEND.deep.as_ref().ok_or_else(denied)?;
                 for (cpu, target) in self.topology.cpus.iter().enumerate() {
-                    if cpu != self.cpuid
+                    if cpu != self.cpuid()
                         && Self::remote_cpu_state::<C>(target.affinity)? != CpuState::Off
                     {
                         return Err(InvocationError::new(ErrorCode::ResourceBusy));
@@ -115,7 +120,7 @@ impl KernelState {
             PowerControlOp::Offline => {
                 // 管理应用负责协调下线顺序。固件中须还能看到另一颗在线的核。
                 for (cpu, target) in self.topology.cpus.iter().enumerate() {
-                    if cpu != self.cpuid
+                    if cpu != self.cpuid()
                         && Self::remote_cpu_state::<C>(target.affinity)? == CpuState::Online
                     {
                         return unsafe {

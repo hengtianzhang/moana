@@ -160,7 +160,7 @@ fn a53_and_a72_derive_target_features_for_each_scope() {
 }
 
 #[test]
-fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
+fn rk3399_builds_both_hardware_groups_and_the_shared_loader() {
     let id = TargetId::find("rk3399").unwrap();
     assert_eq!(id, TargetId::Rk3399);
     let target = id.spec();
@@ -187,34 +187,48 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
         assert_eq!(core.parameters.dcache_maintenance_step_bytes, 64);
     }
 
-    let blockers: Vec<_> = target.unimplemented_capabilities().collect();
-    assert!(target.has(*a53, Capability::Erratum843419));
-    assert!(!target.has(*a72, Capability::Erratum843419));
-    assert!(!blockers.contains(&(0, Capability::Erratum843419)));
-    assert_eq!(blockers.first(), Some(&(0, Capability::MitigationV1)));
-    assert!(target.has(*a53, Capability::ErratumA53835769));
-    assert!(!blockers.contains(&(0, Capability::ErratumA53835769)));
-    assert!(!blockers.contains(&(1, Capability::ErratumA53835769)));
-    assert!(!blockers.contains(&(0, Capability::MitigationV3a)));
-    assert!(blockers.contains(&(1, Capability::MitigationV3a)));
-    assert!(target.has(*a72, Capability::MitigationV4));
-    assert!(!blockers.contains(&(1, Capability::MitigationV4)));
-    for group in 0..2 {
-        assert!(target.has(target.core_groups[group], Capability::Evtstrm));
-        assert!(!blockers.contains(&(group, Capability::Evtstrm)));
-        assert!(target.has(target.core_groups[group], Capability::GicPrioMasking));
-        assert!(!blockers.contains(&(group, Capability::GicPrioMasking)));
-        assert!(target.has(target.core_groups[group], Capability::GicRelaxedSync));
-        assert!(!blockers.contains(&(group, Capability::GicRelaxedSync)));
-        assert!(target.has(target.core_groups[group], Capability::ErratumRk3399Gic));
-        assert!(!blockers.contains(&(group, Capability::ErratumRk3399Gic)));
-        assert!(target.has(target.core_groups[group], Capability::MitigationSls));
-        assert!(!blockers.contains(&(group, Capability::MitigationSls)));
+    assert_eq!(target.unimplemented_capabilities().next(), None);
+    let plan = target.build_plan().unwrap();
+    for (index, core) in plan.core_groups().enumerate() {
+        let big = index == 1;
+        for capability in [
+            Capability::Evtstrm,
+            Capability::GicPrioMasking,
+            Capability::GicRelaxedSync,
+            Capability::ErratumRk3399Gic,
+            Capability::MitigationV1,
+            Capability::MitigationSls,
+        ] {
+            assert!(core.has(capability));
+        }
+        for capability in [
+            Capability::MitigationV2,
+            Capability::MitigationV3a,
+            Capability::MitigationV4,
+            Capability::MitigationBhb,
+        ] {
+            assert_eq!(core.has(capability), big);
+        }
+        assert_eq!(core.has(Capability::Erratum843419), !big);
+        assert_eq!(core.has(Capability::ErratumA53835769), !big);
+        assert!(core.rustflags(Scope::Kernel).iter().any(|flag| flag == "--cfg=moa_harden_v1"));
+        let constants = core.constants(Scope::Kernel);
+        let ConstValue::CpuCap(cap) =
+            &constants.iter().find(|item| item.name == "CPU_CAP").unwrap().value
+        else {
+            panic!("expected CPU_CAP");
+        };
+        assert_eq!(
+            (cap.has_mitigation_v2, cap.has_mitigation_v4, cap.has_mitigation_bhb),
+            (big, big, big)
+        );
     }
-    assert_eq!(
-        id.spec().build_plan().unwrap_err(),
-        ConfigError::Unimplemented(Capability::MitigationV1)
-    );
+    let cpus: Vec<_> = target.cpus.iter().map(|cpu| cpu.mpidr_affinity).collect();
+    let loader = target.loader_plan(&cpus).unwrap();
+    assert!(loader.capabilities().contains(&Capability::ErratumA53835769));
+    assert!(loader.capabilities().contains(&Capability::MitigationBhb));
+    assert!(loader.capabilities().contains(&Capability::Crc32));
+    assert!(loader.target_spec_features().contains(&"+fix-cortex-a53-835769"));
 }
 
 #[test]
@@ -391,7 +405,11 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::Erratum843419
                     | Capability::ErratumA53835769
                     | Capability::ErratumRk3399Gic
+                    | Capability::MitigationV1
+                    | Capability::MitigationV2
+                    | Capability::MitigationV3a
                     | Capability::MitigationV4
+                    | Capability::MitigationBhb
                     | Capability::MitigationSls
                     | Capability::TlbRange
                     | Capability::CacheGeometry

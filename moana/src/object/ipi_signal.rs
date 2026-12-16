@@ -122,8 +122,8 @@ impl KernelState {
 
             let mut word = 1;
             let mut mask = if words == 1 { last } else { request.word(word) };
-            let local_word = 1 + self.cpuid / WORD_BITS;
-            let local_bit = 1 << (self.cpuid % WORD_BITS);
+            let local_word = 1 + self.cpuid() / WORD_BITS;
+            let local_bit = 1 << (self.cpuid() % WORD_BITS);
             let mut local_only = matches!(C::IRQCHIP, IrqchipConfig::GicV3(_))
                 && (mask == 0 || (word == local_word && mask == local_bit));
             let selected = iter::from_fn(|| {

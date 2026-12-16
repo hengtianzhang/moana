@@ -19,7 +19,9 @@ const CPUS: &[Cpu] = &[
 /// Rockchip RK3399 的六核配置。
 /// CPU 拓扑、缓存行、GICv3、PSCI 通道、定时器及 PMU 中断参考 [Linux 设备树]。
 /// 系统计数器频率参考 [TF-A 平台定义]。
-/// Cortex-A72 的 Spectre-v4 和 BHB 缓解参考 [TF-A Cortex-A72 实现]。
+/// Cortex-A72 默认使用本地 BHB 清理循环。若本核无 CSV2，
+/// 固件须提供 SMCCC `ARCH_WORKAROUND_1` 或报告本核不受 Spectre-v2 影响。
+/// 缺少 WA1 时可以使用同时缓解 Spectre-v2 和 BHB 的 `ARCH_WORKAROUND_3`。
 /// A72 的固件须通过 SMCCC 报告 Spectre-v4 已受保护，或提供 `ARCH_WORKAROUND_2`。
 /// Cortex-A53 r0p3 及更新修订依赖固件在复位时应用 855873 规避。
 /// [TF-A RK3399 构建配置]默认启用该规避。
@@ -31,7 +33,6 @@ const CPUS: &[Cpu] = &[
 /// [Linux 设备树]: https://github.com/torvalds/linux/blob/v7.0/arch/arm64/boot/dts/rockchip/rk3399-base.dtsi
 /// [RK3399 的 GIC 集成]: https://github.com/torvalds/linux/blob/v7.0/drivers/irqchip/irq-gic-v3.c#L168-L190
 /// [TF-A 平台定义]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/plat/rockchip/rk3399/rk3399_def.h
-/// [TF-A Cortex-A72 实现]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/lib/cpus/aarch64/cortex_a72.S
 /// [TF-A RK3399 构建配置]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/plat/rockchip/rk3399/platform.mk
 pub(crate) const RK3399: TargetSpec = TargetSpec {
     name: "rk3399",

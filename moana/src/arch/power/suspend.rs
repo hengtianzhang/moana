@@ -87,7 +87,7 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
                 C::PSCI_CONDUIT.invoke(PsciFunction::Suspend, u64::from(state.parameter), 0, 0)
             } else {
                 let function = if offline { PsciFunction::Off } else { PsciFunction::Suspend };
-                let entry = k.topology.cpus[k.cpuid].resume;
+                let entry = k.topology.cpus[k.cpuid()].resume;
                 resume::transition::<C>(&mut k.power.resume, entry, function, state.parameter)
             };
             if status < 0 {
