@@ -383,6 +383,7 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::CacheIdc
                     | Capability::Cnp
                     | Capability::Pan
+                    | Capability::Ras
                     | Capability::TlbRange
                     | Capability::CacheGeometry
             )

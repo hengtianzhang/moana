@@ -11,7 +11,10 @@ use crate::config::KernelConfig;
 
 #[moa_sec_macros::init]
 pub(super) fn check<C: KernelConfig>() -> Result<()> {
-    check_fp_asimd_and_gicv3_interface::<C>()?;
+    let pfr0 = Pfr0::read();
+    check_fp_asimd_and_gicv3_interface::<C>(pfr0)?;
+    check_ras::<C>(pfr0)?;
+
     check_instruction_set_extensions::<C>()?;
     check_asid_bits::<C>()?;
 
@@ -27,14 +30,19 @@ pub(super) fn check<C: KernelConfig>() -> Result<()> {
 }
 
 #[inline(always)]
-fn check_fp_asimd_and_gicv3_interface<C: KernelConfig>() -> Result<()> {
-    let pfr0 = Pfr0::read();
+fn check_fp_asimd_and_gicv3_interface<C: KernelConfig>(pfr0: Pfr0) -> Result<()> {
     // 用户 ABI 要求基础 FP 和 ASIMD。
     let valid = pfr0.has_fp()
         && pfr0.has_asimd()
         && (!C::CPU_CAP.has_fphp || pfr0.has_fphp())
         && (!C::CPU_CAP.has_asimdhp || pfr0.has_asimdhp())
         && (!C::CPU_CAP.has_gicv3 || pfr0.has_gicv3());
+    valid.then_some(()).ok_or(KernelBootStatus::CPU_CAP_MISMATCH)
+}
+
+#[inline(always)]
+fn check_ras<C: KernelConfig>(pfr0: Pfr0) -> Result<()> {
+    let valid = !C::CPU_CAP.has_ras || pfr0.has_ras();
     valid.then_some(()).ok_or(KernelBootStatus::CPU_CAP_MISMATCH)
 }
 

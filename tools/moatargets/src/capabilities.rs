@@ -3438,23 +3438,24 @@ Sctlr2 => CapabilityDef { id: "features.sctlr2", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("SCTLR2"), user: Implementation::NONE },
 
 // hardware:
-// 检查 ID_AA64PFR0_EL1.RAS、实际错误记录资源和固件所有权；
-// CPU 错误架构与具体内存/设备错误源需分别核验。
+// 选中本项时，内核启动逐核检查 ID_AA64PFR0_EL1.RAS。
 //
 //
 // compiler:
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
+// 内核使用 +ras，用户态无需为本项追加编译参数。
 //
 //
 // kernel:
-// 读取并清理错误记录，处理 SError 和同步错误，区分可恢复与不可恢复情形并与固件协调；
-// 错误路径必须有明确终止策略。
+// 基础 CPU 支持沿用现有 SError 策略。
+// EL0 的架构化 SError 若报告错误已纠正（CE）或尚未被消费（UEO），可以返回原线程。
+// 其余 EL0 SError 和所有 EL1 SError 均停驻本核。
+// 同步异常沿用现有分发。平台错误记录的归属、ECC 隔离和恢复由具体板型定义。
 //
 //
 // user:
-// 应用不直接管理特权错误记录；可恢复错误如何上报由内核接口定义。
-Ras => CapabilityDef { id: "features.ras", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("RAS"), user: Implementation::NONE },
+// 本项由内核处理。
+Ras => CapabilityDef { id: "features.ras", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hardware:
 // 检查 ID_AA64PFR0_EL1.RAS 的 V1P1 等级，或 RAS 基础等级加 ID_AA64PFR1_EL1.RAS_frac 的 1.1 扩展；

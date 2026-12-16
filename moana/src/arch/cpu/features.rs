@@ -38,6 +38,10 @@ impl Pfr0 {
         matches!((self.value() >> 24) & 0xf, 1 | 3)
     }
 
+    pub(crate) const fn has_ras(self) -> bool {
+        matches!((self.value() >> 28) & 0xf, 1..=3)
+    }
+
     const fn fp(self) -> u64 {
         (self.value() >> 16) & 0xf
     }

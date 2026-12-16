@@ -57,7 +57,7 @@ fn unimplemented_capabilities_block_the_loader_when_they_are_common() {
     target.loader_plan(&[0, 0x400]).unwrap();
     assert_eq!(
         target.loader_plan(&[0x400]).unwrap_err(),
-        ConfigError::Unimplemented(Capability::Ras)
+        ConfigError::Unimplemented(Capability::HwDbm)
     );
 }
 

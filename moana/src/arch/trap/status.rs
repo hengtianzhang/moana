@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 异常综合寄存器与返回状态。
 
-use crate::arch::regs;
+use crate::arch::{Pfr0, regs};
 
 /// `SPSR_EL1` 中保存的条件标志。
 pub(super) const SPSR_NZCV: u64 = 0xf000_0000;
@@ -37,9 +37,8 @@ pub(super) fn serror_can_resume() -> bool {
     const AET_CORRECTED: u64 = 0b110;
 
     let esr = regs::esr_el1();
-    let ras = (regs::id_aa64pfr0_el1() >> 28) & 0xf;
     let aet = (esr >> 10) & 7;
-    matches!(ras, 1..=3)
+    Pfr0::read().has_ras()
         && (esr >> ESR_EC_SHIFT) & 0x3f == EC_SERROR
         && esr & ISS_IDS == 0
         && esr & 0x3f == FSC_SERROR
