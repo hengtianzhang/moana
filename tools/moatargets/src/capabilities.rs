@@ -102,7 +102,6 @@ Fp => CapabilityDef { id: "features.fp", status: Status::Implemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.neon；仅选择本能力不输出 target-features。
 // 用户目标默认已有 NEON，目标基础要求仍不可禁用；普通内核保持 softfloat，状态存取用专用汇编。
 //
 //
@@ -167,11 +166,9 @@ Evtstrm => CapabilityDef { id: "features.evtstrm", status: Status::Implemented,
 // 其他编码需核验。
 // AES 指令使用 SIMD 寄存器，需要基础 SIMD 能力和有效的 FP/SIMD 访问权限；
 // HWCAP_AES 本身不承诺 PMULL。
-// 仅当另选 codegen.aes 时，编译策略才要求同时具备 PMULL。
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.aes；仅选择本能力不输出 target-features。
 // codegen.aes 的开关覆盖 AES 与 PMULL，故编译策略要求两项能力；这不改变两项 HWCAP 的独立含义。
 // 受控汇编只能使用已选能力的指令，须限制函数/汇编文件的 ISA；
 // 仅设置能力 cfg 不会使编译器认识新指令。
@@ -206,7 +203,6 @@ Aes => CapabilityDef { id: "features.aes", status: Status::Implemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.aes；仅选择本能力不输出 target-features。
 // codegen.aes 的开关覆盖 AES 与 PMULL，故编译策略要求两项能力；这不改变两项 HWCAP 的独立含义。
 // 受控汇编只能使用已选能力的指令，须限制函数/汇编文件的 ISA；
 // 仅设置能力 cfg 不会使编译器认识新指令。
@@ -239,7 +235,6 @@ Pmull => CapabilityDef { id: "features.pmull", status: Status::Implemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.sha2；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -265,7 +260,6 @@ Sha1 => CapabilityDef { id: "features.sha1", status: Status::Implemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.sha2；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -289,10 +283,6 @@ Sha2 => CapabilityDef { id: "features.sha2", status: Status::Implemented,
 // 逐核核验：ID_AA64ISAR0_EL1.CRC32 为 0b0001；其他编码须按规范确认。
 //
 //
-// compiler:
-// 全局代码生成另选 codegen.crc；仅选择本能力不输出 target-features。
-//
-//
 // kernel:
 // 无需新增任务状态；启动时核验 CRC32 字段后才能进入按 +crc 编译的路径。
 // 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
@@ -308,10 +298,6 @@ Crc32 => CapabilityDef { id: "features.crc32", status: Status::Implemented,
 //
 // hardware:
 // 逐核核验：ID_AA64ISAR0_EL1.Atomic 为 0b0010/0b0011；其他编码须按规范确认。
-//
-//
-// compiler:
-// 全局代码生成另选 codegen.lse；仅选择本能力不输出 target-features。
 //
 //
 // kernel:
@@ -334,7 +320,6 @@ Atomics => CapabilityDef { id: "features.atomics", status: Status::Implemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.fp16；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -357,7 +342,6 @@ Fphp => CapabilityDef { id: "features.fphp", status: Status::Implemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.fp16；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -380,7 +364,6 @@ Asimdhp => CapabilityDef { id: "features.asimdhp", status: Status::Implemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.rdm；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -403,7 +386,6 @@ Asimdrdm => CapabilityDef { id: "features.asimdrdm", status: Status::Implemented
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.jsconv；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -429,7 +411,6 @@ Jscvt => CapabilityDef { id: "features.jscvt", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.fcma；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -452,10 +433,6 @@ Fcma => CapabilityDef { id: "features.fcma", status: Status::Unimplemented,
 // 启动时逐核核验 ID_AA64ISAR1_EL1.LRCPC，等级 1、2 和 3 均支持 LDAPR。
 //
 //
-// compiler:
-// 全局代码生成另选 codegen.rcpc；仅选择本能力不输出 target-features。
-//
-//
 // kernel:
 // 使用 CPU_CAP.has_lrcpc 校验硬件，根任务启动信息通过 HWCAP_LRCPC 通告。
 //
@@ -470,10 +447,6 @@ Lrcpc => CapabilityDef { id: "features.lrcpc", status: Status::Implemented,
 //
 // hardware:
 // 逐核核验：ID_AA64ISAR1_EL1.DPB 为 0b0001/0b0010；其他编码须按规范确认。
-//
-//
-// compiler:
-// 全局代码生成另选 codegen.dpb；仅选择本能力不输出 target-features。
 //
 //
 // kernel:
@@ -497,7 +470,6 @@ Dcpop => CapabilityDef { id: "features.dcpop", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.sha3；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -522,7 +494,6 @@ Sha3 => CapabilityDef { id: "features.sha3", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.sm4；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -547,7 +518,6 @@ Sm3 => CapabilityDef { id: "features.sm3", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.sm4；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -572,7 +542,6 @@ Sm4 => CapabilityDef { id: "features.sm4", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.dotprod；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -595,7 +564,6 @@ Asimddp => CapabilityDef { id: "features.asimddp", status: Status::Implemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.sha3；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -621,8 +589,7 @@ Sha512 => CapabilityDef { id: "features.sha512", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.sve；仅选择本能力不输出 target-features。
-// codegen.sve 负责完整 FP16 的隐含依赖与显式 +fp16；SVE 能力本身不再自动要求 fphp/asimdhp。
+// 编译器启用 SVE 时需要完整 FP16，代码生成策略据此额外核验两类 FP16 能力。
 // 受控 SVE 汇编必须限制实际使用的指令；只要某个函数或文件使用 +sve 编译，
 // 就须满足同样的完整 FP16 约束。
 // 用户编译参数不传给普通内核 softfloat 代码；仍须核验向量长度假设、函数 ABI 和 intrinsic/汇编。
@@ -652,7 +619,6 @@ Sve => CapabilityDef { id: "features.sve", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.fhm；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -673,10 +639,6 @@ Asimdfhm => CapabilityDef { id: "features.asimdfhm", status: Status::Unimplement
 //
 // hardware:
 // 逐核核验：ID_AA64PFR0_EL1.DIT 为 0b0001；其他编码须按规范确认。
-//
-//
-// compiler:
-// 全局代码生成另选 codegen.dit；仅选择本能力不输出 target-features。
 //
 //
 // kernel:
@@ -722,10 +684,6 @@ Uscat => CapabilityDef { id: "features.uscat", status: Status::Unimplemented,
 // 逐核核验：ID_AA64ISAR1_EL1.LRCPC 为 0b0010/0b0011；其他编码须按规范确认。
 //
 //
-// compiler:
-// 全局代码生成另选 codegen.rcpc2；仅选择本能力不输出 target-features。
-//
-//
 // kernel:
 // 在基础 RCpc 上核验 LRCPC 的增强等级；审查带偏移量的访问、地址异常和所需内存序，无新任务状态。
 // 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
@@ -741,10 +699,6 @@ Ilrcpc => CapabilityDef { id: "features.ilrcpc", status: Status::Unimplemented,
 //
 // hardware:
 // 逐核核验：ID_AA64ISAR0_EL1.TS 为 0b0001/0b0010；其他编码须按规范确认。
-//
-//
-// compiler:
-// 全局代码生成另选 codegen.flagm；仅选择本能力不输出 target-features。
 //
 //
 // kernel:
@@ -764,10 +718,6 @@ Flagm => CapabilityDef { id: "features.flagm", status: Status::Unimplemented,
 // 逐核核验：ID_AA64PFR1_EL1.SSBS 为 0b0010；其他编码须按规范确认。
 //
 //
-// compiler:
-// 全局代码生成另选 codegen.ssbs；仅选择本能力不输出 target-features。
-//
-//
 // kernel:
 // 核验可直接控制 SSBS 的等级，初始化任务 PSTATE.SSBS 及异常入口策略；
 // 应用 SSBS 更新同步类勘误并维护切换语义。
@@ -784,10 +734,6 @@ Ssbs => CapabilityDef { id: "features.ssbs", status: Status::Unimplemented,
 //
 // hardware:
 // 逐核核验：ID_AA64ISAR1_EL1.SB 为 0b0001；其他编码须按规范确认。
-//
-//
-// compiler:
-// 全局代码生成另选 codegen.sb；仅选择本能力不输出 target-features。
 //
 //
 // kernel:
@@ -811,7 +757,6 @@ Sb => CapabilityDef { id: "features.sb", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.pauth；仅选择本能力不输出 target-features。
 // branch-protection=pac-ret 是另行验证的插桩候选；与其他 branch-protection 选项合并为统一策略，
 // 不在此直接输出。
 // 核对 ELF 属性、汇编边界和链接生成的跳板；ISA 开关不替代插桩。
@@ -840,10 +785,6 @@ Paca => CapabilityDef { id: "features.paca", status: Status::Unimplemented,
 // 逐核检查 ID_AA64ISAR1_EL1.GPA/GPI 或 ID_AA64ISAR2_EL1.GPA3 中的通用认证算法；
 // 固件须允许 EL1 管理 APGA 密钥，跨核算法须兼容。
 // 区分 QARMA3、QARMA5 和实现定义算法，所有可运行 CPU 必须满足共同算法及相关参数约定。
-//
-//
-// compiler:
-// 全局代码生成另选 codegen.pauth；仅选择本能力不输出 target-features。
 //
 //
 // kernel:
@@ -1299,10 +1240,6 @@ SmeSmop4 => CapabilityDef { id: "features.sme_smop4", status: Status::Unimplemen
 // 逐核核验：ID_AA64ISAR1_EL1.DPB 为 0b0010；其他编码须按规范确认。
 //
 //
-// compiler:
-// 全局代码生成另选 codegen.dpb2；仅选择本能力不输出 target-features。
-//
-//
 // kernel:
 // 在基础持久化维护上核验更深 PoDP 的支持和平台保证，配置 DC CVADP 访问权限及必要的异常处理。
 // 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
@@ -1324,7 +1261,6 @@ Dcpodp => CapabilityDef { id: "features.dcpodp", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.sve2；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 // 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
 //
@@ -1518,7 +1454,6 @@ Flagm2 => CapabilityDef { id: "features.flagm2", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.frintts；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -1543,7 +1478,6 @@ Frint => CapabilityDef { id: "features.frint", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.sve 与 codegen.i8mm；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 // 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
 //
@@ -1570,7 +1504,6 @@ Svei8mm => CapabilityDef { id: "features.svei8mm", status: Status::Unimplemented
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.f32mm；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 // 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
 //
@@ -1597,7 +1530,6 @@ Svef32mm => CapabilityDef { id: "features.svef32mm", status: Status::Unimplement
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.f64mm；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 // 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
 //
@@ -1623,7 +1555,6 @@ Svef64mm => CapabilityDef { id: "features.svef64mm", status: Status::Unimplement
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.sve 与 codegen.bf16；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 // 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
 //
@@ -1648,7 +1579,6 @@ Svebf16 => CapabilityDef { id: "features.svebf16", status: Status::Unimplemented
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.i8mm；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -1674,7 +1604,6 @@ I8mm => CapabilityDef { id: "features.i8mm", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.bf16；仅选择本能力不输出 target-features。
 // 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
 //
 //
@@ -1721,10 +1650,6 @@ Dgh => CapabilityDef { id: "features.dgh", status: Status::Unimplemented,
 // 逐核核验：ID_AA64ISAR0_EL1.RNDR 为 0b0001；其他编码须按规范确认。
 //
 //
-// compiler:
-// 全局代码生成另选 codegen.rand；仅选择本能力不输出 target-features。
-//
-//
 // kernel:
 // 核验 RNDR/RNDRRS 及固件访问策略；实现失败状态处理和有界重试，明确熵源不可用时的行为，
 // 无需新增任务状态。
@@ -1745,7 +1670,6 @@ Rng => CapabilityDef { id: "features.rng", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.bti；仅选择本能力不输出 target-features。
 // branch-protection=bti 是另行验证的插桩候选；与其他 branch-protection 选项合并为统一策略，
 // 不在此直接输出。
 // 保留/校验 GNU property 与入口/PLT/veneer；Moana 加载器须实际消费或采用等价固定契约。
@@ -1771,7 +1695,6 @@ Bti => CapabilityDef { id: "features.bti", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.mte；仅选择本能力不输出 target-features。
 // 若选择静态数据 tagging/编译器插桩，链接布局与运行库需共同适配；纯手动 tagging 无专用修复。
 //
 //
@@ -1875,7 +1798,6 @@ Rpres => CapabilityDef { id: "features.rpres", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.mte；仅选择本能力不输出 target-features。
 // 若选择静态数据 tagging/编译器插桩，链接布局与运行库需共同适配；纯手动 tagging 无专用修复。
 //
 //
@@ -3055,7 +2977,6 @@ Poe => CapabilityDef { id: "features.poe", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.mte；仅选择本能力不输出 target-features。
 // 若选择静态数据 tagging/编译器插桩，链接布局与运行库需共同适配；纯手动 tagging 无专用修复。
 //
 //
@@ -3078,7 +2999,6 @@ MteFar => CapabilityDef { id: "features.mte_far", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.mte；仅选择本能力不输出 target-features。
 // 若选择静态数据 tagging/编译器插桩，链接布局与运行库需共同适配；纯手动 tagging 无专用修复。
 //
 //
@@ -3270,7 +3190,6 @@ E0pd => CapabilityDef { id: "features.e0pd", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.pan；仅选择本能力不输出 target-features。
 // 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
 //
 //
@@ -3290,7 +3209,6 @@ Epan => CapabilityDef { id: "features.epan", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.pan；仅选择本能力不输出 target-features。
 // 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
 //
 //
@@ -3465,7 +3383,6 @@ Bbml2Noabort => CapabilityDef { id: "features.bbml2_noabort", status: Status::Un
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.pmuv3；仅选择本能力不输出 target-features。
 // 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
 //
 //
@@ -3523,7 +3440,6 @@ Sctlr2 => CapabilityDef { id: "features.sctlr2", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.ras；仅选择本能力不输出 target-features。
 // 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
 //
 //
@@ -3543,7 +3459,6 @@ Ras => CapabilityDef { id: "features.ras", status: Status::Unimplemented,
 //
 //
 // compiler:
-// 全局代码生成另选 codegen.ras；仅选择本能力不输出 target-features。
 // 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
 //
 //
@@ -4495,7 +4410,7 @@ MitigationV3a => CapabilityDef { id: "mitigations.v3a", status: Status::Unimplem
 //
 // compiler:
 // 本项不自动输出 +ssbs：该参数只允许相应指令编码，既不会设置 PSTATE，也不能替代固件方案。
-// 硬件控制由经核验的专用寄存器操作/汇编实现；如另选 codegen.ssbs，仍须满足该策略的能力前提。
+// 硬件控制由经核验的专用寄存器操作或汇编实现。
 //
 //
 // kernel:

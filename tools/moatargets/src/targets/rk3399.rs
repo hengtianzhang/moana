@@ -3,8 +3,8 @@ use moa_sizes::Sizes;
 use moa_uapi::PhysAddr;
 
 use crate::{
-    AARCH64, Capability, Codegen, CoreGroup, CoreParameters, Cpu, CpuModel, TargetParameters,
-    TargetSpec, TranslationMode,
+    AARCH64, Capability, CoreGroup, CoreParameters, Cpu, CpuModel, TargetParameters, TargetSpec,
+    TranslationMode,
 };
 
 const CPUS: &[Cpu] = &[
@@ -74,8 +74,6 @@ pub(crate) const RK3399: TargetSpec = TargetSpec {
                 Capability::MitigationV1,
                 Capability::MitigationSls,
             ],
-            kernel_codegen: &[Codegen::Crc],
-            user_codegen: USER_CODEGEN,
         },
         CoreGroup {
             model: CpuModel::CortexA72,
@@ -95,8 +93,6 @@ pub(crate) const RK3399: TargetSpec = TargetSpec {
                 Capability::MitigationBhb,
                 Capability::MitigationSls,
             ],
-            kernel_codegen: &[Codegen::Crc],
-            user_codegen: USER_CODEGEN,
         },
     ],
     cpus: CPUS,
@@ -113,5 +109,3 @@ const CORE_PARAMETERS: CoreParameters = CoreParameters {
     icache_maintenance_step_bytes: u32::SZ_64,
     dcache_maintenance_step_bytes: u32::SZ_64,
 };
-
-const USER_CODEGEN: &[Codegen] = &[Codegen::Aes, Codegen::Sha2, Codegen::Crc];

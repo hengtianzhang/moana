@@ -3,8 +3,8 @@ use moa_sizes::Sizes;
 use moa_uapi::PhysAddr;
 
 use crate::{
-    AARCH64, Capability, Codegen, CoreGroup, CoreParameters, Cpu, CpuModel, TargetParameters,
-    TargetSpec, TranslationMode,
+    AARCH64, Capability, CoreGroup, CoreParameters, Cpu, CpuModel, TargetParameters, TargetSpec,
+    TranslationMode,
 };
 
 pub(super) const QEMU_GICD: PhysAddr = PhysAddr::from(0x0800_0000);
@@ -58,8 +58,6 @@ pub(crate) const A72: TargetSpec = TargetSpec {
             Capability::Crc32,
             Capability::Pmuv3,
         ],
-        kernel_codegen: &[Codegen::Crc],
-        user_codegen: &[Codegen::Crc],
     }],
     cpus: &Cpu::sequential::<CPU_COUNT>(),
 };

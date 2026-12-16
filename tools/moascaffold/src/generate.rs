@@ -295,7 +295,7 @@ fn example_images(output: &Output<'_>, default: TargetId) -> io::Result<()> {
                 .map_err(Error::other)?,
             kernel: BuildTarget {
                 triple: build.kernel.triple.to_owned(),
-                flags: board.core.rustflags(Scope::Kernel),
+                flags: board.core.rustflags(Scope::Kernel).to_vec(),
             },
             loader: BuildTarget {
                 triple: board.loader.target_triple().to_owned(),
@@ -303,7 +303,7 @@ fn example_images(output: &Output<'_>, default: TargetId) -> io::Result<()> {
             },
             user: BuildTarget {
                 triple: build.user.triple.to_owned(),
-                flags: board.core.rustflags(Scope::User),
+                flags: board.core.rustflags(Scope::User).to_vec(),
             },
         };
         image_sources(
@@ -350,9 +350,9 @@ fn target_source(board: &Board) -> String {
     let kernel_flags = board.core.rustflags(Scope::Kernel);
     let user_flags = board.core.rustflags(Scope::User);
     for (name, triple, flags) in [
-        ("KERNEL", build.kernel.triple, kernel_flags.as_slice()),
+        ("KERNEL", build.kernel.triple, kernel_flags),
         ("LOADER", board.loader.target_triple(), board.loader.rustflags()),
-        ("USER", build.user.triple, user_flags.as_slice()),
+        ("USER", build.user.triple, user_flags),
     ] {
         writeln!(source, "\npub(crate) const {name}_TARGET: &str = {triple:?};").unwrap();
         writeln!(source, "pub(crate) const {name}_RUSTFLAGS: &[&str] = &[").unwrap();

@@ -6,8 +6,8 @@ use moa_boot::IrqchipConfig;
 
 use crate::catalog::catalog;
 use crate::{
-    BuildConfig, Capability, Codegen, CoreParameters, Status, TargetParameters,
-    capability_definition, targets,
+    BuildConfig, Capability, CoreParameters, Status, TargetParameters, capability_definition,
+    targets,
 };
 
 /// 核心组的处理器型号。
@@ -36,16 +36,12 @@ impl fmt::Display for CpuModel {
 /// 异构目标按核心类型分组。同一型号的修订版本、勘误或策略不同时，也可分组。
 #[derive(Clone, Copy, Debug)]
 pub struct CoreGroup {
-    /// 该组的 CPU 型号。能力与编译策略由下列字段显式指定。
+    /// 该组的 CPU 型号。
     pub model: CpuModel,
     /// 核心组参数。
     pub parameters: CoreParameters,
-    /// 该组显式选择的 CPU 能力、勘误和缓解。
+    /// 该组显式选择的 CPU 能力、勘误和缓解。编译策略根据最终能力集合推导。
     pub enable: &'static [Capability],
-    /// 该组内核镜像的代码生成策略。
-    pub kernel_codegen: &'static [Codegen],
-    /// 运行在该组上的用户程序的代码生成策略。
-    pub user_codegen: &'static [Codegen],
 }
 
 /// 一个处理器及其配置组归属。

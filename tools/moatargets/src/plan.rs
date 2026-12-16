@@ -113,25 +113,27 @@ pub struct ConstItem {
 }
 
 /// 构建计划中一个核心组的视图，对应一份内核镜像。调用者不能自行构造。
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct CorePlan {
     target: TargetSpec,
     core: CoreGroup,
+    kernel_flags: Vec<String>,
+    user_flags: Vec<String>,
 }
 
 impl CorePlan {
     /// 返回所属部署目标的配置。
-    pub const fn target(self) -> TargetSpec {
+    pub const fn target(&self) -> TargetSpec {
         self.target
     }
 
     /// 返回该核心组的定义。
-    pub const fn core_group(self) -> CoreGroup {
+    pub const fn core_group(&self) -> CoreGroup {
         self.core
     }
 
     /// 查询该核心组的最终能力集合。
-    pub fn has(self, capability: Capability) -> bool {
+    pub fn has(&self, capability: Capability) -> bool {
         self.target.has(self.core, capability)
     }
 
@@ -144,32 +146,35 @@ impl CorePlan {
     }
 
     /// 构建计划为该核心组提供的常量。内核侧返回完整的 `moa_boot::BootConfig`。
-    pub fn constants(self, scope: Scope) -> Vec<ConstItem> {
+    pub fn constants(&self, scope: Scope) -> Vec<ConstItem> {
         core_constants(&self.target, self.core, scope)
     }
 
     /// 该核心组仅对指定目标生效的 rustflags，宿主工具不继承。
-    pub fn rustflags(self, scope: Scope) -> Vec<String> {
-        core_rustflags(&self.target, self.core, scope)
+    pub fn rustflags(&self, scope: Scope) -> &[String] {
+        match scope {
+            Scope::Kernel => &self.kernel_flags,
+            Scope::User => &self.user_flags,
+        }
     }
 }
 
 /// 通过完整校验的构建计划。调用者不能自行构造或修改。
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct BuildPlan {
     target: TargetSpec,
+    core_groups: Vec<CorePlan>,
 }
 
 impl BuildPlan {
     /// 返回所选部署目标的配置。
-    pub const fn target(self) -> TargetSpec {
+    pub const fn target(&self) -> TargetSpec {
         self.target
     }
 
-    /// 各核心组的构建计划，顺序与 [`TargetSpec::core_groups`] 一致。
+    /// 取出各核心组的构建计划，顺序与 [`TargetSpec::core_groups`] 一致。
     pub fn core_groups(self) -> impl Iterator<Item = CorePlan> {
-        let target = self.target;
-        target.core_groups.iter().map(move |&core| CorePlan { target, core })
+        self.core_groups.into_iter()
     }
 
     fn new(target: &TargetSpec) -> Result<Self, ConfigError> {
@@ -178,7 +183,16 @@ impl BuildPlan {
         if let Some((_, capability)) = target.unimplemented_capabilities().next() {
             return Err(ConfigError::Unimplemented(capability));
         }
-        Ok(Self { target: *target })
+        let mut core_groups = Vec::with_capacity(target.core_groups.len());
+        for &core in target.core_groups {
+            core_groups.push(CorePlan {
+                target: *target,
+                core,
+                kernel_flags: core_rustflags(target, core, Scope::Kernel)?,
+                user_flags: core_rustflags(target, core, Scope::User)?,
+            });
+        }
+        Ok(Self { target: *target, core_groups })
     }
 }
 
@@ -209,7 +223,7 @@ impl LoaderPlan {
         self.target_triple
     }
 
-    /// 所有执行核心组共同选择的内核侧策略。
+    /// 所有执行核心组的能力共同满足的内核侧策略。
     ///
     /// 实际启用的策略还取决于加载器请求和勘误约束。
     pub fn common_codegen(&self) -> &[Codegen] {
@@ -236,14 +250,14 @@ impl TargetSpec {
     /// 为目标生成构建计划，要求普通描述符、4 KiB 页和 48 位虚拟地址。
     ///
     /// # Errors
-    /// 参数不合法、缺少依赖、能力互斥或布局与能力尚未实现时返回错误。
+    /// 参数不合法、缺少依赖、能力或指令开关冲突、布局与能力尚未实现时返回错误。
     pub fn build_plan(&self) -> Result<BuildPlan, ConfigError> {
         BuildPlan::new(self)
     }
 
     /// 为指定处理器生成共用加载器计划，处理器用完整 MPIDR affinity 指定。
     ///
-    /// 按执行组取内核编译策略交集，并合并这些组的强制编译和链接修复。
+    /// 按执行组的共同能力核验请求的内核编译策略，并合并这些组的强制编译和链接修复。
     /// 软件规避的适用路径由 `requirements.workarounds` 指明。
     ///
     /// # Errors
@@ -300,14 +314,10 @@ impl TargetSpec {
             baseline.dcache_maintenance_step_bytes =
                 baseline.dcache_maintenance_step_bytes.min(p.dcache_maintenance_step_bytes);
         }
-        let common_codegen: Vec<_> = Codegen::ALL
-            .iter()
-            .copied()
-            .filter(|choice| {
-                choice.definition().scopes.contains(&Scope::Kernel)
-                    && groups.iter().all(|group| group.kernel_codegen.contains(choice))
-            })
-            .collect();
+        let common_codegen: Vec<_> = Codegen::available(Scope::Kernel, |capability| {
+            groups.iter().all(|&group| self.has_selected_capability(group, capability))
+        })
+        .collect();
         for &choice in requirements.codegen {
             if !choice.definition().scopes.contains(&Scope::Kernel) {
                 return Err(ConfigError::CodegenScope(choice, Scope::Kernel));
@@ -476,19 +486,25 @@ fn core_constants(target: &TargetSpec, core: CoreGroup, scope: Scope) -> Vec<Con
         .collect()
 }
 
-fn core_rustflags(target: &TargetSpec, core: CoreGroup, scope: Scope) -> Vec<String> {
-    let mut flags = build_rustflags(target.build);
-    let strategies = match scope {
-        Scope::Kernel => core.kernel_codegen,
-        Scope::User => core.user_codegen,
-    };
-    for strategy in strategies {
-        let definition = strategy.definition();
-        if !definition.target_features.is_empty() {
-            flags.push(format!("-Ctarget-feature={}", definition.target_features.join(",")));
-        }
+fn core_rustflags(
+    target: &TargetSpec,
+    core: CoreGroup,
+    scope: Scope,
+) -> Result<Vec<String>, ConfigError> {
+    let has = |capability| target.has(core, capability);
+    // 用户 ABI 已启用 NEON。
+    let codegen: Vec<_> =
+        Codegen::available(scope, has).filter(|&choice| choice != Codegen::Neon).collect();
+    if let Some(missing) = codegen
+        .iter()
+        .flat_map(|choice| choice.definition().requirements(&codegen))
+        .find(|&capability| !has(capability))
+    {
+        return Err(ConfigError::MissingCapability(missing));
     }
-    flags
+    let capabilities = Capability::ALL.iter().copied().filter(|&capability| has(capability));
+    image_rustflags(target.build, scope, &codegen, capabilities)
+        .map_err(|name| ConfigError::TargetFeatureConflict(scope, name))
 }
 
 fn build_rustflags(build: BuildConfig) -> Vec<String> {
@@ -502,15 +518,30 @@ fn loader_rustflags(
     codegen: &[Codegen],
     capabilities: &[Capability],
 ) -> Result<Vec<String>, ConfigError> {
+    image_rustflags(build, Scope::Kernel, codegen, capabilities.iter().copied())
+        .map_err(ConfigError::LoaderTargetFeatureConflict)
+}
+
+fn image_rustflags(
+    build: BuildConfig,
+    scope: Scope,
+    codegen: &[Codegen],
+    capabilities: impl Iterator<Item = Capability> + Clone,
+) -> Result<Vec<String>, &'static str> {
     let strategy_features = codegen.iter().flat_map(|choice| choice.definition().target_features);
-    let implementations =
-        capabilities.iter().map(|&capability| capability_definition(capability).kernel);
+    let implementations = capabilities.map(|capability| {
+        let def = capability_definition(capability);
+        match scope {
+            Scope::Kernel => def.kernel,
+            Scope::User => def.user,
+        }
+    });
     let mandatory_features = implementations.clone().flat_map(|item| item.target_features);
     let mut features = BTreeMap::new();
     for &feature in strategy_features.chain(mandatory_features) {
         let (sign, name) = feature.split_at(1);
         if features.insert(name, sign).is_some_and(|previous| previous != sign) {
-            return Err(ConfigError::LoaderTargetFeatureConflict(name));
+            return Err(name);
         }
     }
     let mut flags = build_rustflags(build);
@@ -544,6 +575,31 @@ mod tests {
             loader_rustflags(AARCH64, &[Codegen::Bf16], &[Capability::Erratum2658417]),
             Err(ConfigError::LoaderTargetFeatureConflict("bf16"))
         );
+    }
+
+    #[test]
+    fn inferred_codegen_checks_combined_instruction_sets() {
+        let target = TargetId::QemuVirtCortexA76.spec();
+        let core = CoreGroup {
+            enable: &[Capability::Sve, Capability::Fphp, Capability::Asimdhp, Capability::I8mm],
+            ..target.core_groups[0]
+        };
+        assert_eq!(
+            core_rustflags(&target, core, Scope::User),
+            Err(ConfigError::MissingCapability(Capability::Svei8mm))
+        );
+        let core = CoreGroup {
+            enable: &[
+                Capability::Sve,
+                Capability::Fphp,
+                Capability::Asimdhp,
+                Capability::I8mm,
+                Capability::Svei8mm,
+            ],
+            ..core
+        };
+        let flags = core_rustflags(&target, core, Scope::User).unwrap();
+        assert!(flags.iter().any(|flag| flag == "-Ctarget-feature=+fp16,+i8mm,+sve"));
     }
 
     #[test]
@@ -597,8 +653,6 @@ mod tests {
             },
             CoreGroup {
                 enable: &[Capability::Crc32, Capability::Dcpop],
-                kernel_codegen: &[Codegen::Crc],
-                user_codegen: &[Codegen::Crc],
                 ..TargetId::QemuVirtCortexA76.spec().core_groups[0]
             },
         ];
@@ -617,7 +671,7 @@ mod tests {
     #[test]
     fn heterogeneous_plan_outputs_follow_each_core_group() {
         const A72: CoreGroup = CoreGroup {
-            enable: &[Capability::Crc32, Capability::Aes, Capability::Sha1],
+            enable: &[Capability::Aes, Capability::Sha1, Capability::Fphp],
             ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
         };
         const CORE_GROUPS: &[CoreGroup] = &[A72, CoreGroup {
@@ -630,18 +684,17 @@ mod tests {
                 ..A72.parameters
             },
             enable: &[
-                Capability::Crc32,
                 Capability::Atomics,
                 Capability::CacheDic,
                 Capability::Evtstrm,
                 Capability::Pmull,
                 Capability::Sha2,
+                Capability::Asimdhp,
                 Capability::TlbRange,
             ],
-            kernel_codegen: &[Codegen::Crc, Codegen::Lse],
-            user_codegen: &[Codegen::Crc],
         }];
         let mut target = TargetId::QemuVirtCortexA72.spec();
+        target.enable = &[Capability::Gicv3, Capability::Crc32];
         target.core_groups = CORE_GROUPS;
         target.cpus = TWO_GROUP_CPUS;
         target.validate().unwrap();
@@ -674,22 +727,17 @@ mod tests {
         assert_eq!(value(first, "DCACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(u32::SZ_64));
         assert_eq!(value(second, "ICACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(u32::SZ_32));
         assert_eq!(value(second, "DCACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(u32::SZ_128));
-        // 编译策略按组、按作用侧生成。
-        assert!(
-            !core_rustflags(&target, first, Scope::Kernel)
-                .iter()
-                .any(|flag| flag == "-Ctarget-feature=+lse")
-        );
-        assert!(
-            core_rustflags(&target, second, Scope::Kernel)
-                .iter()
-                .any(|flag| flag == "-Ctarget-feature=+lse")
-        );
-        assert!(
-            !core_rustflags(&target, second, Scope::User)
-                .iter()
-                .any(|flag| flag == "-Ctarget-feature=+lse")
-        );
+        let plan = target.build_plan().unwrap();
+        for (group, expected) in plan.core_groups().zip(["+crc", "+crc,+lse"]) {
+            for scope in [Scope::Kernel, Scope::User] {
+                let mut features = group
+                    .rustflags(scope)
+                    .iter()
+                    .filter_map(|flag| flag.strip_prefix("-Ctarget-feature="));
+                assert_eq!(features.next(), Some(expected));
+                assert_eq!(features.next(), None);
+            }
+        }
     }
 
     fn constant(

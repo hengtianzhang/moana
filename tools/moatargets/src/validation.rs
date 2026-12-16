@@ -32,11 +32,13 @@ pub enum ConfigError {
     InvalidPmuInterrupt,
     /// 代码生成策略用在错误的作用侧。
     CodegenScope(Codegen, Scope),
+    /// 核心组的编译策略与强制指令开关冲突。
+    TargetFeatureConflict(Scope, &'static str),
     /// 加载器没有执行核心。
     NoLoaderCpus,
     /// 加载器引用了目标中未声明的处理器。
     UnknownLoaderCpu(u64),
-    /// 并非所有执行加载器的核心组都选择了该编译策略。
+    /// 并非所有执行加载器的核心组都满足该编译策略的前提。
     LoaderCodegenUnavailable(Codegen),
     /// 加载器的编译策略与强制指令开关冲突。
     LoaderTargetFeatureConflict(&'static str),
@@ -132,8 +134,6 @@ impl TargetSpec {
                 return Err(ConfigError::PendingParameters(capability));
             }
         }
-        self.check_codegen(core, core.kernel_codegen, Scope::Kernel)?;
-        self.check_codegen(core, core.user_codegen, Scope::User)?;
         self.check_translation(core)
     }
 
@@ -154,27 +154,6 @@ impl TargetSpec {
         for &parameter in parameters {
             if parameter.value(self.parameters, core.parameters).is_none() {
                 return Err(ConfigError::Parameter(parameter));
-            }
-        }
-        Ok(())
-    }
-
-    fn check_codegen(
-        self,
-        core: CoreGroup,
-        choices: &[Codegen],
-        scope: Scope,
-    ) -> Result<(), ConfigError> {
-        for &choice in choices {
-            let definition = choice.definition();
-            if !definition.scopes.contains(&scope) {
-                return Err(ConfigError::CodegenScope(choice, scope));
-            }
-            // 这里只做显式策略校验；LLVM 隐含扩展必须在构建接线时继续核验。
-            if let Some(capability) =
-                definition.requirements(choices).find(|&cap| !self.has(core, cap))
-            {
-                return Err(ConfigError::MissingCapability(capability));
             }
         }
         Ok(())

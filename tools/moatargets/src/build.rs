@@ -47,7 +47,7 @@ pub struct CargoProfile {
     pub trim_paths: &'static str,
 }
 
-/// 内核与用户态共用的构建设置；指令集策略按作用侧另选。
+/// 内核与用户态共用的构建设置；指令集策略按各侧的能力前提推导。
 #[derive(Clone, Copy, Debug)]
 pub struct BuildConfig {
     /// 架构名。

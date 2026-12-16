@@ -4,8 +4,8 @@ use moa_uapi::PhysAddr;
 
 use super::a72::qemu_gicv3;
 use crate::{
-    AARCH64, Capability, Codegen, CoreGroup, CoreParameters, Cpu, CpuModel, TargetParameters,
-    TargetSpec, TranslationMode,
+    AARCH64, Capability, CoreGroup, CoreParameters, Cpu, CpuModel, TargetParameters, TargetSpec,
+    TranslationMode,
 };
 
 const CPU_COUNT: usize = 16;
@@ -63,8 +63,6 @@ pub(crate) const A76: TargetSpec = TargetSpec {
             Capability::HwDbm,
             Capability::HwAf,
         ],
-        kernel_codegen: &[Codegen::Crc, Codegen::Lse],
-        user_codegen: &[Codegen::Crc, Codegen::Lse],
     }],
     cpus: &Cpu::sequential::<CPU_COUNT>(),
 };
@@ -73,11 +71,6 @@ pub(crate) const A76: TargetSpec = TargetSpec {
 pub(crate) const A76_NOCAP: TargetSpec = TargetSpec {
     name: "qemu-virt-cortex-a76-nocap",
     enable: &[Capability::Gicv3],
-    core_groups: &[CoreGroup {
-        enable: &[],
-        kernel_codegen: &[],
-        user_codegen: &[],
-        ..A76.core_groups[0]
-    }],
+    core_groups: &[CoreGroup { enable: &[], ..A76.core_groups[0] }],
     ..A76
 };

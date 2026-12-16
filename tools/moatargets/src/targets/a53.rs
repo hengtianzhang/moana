@@ -4,8 +4,8 @@ use moa_uapi::PhysAddr;
 
 use super::a72::QEMU_GICD;
 use crate::{
-    AARCH64, Capability, Codegen, CoreGroup, CoreParameters, Cpu, CpuModel, TargetParameters,
-    TargetSpec, TranslationMode,
+    AARCH64, Capability, CoreGroup, CoreParameters, Cpu, CpuModel, TargetParameters, TargetSpec,
+    TranslationMode,
 };
 
 // 处理器表覆盖 QEMU 可配置的核数上限。
@@ -50,8 +50,6 @@ pub(crate) const A53: TargetSpec = TargetSpec {
             Capability::Crc32,
             Capability::Pmuv3,
         ],
-        kernel_codegen: &[Codegen::Crc],
-        user_codegen: &[Codegen::Crc],
     }],
     cpus: &Cpu::sequential::<CPU_COUNT>(),
 };

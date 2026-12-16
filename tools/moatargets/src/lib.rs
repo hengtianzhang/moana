@@ -39,11 +39,14 @@
 //!
 //! `v8a` 表示基础 Armv8-A；`strict-align` 约束编译器访存，
 //! 不代替页表内存属性、MMIO 访问宽度或 `SCTLR_EL1` 对齐检查策略。
-//! CRC、LSE 等通用寄存器扩展与 softfloat 不冲突，但仍须按目录选择并核验硬件。
+//! CRC、LSE 等通用寄存器扩展可用于 softfloat，仍须核验硬件。
 //! CRC、LSE、AES、FP16、SVE、SME 等扩展不由用户目标默认启用；
 //! 目标提供 128 位原子操作也不意味着硬件必须具备 LSE/LSE128，基础实现可使用独占访问。
 //!
-//! `QEMU` 目标选择 CRC/LSE 策略。RK3399 的用户目标还选择 AES 和 SHA 指令策略。
+//! 构建计划按 [`CodegenDef::scopes`] 和 [`CodegenDef::requires`] 推导每组的内核及用户编译开关。
+//! 共用开关要求同一核心组具备全部前提。例如 `+aes` 要求 AES 和 PMULL。
+//! 组合后产生的附加前提由 [`CodegenDef::requires_if`] 检查。
+//! 加载器按实际执行组的共同能力核验其显式请求的编译策略。
 //! 扩展代码生成策略时，必须核验 LLVM 隐含扩展、
 //! 函数级 `target_feature`、手写汇编及预编译代码，不能只检查 flags 字符串。
 //! 勘误要求的 [`Implementation::target_features`]、

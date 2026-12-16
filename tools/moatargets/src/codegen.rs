@@ -53,7 +53,7 @@ catalog! {
     /// 条目的完整约束。
     fn definition -> CodegenDef;
 
-    /// 用户目标已经默认启用；这里保留可独立选择的指令集映射，不能用于普通 `softfloat` 内核。
+    /// 用户目标的基础指令集。全局构建使用用户 ABI 默认的 `NEON`。
 Neon => CodegenDef {
                 id: "codegen.neon",
                 scopes: &[Scope::User],
@@ -61,7 +61,7 @@ Neon => CodegenDef {
                 requires: &[Capability::Asimd],
                 requires_if: &[],
             },
-    /// 全局允许 `AES` 与 `PMULL`；仅选择 `features.aes` 不输出本策略，可通过受控汇编只使用 `AES`。
+    /// 全局允许 `AES` 与 `PMULL`，两项能力均须具备。
 Aes => CodegenDef {
                 id: "codegen.aes",
                 scopes: &[Scope::User],
@@ -85,8 +85,7 @@ Crc => CodegenDef {
                 requires: &[Capability::Crc32],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用通用寄存器执行 `LSE` 原子指令。
 Lse => CodegenDef {
                 id: "codegen.lse",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -102,8 +101,7 @@ Fp16 => CodegenDef {
                 requires: &[Capability::Fphp, Capability::Asimdhp],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用 `SIMD` 舍入倍增乘加与乘减指令。
 Rdm => CodegenDef {
                 id: "codegen.rdm",
                 scopes: &[Scope::User],
@@ -111,8 +109,7 @@ Rdm => CodegenDef {
                 requires: &[Capability::Asimdrdm],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用 JavaScript 数值转换指令。
 Jsconv => CodegenDef {
                 id: "codegen.jsconv",
                 scopes: &[Scope::User],
@@ -120,8 +117,7 @@ Jsconv => CodegenDef {
                 requires: &[Capability::Jscvt],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用复数乘加及加法指令。
 Fcma => CodegenDef {
                 id: "codegen.fcma",
                 scopes: &[Scope::User],
@@ -129,8 +125,7 @@ Fcma => CodegenDef {
                 requires: &[Capability::Fcma],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用 `RCpc` 获取语义的加载指令。
 Rcpc => CodegenDef {
                 id: "codegen.rcpc",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -138,8 +133,7 @@ Rcpc => CodegenDef {
                 requires: &[Capability::Lrcpc],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用 `DC CVAP` 清理缓存到持久化点。
 Dpb => CodegenDef {
                 id: "codegen.dpb",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -161,7 +155,7 @@ Sha3 => CodegenDef {
                 ],
                 requires_if: &[],
             },
-    /// 共用开关覆盖 `SM3` 与 `SM4`；选择其中一项能力不会自动选择本策略。
+    /// 共用开关覆盖 `SM3` 与 `SM4`；两项能力均须具备。
 Sm4 => CodegenDef {
                 id: "codegen.sm4",
                 scopes: &[Scope::User],
@@ -169,8 +163,7 @@ Sm4 => CodegenDef {
                 requires: &[Capability::Sm3, Capability::Sm4],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用整数向量点积指令。
 Dotprod => CodegenDef {
                 id: "codegen.dotprod",
                 scopes: &[Scope::User],
@@ -179,7 +172,6 @@ Dotprod => CodegenDef {
                 requires_if: &[],
             },
     /// `LLVM` 隐含完整 `FP16`；显式输出 +`fp16` 并要求两类 `FP16` 能力。
-    /// 仅提供 `SVE` 能力及受控汇编时不自动引入此编译约束。
 Sve => CodegenDef {
                 id: "codegen.sve",
                 scopes: &[Scope::User],
@@ -195,8 +187,7 @@ Fhm => CodegenDef {
                 requires: &[Capability::Asimdfhm, Capability::Fphp, Capability::Asimdhp],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用数据无关时序控制指令。
 Dit => CodegenDef {
                 id: "codegen.dit",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -204,8 +195,7 @@ Dit => CodegenDef {
                 requires: &[Capability::Dit],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用带立即数偏移的 `RCpc` 加载和存储指令。
 Rcpc2 => CodegenDef {
                 id: "codegen.rcpc2",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -213,8 +203,7 @@ Rcpc2 => CodegenDef {
                 requires: &[Capability::Ilrcpc],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用条件标志操作指令。
 Flagm => CodegenDef {
                 id: "codegen.flagm",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -222,8 +211,7 @@ Flagm => CodegenDef {
                 requires: &[Capability::Flagm],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用推测存储旁路控制指令。
 Ssbs => CodegenDef {
                 id: "codegen.ssbs",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -231,8 +219,7 @@ Ssbs => CodegenDef {
                 requires: &[Capability::Ssbs],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用推测屏障指令。
 Sb => CodegenDef {
                 id: "codegen.sb",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -248,8 +235,7 @@ Pauth => CodegenDef {
                 requires: &[Capability::Paca, Capability::Pacg],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用 `DC CVADP` 清理缓存到更深持久化点。
 Dpb2 => CodegenDef {
                 id: "codegen.dpb2",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -270,8 +256,7 @@ Sve2 => CodegenDef {
                 ],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用向指定整数宽度舍入的浮点指令。
 Frintts => CodegenDef {
                 id: "codegen.frintts",
                 scopes: &[Scope::User],
@@ -327,8 +312,7 @@ Bf16 => CodegenDef {
                     requires: &[Capability::Svebf16],
                 }],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许访问架构随机数寄存器。
 Rand => CodegenDef {
                 id: "codegen.rand",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -352,8 +336,7 @@ Mte => CodegenDef {
                 requires: &[Capability::Mte],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许使用特权访问禁止指令。
 Pan => CodegenDef {
                 id: "codegen.pan",
                 scopes: &[Scope::Kernel],
@@ -361,8 +344,7 @@ Pan => CodegenDef {
                 requires: &[Capability::Pan],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许访问 `PMUv3` 性能监控寄存器。
 Pmuv3 => CodegenDef {
                 id: "codegen.pmuv3",
                 scopes: &[Scope::Kernel],
@@ -370,8 +352,7 @@ Pmuv3 => CodegenDef {
                 requires: &[Capability::Pmuv3],
                 requires_if: &[],
             },
-    /// 显式选择后才允许对应作用域全局生成相关指令；
-    /// 能力检查与初始化仍由 `requires` 所列条目及其依赖负责。
+    /// 允许访问 `RAS` 错误记录寄存器。
 Ras => CodegenDef {
                 id: "codegen.ras",
                 scopes: &[Scope::Kernel],
@@ -379,4 +360,16 @@ Ras => CodegenDef {
                 requires: &[Capability::Ras],
                 requires_if: &[],
             },
+}
+
+impl Codegen {
+    pub(crate) fn available(
+        scope: Scope,
+        has: impl Fn(Capability) -> bool,
+    ) -> impl Iterator<Item = Self> {
+        Self::ALL.iter().copied().filter(move |choice| {
+            let definition = choice.definition();
+            definition.scopes.contains(&scope) && definition.requires.iter().copied().all(&has)
+        })
+    }
 }

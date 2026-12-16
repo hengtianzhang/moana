@@ -13,12 +13,10 @@ use toml::Value;
 /// A72 目标的核心组，供构造测试目标使用。
 const A72: CoreGroup = TargetId::QemuVirtCortexA72.spec().core_groups[0];
 
-/// 两个核心组：第一组与 A72 相同，第二组额外选择 `Atomics` 和 `Lse`。
+/// 两个核心组：第一组与 A72 相同，第二组启用 CRC 和原子指令。
 const TWO_GROUPS: &[CoreGroup] = &[A72, CoreGroup {
     model: CpuModel::CortexA76,
     enable: &[Capability::Crc32, Capability::Atomics],
-    kernel_codegen: &[Codegen::Crc, Codegen::Lse],
-    user_codegen: &[Codegen::Crc, Codegen::Lse],
     ..A72
 }];
 
@@ -98,8 +96,9 @@ fn a76_nocap_builds_with_only_baseline_capabilities() {
         Capability::Gicv3,
         Capability::CacheGeometry
     ]);
-    assert!(core.core_group().kernel_codegen.is_empty());
-    assert!(core.core_group().user_codegen.is_empty());
+    for scope in [Scope::Kernel, Scope::User] {
+        assert!(core.rustflags(scope).iter().all(|flag| !flag.starts_with("-Ctarget-feature=")));
+    }
 }
 
 #[test]
@@ -140,6 +139,25 @@ fn qemu_targets_select_reported_capabilities_and_require_implementations() {
             assert_eq!(target.build_plan().unwrap_err(), ConfigError::Unimplemented(blocker));
         } else {
             target.build_plan().unwrap();
+        }
+    }
+}
+
+#[test]
+fn a53_and_a72_derive_target_features_for_each_scope() {
+    for id in
+        [TargetId::QemuVirtCortexA53Up, TargetId::QemuVirtCortexA53, TargetId::QemuVirtCortexA72]
+    {
+        let target = id.spec();
+        let core = target.build_plan().unwrap().core_groups().next().unwrap();
+        for (scope, features) in [(Scope::Kernel, "+crc,+pmuv3"), (Scope::User, "+aes,+crc,+sha2")]
+        {
+            let mut flags = core
+                .rustflags(scope)
+                .iter()
+                .filter_map(|flag| flag.strip_prefix("-Ctarget-feature="));
+            assert_eq!(flags.next(), Some(features), "{} {scope:?}", target.name);
+            assert_eq!(flags.next(), None, "{} {scope:?}", target.name);
         }
     }
 }
@@ -267,9 +285,6 @@ fn heterogeneous_target_accepts_valid_cpu_assignments() {
 
 #[test]
 fn core_group_selections_do_not_leak_between_groups() {
-    // 第二组选了 Atomics，第一组的内核策略却要求 Lse。
-    const MISSING: &[CoreGroup] =
-        &[TWO_GROUPS[1], CoreGroup { kernel_codegen: &[Codegen::Lse], ..A72 }];
     let info = heterogeneous();
     let [first, second] = TWO_GROUPS else { unreachable!() };
     // 平台级选择对两组都生效，核心级选择只对本组生效。
@@ -277,9 +292,6 @@ fn core_group_selections_do_not_leak_between_groups() {
     assert!(info.has(*second, Capability::Gicv3));
     assert!(!info.has(*first, Capability::Atomics));
     assert!(info.has(*second, Capability::Atomics));
-    // 一组缺少前提能力时，即使另一组具备也不能通过。
-    let broken = TargetSpec { core_groups: MISSING, ..info };
-    assert_eq!(broken.validate(), Err(ConfigError::MissingCapability(Capability::Atomics)));
 }
 
 #[test]
@@ -311,19 +323,6 @@ fn rejects_invalid_numeric_and_joint_translation_parameters() {
     info = original;
     info.parameters.translation_mode = TranslationMode::Lpa;
     assert_eq!(info.validate(), Err(ConfigError::Translation));
-}
-
-#[test]
-fn codegen_does_not_silently_enable_missing_capabilities() {
-    const LSE: &[CoreGroup] = &[CoreGroup { kernel_codegen: &[Codegen::Lse], ..A72 }];
-    const NEON: &[CoreGroup] = &[CoreGroup { kernel_codegen: &[Codegen::Neon], ..A72 }];
-    let mut info = TargetId::QemuVirtCortexA72.spec();
-    info.core_groups = LSE;
-    assert_eq!(info.validate(), Err(ConfigError::MissingCapability(Capability::Atomics)));
-    info.core_groups = NEON;
-    assert_eq!(info.validate(), Err(ConfigError::CodegenScope(Codegen::Neon, Scope::Kernel)));
-    assert!(info.has(A72, Capability::Fp));
-    assert!(info.has(A72, Capability::Asimd));
 }
 
 #[test]
