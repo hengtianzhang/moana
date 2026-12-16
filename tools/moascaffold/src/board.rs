@@ -46,7 +46,7 @@ pub(crate) struct Board {
 impl Board {
     pub(crate) fn new(target: TargetId) -> io::Result<Self> {
         let board = if target == TargetId::Rk3399 {
-            Self::from_spec(target.spec(), Layout::Rk3399)
+            Self::from_spec(&target.spec(), Layout::Rk3399)
         } else {
             let qemu = Qemu::for_target(target).ok_or_else(|| {
                 Error::other(format!("no board configuration for {}", target.name()))
@@ -69,16 +69,16 @@ impl Board {
             spec.irqchip = IrqchipConfig::GicV3(GicV3Config::new(config.distributor(), ranges));
         }
         let ram_end = Qemu::RAM_BASE + qemu.memory_mib.default as u64 * u64::SZ_1M;
-        Self::from_spec(spec, Layout::Qemu { ram_end })
+        Self::from_spec(&spec, Layout::Qemu { ram_end })
     }
 
-    fn from_spec(spec: TargetSpec, layout: Layout) -> io::Result<Self> {
+    fn from_spec(spec: &TargetSpec, layout: Layout) -> io::Result<Self> {
         let plan = spec.build_plan().map_err(Error::other)?;
         let user = plan.shared_user_plan().map_err(Error::other)?;
         let cores = plan.core_groups().collect();
         let affinities: Vec<_> = spec.cpus.iter().map(|cpu| cpu.mpidr_affinity).collect();
         let loader = spec.loader_plan(&affinities).map_err(Error::other)?;
-        Ok(Self { spec, cores, loader, user, layout })
+        Ok(Self { spec: *spec, cores, loader, user, layout })
     }
 
     pub(crate) const fn load_address(&self) -> u64 {

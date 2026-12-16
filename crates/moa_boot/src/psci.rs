@@ -87,7 +87,7 @@ impl PsciConduit {
         unsafe { self.call(function.value(), a, b, c) }
     }
 
-    /// 通过 SMCCC ARCH_FEATURES 查询本核的体系结构缓解。
+    /// 通过 SMCCC `ARCH_FEATURES` 查询本核的体系结构缓解。
     ///
     /// # Safety
     /// 调用者须在特权态使用平台指定的 SMCCC 通道。

@@ -91,7 +91,7 @@ impl ErrataState {
                 }
             }
             _ => {
-                let _ = self;
+                let _ = (self, C::CPU_CAP.has_mitigation_v2);
                 unreachable!()
             }
         }

@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 保护内核输入校验与后续的推测访存。
 
+const SPECTRE_V1_ENABLED: bool = cfg!(moa_harden_v1)
+    && cfg!(all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat"));
+
 /// 启用 Spectre-v1 缓解时，阻止后续指令越过输入校验推测执行。
 #[inline(always)]
 pub(crate) fn speculation_barrier() {
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat",
-            moa_harden_v1) => {
-            // SAFETY: DSB 与 ISB 约束推测执行。保留编译器内存屏障。
-            unsafe { core::arch::asm!("dsb sy", "isb", options(nostack, preserves_flags)) };
+    if const { SPECTRE_V1_ENABLED } {
+        cfg_select! {
+            all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+                // SAFETY: DSB 与 ISB 约束推测执行。保留编译器内存屏障。
+                unsafe { core::arch::asm!("dsb sy", "isb", options(nostack, preserves_flags)) };
+            }
+            _ => unreachable!(),
         }
-        _ => {}
     }
 }
 
@@ -19,28 +23,31 @@ pub(crate) fn speculation_barrier() {
 /// 调用方须检查原始下标，并保证回退到第零项时不会越过权限边界。
 #[inline(always)]
 pub(crate) fn mask_index_for_speculation(index: u64, len: u64) -> u64 {
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat",
-            moa_harden_v1) => {
-            let masked;
-            // SAFETY: CMP 与 CSEL 建立数据依赖，CSDB 约束使用其结果的推测访存。
-            unsafe {
-                core::arch::asm!(
-                    "cmp {index}, {len}",
-                    "csel {masked}, {index}, xzr, lo",
-                    "hint #20",
-                    index = in(reg) index,
-                    len = in(reg) len,
-                    masked = lateout(reg) masked,
-                    options(nostack),
-                );
+    if const { SPECTRE_V1_ENABLED } {
+        cfg_select! {
+            all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+                let masked;
+                // SAFETY: CMP 与 CSEL 建立数据依赖，CSDB 约束使用其结果的推测访存。
+                unsafe {
+                    core::arch::asm!(
+                        "cmp {index}, {len}",
+                        "csel {masked}, {index}, xzr, lo",
+                        "hint #20",
+                        index = in(reg) index,
+                        len = in(reg) len,
+                        masked = lateout(reg) masked,
+                        options(nostack),
+                    );
+                }
+                masked
             }
-            masked
+            _ => {
+                let _ = len;
+                unreachable!()
+            }
         }
-        _ => {
-            let _ = len;
-            index
-        }
+    } else {
+        index
     }
 }
 
@@ -49,30 +56,33 @@ pub(crate) fn mask_index_for_speculation(index: u64, len: u64) -> u64 {
 /// 须在按校验结果分支之前调用。调用方仍负责处理校验失败。
 #[inline(always)]
 pub(crate) fn mask_pointer_for_speculation<T>(pointer: *mut T, mismatch: u64) -> *mut T {
-    cfg_select! {
-        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat",
-            moa_harden_v1) => {
-            use moa_boot::USER_STACK_TOP;
+    if const { SPECTRE_V1_ENABLED } {
+        cfg_select! {
+            all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+                use moa_boot::USER_STACK_TOP;
 
-            let masked;
-            // SAFETY: CSDB 约束使用 CSEL 结果的访存。用户地址上界位于两个翻译窗口之间。
-            unsafe {
-                core::arch::asm!(
-                    "cmp {mismatch}, #0",
-                    "csel {masked}, {pointer}, {invalid_address}, eq",
-                    "hint #20",
-                    mismatch = in(reg) mismatch,
-                    pointer = in(reg) pointer,
-                    invalid_address = in(reg) USER_STACK_TOP,
-                    masked = lateout(reg) masked,
-                    options(nostack),
-                );
+                let masked;
+                // SAFETY: CSDB 约束使用 CSEL 结果的访存。用户地址上界位于两个翻译窗口之间。
+                unsafe {
+                    core::arch::asm!(
+                        "cmp {mismatch}, #0",
+                        "csel {masked}, {pointer}, {invalid_address}, eq",
+                        "hint #20",
+                        mismatch = in(reg) mismatch,
+                        pointer = in(reg) pointer,
+                        invalid_address = in(reg) USER_STACK_TOP,
+                        masked = lateout(reg) masked,
+                        options(nostack),
+                    );
+                }
+                masked
             }
-            masked
+            _ => {
+                let _ = mismatch;
+                unreachable!()
+            }
         }
-        _ => {
-            let _ = mismatch;
-            pointer
-        }
+    } else {
+        pointer
     }
 }
