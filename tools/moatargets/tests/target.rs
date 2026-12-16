@@ -381,6 +381,8 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::GicRelaxedSync
                     | Capability::CacheDic
                     | Capability::CacheIdc
+                    | Capability::Cnp
+                    | Capability::Pan
                     | Capability::TlbRange
                     | Capability::CacheGeometry
             )

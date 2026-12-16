@@ -383,6 +383,7 @@ fn boot_constants(
         has_fphp: has(Capability::Fphp),
         has_gicv3: has(Capability::Gicv3),
         has_lrcpc: has(Capability::Lrcpc),
+        has_pan: has(Capability::Pan),
         has_pmuv3: has(Capability::Pmuv3),
         has_pmull: has(Capability::Pmull),
         has_sha1: has(Capability::Sha1),
@@ -599,7 +600,7 @@ mod tests {
                 ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
             },
             CoreGroup {
-                enable: &[Capability::Crc32, Capability::Cnp],
+                enable: &[Capability::Crc32, Capability::Ras],
                 ..TargetId::QemuVirtCortexA76.spec().core_groups[0]
             },
         ];
@@ -608,10 +609,10 @@ mod tests {
         target.core_groups = CORE_GROUPS;
         target.cpus = TWO_GROUP_CPUS;
         target.validate().unwrap();
-        assert!(target.unimplemented_capabilities().any(|entry| entry == (1, Capability::Cnp)));
+        assert!(target.unimplemented_capabilities().any(|entry| entry == (1, Capability::Ras)));
         assert_eq!(
             BuildPlan::new(&target).unwrap_err(),
-            ConfigError::Unimplemented(Capability::Cnp)
+            ConfigError::Unimplemented(Capability::Ras)
         );
     }
 

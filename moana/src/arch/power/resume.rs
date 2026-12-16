@@ -218,6 +218,10 @@ cfg_select! {
                     ldp x9, x10, [sp, #{TTBR0}]
                     msr ttbr0_el1, x9
                     msr vbar_el1, x10
+                    .if {PAN}
+                    .arch_extension pan
+                    msr pan, #1
+                    .endif
                     isb
                     msr tcr_el1, x12
                     ldp x9, x10, [sp, #{TPIDR}]
@@ -254,6 +258,7 @@ cfg_select! {
                     EL2_GICV3 = const matches!(<$config>::IRQCHIP, IrqchipConfig::GicV3(_)) as u8,
                     MAIR_ATTR = const MAIR_ATTR,
                     TCR_EPD0 = const TCR_EPD0,
+                    PAN = const <$config>::CPU_CAP.has_pan as u8,
                     TTBR1 = const offset_of!(Resume, ttbr1),
                     SCTLR = const offset_of!(Resume, sctlr),
                     STACK = const offset_of!(Resume, stack),

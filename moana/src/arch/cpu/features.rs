@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 本核报告的硬件能力，用于验证内核启动配置。
 
+use moa_boot::{KernelBootStatus, Result};
 use moa_types::newtype;
 
 use crate::arch::regs;
+use crate::config::KernelConfig;
 
 newtype! {
     /// `ID_AA64PFR0_EL1` 报告的处理器能力。
@@ -131,6 +133,36 @@ impl Isar1 {
 
     pub(crate) const fn has_dcpop(self) -> bool {
         matches!(self.value() & 0xf, 1 | 2)
+    }
+}
+
+/// 核验并开启本核的特权访问保护。
+#[moa_sec_macros::init]
+pub(crate) fn check_pan<C: KernelConfig>() -> Result<()> {
+    const PAN_SHIFT: u32 = 20;
+
+    if const { !C::CPU_CAP.has_pan } {
+        return Ok(());
+    }
+    if !matches!((regs::id_aa64mmfr1_el1() >> PAN_SHIFT) & 0xf, 1..=3) {
+        return Err(KernelBootStatus::CPU_CAP_MISMATCH);
+    }
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            // SAFETY: 本核已确认支持 PAN，启动期间在 EL1 屏蔽异常。
+            unsafe {
+                core::arch::asm!(
+                    ".arch_extension pan",
+                    "msr sctlr_el1, {control}",
+                    "msr pan, #1",
+                    control = in(reg) regs::sctlr_el1() & !moa_boot::SCTLR_EL1_SPAN,
+                    options(nostack, preserves_flags),
+                );
+            }
+            moa_barrier::context_sync();
+            Ok(())
+        }
+        _ => unreachable!(),
     }
 }
 

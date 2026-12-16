@@ -3153,23 +3153,22 @@ CacheIdc => CapabilityDef { id: "features.cache_idc", status: Status::Implemente
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CACHE_IDC"), user: Implementation::NONE },
 
 // hardware:
-// 检查 ID_AA64MMFR2_EL1.CnP；同一共享域中的页表内容、ASID 和地址空间身份必须一致，
-// 并排除不满足约束的实现。
+// CnP 允许同一内共享域中的核心在使用共同翻译表项时共享地址翻译缓存。
 //
 //
 // compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
+// 本项无需额外的编译选项或配置常量。
 //
 //
 // kernel:
-// 在符合共享契约的 TTBR 上设置 CnP，统一地址空间切换和 TLB 维护；处理 NVIDIA Carmel 等实现差异。
+// 每个内核实例独立维护内核页表、用户页表和 ASID，各核的地址翻译无需共享。
+// 写入 TTBR0_EL1 和 TTBR1_EL1 时使用 CnP=0。
 //
 //
 // user:
-// 应用不配置 TTBR，也无需额外编译参数；收益来自内核翻译缓存共享策略。
-Cnp => CapabilityDef { id: "features.cnp", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CNP"), user: Implementation::NONE },
+// 用户无需配置。
+Cnp => CapabilityDef { id: "features.cnp", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hardware:
 // 检查 ID_AA64MMFR2_EL1.E0PD，核对用户和内核地址空间在 TTBR0/TTBR1 中的布局。
@@ -3209,23 +3208,22 @@ Epan => CapabilityDef { id: "features.epan", status: Status::Unimplemented,
  requires: &[Capability::Pan], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("EPAN"), user: Implementation::NONE },
 
 // hardware:
-// 检查 ID_AA64MMFR1_EL1.PAN 的基础支持；若选用软件模拟 PAN，应作为另一项实现策略处理，
-// 不能冒充本硬件能力。
+// 逐核检查 ID_AA64MMFR1_EL1.PAN 的基础支持。
 //
 //
 // compiler:
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
+// +pan 允许内核使用 PAN 指令，保护由内核在启动时开启。
 //
 //
 // kernel:
-// 初始化 PSTATE.PAN 与 SCTLR_EL1.SPAN 等控制，确保用户复制路径只在受控范围临时授权，
-// 正常及异常返回均恢复保护。
+// 启动时设置 PSTATE.PAN=1 和 SCTLR_EL1.SPAN=0，异常入口由硬件置位 PAN。
+// CPU 下电恢复时重建保护。内核通过自己的 RAM 线性映射读写用户帧。
 //
 //
 // user:
 // 普通用户程序不操作 PAN，也无需本项编译器参数；合法系统调用访问由内核负责。
-Pan => CapabilityDef { id: "features.pan", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("PAN"), user: Implementation::NONE },
+Pan => CapabilityDef { id: "features.pan", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hardware:
 // 核验 ID_AA64PFR0_EL1.GIC、实际 GICD/GICR 实现及固件对系统寄存器 CPU interface 的授权。

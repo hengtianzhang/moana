@@ -2,7 +2,7 @@
 
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-        use moa_boot::TCR_EPD1;
+        use moa_boot::{SCTLR_EL1_SPAN, TCR_EPD1};
 
         pub(super) const MDSCR_EL1_TDCC: u64 = 1 << 12;
 
@@ -14,18 +14,18 @@ cfg_select! {
         // 历史 RES1 位集合；实现相应架构扩展时，位 11、20、22 分别为 EOS、TSCXT、EIS，
         // 位 28、29 分别为 nTLSMD、LSMAOE，不能无条件视为保留位。
         // 此处均置 1，保持现有启动配置。
-        const SCTLR_EL1_RES1: usize = 1 << 11 | 1 << 20 | 1 << 22 | 1 << 28 | 1 << 29;
+        const SCTLR_EL1_RES1: u64 = 1 << 11 | 1 << 20 | 1 << 22 | 1 << 28 | 1 << 29;
 
-        /// 开 MMU 前的 SCTLR 初始配置；EE / E0E 清零，使用小端。
-        pub(super) const SCTLR_EL1_INITIAL: usize = SCTLR_EL1_RES1;
+        /// 开 MMU 前的 SCTLR 初始配置，使用小端并将 PAN 的配置留给内核。
+        pub(super) const SCTLR_EL1_INITIAL: u64 = SCTLR_EL1_RES1 | SCTLR_EL1_SPAN;
 
-        const SCTLR_ELX_M: usize = 1 << 0;
-        const SCTLR_ELX_C: usize = 1 << 2;
-        const SCTLR_ELX_SA: usize = 1 << 3;
-        const SCTLR_ELX_I: usize = 1 << 12;
+        const SCTLR_ELX_M: u64 = 1 << 0;
+        const SCTLR_ELX_C: u64 = 1 << 2;
+        const SCTLR_ELX_SA: u64 = 1 << 3;
+        const SCTLR_ELX_I: u64 = 1 << 12;
 
         /// 开启 `EL1` 的 MMU、数据缓存、指令缓存与栈指针对齐检查。
-        pub(super) const SCTLR_EL1_SET: usize =
+        pub(super) const SCTLR_EL1_SET: u64 =
             SCTLR_EL1_INITIAL | SCTLR_ELX_M | SCTLR_ELX_C | SCTLR_ELX_SA | SCTLR_ELX_I;
 
         // TTBR0 和 TTBR1 均使用 48 位 VA、4 KiB 粒度和内共享 WBWA 页表遍历。

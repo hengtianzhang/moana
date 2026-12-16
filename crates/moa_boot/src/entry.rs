@@ -7,6 +7,9 @@ pub const CURRENT_EL_EL2: u64 = 2 << 2;
 /// 进入 `EL1h` 并屏蔽调试异常、SError、IRQ 和 FIQ。
 pub const PSR_EL1H_MASKED: u64 = 0xf << 6 | 0b0101;
 
+/// 指定进入 EL1 异常时保留 `PSTATE.PAN`。
+pub const SCTLR_EL1_SPAN: u64 = 1 << 23;
+
 /// 小端，关闭 EL2 的 MMU 和缓存，并置位架构要求的保留位。
 pub const SCTLR_EL2_INITIAL: u64 =
     1 << 4 | 1 << 5 | 1 << 11 | 1 << 16 | 1 << 18 | 1 << 22 | 1 << 23 | 1 << 28 | 1 << 29;

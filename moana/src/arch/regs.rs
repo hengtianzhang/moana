@@ -30,6 +30,7 @@ read_register!(id_aa64dfr0_el1, pub(super));
 read_register!(id_aa64isar0_el1, pub(super));
 read_register!(id_aa64isar1_el1, pub(super));
 read_register!(id_aa64mmfr0_el1, pub(super));
+read_register!(id_aa64mmfr1_el1, pub(super));
 read_register!(midr_el1, pub(super));
 read_register!(ctr_el0, pub(super));
 read_register!(clidr_el1, pub(super));
