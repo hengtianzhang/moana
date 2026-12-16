@@ -82,6 +82,10 @@ pub struct TargetSpec {
     /// 加载器与各核心组的内核共用的中断控制器布局。
     /// `GICv3` 重分发器下标与 [`Self::cpus`] 一致。
     pub irqchip: IrqchipConfig,
+    /// EL1 虚拟定时器（`CNTV`）的 GIC PPI INTID。
+    pub timer_intid: u16,
+    /// 板型连接的 PMU 溢出中断，使用 GIC PPI 的 INTID。
+    pub pmu_intid: u16,
     /// 平台级显式能力选择。
     pub enable: &'static [Capability],
     /// 核心配置组，每组对应一份内核镜像。

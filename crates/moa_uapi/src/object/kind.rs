@@ -44,6 +44,8 @@ repr_enum! {
         Page2M,
         /// 1 GiB 物理页。
         Page1G,
+        /// 未配置的本核 `PMUv3` 计数上下文，来自私有 Untyped。
+        PmuContext,
     }
 }
 

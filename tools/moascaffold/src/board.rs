@@ -62,7 +62,11 @@ impl Board {
         }
         source.push_str("\n#[moana::runtime]\nstruct Board;\n");
         write_boot_config(&mut source, &self.core.constants(Scope::Kernel));
-        source.push_str("\nimpl KernelConfig for Board {\n    const TIMER_INTID: u16 = 27;\n");
+        source.push_str("\nimpl KernelConfig for Board {\n");
+        for item in self.core.kernel_config_constants() {
+            writeln!(source, "    const {}: {} = {};", item.name, item.value.ty(), item.value)
+                .unwrap();
+        }
         if examples {
             source.push_str(
                 r"
@@ -194,6 +198,18 @@ mod tests {
     use moatargets::{Capability, ConstValue, CoreGroup, TargetId};
 
     use super::Board;
+
+    #[test]
+    fn generated_kernel_uses_the_target_local_interrupt_ids() {
+        for id in [TargetId::QemuVirtCortexA53, TargetId::QemuVirtCortexA76NoCap] {
+            let mut qemu = Qemu::for_target(id).unwrap();
+            qemu.target.timer_intid = 28;
+            qemu.target.pmu_intid = 24;
+            let source = Board::from_qemu(&qemu).unwrap().kernel_source(false);
+            assert!(source.contains("const TIMER_INTID: u16 = 28;"));
+            assert!(source.contains("const PMU_INTID: u16 = 24;"));
+        }
+    }
 
     #[test]
     fn generated_gicr_tables_match_qemu_cpu_topology() {

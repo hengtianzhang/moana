@@ -3485,9 +3485,10 @@ Bbml2Noabort => CapabilityDef { id: "features.bbml2_noabort", status: Status::Un
 //
 //
 // user:
-// 通过内核性能监控接口使用计数器；只有明确授权才可直接读取，单次计数器读值不是完整性能剖析结果。
-Pmuv3 => CapabilityDef { id: "features.pmuv3", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("PMUV3"), user: Implementation::NONE },
+// 通过 PmuControl 授权按线程或整核测量，再使用 PmuContext 启停和读取。
+// EL0 对 PMU 寄存器的直接访问保持关闭。
+Pmuv3 => CapabilityDef { id: "features.pmuv3", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hardware:
 // 检查 ID_AA64MMFR3_EL1.S1PIE 与 TCR2 支持，核对页表格式和权限索引组合。

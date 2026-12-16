@@ -3,7 +3,7 @@
 
 use moa_boot::{KernelBootStatus, Result};
 
-use crate::arch::{Ctr, Isar0, Pfr0, asid_bits, check_user_counter};
+use crate::arch::{Ctr, Isar0, Pfr0, asid_bits, check_pmu, check_user_counter};
 use crate::config::KernelConfig;
 
 #[moa_sec_macros::init]
@@ -17,6 +17,7 @@ pub(super) fn check<C: KernelConfig>() -> Result<()> {
     check_dma_cache_alignment::<C>(&ctr)?;
     check_cache_coherency::<C>(&ctr)?;
 
+    check_pmu::<C>()?;
     check_user_counter::<C>()
 }
 

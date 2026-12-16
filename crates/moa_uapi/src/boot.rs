@@ -16,7 +16,7 @@
 //! 0x0000_ffff_ffff_c000  +--------------------------------------+  stack_base
 //!                        | Stack grows toward lower addresses   |
 //!                        +--------------------------------------+  +0x00 (x0 = initial SP)
-//!                        | RootBootInfo header (160 B)          |
+//!                        | RootBootInfo header (176 B)          |
 //!                        |   +0x00 cpuid, +0x04 cnode_radix     |
 //!                        |   +0x08 first_free_slot              |
 //!                        |   +0x10 ipc_buffer                   |
@@ -32,11 +32,12 @@
 //!                        |   +0x88 page_tables (start, end)     |
 //!                        |   +0x98 domain_count                 |
 //!                        |   +0x9c padding (4 B)                |
-//!                        +--------------------------------------+  +160 (memory.offset)
+//!                        |   +0xa0 pmu_events (2 x u64)        |
+//!                        +--------------------------------------+  +176 (memory.offset)
 //!                        | BootMemory[N] (32 B per entry)       |
-//!                        +--------------------------------------+  +160 + 32*N (spi_intids.offset)
+//!                        +--------------------------------------+  +176 + 32*N (spi_intids.offset)
 //!                        | SPI INTID[M] (u16, 2 B per entry)    |
-//!                        +--------------------------------------+  +160 + 32*N + 2*M
+//!                        +--------------------------------------+  +176 + 32*N + 2*M
 //!                        | Stack-end padding (0-14 B)           |
 //! 0x0001_0000_0000_0000  +--------------------------------------+  exclusive stack end
 //! High addresses
@@ -51,7 +52,7 @@ use core::{ptr, slice};
 
 use moa_types::repr_enum;
 
-use crate::{HwCap, IpcBuffer, PhysAddr};
+use crate::{HwCap, IpcBuffer, PhysAddr, PmuEvent};
 
 repr_enum! {
     /// 根任务初始 CSpace 中的固定能力槽。
@@ -83,6 +84,8 @@ repr_enum! {
         IpcBufferFrame,
         /// 根任务初始绑定的 FP/SIMD 上下文。
         RootFpContext,
+        /// 本核 PMU 配置权限。启用状态可用启动信息中的 `CPU_CYCLES` 事件位判断。
+        PmuControl,
     }
 }
 
@@ -212,6 +215,9 @@ pub struct RootBootInfo {
     pub page_tables: BootSlots,
     /// 本核开放的调度域数量，域编号从零开始。根线程初始位于域 0。
     pub domain_count: u32,
+    /// 本核可配置的通用 PMU 事件。两字分别从事件 `0x0000` 和 `0x4000` 起按位编号。
+    /// 未启用 PMU 时两字均为零。启用时始终通告专用计数器的 `CPU_CYCLES`。
+    pub pmu_events: [u64; 2],
 }
 
 impl RootBootInfo {
@@ -239,5 +245,13 @@ impl RootBootInfo {
     #[inline]
     pub const fn has_hwcap(&self, cap: HwCap) -> bool {
         self.hwcap[cap.word_index()] & cap.word_mask() != 0
+    }
+
+    /// 本核的事件位图是否通告指定事件。
+    ///
+    /// 位图范围之外的编号返回 `false`，其支持情况由实际 CPU 的手册给出。
+    #[inline]
+    pub const fn has_pmu_event(&self, event: PmuEvent) -> bool {
+        matches!(event.bitmap_support(&self.pmu_events), Some(true))
     }
 }

@@ -37,6 +37,9 @@ pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
         kernel.context.fp.init_fp();
         kernel.context.timer.reset();
         irq::irqchip_unmask::<C>(kernel.cpuid, u32::from(C::TIMER_INTID));
+        if C::CPU_CAP.has_pmuv3 {
+            irq::irqchip_unmask::<C>(kernel.cpuid, u32::from(C::PMU_INTID));
+        }
         let deadline = kernel.next_deadline(thread);
         kernel.context.timer.update(deadline);
         dispatch::<C>(&mut kernel, ptr::null_mut(), thread)
@@ -65,7 +68,12 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
         irq::irqchip_handoff::<C>(ack);
         kernel.account::<C>(current, now);
         let timer_irq = ack.intid == u32::from(C::TIMER_INTID);
+        let pmu_irq = C::CPU_CAP.has_pmuv3 && ack.intid == u32::from(C::PMU_INTID);
+        if pmu_irq {
+            kernel.context.pmu.harvest_overflows();
+        }
         let awaiting_ack = if !timer_irq
+            && !pmu_irq
             && let Some(&line) = kernel.irq.lines.get(ack.intid as usize)
             && let Some(state) = line.as_mut()
         {
@@ -129,6 +137,9 @@ unsafe fn dispatch<C: KernelConfig>(
     // SAFETY: current 是调用方在入口取得的线程，进入空闲后本核不再持有当前线程。
     unsafe {
         if next.is_null() {
+            if C::CPU_CAP.has_pmuv3 {
+                kernel.context.pmu.idle();
+            }
             if !current.is_null() {
                 current = ptr::null_mut();
                 Tcb::set_current(current);
@@ -144,7 +155,7 @@ unsafe fn dispatch<C: KernelConfig>(
         if current != next {
             Tcb::set_current(next);
         }
-        exit::return_to_user(&mut kernel.context, next, ttbr)
+        exit::return_to_user::<C>(&mut kernel.context, next, ttbr)
     }
 }
 

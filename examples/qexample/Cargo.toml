@@ -73,6 +73,10 @@ name = "pmull"
 path = "src/bin/cpu/pmull.rs"
 
 [[bin]]
+name = "pmu"
+path = "src/bin/cpu/pmu.rs"
+
+[[bin]]
 name = "sha1"
 path = "src/bin/cpu/sha1.rs"
 

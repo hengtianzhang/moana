@@ -6,7 +6,7 @@
 use core::mem::offset_of;
 use core::ptr;
 
-use moa_uapi::{BootMemory, BootSlots, BootTable, HwCap, PhysRange, RootBootInfo};
+use moa_uapi::{BootMemory, BootSlots, BootTable, HwCap, PhysRange, PmuEvent, RootBootInfo};
 
 #[test]
 fn root_boot_info_packs_cpu_id_and_cnode_radix_into_first_word() {
@@ -15,7 +15,7 @@ fn root_boot_info_packs_cpu_id_and_cnode_radix_into_first_word() {
     assert_eq!(offset_of!(RootBootInfo, cnode_radix), 4);
     assert_eq!(offset_of!(RootBootInfo, first_free_slot), 8);
     assert_eq!(offset_of!(RootBootInfo, ipc_buffer), 16);
-    assert_eq!(size_of::<RootBootInfo>(), 160);
+    assert_eq!(size_of::<RootBootInfo>(), 176);
 }
 
 #[test]
@@ -79,11 +79,12 @@ fn root_boot_info_exposes_dma_cache_alignment() {
 }
 
 #[test]
-fn root_boot_info_queries_all_three_hwcap_words() {
+fn root_boot_info_queries_hwcap_and_pmu_events() {
     assert_eq!(offset_of!(RootBootInfo, hwcap), 80);
+    assert_eq!(offset_of!(RootBootInfo, pmu_events), 160);
     let empty = BootTable { offset: 0, count: 0 };
     let empty_slots = BootSlots { start: 0, end: 0 };
-    let info = RootBootInfo {
+    let mut info = RootBootInfo {
         cpuid: 0,
         cnode_radix: 0,
         first_free_slot: 0,
@@ -99,12 +100,22 @@ fn root_boot_info_queries_all_three_hwcap_words() {
         stack_frames: empty_slots,
         page_tables: empty_slots,
         domain_count: 1,
+        pmu_events: [(1 << 0x08) | (1 << 0x11), 1 << 63],
     };
     assert!(info.has_hwcap(HwCap::Crc32));
     assert!(info.has_hwcap(HwCap::Poe));
     assert!(info.has_hwcap(HwCap::MteFar));
     assert!(!info.has_hwcap(HwCap::Atomics));
     assert!(!info.has_hwcap(HwCap::Dcpodp));
+    assert!(info.has_pmu_event(PmuEvent::CPU_CYCLES));
+    assert!(info.has_pmu_event(PmuEvent::INST_RETIRED));
+    assert!(info.has_pmu_event(PmuEvent::from(0x403f)));
+    assert!(!info.has_pmu_event(PmuEvent::from(0x00c0)));
+    assert!(!info.has_pmu_event(PmuEvent::SAMPLE_POP));
+    info.pmu_events = [0; 2];
+    assert!(!info.has_pmu_event(PmuEvent::CPU_CYCLES));
+    assert!(!info.has_pmu_event(PmuEvent::INST_RETIRED));
+    assert!(!info.has_pmu_event(PmuEvent::from(0x403f)));
 }
 
 #[test]

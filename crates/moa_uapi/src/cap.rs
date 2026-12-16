@@ -227,6 +227,14 @@ macro_rules! object_capabilities {
             /// Copy 或 Mint 按源权限与请求掩码的交集派生副本。
             /// 方法分组见 [`required_right`](crate::PowerControlOp::required_right)。
             PowerControl,
+            /// 本核性能计数器的配置权限。
+            ///
+            /// 每个根任务均获得此能力，接受 [`PmuControlOp`](crate::PmuControlOp) 方法。
+            PmuControl,
+            /// 经控制能力配置的本核线程或整核 `PMUv3` 计数上下文。
+            ///
+            /// 接受 [`PmuContextOp`](crate::PmuContextOp) 方法。
+            PmuContext,
         }
     };
 }

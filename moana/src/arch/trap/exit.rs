@@ -4,6 +4,7 @@
 use moa_uapi::MessageInfo;
 
 use crate::arch::mmu;
+use crate::config::KernelConfig;
 use crate::kernel::CpuContext;
 use crate::object::Tcb;
 
@@ -94,11 +95,18 @@ cfg_select! {
 }
 
 #[inline(always)]
-unsafe fn prepare_context(context: &mut CpuContext, thread: *mut Tcb, ttbr: u64) -> u64 {
+unsafe fn prepare_context<C: KernelConfig>(
+    context: &mut CpuContext,
+    thread: *mut Tcb,
+    ttbr: u64,
+) -> u64 {
     // SAFETY: 被选中线程独占寄存器现场，返回前恢复本核扩展状态。
     unsafe {
         context.fp.restore(thread);
         context.debug.restore(thread);
+        if C::CPU_CAP.has_pmuv3 {
+            context.pmu.restore(thread);
+        }
     }
     if context.active_mmu == ttbr {
         mmu::KEEP_VSPACE
@@ -110,9 +118,13 @@ unsafe fn prepare_context(context: &mut CpuContext, thread: *mut Tcb, ttbr: u64)
 
 /// 从已选中线程的完整现场返回 EL0。
 #[inline(always)]
-pub(super) unsafe fn return_to_user(context: &mut CpuContext, thread: *mut Tcb, ttbr: u64) -> ! {
+pub(super) unsafe fn return_to_user<C: KernelConfig>(
+    context: &mut CpuContext,
+    thread: *mut Tcb,
+    ttbr: u64,
+) -> ! {
     // SAFETY: 调用者已选中线程，本核屏蔽异常直至 ERET。
-    let ttbr = unsafe { prepare_context(context, thread, ttbr) };
+    let ttbr = unsafe { prepare_context::<C>(context, thread, ttbr) };
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 被选中线程的返回现场已就绪，本核屏蔽异常直至 ERET。
@@ -127,7 +139,7 @@ pub(super) unsafe fn return_to_user(context: &mut CpuContext, thread: *mut Tcb, 
 /// 快速 IPC 交接后返回目标线程。x0、x1 取 badge 和消息头，
 /// x2 至 x5 取自 `registers`，其余现场取自已选中的目标线程。
 #[inline(always)]
-pub(super) unsafe fn return_to_ipc(
+pub(super) unsafe fn return_to_ipc<C: KernelConfig>(
     context: &mut CpuContext,
     thread: *mut Tcb,
     badge: u64,
@@ -136,7 +148,7 @@ pub(super) unsafe fn return_to_ipc(
     registers: *const Tcb,
 ) -> ! {
     // SAFETY: 调用者已选中线程，本核屏蔽异常直至 ERET。
-    let ttbr = unsafe { prepare_context(context, thread, ttbr) };
+    let ttbr = unsafe { prepare_context::<C>(context, thread, ttbr) };
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 本核已提交 IPC 并选中接收线程，直至 ERET 都屏蔽异常。

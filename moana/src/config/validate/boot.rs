@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 静态板型校验与本核启动校验入口。
 
-use moa_boot::{BootInfo, validate_boot_config, validate_counter_frequency};
+use moa_boot::{BootInfo, FIRST_PPI, FIRST_SPI, validate_boot_config, validate_counter_frequency};
 use moa_time::counter_frequency;
 
 use super::{cpu, irq, psci};
@@ -16,7 +16,16 @@ pub const fn __validate<C: KernelConfig>() {
         assert!(!state.quiesce_gic && !state.save_distributor);
     }
     validate_boot_config::<C>();
-    assert!(matches!(C::TIMER_INTID, 16..=31), "TIMER_INTID must be a GIC PPI (16..=31)");
+    let timer_intid = C::TIMER_INTID as usize;
+    let pmu_intid = C::PMU_INTID as usize;
+    assert!(
+        timer_intid >= FIRST_PPI && timer_intid < FIRST_SPI,
+        "TIMER_INTID must be a GIC PPI (16..=31)"
+    );
+    assert!(
+        pmu_intid >= FIRST_PPI && pmu_intid < FIRST_SPI && pmu_intid != timer_intid,
+        "PMU_INTID must be a GIC PPI distinct from the virtual timer"
+    );
     let base = C::PHYS_BASE.value();
     let mut mmio = arch::irqchip_mmio_ranges::<C>();
     while let Some((range, remaining)) = mmio.split_first() {

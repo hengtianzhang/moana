@@ -25,6 +25,8 @@ pub(crate) const A53: TargetSpec = TargetSpec {
         dma_cache_alignment_bytes: None,
     },
     irqchip: IrqchipConfig::GicV2(GicV2Config::new(QEMU_GICD, PhysAddr::from(0x0801_0000))),
+    timer_intid: 27,
+    pmu_intid: 23,
     enable: &[],
     core_groups: &[CoreGroup {
         model: CpuModel::CortexA53,

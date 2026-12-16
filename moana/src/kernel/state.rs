@@ -9,7 +9,7 @@ use moa_sync::FakeLock;
 use super::irq::Interrupts;
 use super::sched::Scheduler;
 use super::vm::VmState;
-use crate::arch::{DebugRegisterState, FpRegisterState, PowerState, Timer};
+use crate::arch::{DebugRegisterState, FpRegisterState, PmuRegisterState, PowerState, Timer};
 use crate::syscall::SyscallState;
 
 /// 切换用户线程时要核对的硬件状态。
@@ -20,6 +20,7 @@ pub(crate) struct CpuContext {
     pub(crate) fp: FpRegisterState,
     pub(crate) debug: DebugRegisterState,
     pub(crate) timer: Timer,
+    pub(crate) pmu: PmuRegisterState,
 }
 
 impl CpuContext {
@@ -29,6 +30,7 @@ impl CpuContext {
             fp: FpRegisterState::new(),
             debug: DebugRegisterState::new(),
             timer: Timer::new(),
+            pmu: PmuRegisterState::new(),
         }
     }
 }

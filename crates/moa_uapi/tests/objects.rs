@@ -5,9 +5,9 @@ use core::mem::{align_of, size_of};
 use moa_uapi::{
     AsidControlOp, AsidPoolOp, BreakpointAccess, BreakpointType, CapRights, CopyRegistersFlags,
     CpuState, DebugContextOp, DomainControlOp, FpContextOp, FrameOp, IpiNumber, IrqControlOp,
-    IrqHandlerOp, PageTableOp, PhysAddr, PowerControlOp, Priority, ReadRegistersFlags,
-    SchedContextFlags, SchedContextOp, SchedControlOp, TcbOp, VSpaceOp, VmAttributes,
-    WriteRegistersFlags,
+    IrqHandlerOp, PageTableOp, PhysAddr, PmuContextOp, PmuControlOp, PmuEvent, PowerControlOp,
+    Priority, ReadRegistersFlags, SchedContextFlags, SchedContextOp, SchedControlOp, TcbOp,
+    VSpaceOp, VmAttributes, WriteRegistersFlags,
 };
 
 macro_rules! check_numbers {
@@ -190,4 +190,47 @@ fn priority_and_physical_address_preserve_full_message_words() {
     assert_eq!(size_of::<PhysAddr>(), 8);
     assert_eq!(align_of::<Priority>(), align_of::<u64>());
     assert_eq!(align_of::<PhysAddr>(), align_of::<u64>());
+}
+
+#[test]
+fn pmu_event_codes_round_trip_and_method_numbers_are_fixed() {
+    let expected = [
+        (PmuEvent::L1I_CACHE_REFILL, 0x0001),
+        (PmuEvent::L1D_CACHE_REFILL, 0x0003),
+        (PmuEvent::INST_RETIRED, 0x0008),
+        (PmuEvent::BR_MIS_PRED, 0x0010),
+        (PmuEvent::CPU_CYCLES, 0x0011),
+        (PmuEvent::BR_RETIRED, 0x0021),
+        (PmuEvent::LL_CACHE_MISS, 0x0033),
+        (PmuEvent::DTLB_WALK, 0x0034),
+        (PmuEvent::STALL_SLOT, 0x003f),
+        (PmuEvent::SAMPLE_POP, 0x4000),
+        (PmuEvent::MEM_ACCESS_CHECKED_WR, 0x4026),
+    ];
+    assert_eq!(size_of::<PmuEvent>(), size_of::<u16>());
+    for (event, number) in expected {
+        assert_eq!(event.value(), number);
+        assert_eq!(PmuEvent::from(number), event);
+    }
+    for number in [0x00c0, 0x8000, u16::MAX] {
+        assert_eq!(PmuEvent::from(number).value(), number);
+    }
+    check_numbers!(PmuControlOp, [Configure = 1]);
+    check_numbers!(PmuContextOp, [Start = 1, Stop = 2, Read = 3]);
+}
+
+#[test]
+fn pmu_event_bitmap_distinguishes_unreported_and_unqueryable_events() {
+    let events = [(1 << 0x08) | (1 << 0x3f), (1 << 0) | (1 << 63)];
+    for event in
+        [PmuEvent::INST_RETIRED, PmuEvent::STALL_SLOT, PmuEvent::SAMPLE_POP, PmuEvent::from(0x403f)]
+    {
+        assert_eq!(event.bitmap_support(&events), Some(true));
+    }
+    for event in [PmuEvent::SW_INCR, PmuEvent::CHAIN, PmuEvent::BR_RETIRED, PmuEvent::SAMPLE_FEED] {
+        assert_eq!(event.bitmap_support(&events), Some(false));
+    }
+    for number in [0x0040, 0x00c0, 0x03ff, 0x0400, 0x4040, u16::MAX] {
+        assert_eq!(PmuEvent::from(number).bitmap_support(&events), None);
+    }
 }

@@ -50,6 +50,8 @@ fn print_startup(info: &RootBootInfo) {
     }
     let [first, second, third] = &info.hwcap;
     line(format_args!("    {:<16} {first:#x}  {second:#x}  {third:#x}", "HWCAP"));
+    let [base, extended] = &info.pmu_events;
+    line(format_args!("    {:<16} {base:#018x}  {extended:#018x}", "PMU events"));
     line(format_args!(
         "    {:<16} FP={}  ASIMD={}  CRC32={}  Atomics={}",
         "CPU features",

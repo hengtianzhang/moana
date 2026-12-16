@@ -12,9 +12,10 @@ mod trap;
 pub use boot::__entry;
 pub use cpu::__halt;
 pub(crate) use cpu::{
-    Ctr, DebugControl, DebugRegisterState, FpRegisterState, INSTRUCTION_BYTES, Isar0, Pfr0,
-    asid_bits, cache_batch_end, cache_uses_va, clean_data, clean_invalidate_data, invalidate_data,
-    read_debug_slots, unify_instruction, watchpoint_base, word_to_usize,
+    Ctr, DebugControl, DebugRegisterState, FpRegisterState, INSTRUCTION_BYTES, Isar0,
+    PMU_CYCLE_COUNTER, Pfr0, PmuRegisterState, asid_bits, cache_batch_end, cache_uses_va,
+    check_pmu, clean_data, clean_invalidate_data, invalidate_data, read_debug_slots,
+    unify_instruction, watchpoint_base, word_to_usize,
 };
 pub(crate) use irq::{
     SgiTarget, irqchip_encode_ipi, irqchip_end, irqchip_init_ipi, irqchip_init_spi_snapshot,

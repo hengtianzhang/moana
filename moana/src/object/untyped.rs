@@ -13,8 +13,8 @@ use moa_uapi::{
 use super::{
     AsidPool, AsidPoolCap, CNodeCap, DebugContext, DebugContextCap, Endpoint, EndpointCap,
     FpContext, FpContextCap, FrameCap, IpiSignalCap, IrqHandlerCap, IrqState, Notification,
-    NotificationCap, PageTableCap, PageTableMapping, Refill, Reply, ReplyCap, SchedContext,
-    SchedContextCap, Tcb, TcbCap, VSpaceCap,
+    NotificationCap, PageTableCap, PageTableMapping, PmuContext, PmuContextCap, Refill, Reply,
+    ReplyCap, SchedContext, SchedContextCap, Tcb, TcbCap, VSpaceCap,
 };
 use crate::arch;
 use crate::config::KernelConfig;
@@ -194,8 +194,15 @@ impl ObjectLayout {
         )
     }
 
-    fn new(ty: ObjectType, object_arg: u64, debug_slots: usize, sgi_groups: usize) -> Result<Self> {
-        if !matches!(ty, ObjectType::Untyped | ObjectType::SchedContext) && object_arg >= 64 {
+    fn new(
+        ty: ObjectType,
+        object_arg: u64,
+        hardware_slots: usize,
+        sgi_groups: usize,
+    ) -> Result<Self> {
+        if !matches!(ty, ObjectType::Untyped | ObjectType::SchedContext | ObjectType::PmuContext)
+            && object_arg >= 64
+        {
             return Err(InvocationError::range(0, 63));
         }
         let bits = match ty {
@@ -226,12 +233,25 @@ impl ObjectLayout {
                 return Ok(Self { size, ..Self::fixed::<u64>() });
             },
             ObjectType::DebugContext => {
-                if debug_slots == 0 {
+                if hardware_slots == 0 {
                     return Err(InvocationError::new(ErrorCode::IllegalOperation));
                 }
                 return Ok(Self {
-                    size: DebugContext::bytes(debug_slots) as u64,
+                    size: DebugContext::bytes(hardware_slots) as u64,
                     ..Self::fixed::<DebugContext>()
+                });
+            },
+            ObjectType::PmuContext => {
+                if hardware_slots == 0 {
+                    return Err(InvocationError::new(ErrorCode::IllegalOperation));
+                }
+                let max = hardware_slots as u64;
+                if !(1..=max).contains(&object_arg) {
+                    return Err(InvocationError::range(1, max));
+                }
+                return Ok(Self {
+                    size: PmuContext::bytes(arch::word_to_usize(object_arg)) as u64,
+                    ..Self::fixed::<PmuContext>()
                 });
             },
             ObjectType::SchedContext => {
@@ -294,12 +314,15 @@ impl KernelState {
             invocation.require(7, 1)?;
             let ty = ObjectType::try_from(invocation.word(0))
                 .ok_or_else(|| InvocationError::argument(ErrorCode::InvalidArgument, 0))?;
-            let mut layout = ObjectLayout::new(
-                ty,
-                invocation.word(1),
-                self.context.debug.slot_counts.slot_count(),
-                self.irq.sgi_groups,
-            )?;
+            let hardware_slots = match ty {
+                ObjectType::DebugContext => self.context.debug.slot_counts.slot_count(),
+                ObjectType::PmuContext if C::CPU_CAP.has_pmuv3 => {
+                    usize::from(self.context.pmu.event_counters) + 1
+                },
+                _ => 0,
+            };
+            let mut layout =
+                ObjectLayout::new(ty, invocation.word(1), hardware_slots, self.irq.sgi_groups)?;
             let alignment = invocation.word(6);
             if alignment > 1 << ObjectType::MAX_SIZE_BITS {
                 return Err(InvocationError::range(0, 1 << ObjectType::MAX_SIZE_BITS));
@@ -594,6 +617,14 @@ impl KernelState {
                     );
                     DebugContextCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
+                ObjectType::PmuContext => {
+                    PmuContext::init(
+                        arch::phys_to_virt_ptr::<C, _>(physical),
+                        arch::word_to_usize(layout.size),
+                    );
+                    let rights = CapRights::READ.union(CapRights::WRITE);
+                    PmuContextCap::new_with_rights_phys(rights, physical).into_raw()
+                },
                 ObjectType::FpContext => {
                     FpContextCap::new_with_rights_phys(CapRights::ALL, physical).into_raw()
                 },
@@ -626,9 +657,9 @@ impl KernelState {
 #[cfg(test)]
 mod tests {
     use moa_sizes::Sizes;
-    use moa_uapi::{BootMemoryKind, ObjectType, PhysAddr, UntypedOp};
+    use moa_uapi::{BootMemoryKind, ErrorCode, ObjectType, PhysAddr, UntypedOp};
 
-    use super::{InvocationError, ObjectLayout, Refill, SchedContext, UntypedCap};
+    use super::{InvocationError, ObjectLayout, PmuContext, Refill, SchedContext, UntypedCap};
 
     #[test]
     fn exact_and_large_untyped_store_the_range_start() {
@@ -696,5 +727,26 @@ mod tests {
                 Some(InvocationError::range(2, max)),
             );
         }
+    }
+
+    #[test]
+    fn pmu_context_layout_uses_the_requested_event_capacity() {
+        let max = 7;
+        for capacity in [1, 3, max] {
+            let layout =
+                ObjectLayout::new(ObjectType::PmuContext, capacity as u64, max, 1).unwrap();
+            assert_eq!(layout.size, PmuContext::bytes(capacity) as u64);
+            assert_eq!(layout.align, align_of::<PmuContext>() as u64);
+        }
+        for capacity in [0, max as u64 + 1, u64::MAX] {
+            assert_eq!(
+                ObjectLayout::new(ObjectType::PmuContext, capacity, max, 1).err(),
+                Some(InvocationError::range(1, max as u64)),
+            );
+        }
+        assert_eq!(
+            ObjectLayout::new(ObjectType::PmuContext, 1, 0, 1).err(),
+            Some(InvocationError::new(ErrorCode::IllegalOperation)),
+        );
     }
 }

@@ -43,7 +43,7 @@ unsafe fn finish_ipc<C: KernelConfig>(
     // SAFETY: 入口持有本核独占状态，能力槽和交接现场由对应的快速路径验证。
     unsafe {
         match *path {
-            IpcPath::Handoff(ref ipc) => handoff(kernel, ipc),
+            IpcPath::Handoff(ref ipc) => handoff::<C>(kernel, ipc),
             IpcPath::Resume => exit::return_to_current(current),
             IpcPath::Invoke(slot) => {
                 kernel.handle_invocation::<C>(current, slot, op, timer::counter());
@@ -64,7 +64,7 @@ pub(super) extern "C" fn handle_reply_recv_call<C: KernelConfig>(
         let mut k = KERNEL.fake_lock();
         let current = Tcb::current();
         match k.fast_reply_recv::<C>(current, src.value(), info.value(), reply.value()) {
-            Ok(ipc) => handoff(&mut k, &ipc),
+            Ok(ipc) => handoff::<C>(&mut k, &ipc),
             Err(Some(target)) => {
                 k.handle_reply_receive::<C>(current, &target, timer::counter());
                 finish_syscall::<C>(&mut k, current)
@@ -112,11 +112,11 @@ unsafe fn slow<C: KernelConfig>(k: &mut KernelState, current: *mut Tcb, op: Opti
 
 /// 将已交付的 IPC 切换到接收方，沿用交接的调度上下文与截止点。
 #[inline(always)]
-unsafe fn handoff(kernel: &mut KernelState, ipc: &IpcHandoff) -> ! {
+unsafe fn handoff<C: KernelConfig>(kernel: &mut KernelState, ipc: &IpcHandoff) -> ! {
     // SAFETY: 快速 IPC 已完成所有权交接，目标不同于发起调用的线程且其 ASID 有效。
     unsafe {
         Tcb::set_current(ipc.thread);
-        exit::return_to_ipc(
+        exit::return_to_ipc::<C>(
             &mut kernel.context,
             ipc.thread,
             ipc.badge,

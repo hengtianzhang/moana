@@ -153,6 +153,8 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
     assert_eq!(target.parameters.counter_frequency_hz, 24_000_000);
     assert_eq!(target.parameters.psci_conduit, PsciConduit::Smc);
     assert_eq!(target.parameters.dma_cache_alignment_bytes, Some(128));
+    assert_eq!(target.timer_intid, 27);
+    assert_eq!(target.pmu_intid, 23);
 
     assert_eq!(
         target.cpus.iter().map(|cpu| (cpu.mpidr_affinity, cpu.core_group)).collect::<Vec<_>>(),
@@ -190,6 +192,21 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
         id.spec().build_plan().unwrap_err(),
         ConfigError::Unimplemented(Capability::GicPrioMasking)
     );
+}
+
+#[test]
+fn local_interrupts_require_distinct_gic_ppis() {
+    for id in [TargetId::QemuVirtCortexA53, TargetId::QemuVirtCortexA76NoCap] {
+        let target = id.spec();
+        for intid in [15, 32] {
+            let invalid_timer = TargetSpec { timer_intid: intid, ..target };
+            assert_eq!(invalid_timer.validate(), Err(ConfigError::InvalidTimerInterrupt));
+        }
+        for intid in [15, 32, target.timer_intid] {
+            let invalid_pmu = TargetSpec { pmu_intid: intid, ..target };
+            assert_eq!(invalid_pmu.validate(), Err(ConfigError::InvalidPmuInterrupt));
+        }
+    }
 }
 
 #[test]
@@ -346,6 +363,7 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::Evtstrm
                     | Capability::Aes
                     | Capability::Pmull
+                    | Capability::Pmuv3
                     | Capability::Sha1
                     | Capability::Sha2
                     | Capability::Crc32

@@ -255,7 +255,8 @@ repr_enum! {
         /// 发送不等待接收者，接收仍可阻塞；返回值不报告发送是否成功。
         ///
         /// 组合发送允许将当前调度上下文交给无调度上下文的 endpoint 接收者。
-        /// 发送阶段禁止调用 `TCB`、`CNode`、`DomainControl`、`SchedControl` 和 `SchedContext`。
+        /// 发送阶段禁止调用 `TCB`、`CNode`、`DomainControl`、`SchedControl`、
+        /// `SchedContext`、`DebugContext`、`FpContext`、`PmuControl` 和 `PmuContext`。
         ///
         /// 发送错误静默丢弃，接收错误按 [`RecvCall`](Syscall::RecvCall) 处理。
         TrySendRecvCall,

@@ -30,7 +30,16 @@ macro_rules! entry_setup_asm {
         msr cnthctl_el2, x9
         msr cntvoff_el2, xzr
         msr vttbr_el2, xzr
-        .if {EL2_GICV3}
+        // 允许 EL1 访问全部架构 PMU 计数器，关闭 EL2 的 PMU 陷入。
+        mrs x9, id_aa64dfr0_el1
+        ubfx x9, x9, #8, #4
+        cbz x9, 99f
+        cmp x9, #15
+        b.eq 99f
+        mrs x9, pmcr_el0
+        ubfx x9, x9, #11, #5
+        msr mdcr_el2, x9
+    99: .if {EL2_GICV3}
         mrs x9, id_aa64pfr0_el1
         ubfx x9, x9, #24, #4
         cbnz x9, 97f

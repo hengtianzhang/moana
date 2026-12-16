@@ -44,4 +44,7 @@ pub trait KernelConfig: BootConfig {
     /// `EL1` 虚拟定时器（`CNTV`）的 `GIC` PPI INTID，范围为 16 至 31。
     /// 由内核二进制程序按板型填写。
     const TIMER_INTID: u16;
+
+    /// 板型的 PMU 溢出中断 GIC PPI INTID。内核在启用 `PMUv3` 时使用。
+    const PMU_INTID: u16;
 }

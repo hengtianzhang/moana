@@ -14,8 +14,8 @@ use crate::init::paging::RootPages;
 use crate::kernel::{CapabilitySlot, KernelState, Mapping};
 use crate::object::{
     AsidControlCap, AsidPool, AsidPoolCap, CNodeCap, DomainControlCap, FpContextCap, FrameCap,
-    IrqControlCap, PageTableCap, PageTableMapping, PowerControlCap, Refill, SchedContext,
-    SchedContextCap, SchedControlCap, Tcb, TcbCap, TcbSlot, VSpaceCap,
+    IrqControlCap, PageTableCap, PageTableMapping, PmuControlCap, PowerControlCap, Refill,
+    SchedContext, SchedContextCap, SchedControlCap, Tcb, TcbCap, TcbSlot, VSpaceCap,
 };
 
 const FIRST_DYNAMIC_SLOT: u64 = InitialCap::ALL.last().unwrap().value() + 1;
@@ -167,6 +167,7 @@ pub(super) unsafe fn root_cnode<C: KernelConfig>(
                 DomainControlCap::new_with_rights(CapRights::ALL).into_raw(),
             ),
             (InitialCap::PowerControl, PowerControlCap::new_with_rights(CapRights::ALL).into_raw()),
+            (InitialCap::PmuControl, PmuControlCap::new_with_rights(CapRights::WRITE).into_raw()),
         ] {
             cnode.add(arch::word_to_usize(slot.value())).write(CapabilitySlot::new(cap));
         }

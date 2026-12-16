@@ -66,9 +66,10 @@ pub(crate) unsafe fn prepare_root<C: KernelConfig>(
         mappings.install::<C>(&pages, stack_base, cnode);
         let frame = FrameCap::unchecked_from((*tcb).cap(TcbSlot::IpcBuffer));
         (*tcb).ipcbuf = frame.ipc_buffer_at::<C>(pages.ipc_address);
-        let info = prepare_bootinfo::<C>(boot, &pages, &mappings, radix);
-        {
+        let info = {
             let mut kernel = KERNEL.fake_lock();
+            let info =
+                prepare_bootinfo::<C>(boot, &pages, &mappings, radix, &kernel.context.pmu.events);
             kernel.vm.asids.register_initial::<C>(
                 pool,
                 ROOT_ASID,
@@ -76,7 +77,8 @@ pub(crate) unsafe fn prepare_root<C: KernelConfig>(
             );
             arch::install_root_mmu::<C>(pages.pgd);
             kernel.context.active_mmu = arch::mmu_value(pages.pgd, ROOT_ASID);
-        }
+            info
+        };
         let now = arch::counter();
         let budget = const {
             KernelState::tick_rate::<C>()

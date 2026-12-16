@@ -27,4 +27,5 @@ impl<const HZ: u32> BootConfig for TestBoard<HZ> {
 
 impl<const HZ: u32> KernelConfig for TestBoard<HZ> {
     const TIMER_INTID: u16 = 27;
+    const PMU_INTID: u16 = 23;
 }

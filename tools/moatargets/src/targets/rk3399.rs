@@ -17,7 +17,7 @@ const CPUS: &[Cpu] = &[
 ];
 
 /// Rockchip RK3399 的六核配置。
-/// CPU 拓扑、缓存行、GICv3 和 PSCI 通道参考 [Linux 设备树]。
+/// CPU 拓扑、缓存行、GICv3、PSCI 通道、定时器及 PMU 中断参考 [Linux 设备树]。
 /// 系统计数器频率参考 [TF-A 平台定义]。
 /// Cortex-A72 的 Spectre-v4 和 BHB 缓解参考 [TF-A Cortex-A72 实现]。
 /// Cortex-A53 r0p3 及更新修订依赖固件在复位时应用 855873 规避。
@@ -48,6 +48,8 @@ pub(crate) const RK3399: TargetSpec = TargetSpec {
         PhysAddr::from(0xfee0_0000),
         &GicV3Config::contiguous_redistributors::<{ CPUS.len() }>(PhysAddr::from(0xfef0_0000)),
     )),
+    timer_intid: 27,
+    pmu_intid: 23,
     enable: &[
         Capability::Gicv3,
         Capability::GicPrioMasking,

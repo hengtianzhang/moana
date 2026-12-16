@@ -347,6 +347,8 @@ impl KernelState {
                         CapabilityKind::Tcb
                             | CapabilityKind::FpContext
                             | CapabilityKind::DebugContext
+                            | CapabilityKind::PmuContext
+                            | CapabilityKind::PmuControl
                             | CapabilityKind::CNode
                             | CapabilityKind::DomainControl
                             | CapabilityKind::SchedControl
@@ -370,6 +372,8 @@ impl KernelState {
                 Some(CapabilityKind::Untyped) => self.invoke_untyped::<C>(&invocation),
                 Some(CapabilityKind::FpContext) => self.invoke_fp_context::<C>(&invocation, call),
                 Some(CapabilityKind::DebugContext) => self.invoke_debug::<C>(&invocation),
+                Some(CapabilityKind::PmuControl) => self.invoke_pmu_control::<C>(&invocation),
+                Some(CapabilityKind::PmuContext) => self.invoke_pmu::<C>(&invocation),
                 Some(CapabilityKind::CNode) => self.invoke_cnode::<C>(&invocation),
                 Some(CapabilityKind::Tcb) => self.invoke_tcb::<C>(&invocation, call),
                 Some(CapabilityKind::SchedContext) => self.invoke_sched_context::<C>(&invocation),

@@ -53,10 +53,12 @@ repr_enum! {
         ///   且须为 8 的倍数。默认对齐为 8 字节。
         ///   大小超过 [`MAX_EXACT_SIZE`](Self::MAX_EXACT_SIZE) 时须为 2 的幂。
         /// - SchedContext：分配的补充记录总数，包含两个基础项，至少为 2。
+        /// - PmuContext：每个上下文的事件容量。最少为 1，
+        ///   最多为本核的可编程计数器数加 1，额外一项对应专用周期计数器。
         /// - CNode：槽数的以 2 为底的对数，至少为 1。
         /// - 其他类型：内核按类型确定大小，忽略该参数，调用方应填零。
         ///
-        /// 除 Untyped 和 SchedContext 外均要求 `object_arg < 64`。
+        /// 除 Untyped、SchedContext 和 PmuContext 外均要求 `object_arg < 64`。
         /// 单个对象至多占用 `1 << ObjectType::MAX_SIZE_BITS` 字节。
         /// 非零的 `alignment` 须为 2 的幂，且至多为单个对象的最大字节数。
         /// 内核以对象默认对齐和 `alignment` 的较大值对齐每个对象的物理起点。
@@ -74,7 +76,7 @@ repr_enum! {
         ///
         /// 错误：
         ///
-        /// - `IllegalOperation`：方法编号无效，或本核无硬件调试槽却请求创建 DebugContext。
+        /// - `IllegalOperation`：方法编号无效，或本核未提供请求的硬件调试或 PMU 上下文。
         /// - `TruncatedMessage`：不足七个消息字，或缺少目标 CNode 能力。
         /// - `InvalidArgument`：对象类型无效、可变对象过小，或内存属性不允许创建该类型。
         /// - `RangeError`：对象参数、对齐、寻址深度、起始槽或对象数量越界。

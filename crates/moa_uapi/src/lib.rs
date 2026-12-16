@@ -36,8 +36,8 @@ pub use boot::{
 };
 pub use cap::{
     AnyObject, AsidControl, AsidPool, CNode, Cap, DebugContext, DomainControl, Endpoint, FpContext,
-    Frame, IpiSignal, IrqControl, IrqHandler, Notification, PageTable, PowerControl, Reply,
-    SchedBindable, SchedContext, SchedControl, Tcb, Untyped, VSpace, Waitable,
+    Frame, IpiSignal, IrqControl, IrqHandler, Notification, PageTable, PmuContext, PmuControl,
+    PowerControl, Reply, SchedBindable, SchedContext, SchedControl, Tcb, Untyped, VSpace, Waitable,
 };
 pub use capdata::CapData;
 pub use context::{UserContext, UserFpContext};
@@ -50,9 +50,9 @@ pub use object::{
     AsidControlOp, AsidPoolOp, BreakpointAccess, BreakpointId, BreakpointSize, BreakpointSpec,
     BreakpointState, BreakpointType, CAP_ADDRESS_BITS, CNodeOp, CopyRegistersFlags, CpuState,
     DebugContextOp, DomainControlOp, FpContextOp, FrameOp, IpiNumber, IrqControlOp, IrqHandlerOp,
-    ObjectType, PageTableOp, PhysAddr, PowerControlOp, Priority, ReadRegistersFlags,
-    SchedContextFlags, SchedContextOp, SchedControlOp, TcbOp, UntypedOp, VSpaceOp,
-    WriteRegistersFlags,
+    ObjectType, PageTableOp, PhysAddr, PmuContextOp, PmuControlOp, PmuCount, PmuEvent, PmuScope,
+    PowerControlOp, Priority, ReadRegistersFlags, SchedContextFlags, SchedContextOp,
+    SchedControlOp, TcbOp, UntypedOp, VSpaceOp, WriteRegistersFlags,
 };
 pub use rights::CapRights;
 pub use syscall::Syscall;

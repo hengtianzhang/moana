@@ -5,6 +5,7 @@ mod debug;
 mod features;
 mod fp;
 mod halt;
+mod pmu;
 mod word;
 
 pub(crate) use cache::{
@@ -19,4 +20,5 @@ pub(crate) use features::{Ctr, Isar0, Pfr0, asid_bits};
 pub(crate) use fp::FpRegisterState;
 pub(super) use fp::fp_exception;
 pub use halt::__halt;
+pub(crate) use pmu::{PMU_CYCLE_COUNTER, PmuRegisterState, check_pmu};
 pub(crate) use word::word_to_usize;

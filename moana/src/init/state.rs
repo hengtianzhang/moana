@@ -26,6 +26,9 @@ pub(super) unsafe fn init_runtime<C: KernelConfig>(
         k.cpuid = boot.cpuid as usize;
         k.context.debug.slot_counts = arch::read_debug_slots();
         k.context.debug.reset();
+        if C::CPU_CAP.has_pmuv3 {
+            k.context.pmu.init();
+        }
         k.topology.cpus = copy_boot_table::<C, _>(memblock, boot.cpus())?;
 
         let domains = boot.domain_count as usize;

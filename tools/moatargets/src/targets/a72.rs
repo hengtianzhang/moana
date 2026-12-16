@@ -33,6 +33,8 @@ pub(crate) const A72: TargetSpec = TargetSpec {
         dma_cache_alignment_bytes: None,
     },
     irqchip: qemu_gicv3::<CPU_COUNT>(),
+    timer_intid: 27,
+    pmu_intid: 23,
     enable: &[Capability::Gicv3, Capability::GicPrioMasking, Capability::GicRelaxedSync],
     core_groups: &[CoreGroup {
         model: CpuModel::CortexA72,

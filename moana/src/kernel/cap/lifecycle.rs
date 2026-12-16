@@ -12,7 +12,7 @@ use crate::kernel::{KernelState, Mapping, WaitQueue};
 use crate::object::{
     AsidPoolCap, CNodeCap, DebugContextCap, Endpoint, EndpointCap, FpContextCap, FrameCap,
     IpiSignalCap, IrqHandlerCap, Notification, NotificationCap, PageTableCap, PageTableMapping,
-    ReplyCap, RetypeProgress, SchedContextCap, Tcb, UntypedCap, VSpaceCap,
+    PmuContextCap, ReplyCap, RetypeProgress, SchedContextCap, Tcb, UntypedCap, VSpaceCap,
 };
 use crate::syscall::{InvocationError, Result};
 
@@ -249,7 +249,8 @@ impl KernelState {
                 | CapabilityKind::DomainControl
                 | CapabilityKind::IrqControl
                 | CapabilityKind::AsidControl
-                | CapabilityKind::PowerControl,
+                | CapabilityKind::PowerControl
+                | CapabilityKind::PmuControl,
             ) => None,
             Some(_) => Some(cap.physical_address().value()),
         }
@@ -277,9 +278,10 @@ pub(crate) const fn update_data(cap: &RawCap, data: u64, preserve: bool) -> Resu
 pub(crate) fn mask_rights(cap: &RawCap, rights: CapRights) -> RawCap {
     let mask = match cap.kind() {
         Some(CapabilityKind::Endpoint | CapabilityKind::PowerControl) => CapRights::ALL,
-        Some(CapabilityKind::Notification | CapabilityKind::Frame) => {
+        Some(CapabilityKind::Notification | CapabilityKind::Frame | CapabilityKind::PmuContext) => {
             CapRights::READ | CapRights::WRITE
         },
+        Some(CapabilityKind::PmuControl) => CapRights::WRITE,
         Some(CapabilityKind::Reply) => CapRights::GRANT,
         _ => return *cap,
     };
@@ -370,6 +372,7 @@ impl KernelState {
                         | CapabilityKind::SchedContext
                         | CapabilityKind::FpContext
                         | CapabilityKind::DebugContext
+                        | CapabilityKind::PmuContext
                         | CapabilityKind::Tcb
                         | CapabilityKind::CNode
                 )
@@ -402,6 +405,9 @@ impl KernelState {
                 },
                 Some(CapabilityKind::DebugContext) => {
                     self.detach_debug(current, DebugContextCap::unchecked_from(cap).context::<C>());
+                },
+                Some(CapabilityKind::PmuContext) => {
+                    self.detach_pmu(PmuContextCap::unchecked_from(cap).context::<C>());
                 },
                 Some(CapabilityKind::Tcb) => {
                     return Ok(self.finalise_tcb::<C>(current, cap));

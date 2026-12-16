@@ -89,7 +89,9 @@ impl KernelState {
             let Some(line) = self.irq.lines.get_mut(index) else {
                 return Err(InvocationError::range(0, irq_count - 1));
             };
+            let pmu_irq = C::CPU_CAP.has_pmuv3 && index == usize::from(C::PMU_INTID);
             if index == usize::from(C::TIMER_INTID)
+                || pmu_irq
                 || (index >= FIRST_SPI && !spi_is_routed(self.irq.routed_spis, index))
                 || !line.is_null()
             {

@@ -19,6 +19,8 @@ pub enum ConstValue {
     Bool(bool),
     /// `u8`。
     U8(u8),
+    /// `u16`。
+    U16(u16),
     /// `u32`。
     U32(u32),
     /// `u64`。
@@ -41,6 +43,7 @@ impl ConstValue {
         match self {
             Self::Bool(_) => "bool",
             Self::U8(_) => "u8",
+            Self::U16(_) => "u16",
             Self::U32(_) => "u32",
             Self::U64(_) => "u64",
             Self::Usize(_) => "usize",
@@ -58,6 +61,7 @@ impl fmt::Display for ConstValue {
         match self {
             Self::Bool(value) => value.fmt(f),
             Self::U8(value) => value.fmt(f),
+            Self::U16(value) => value.fmt(f),
             Self::U32(value) => value.fmt(f),
             Self::U64(value) => value.fmt(f),
             Self::Usize(value) => value.fmt(f),
@@ -129,6 +133,14 @@ impl CorePlan {
     /// 查询该核心组的最终能力集合。
     pub fn has(self, capability: Capability) -> bool {
         self.target.has(self.core, capability)
+    }
+
+    /// 为内核生成板型的虚拟定时器和 PMU 溢出中断配置。
+    pub const fn kernel_config_constants(&self) -> [ConstItem; 2] {
+        [
+            ConstItem { name: "TIMER_INTID", value: ConstValue::U16(self.target.timer_intid) },
+            ConstItem { name: "PMU_INTID", value: ConstValue::U16(self.target.pmu_intid) },
+        ]
     }
 
     /// 构建计划为该核心组提供的常量。内核侧返回完整的 `moa_boot::BootConfig`。
@@ -400,6 +412,7 @@ fn boot_constants(
         has_crc32: has(Capability::Crc32),
         has_evtstrm: has(Capability::Evtstrm),
         has_gicv3: has(Capability::Gicv3),
+        has_pmuv3: has(Capability::Pmuv3),
         has_pmull: has(Capability::Pmull),
         has_sha1: has(Capability::Sha1),
         has_sha2: has(Capability::Sha2),
@@ -578,7 +591,7 @@ mod tests {
                 ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
             },
             CoreGroup {
-                enable: &[Capability::Crc32, Capability::Pmuv3],
+                enable: &[Capability::Crc32, Capability::GicPrioMasking],
                 ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
             },
         ];
@@ -587,10 +600,14 @@ mod tests {
         target.core_groups = CORE_GROUPS;
         target.cpus = TWO_GROUP_CPUS;
         target.validate().unwrap();
-        assert!(target.unimplemented_capabilities().any(|entry| entry == (1, Capability::Pmuv3)));
+        assert!(
+            target
+                .unimplemented_capabilities()
+                .any(|entry| entry == (1, Capability::GicPrioMasking))
+        );
         assert_eq!(
             BuildPlan::new(&target).unwrap_err(),
-            ConfigError::Unimplemented(Capability::Pmuv3)
+            ConfigError::Unimplemented(Capability::GicPrioMasking)
         );
     }
 

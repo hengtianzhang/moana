@@ -377,7 +377,9 @@ mod tests {
     fn capability_tags_start_at_one_and_empty_has_no_kind() {
         assert_eq!(CapabilityKind::Untyped.value(), 1);
         assert_eq!(CapabilityKind::Tcb.value(), 3);
-        assert_eq!(CapabilityKind::Zombie.value(), 21);
+        assert_eq!(CapabilityKind::PmuControl.value(), 21);
+        assert_eq!(CapabilityKind::PmuContext.value(), 22);
+        assert_eq!(CapabilityKind::Zombie.value(), 23);
         assert_eq!(RawCap::EMPTY.kind(), None);
         assert!(RawCap::EMPTY.is_empty());
         for meta in [1, RawCap::KIND_MASK] {

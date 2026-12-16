@@ -13,7 +13,7 @@ use moa_uapi::{
 };
 
 use super::{
-    CNodeCap, DebugContext, FpContext, FrameCap, Notification, NotificationCap, Reply,
+    CNodeCap, DebugContext, FpContext, FrameCap, Notification, NotificationCap, PmuContext, Reply,
     RetypeProgress, SchedContext,
 };
 use crate::arch::{self, TrapFrame};
@@ -104,6 +104,7 @@ pub(crate) struct Tcb {
     // 故障和调试。
     pub(crate) fault: FaultState,
     pub(crate) debug: *mut DebugContext,
+    pub(crate) pmu: *mut PmuContext,
 
     pub(super) retype: RetypeProgress,
     pub(crate) cache_progress: CacheProgress,
@@ -144,6 +145,7 @@ impl Tcb {
 
             fault: FaultState::EMPTY,
             debug: ptr::null_mut(),
+            pmu: ptr::null_mut(),
 
             retype: RetypeProgress::EMPTY,
             cache_progress: CacheProgress::EMPTY,
@@ -259,6 +261,9 @@ impl KernelState {
             }
             if !(*thread).debug.is_null() {
                 self.detach_debug(current, (*thread).debug);
+            }
+            if !(*thread).pmu.is_null() {
+                self.detach_pmu((*thread).pmu);
             }
             self.cancel_ipc(thread);
             if !(*thread).sc.is_null() {

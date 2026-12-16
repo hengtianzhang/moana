@@ -3,6 +3,7 @@
 use core::{error, fmt};
 use std::collections::BTreeSet;
 
+use moa_boot::{FIRST_PPI, FIRST_SPI};
 use moa_sizes::Sizes;
 
 use crate::{
@@ -25,6 +26,10 @@ pub enum ConfigError {
     Unimplemented(Capability),
     /// 参数取值在目录中合法，但目标实现尚不支持。
     UnimplementedParameter(Parameter),
+    /// 虚拟定时器的 INTID 超出 GIC PPI 范围。
+    InvalidTimerInterrupt,
+    /// PMU 溢出中断超出 GIC PPI 范围，或与虚拟定时器共用 INTID。
+    InvalidPmuInterrupt,
     /// 代码生成策略用在错误的作用侧。
     CodegenScope(Codegen, Scope),
     /// 加载器没有执行核心。
@@ -59,9 +64,17 @@ impl TargetSpec {
     /// 校验配置结构、参数及依赖。构建前另须核对实现状态。
     ///
     /// # Errors
-    /// 处理器归属、参数范围、能力依赖、互斥或地址翻译组合无效时返回错误。
+    /// 处理器归属、参数范围、中断配置、能力依赖、互斥或地址翻译组合无效时返回错误。
     pub fn validate(self) -> Result<(), ConfigError> {
         self.validate_cpu_assignments()?;
+        if !(FIRST_PPI..FIRST_SPI).contains(&usize::from(self.timer_intid)) {
+            return Err(ConfigError::InvalidTimerInterrupt);
+        }
+        if !(FIRST_PPI..FIRST_SPI).contains(&usize::from(self.pmu_intid))
+            || self.pmu_intid == self.timer_intid
+        {
+            return Err(ConfigError::InvalidPmuInterrupt);
+        }
         for &core in self.core_groups {
             self.validate_core(core)?;
         }

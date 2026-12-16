@@ -79,6 +79,9 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
             if !light {
                 k.context.fp.save_owner();
             }
+            if C::CPU_CAP.has_pmuv3 {
+                k.context.pmu.pause();
+            }
             let before = timer::counter();
             let status = if light {
                 C::PSCI_CONDUIT.invoke(PsciFunction::Suspend, u64::from(state.parameter), 0, 0)
@@ -95,6 +98,9 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
                 // 恢复入口已关闭 CNTV，与软件记录同步。
                 k.context.timer = Timer::new();
                 k.context.debug.reset();
+                if C::CPU_CAP.has_pmuv3 {
+                    k.context.pmu.reset();
+                }
             } else if !light {
                 k.context.timer.reset();
             }
@@ -111,6 +117,9 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
         } else {
             irq::irqchip_suspend::<C>(k, state, offline, alarm.as_ref(), enter)
         };
+        if C::CPU_CAP.has_pmuv3 {
+            k.context.pmu.resume_core();
+        }
         // 上次记账不晚于进入固件的时刻，加上暂停时长后至多等于退出时刻。
         k.sched.accounted_at += paused;
         k.syscall.restore_registers = true;

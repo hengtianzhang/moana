@@ -64,6 +64,7 @@ pub(super) unsafe fn prepare_bootinfo<C: KernelConfig>(
     pages: &RootPages,
     mappings: &MappingSlots,
     radix: u8,
+    pmu_events: &[u64; 2],
 ) -> RootBootInfo {
     let stack = arch::phys_to_virt_ptr::<C, u16>(pages.stack_page);
     // SAFETY: SPI 尾表有效，根任务栈顶页由本核独占且与尾表不重叠。
@@ -88,6 +89,7 @@ pub(super) unsafe fn prepare_bootinfo<C: KernelConfig>(
         stack_frames: mappings.stack_frames,
         page_tables: mappings.page_tables,
         domain_count: boot.domain_count,
+        pmu_events: *pmu_events,
     }
 }
 

@@ -17,6 +17,8 @@ mod irq_control;
 mod irq_handler;
 mod notification;
 mod page_table;
+mod pmu_context;
+mod pmu_control;
 mod power_control;
 mod sched_context;
 mod sched_control;
@@ -57,6 +59,8 @@ pub use irq_handler::{
 pub use moa_uapi::{AnyObject, Cap};
 pub use notification::{Notification, signal, try_wait, wait};
 pub use page_table::{PageTable, page_table_map, page_table_unmap};
+pub use pmu_context::{PmuContext, PmuCount, PmuEvent, pmu_read, pmu_start, pmu_stop};
+pub use pmu_control::{PmuControl, PmuScope, pmu_configure};
 pub use power_control::{
     CpuState, PowerControl, PowerControlOp, SuspendMode, cpu_state, offline, online, suspend,
     system_off, system_reset,
