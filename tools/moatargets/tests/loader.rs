@@ -164,6 +164,27 @@ fn emits_rk3399_gic_erratum_for_every_cpu_in_a_shared_loader() {
 }
 
 #[test]
+fn cortex_a53_835769_is_a_target_spec_feature_for_each_image() {
+    const GROUPS: &[CoreGroup] =
+        &[CoreGroup { enable: &[Capability::ErratumA53835769], ..A53 }, A76];
+    let target = TargetSpec { core_groups: GROUPS, ..MIXED_TARGET };
+    let feature = "+fix-cortex-a53-835769";
+    let mixed = target.loader_plan(&[0, 0x400]).unwrap();
+    assert_eq!(mixed.target_spec_features(), [feature]);
+    assert!(mixed.rustflags().iter().all(|flag| !flag.contains(feature)));
+    assert!(target.loader_plan(&[0x400]).unwrap().target_spec_features().is_empty());
+
+    let mut cores = target.build_plan().unwrap().core_groups();
+    let a53 = cores.next().unwrap();
+    let a76 = cores.next().unwrap();
+    for scope in [Scope::Kernel, Scope::User] {
+        assert_eq!(a53.target_spec_features(scope), [feature]);
+        assert!(a53.rustflags(scope).iter().all(|flag| !flag.contains(feature)));
+        assert!(a76.target_spec_features(scope).is_empty());
+    }
+}
+
+#[test]
 fn inherits_mandatory_linker_fixes_from_any_executing_group() {
     const GROUPS: &[CoreGroup] =
         &[CoreGroup { enable: &[Capability::Crc32, Capability::Erratum843419], ..A53 }, A76];

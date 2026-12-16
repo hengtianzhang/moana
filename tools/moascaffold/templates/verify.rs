@@ -84,19 +84,30 @@ impl CargoTask {
         steps.push(Step::new(name, "host", host).with_scope("workspace"));
         match self {
             Self::Clippy => {
-                for target in [KERNEL_TARGET, USER_TARGET] {
+                let targets = [
+                    (KERNEL_TARGET, KERNEL_RUSTFLAGS),
+                    (LOADER_TARGET, LOADER_RUSTFLAGS),
+                    (USER_TARGET, USER_RUSTFLAGS),
+                ];
+                for (index, &(target, flags)) in targets.iter().enumerate() {
+                    if targets[..index].contains(&(target, flags)) {
+                        continue;
+                    }
                     let mut check = self.command(root);
-                    check.args(["--target", target, "--workspace", "--exclude", "xtask"]);
+                    cargo::target(&mut check, target, flags);
+                    check.args(["--workspace", "--exclude", "xtask"]);
                     steps.push(Step::new(name, target, check).with_scope("workspace"));
                 }
             },
             Self::Doc => {
-                for (scope, target, packages) in [
-                    ("system", KERNEL_TARGET, ["kernel", "loader"]),
-                    ("user", USER_TARGET, ["root", "apps"]),
+                for (scope, target, flags, packages) in [
+                    ("kernel", KERNEL_TARGET, KERNEL_RUSTFLAGS, &["-p", "kernel"][..]),
+                    ("loader", LOADER_TARGET, LOADER_RUSTFLAGS, &["-p", "loader"][..]),
+                    ("user", USER_TARGET, USER_RUSTFLAGS, &["-p", "root", "-p", "apps"][..]),
                 ] {
                     let mut doc = self.command(root);
-                    doc.args(["--target", target, "-p", packages[0], "-p", packages[1]]);
+                    cargo::target(&mut doc, target, flags);
+                    doc.args(packages);
                     steps.push(Step::new(name, target, doc).with_scope(scope));
                 }
             },
@@ -139,8 +150,8 @@ fn append_build(root: &Path, target_dir: &Path, steps: &mut Vec<Step>) {
         .env("MOANA_APP_PACKAGE", &app_pkg);
     cargo::target(&mut loader, LOADER_TARGET, LOADER_RUSTFLAGS);
 
-    let kernel = target_dir.join(KERNEL_TARGET).join("release/kernel");
-    let user = target_dir.join(USER_TARGET).join("release");
+    let kernel = target_dir.join(cargo::target_name(KERNEL_TARGET)).join("release/kernel");
+    let user = target_dir.join(cargo::target_name(USER_TARGET)).join("release");
     let packages = Step::action("build", "", move || {
         fs::create_dir_all(output)?;
         package::write_kernel(&kernel_pkg, &kernel, &user.join("root"), CPU_COUNT)?;

@@ -8,8 +8,8 @@ use moa_cpucap::CpuCap;
 use moa_uapi::PhysAddr;
 
 use crate::{
-    BuildConfig, Capability, Codegen, ConfigError, CoreGroup, CoreParameters, Parameter, Scope,
-    Status, TargetSpec, capability_definition,
+    BuildConfig, Capability, Codegen, ConfigError, CoreGroup, CoreParameters, Implementation,
+    Parameter, Scope, Status, TargetSpec, capability_definition,
 };
 
 /// 配置常量的取值，类型与运行库配置 trait 中的声明一致。
@@ -157,6 +157,13 @@ impl CorePlan {
             Scope::User => &self.user_flags,
         }
     }
+
+    /// 写入 Rust 目标规范的强制后端特性。
+    pub fn target_spec_features(&self, scope: Scope) -> Vec<&'static str> {
+        let capabilities =
+            Capability::ALL.iter().copied().filter(|&capability| self.has(capability));
+        target_spec_features(scope, capabilities)
+    }
 }
 
 /// 通过完整校验的构建计划。调用者不能自行构造或修改。
@@ -225,6 +232,11 @@ impl LoaderPlan {
     /// 传入加载器构建的编译和链接参数。
     pub fn rustflags(&self) -> &[String] {
         &self.rustflags
+    }
+
+    /// 写入共用加载器目标规范的强制后端特性。
+    pub fn target_spec_features(&self) -> Vec<&'static str> {
+        target_spec_features(Scope::Kernel, self.capabilities.iter().copied())
     }
 
     /// 本加载器镜像实现 `moa_boot::BootConfig` 所需的全部常量。
@@ -474,6 +486,27 @@ fn loader_rustflags(
         .map_err(ConfigError::LoaderTargetFeatureConflict)
 }
 
+const fn implementation(scope: Scope, capability: Capability) -> Implementation {
+    let def = capability_definition(capability);
+    match scope {
+        Scope::Kernel => def.kernel,
+        Scope::User => def.user,
+    }
+}
+
+fn target_spec_features(
+    scope: Scope,
+    capabilities: impl Iterator<Item = Capability>,
+) -> Vec<&'static str> {
+    capabilities
+        .flat_map(|capability| {
+            implementation(scope, capability).target_spec_features.iter().copied()
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
 fn image_rustflags(
     build: BuildConfig,
     scope: Scope,
@@ -481,13 +514,7 @@ fn image_rustflags(
     capabilities: impl Iterator<Item = Capability> + Clone,
 ) -> Result<Vec<String>, &'static str> {
     let strategy_features = codegen.iter().flat_map(|choice| choice.definition().target_features);
-    let implementations = capabilities.map(|capability| {
-        let def = capability_definition(capability);
-        match scope {
-            Scope::Kernel => def.kernel,
-            Scope::User => def.user,
-        }
-    });
+    let implementations = capabilities.map(|capability| implementation(scope, capability));
     let mandatory_features = implementations.clone().flat_map(|item| item.target_features);
     let mut features = BTreeMap::new();
     for &feature in strategy_features.chain(mandatory_features) {

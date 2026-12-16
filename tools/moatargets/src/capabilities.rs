@@ -19,13 +19,16 @@ pub struct Implementation {
     pub constant: Option<&'static str>,
     /// 必须满足的指令集开关，不能由后续参数覆盖。
     pub target_features: &'static [&'static str],
+    /// 通过 Rust 目标规范启用的 LLVM 后端特性。
+    pub target_spec_features: &'static [&'static str],
     /// 最终 `ELF` 必须应用的链接修复。
     pub linker_fixes: &'static [&'static str],
 }
 
 impl Implementation {
     /// 没有配置常量、指令集开关和链接修复的一侧。
-    pub const NONE: Self = Self { constant: None, target_features: &[], linker_fixes: &[] };
+    pub const NONE: Self =
+        Self { constant: None, target_features: &[], target_spec_features: &[], linker_fixes: &[] };
 
     /// 只声明配置常量名的一侧。
     pub const fn constant(name: &'static str) -> Self {
@@ -3759,7 +3762,7 @@ Erratum832075 => CapabilityDef { id: "errata.832075", status: Status::Unimplemen
 // user:
 // 每个用户 ELF 都在最终链接时应用修复。外部预链接的 ELF 须由其构建流程完成规避。
 Erratum843419 => CapabilityDef { id: "errata.843419", status: Status::Implemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { constant: None, target_features: &[], linker_fixes: &["cortex-a53-843419"] }, user: Implementation { constant: None, target_features: &[], linker_fixes: &["cortex-a53-843419"] } },
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { linker_fixes: &["cortex-a53-843419"], ..Implementation::NONE }, user: Implementation { linker_fixes: &["cortex-a53-843419"], ..Implementation::NONE } },
 
 // affected:
 // Cortex-A55 全部修订；Linux 还匹配 Kryo4xx Silver rdpe（对应 A55 r1p0）。
@@ -3868,7 +3871,7 @@ Erratum2051678 => CapabilityDef { id: "errata.2051678", status: Status::Unimplem
 // 所有用户目标代码禁止受影响的 BF16 指令，包括 intrinsic、函数级扩展和手写汇编。
 // 全局 -bf16 只限制编译器生成，不能修复已有机器码或阻止任意汇编；预编译输入须单独核验。
 Erratum2658417 => CapabilityDef { id: "errata.2658417", status: Status::Unimplemented,
- requires: &[], conflicts: &[Capability::Bf16, Capability::Svebf16], parameters: &[], parameters_pending: false, kernel: Implementation { constant: Some("ERRATUM_2658417"), target_features: &["-bf16"], linker_fixes: &[] }, user: Implementation { constant: Some("ERRATUM_2658417"), target_features: &["-bf16"], linker_fixes: &[] } },
+ requires: &[], conflicts: &[Capability::Bf16, Capability::Svebf16], parameters: &[], parameters_pending: false, kernel: Implementation { constant: Some("ERRATUM_2658417"), target_features: &["-bf16"], ..Implementation::NONE }, user: Implementation { constant: Some("ERRATUM_2658417"), target_features: &["-bf16"], ..Implementation::NONE } },
 
 // affected:
 // Cortex-A510 r0p0–r1p1，r1p2 起修复。
@@ -4314,21 +4317,12 @@ ErratumRk3399Gic => CapabilityDef { id: "errata.rk3399_gic", status: Status::Imp
 // TF-A 匹配 Cortex-A53 r0p0–r0p4，其中 r0p2–r0p4 且 REVIDR bit7 置位者已修复。
 //
 // compiler:
-// LLVM 列出 fix-cortex-a53-835769 候选后端开关，但尚未确认本项目 rustc 的可用、无诊断传参方式。
-// 也须确认所选 target-cpu 是否默认启用修复，不能推断名称相近就已生效；目前不提供可执行参数。
-//
-//
-// kernel:
-// 内核代码及所有目标依赖须采用经验证的编译器规避，启动与内联汇编单独审计。
-// 确认工具链入口、受影响序列及反汇编结果前，不输出未经验证的 target-feature，
-// 也不设无实现用途的 cfg。
-//
-//
-// user:
-// 用户程序、运行库和预编译输入均须满足同一指令序列约束；仅修复内核无效。
-// 编译器规避不自动修复手写汇编；重排或插入指令可能增加代码体积与执行成本。
-ErratumA53835769 => CapabilityDef { id: "errata.a53_835769", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
+// 根据内置目标生成 Rust 目标规范，在 features 中启用 LLVM 的 835769 规避。
+// LLVM 在受影响的访存与 64 位整数乘加之间插入 NOP。
+// 该特性适用于加载器、内核、用户镜像及用同一目标编译的依赖。
+// 手写汇编和预编译代码仍须满足勘误的指令序列约束。
+ErratumA53835769 => CapabilityDef { id: "errata.a53_835769", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { target_spec_features: &["+fix-cortex-a53-835769"], ..Implementation::NONE }, user: Implementation { target_spec_features: &["+fix-cortex-a53-835769"], ..Implementation::NONE } },
 
 // affected:
 // 具有相关推测执行行为的 CPU，以及使用不可信索引、长度或指针访问敏感数据的代码。

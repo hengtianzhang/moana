@@ -2,6 +2,7 @@
 
 use std::borrow::Borrow;
 use std::env;
+use std::ffi::OsStr;
 use std::io::{self, Error};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,19 +12,26 @@ pub(crate) fn command() -> Command {
     Command::new(program)
 }
 
-pub(crate) fn target(command: &mut Command, triple: &str, flags: &[impl Borrow<str>]) {
+pub(crate) fn target(command: &mut Command, target: &str, flags: &[impl Borrow<str>]) {
+    if Path::new(target).extension() == Some(OsStr::new("json")) {
+        command.arg("-Zjson-target-spec");
+    }
     command
-        .args(["--target", triple, "-Zbuild-std=core"])
+        .args(["--target", target, "-Zbuild-std=core"])
         .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
 }
 
-pub(crate) fn kernel(command: &mut Command, triple: &str, flags: &[impl Borrow<str>]) {
-    target(command, triple, flags);
+pub(crate) fn kernel(command: &mut Command, rust_target: &str, flags: &[impl Borrow<str>]) {
+    target(command, rust_target, flags);
     command.args([
         "-Zpanic-immediate-abort",
         "--config",
         r#"profile.release.panic="immediate-abort""#,
     ]);
+}
+
+pub(crate) fn target_name(target: &str) -> &str {
+    Path::new(target).file_stem().and_then(|name| name.to_str()).unwrap_or(target)
 }
 
 pub(crate) fn target_directory(root: &Path) -> io::Result<PathBuf> {

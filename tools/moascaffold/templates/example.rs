@@ -49,7 +49,7 @@ fn target_parser() -> impl TypedValueParser<Value = TargetId> {
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct BuildTarget {
-    pub(crate) triple: String,
+    pub(crate) target: String,
     pub(crate) flags: Vec<String>,
 }
 
@@ -106,7 +106,7 @@ impl Build<'_> {
     }
 
     fn artifact(&self, target: &str, name: &str) -> PathBuf {
-        self.artifacts.join(target).join("release").join(name)
+        self.artifacts.join(cargo::target_name(target)).join("release").join(name)
     }
 }
 
@@ -188,17 +188,17 @@ fn run(
     let cache = output_root.join("build-cache");
     let build = Build { root, artifacts: &artifacts, cache: &cache };
     let mut user = build.binary("user", example);
-    cargo::target(&mut user, &target.user.triple, &target.user.flags);
+    cargo::target(&mut user, &target.user.target, &target.user.flags);
 
     let kernel_bin = target.binary("kernel");
     let mut kernel = build.binary("kernel", &kernel_bin);
-    cargo::kernel(&mut kernel, &target.kernel.triple, &target.kernel.flags);
+    cargo::kernel(&mut kernel, &target.kernel.target, &target.kernel.flags);
 
     let kernel_pkg = output.join("kernel.pkg");
     let app_pkg = output.join("app.pkg");
     let loader_bin = target.binary("loader");
     let mut loader = build.binary("loader", &loader_bin);
-    cargo::target(&mut loader, &target.loader.triple, &target.loader.flags);
+    cargo::target(&mut loader, &target.loader.target, &target.loader.flags);
     // 加载器的构建脚本按板型和示例记录启动包输入。
     loader
         .arg("--features")
@@ -206,11 +206,11 @@ fn run(
         .env("MOANA_KERNEL_PACKAGE", &kernel_pkg)
         .env("MOANA_APP_PACKAGE", &app_pkg);
 
-    let image = build.artifact(&target.loader.triple, &loader_bin);
+    let image = build.artifact(&target.loader.target, &loader_bin);
     let mut emulator = qemu_command(target, example, &image);
 
-    let kernel_elf = build.artifact(&target.kernel.triple, &kernel_bin);
-    let user_elf = build.artifact(&target.user.triple, example);
+    let kernel_elf = build.artifact(&target.kernel.target, &kernel_bin);
+    let user_elf = build.artifact(&target.user.target, example);
     let fixture = workspace.user_assets.join("apppkg/message.txt");
     let with_app = example == "apppkg";
     let packages = Step::action("package", "boot", move || {

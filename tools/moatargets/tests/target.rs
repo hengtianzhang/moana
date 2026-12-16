@@ -191,7 +191,9 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
     assert!(target.has(*a53, Capability::Erratum843419));
     assert!(!target.has(*a72, Capability::Erratum843419));
     assert!(!blockers.contains(&(0, Capability::Erratum843419)));
-    assert_eq!(blockers.first(), Some(&(0, Capability::ErratumA53835769)));
+    assert_eq!(blockers.first(), Some(&(0, Capability::MitigationV1)));
+    assert!(target.has(*a53, Capability::ErratumA53835769));
+    assert!(!blockers.contains(&(0, Capability::ErratumA53835769)));
     assert!(!blockers.contains(&(1, Capability::ErratumA53835769)));
     assert!(!blockers.contains(&(0, Capability::MitigationV3a)));
     assert!(blockers.contains(&(1, Capability::MitigationV3a)));
@@ -210,7 +212,7 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
     }
     assert_eq!(
         id.spec().build_plan().unwrap_err(),
-        ConfigError::Unimplemented(Capability::ErratumA53835769)
+        ConfigError::Unimplemented(Capability::MitigationV1)
     );
 }
 
@@ -386,6 +388,7 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::HwDbm
                     | Capability::HwAf
                     | Capability::Erratum843419
+                    | Capability::ErratumA53835769
                     | Capability::ErratumRk3399Gic
                     | Capability::MitigationV4
                     | Capability::TlbRange

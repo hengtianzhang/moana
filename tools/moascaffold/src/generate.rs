@@ -1,5 +1,6 @@
 //! 从仓库源码和目标配置创建独立 workspace。
 
+use std::env;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -152,7 +153,8 @@ fn write_workspace(
         Kind::Examples(target) => examples(output, target, assets, catalog),
         Kind::Project(_) => {
             image_sources(output, board, "kernel/src/main.rs", "loader/src/main.rs", false)?;
-            output.write("xtask/src/targets.rs", &target_source(board))?;
+            let targets = image_targets(output, board, example::short_target(kind.target()))?;
+            output.write("xtask/src/targets.rs", &target_source(board, &targets))?;
             project(output, board, assets)
         },
     }
@@ -285,26 +287,18 @@ fn example_images(output: &Output<'_>, default: TargetId) -> io::Result<()> {
     for id in buildable_example_targets() {
         let board = Board::new(id)?;
         let qemu = &board.qemu;
-        let build = &qemu.target.build;
+        let name = example::short_target(id);
+        let [kernel, loader, user] = image_targets(output, &board, name)?;
         let target = ExampleTarget {
-            name: example::short_target(id).to_owned(),
+            name: name.to_owned(),
             cpus: qemu.cpus.default,
             executable: qemu.executable.to_owned(),
             qemu_args: qemu
                 .args(qemu.cpus.default, &qemu.memory_mib.default.to_string())
                 .map_err(Error::other)?,
-            kernel: BuildTarget {
-                triple: build.kernel.triple.to_owned(),
-                flags: board.core.rustflags(Scope::Kernel).to_vec(),
-            },
-            loader: BuildTarget {
-                triple: board.loader.target_triple().to_owned(),
-                flags: board.loader.rustflags().to_vec(),
-            },
-            user: BuildTarget {
-                triple: build.user.triple.to_owned(),
-                flags: board.core.rustflags(Scope::User).to_vec(),
-            },
+            kernel,
+            loader,
+            user,
         };
         image_sources(
             output,
@@ -318,6 +312,65 @@ fn example_images(output: &Output<'_>, default: TargetId) -> io::Result<()> {
     let config =
         ExampleConfig { default_target: example::short_target(default).to_owned(), targets };
     output.write("xtask/targets.json", &serde_json::to_string_pretty(&config)?)
+}
+
+fn image_targets(output: &Output<'_>, board: &Board, name: &str) -> io::Result<[BuildTarget; 3]> {
+    let build = &board.qemu.target.build;
+    Ok([
+        image_target(
+            output,
+            &format!("{name}-kernel"),
+            build.kernel.triple,
+            board.core.rustflags(Scope::Kernel),
+            &board.core.target_spec_features(Scope::Kernel),
+        )?,
+        image_target(
+            output,
+            &format!("{name}-loader"),
+            board.loader.target_triple(),
+            board.loader.rustflags(),
+            &board.loader.target_spec_features(),
+        )?,
+        image_target(
+            output,
+            &format!("{name}-user"),
+            build.user.triple,
+            board.core.rustflags(Scope::User),
+            &board.core.target_spec_features(Scope::User),
+        )?,
+    ])
+}
+
+fn image_target(
+    output: &Output<'_>,
+    name: &str,
+    triple: &str,
+    flags: &[String],
+    spec_features: &[&str],
+) -> io::Result<BuildTarget> {
+    let target = if spec_features.is_empty() {
+        triple.to_owned()
+    } else {
+        let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let result = Command::new(rustc)
+            .current_dir(output.root)
+            .args(["-Zunstable-options", "--print", "target-spec-json", "--target", triple])
+            .output()?;
+        if !result.status.success() {
+            return Err(Error::other(String::from_utf8_lossy(&result.stderr).into_owned()));
+        }
+
+        let mut spec: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_slice(&result.stdout)?;
+        let baseline = spec.get("features").and_then(serde_json::Value::as_str).unwrap_or("");
+        let features = baseline.split(',').filter(|feature| !feature.is_empty());
+        let features = features.chain(spec_features.iter().copied()).collect::<Vec<_>>();
+        spec.insert("features".to_owned(), features.join(",").into());
+        let target = format!("xtask/targets/{name}.json");
+        output.write(&target, &serde_json::to_string_pretty(&spec)?)?;
+        target
+    };
+    Ok(BuildTarget { target, flags: flags.to_vec() })
 }
 
 fn project(output: &Output<'_>, board: &Board, assets: &Assets<'_>) -> io::Result<()> {
@@ -344,17 +397,12 @@ fn project(output: &Output<'_>, board: &Board, assets: &Assets<'_>) -> io::Resul
     )
 }
 
-fn target_source(board: &Board) -> String {
+fn target_source(board: &Board, targets: &[BuildTarget; 3]) -> String {
     let mut source = String::from("//! 板型构建计划。\n");
-    let build = &board.qemu.target.build;
-    let kernel_flags = board.core.rustflags(Scope::Kernel);
-    let user_flags = board.core.rustflags(Scope::User);
-    for (name, triple, flags) in [
-        ("KERNEL", build.kernel.triple, kernel_flags),
-        ("LOADER", board.loader.target_triple(), board.loader.rustflags()),
-        ("USER", build.user.triple, user_flags),
-    ] {
-        writeln!(source, "\npub(crate) const {name}_TARGET: &str = {triple:?};").unwrap();
+    for (name, BuildTarget { target, flags }) in
+        ["KERNEL", "LOADER", "USER"].into_iter().zip(targets)
+    {
+        writeln!(source, "\npub(crate) const {name}_TARGET: &str = {target:?};").unwrap();
         writeln!(source, "pub(crate) const {name}_RUSTFLAGS: &[&str] = &[").unwrap();
         for flag in flags {
             writeln!(source, "    {flag:?},").unwrap();
