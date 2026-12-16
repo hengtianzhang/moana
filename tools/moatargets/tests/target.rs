@@ -126,6 +126,7 @@ fn qemu_targets_select_reported_capabilities_and_require_implementations() {
             Capability::Asimdhp,
             Capability::Asimddp,
             Capability::Lrcpc,
+            Capability::Dcpop,
             Capability::Pan,
             Capability::HwAf,
             Capability::HwDbm,
@@ -373,6 +374,7 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::Asimdhp
                     | Capability::Asimdrdm
                     | Capability::Lrcpc
+                    | Capability::Dcpop
                     | Capability::Asimddp
                     | Capability::Gicv3
                     | Capability::GicPrioMasking

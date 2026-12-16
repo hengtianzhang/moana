@@ -10,6 +10,7 @@ fn hwcap_bits_keep_their_word_positions() {
         (Capability::Asimdhp, HwCap::Asimdhp, 0, 1 << 10),
         (Capability::Asimdrdm, HwCap::Asimdrdm, 0, 1 << 12),
         (Capability::Lrcpc, HwCap::Lrcpc, 0, 1 << 15),
+        (Capability::Dcpop, HwCap::Dcpop, 0, 1 << 16),
         (Capability::Asimddp, HwCap::Asimddp, 0, 1 << 20),
         (Capability::Dcpodp, HwCap::Dcpodp, 1, 1),
         (Capability::Poe, HwCap::Poe, 1, 1 << 63),
@@ -43,5 +44,6 @@ fn user_hwcap_exposes_only_baseline_and_enabled_supported_capabilities() {
     assert_eq!(CpuCap { has_asimdhp: true, ..base }.user_hwcap(), [0x403, 0, 0]);
     assert_eq!(CpuCap { has_asimdrdm: true, ..base }.user_hwcap(), [0x1003, 0, 0]);
     assert_eq!(CpuCap { has_lrcpc: true, ..base }.user_hwcap(), [0x8003, 0, 0]);
+    assert_eq!(CpuCap { has_dcpop: true, ..base }.user_hwcap(), [0x1_0003, 0, 0]);
     assert_eq!(CpuCap { has_asimddp: true, ..base }.user_hwcap(), [0x0010_0003, 0, 0]);
 }

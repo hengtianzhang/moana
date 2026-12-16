@@ -3,7 +3,9 @@
 
 use moa_boot::{KernelBootStatus, Result};
 
-use crate::arch::{Ctr, Isar0, Isar1, Pfr0, asid_bits, check_pmu, check_user_counter};
+use crate::arch::{
+    Ctr, Isar0, Isar1, Pfr0, asid_bits, check_pmu, check_user_cache_maintenance, check_user_counter,
+};
 use crate::config::KernelConfig;
 
 #[moa_sec_macros::init]
@@ -18,6 +20,7 @@ pub(super) fn check<C: KernelConfig>() -> Result<()> {
     check_cache_coherency::<C>(&ctr)?;
 
     check_pmu::<C>()?;
+    check_user_cache_maintenance()?;
     check_user_counter::<C>()
 }
 
@@ -59,8 +62,13 @@ fn check_instruction_set_extensions<C: KernelConfig>() -> Result<()> {
             return Err(KernelBootStatus::CPU_CAP_MISMATCH);
         }
     }
-    if C::CPU_CAP.has_lrcpc && !Isar1::read().has_lrcpc() {
-        return Err(KernelBootStatus::CPU_CAP_MISMATCH);
+    if C::CPU_CAP.has_lrcpc || C::CPU_CAP.has_dcpop {
+        let isar1 = Isar1::read();
+        if (C::CPU_CAP.has_lrcpc && !isar1.has_lrcpc())
+            || (C::CPU_CAP.has_dcpop && !isar1.has_dcpop())
+        {
+            return Err(KernelBootStatus::CPU_CAP_MISMATCH);
+        }
     }
     Ok(())
 }

@@ -2,9 +2,38 @@
 //! 维护用户映射的数据和指令缓存。
 
 use moa_align::align_down;
+use moa_boot::Result;
 use moa_uapi::FrameOp;
 
 use crate::config::KernelConfig;
+
+/// 允许用户态按虚拟地址维护缓存，并读取缓存维护步长。
+#[moa_sec_macros::init]
+pub(crate) fn check_user_cache_maintenance() -> Result<()> {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            use moa_boot::KernelBootStatus;
+
+            use crate::arch::regs;
+
+            const SCTLR_UCT: u64 = 1 << 15;
+            const SCTLR_UCI: u64 = 1 << 26;
+            const USER_CACHE_ACCESS: u64 = SCTLR_UCT | SCTLR_UCI;
+
+            let control = regs::sctlr_el1() | USER_CACHE_ACCESS;
+            // SAFETY: 本核在 EL1 屏蔽异常，尚未运行用户线程，其余控制位保持原值。
+            unsafe {
+                core::arch::asm!("msr sctlr_el1, {}", in(reg) control,
+                    options(nostack, preserves_flags));
+            }
+            moa_barrier::context_sync();
+            (regs::sctlr_el1() & USER_CACHE_ACCESS == USER_CACHE_ACCESS)
+                .then_some(())
+                .ok_or(KernelBootStatus::CPU_CAP_MISMATCH)
+        }
+        _ => unreachable!(),
+    }
+}
 
 /// 判断缓存维护是否按用户虚拟地址访问缓存行。
 #[inline]

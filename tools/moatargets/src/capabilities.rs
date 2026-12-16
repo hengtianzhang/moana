@@ -456,16 +456,15 @@ Lrcpc => CapabilityDef { id: "features.lrcpc", status: Status::Implemented,
 //
 //
 // kernel:
-// 核验硬件和平台持久化域，按访问策略配置用户 DC CVAP 权限及陷入处理；
-// 维护范围与完成屏障由内核或持久化接口定义。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
+// 启动时核验 CPU_CAP.has_dcpop，设置 SCTLR_EL1.UCI 以允许用户执行 DC CVAP，
+// 通过根任务启动信息通告 HWCAP_DCPOP。
 //
 //
 // user:
-// 对允许的地址执行 DC CVAP 并配合规定的完成屏障；清到 PoP 是否断电保持由平台决定，
-// 不可用来替代 DMA 同步。
-Dcpop => CapabilityDef { id: "features.dcpop", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("DCPOP"), user: Implementation::constant("DCPOP") },
+// 用户自行核验 HWCAP_DCPOP，对已映射的地址执行 DC CVAP 并使用完成屏障。
+// 物理区域的持久化范围由平台决定。
+Dcpop => CapabilityDef { id: "features.dcpop", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hwcap:
 // HWCAP_SHA3

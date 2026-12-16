@@ -378,6 +378,7 @@ fn boot_constants(
         has_cache_dic: has(Capability::CacheDic),
         has_cache_idc: has(Capability::CacheIdc),
         has_crc32: has(Capability::Crc32),
+        has_dcpop: has(Capability::Dcpop),
         has_evtstrm: has(Capability::Evtstrm),
         has_fphp: has(Capability::Fphp),
         has_gicv3: has(Capability::Gicv3),
@@ -598,7 +599,7 @@ mod tests {
                 ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
             },
             CoreGroup {
-                enable: &[Capability::Crc32, Capability::Dcpop],
+                enable: &[Capability::Crc32, Capability::Cnp],
                 ..TargetId::QemuVirtCortexA76.spec().core_groups[0]
             },
         ];
@@ -607,10 +608,10 @@ mod tests {
         target.core_groups = CORE_GROUPS;
         target.cpus = TWO_GROUP_CPUS;
         target.validate().unwrap();
-        assert!(target.unimplemented_capabilities().any(|entry| entry == (1, Capability::Dcpop)));
+        assert!(target.unimplemented_capabilities().any(|entry| entry == (1, Capability::Cnp)));
         assert_eq!(
             BuildPlan::new(&target).unwrap_err(),
-            ConfigError::Unimplemented(Capability::Dcpop)
+            ConfigError::Unimplemented(Capability::Cnp)
         );
     }
 

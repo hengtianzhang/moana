@@ -128,8 +128,8 @@ capabilities! {
     Fcma(has_fcma, hwcap = 14),
     /// `RCpc` `acquire` `load`
     Lrcpc(has_lrcpc, hwcap = 15, when_enabled),
-    /// 清缓存至持久化点 `PoP`
-    Dcpop(has_dcpop, hwcap = 16),
+    /// 清缓存至持久化点 `PoP`。
+    Dcpop(has_dcpop, hwcap = 16, when_enabled),
     /// `SHA`-3 指令
     Sha3(has_sha3, hwcap = 17),
     /// `SM3` 哈希指令

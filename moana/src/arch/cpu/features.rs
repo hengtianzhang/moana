@@ -128,6 +128,10 @@ impl Isar1 {
     pub(crate) const fn has_lrcpc(self) -> bool {
         matches!((self.value() >> Self::LRCPC_SHIFT) & 0xf, 1..=3)
     }
+
+    pub(crate) const fn has_dcpop(self) -> bool {
+        matches!(self.value() & 0xf, 1 | 2)
+    }
 }
 
 /// 读取本核 `ID_AA64MMFR0_EL1.ASIDBits` 支持的位宽，保留编码返回 `None`。
@@ -244,6 +248,14 @@ mod tests {
         for level in 0..=0xf {
             let isar1 = Isar1::from(level << Isar1::LRCPC_SHIFT);
             assert_eq!(isar1.has_lrcpc(), (1..=3).contains(&level));
+        }
+    }
+
+    #[test]
+    fn dcpop_accepts_dpb_and_dpb2() {
+        for level in 0..=0xf {
+            let isar1 = Isar1::from(level | (1 << Isar1::LRCPC_SHIFT));
+            assert_eq!(isar1.has_dcpop(), matches!(level, 1 | 2));
         }
     }
 }

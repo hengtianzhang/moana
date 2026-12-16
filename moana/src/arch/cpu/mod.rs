@@ -9,8 +9,8 @@ mod pmu;
 mod word;
 
 pub(crate) use cache::{
-    cache_batch_end, cache_uses_va, clean_data, clean_invalidate_data, invalidate_data,
-    unify_instruction,
+    cache_batch_end, cache_uses_va, check_user_cache_maintenance, clean_data,
+    clean_invalidate_data, invalidate_data, unify_instruction,
 };
 pub(crate) use debug::{
     DebugControl, DebugRegisterState, INSTRUCTION_BYTES, read_debug_slots, watchpoint_base,
