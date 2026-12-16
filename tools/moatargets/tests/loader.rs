@@ -53,11 +53,13 @@ fn loader_uses_the_intersection_of_its_executing_groups() {
 
 #[test]
 fn unimplemented_capabilities_block_the_loader_when_they_are_common() {
-    let target = TargetSpec { core_groups: &[A53, A76_FULL], ..MIXED_TARGET };
+    const A76_WITH_E0PD: CoreGroup =
+        CoreGroup { enable: &[Capability::Crc32, Capability::E0pd], ..A76_FULL };
+    let target = TargetSpec { core_groups: &[A53, A76_WITH_E0PD], ..MIXED_TARGET };
     target.loader_plan(&[0, 0x400]).unwrap();
     assert_eq!(
         target.loader_plan(&[0x400]).unwrap_err(),
-        ConfigError::Unimplemented(Capability::HwDbm)
+        ConfigError::Unimplemented(Capability::E0pd)
     );
 }
 

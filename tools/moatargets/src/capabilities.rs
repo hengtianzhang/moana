@@ -3552,24 +3552,22 @@ Haft => CapabilityDef { id: "features.haft", status: Status::Unimplemented,
  requires: &[Capability::HwAf, Capability::Tcr2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("HAFT"), user: Implementation::NONE },
 
 // hardware:
-// 检查 ID_AA64MMFR1_EL1.HAFDBS 的 DBM 等级和 CPU 修订，特别核验 1024718、
-// 2051678 及未声明 HAFDBS 类勘误。
+// 硬件 DBM 可通过更新页表权限位记录对映射的首次写入。
 //
 //
 // compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
+// 本项无需额外的编译选项或配置常量。
 //
 //
 // kernel:
-// 配置合法的 TCR.HA/HD 组合和 PTE.DBM/AP，处理写保护、COW 及脏页追踪；
-// 软件更新不得丢失硬件并发更新，关闭 DBM 不意味着关闭 AF。
+// Moana 建立映射时直接按能力权限设置页表的 AP 位。
+// 当前页表策略无需脏页追踪，使用 TCR_EL1.HD=0 和 DBM=0。
 //
 //
 // user:
-// 用户写内存时不需要额外指令；写保护和 COW 语义由内核保持。
-HwDbm => CapabilityDef { id: "features.hw_dbm", status: Status::Unimplemented,
- requires: &[Capability::HwAf], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("HW_DBM"), user: Implementation::NONE },
+// 用户仍按映射权限访问内存。
+HwDbm => CapabilityDef { id: "features.hw_dbm", status: Status::Implemented,
+ requires: &[Capability::HwAf], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hardware:
 // 逐核读取 CTR_EL0、CLIDR_EL1 及所需 CCSIDR_EL1 信息，核验缓存行、索引和别名条件；
@@ -3637,24 +3635,22 @@ Kpti => CapabilityDef { id: "features.kpti", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("KPTI"), user: Implementation::NONE },
 
 // hardware:
-// 检查 ID_AA64MMFR1_EL1.HAFDBS 的硬件 AF 支持，核验描述符格式、CPU 勘误与固件状态；
-// DBM 是另一个选择。
+// 硬件 AF 更新可在访问映射时将页表项的 AF 位置 1。
 //
 //
 // compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
+// 本项无需额外的编译选项或配置常量。
 //
 //
 // kernel:
-// 设置 TCR_EL1.HA，管理 AF 初值、清除与并发更新，在页表和 TLB 操作中保持正确顺序；
-// 不支持时须选用软件访问位方案。
+// Moana 建立叶映射时预置 AF=1。
+// 当前页表策略无需记录访问状态，使用 TCR_EL1.HA=0。
 //
 //
 // user:
-// 用户访问页时无需额外指令，访问统计和页故障策略由内核处理。
-HwAf => CapabilityDef { id: "features.hw_af", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("HW_AF"), user: Implementation::NONE },
+// 用户无需配置。
+HwAf => CapabilityDef { id: "features.hw_af", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // affected:
 // AmpereOne / AmpereOne A；AC03_CPU_38、AC04_CPU_10；Linux 匹配全部修订。

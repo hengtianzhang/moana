@@ -601,7 +601,7 @@ mod tests {
                 ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
             },
             CoreGroup {
-                enable: &[Capability::Crc32, Capability::HwAf],
+                enable: &[Capability::Crc32, Capability::E0pd],
                 ..TargetId::QemuVirtCortexA76.spec().core_groups[0]
             },
         ];
@@ -610,10 +610,10 @@ mod tests {
         target.core_groups = CORE_GROUPS;
         target.cpus = TWO_GROUP_CPUS;
         target.validate().unwrap();
-        assert!(target.unimplemented_capabilities().any(|entry| entry == (1, Capability::HwAf)));
+        assert!(target.unimplemented_capabilities().any(|entry| entry == (1, Capability::E0pd)));
         assert_eq!(
             BuildPlan::new(&target).unwrap_err(),
-            ConfigError::Unimplemented(Capability::HwAf)
+            ConfigError::Unimplemented(Capability::E0pd)
         );
     }
 

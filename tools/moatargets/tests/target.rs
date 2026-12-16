@@ -102,7 +102,7 @@ fn a76_nocap_builds_with_only_baseline_capabilities() {
 }
 
 #[test]
-fn qemu_targets_select_reported_capabilities_and_require_implementations() {
+fn qemu_targets_build_with_their_selected_capabilities() {
     for id in [
         TargetId::QemuVirtCortexA53,
         TargetId::QemuVirtCortexA53Up,
@@ -136,11 +136,7 @@ fn qemu_targets_select_reported_capabilities_and_require_implementations() {
         for capability in [Capability::GicPrioMasking, Capability::GicRelaxedSync] {
             assert_eq!(target.has(*core, capability), target.irqchip.version() == 3);
         }
-        if let Some((_, blocker)) = target.unimplemented_capabilities().next() {
-            assert_eq!(target.build_plan().unwrap_err(), ConfigError::Unimplemented(blocker));
-        } else {
-            target.build_plan().unwrap();
-        }
+        target.build_plan().unwrap();
     }
 }
 
@@ -384,6 +380,8 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::Cnp
                     | Capability::Pan
                     | Capability::Ras
+                    | Capability::HwDbm
+                    | Capability::HwAf
                     | Capability::TlbRange
                     | Capability::CacheGeometry
             )
