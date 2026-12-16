@@ -1,6 +1,6 @@
 # Moana
 
-Moana 是一个用 Rust 编写的 AArch64 多内核单核心微内核，面向嵌入式硬实时场景。每个处理器核运行一个内核实例，独立管理本核的线程调度、内核对象和地址空间。跨核任务可以通过共享内存交换数据，并用核间通知协调处理。
+Moana 是一个用 Rust 编写的 AArch64 多内核单核心微内核，面向嵌入式硬实时系统。每个处理器核运行独立的内核实例，管理本核的线程调度、内核对象和地址空间。跨核任务通过共享内存交换数据，并用核间通知协调处理。
 
 加载器为各核装载内核和根任务。内核通过能力控制用户程序对内存、线程和中断等资源的访问。用户程序通过 `moana_std` 配置地址空间、创建线程、交换 IPC 消息和管理调度预算。
 
@@ -18,21 +18,14 @@ cargo xtask example
 
 默认在单核 Cortex-A53 上运行 `hello`。串口输出 `CPU0: Hello, Moana!` 后，示例关闭虚拟机。[hello 源码](examples/qexample/src/main.rs)
 
-`--list` 按分类列出示例。用 `--example` 选择示例，用 `--target` 选择 QEMU 目标。例如，`ipi` 可以在双核 Cortex-A53 上演示核间通知。
+用 `--list` 查看示例名称和说明，用 `--example <NAME>` 选择示例，用 `--target <TARGET>` 切换 QEMU 目标。目标选项见命令帮助。
 
 ```sh
 cargo xtask example --list
-cargo xtask example --target a53 --example ipi
+cargo xtask example --help
 ```
 
-| 目标 | QEMU CPU | 默认核数 |
-| --- | --- | ---: |
-| `a53-up` | Cortex-A53 | 1 |
-| `a53` | Cortex-A53 | 2 |
-| `a72` | Cortex-A72 | 4 |
-| `a76` | Cortex-A76 | 8 |
-
-示例以根任务运行，源码按启动与运行时、能力空间与虚拟内存、线程与调度、IPC 与通知、故障与中断、电源管理等主题组织。[示例源码](examples/qexample/src/bin/)
+示例作为根任务运行。源码按主题组织，文件开头的注释说明示例用途。[示例源码](examples/qexample/src/bin/)
 
 ## 创建独立工程
 
@@ -45,7 +38,7 @@ cargo +nightly install cargo-moana
 ### 普通工程
 
 ```sh
-cargo moana new my-project --target a53-up
+cargo moana new my-project
 cd my-project
 cargo xtask build
 ```
@@ -55,13 +48,13 @@ cargo xtask build
 ### 示例工程
 
 ```sh
-cargo moana new moana-demo --example --target a72
+cargo moana new moana-demo --example
 cd moana-demo
 cargo xtask run --list
 cargo xtask run
 ```
 
-示例工程包含全部 QEMU 示例和共用的运行时。上面的 `run` 默认在 Cortex-A72 上运行 `hello`。也可以在运行时用 `--target` 切换目标。创建工程时可通过 `--local <PATH>` 使用本地 Moana 源码。[cargo-moana 使用说明](tools/cargo-moana/README.md)
+示例工程包含 QEMU 示例和共用的运行时。`run` 在创建工程时选定的目标上运行 `hello`，也可通过 `--example` 和 `--target` 选择本次运行的示例和目标。创建工程时可通过 `--local <PATH>` 使用本地 Moana 源码。[cargo-moana 使用说明](tools/cargo-moana/README.md)
 
 ## 仓库结构
 
