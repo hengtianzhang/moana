@@ -54,6 +54,12 @@ pub struct CapabilityDef {
     pub user: Implementation,
 }
 
+impl CapabilityDef {
+    pub(crate) fn is_workaround(&self) -> bool {
+        self.id.starts_with("errata.") || self.id.starts_with("mitigations.")
+    }
+}
+
 catalog! {
 /// 返回能力的构建约束及实现状态。
 pub const fn capability_definition(Capability) -> CapabilityDef;

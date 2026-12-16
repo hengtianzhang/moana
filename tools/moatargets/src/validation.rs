@@ -7,8 +7,7 @@ use moa_boot::{FIRST_PPI, FIRST_SPI};
 use moa_sizes::Sizes;
 
 use crate::{
-    Capability, Codegen, CoreGroup, Parameter, Scope, TargetSpec, TranslationMode,
-    capability_definition,
+    Capability, CoreGroup, Parameter, Scope, TargetSpec, TranslationMode, capability_definition,
 };
 
 /// 平台级配置无法接受的原因。
@@ -30,16 +29,12 @@ pub enum ConfigError {
     InvalidTimerInterrupt,
     /// PMU 溢出中断超出 GIC PPI 范围，或与虚拟定时器共用 INTID。
     InvalidPmuInterrupt,
-    /// 代码生成策略用在错误的作用侧。
-    CodegenScope(Codegen, Scope),
     /// 核心组的编译策略与强制指令开关冲突。
     TargetFeatureConflict(Scope, &'static str),
     /// 加载器没有执行核心。
     NoLoaderCpus,
     /// 加载器引用了目标中未声明的处理器。
     UnknownLoaderCpu(u64),
-    /// 并非所有执行加载器的核心组都满足该编译策略的前提。
-    LoaderCodegenUnavailable(Codegen),
     /// 加载器的编译策略与强制指令开关冲突。
     LoaderTargetFeatureConflict(&'static str),
     /// 翻译模式、页粒度及位宽不相容。

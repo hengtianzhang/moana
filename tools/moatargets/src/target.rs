@@ -93,13 +93,10 @@ pub struct TargetSpec {
 impl TargetSpec {
     /// 检查能力是否由部署目标、核心组或任一侧的 Rust 编译目标选中。
     pub fn has(self, core: CoreGroup, capability: Capability) -> bool {
-        self.has_selected_capability(core, capability)
+        self.enable.contains(&capability)
+            || core.enable.contains(&capability)
             || self.build.kernel.requires.contains(&capability)
             || self.build.user.requires.contains(&capability)
-    }
-
-    pub(crate) fn has_selected_capability(self, core: CoreGroup, capability: Capability) -> bool {
-        self.enable.contains(&capability) || core.enable.contains(&capability)
     }
 
     /// 枚举已选择但未实现的能力，返回核心组下标和能力。

@@ -5,7 +5,7 @@ use std::io::{self, Error};
 
 use moa_boot::{GicV3Config, IrqchipConfig};
 use moaqemu::Qemu;
-use moatargets::{ConstItem, CorePlan, Cpu, LoaderPlan, LoaderRequirements, Scope, TargetId};
+use moatargets::{ConstItem, CorePlan, Cpu, LoaderPlan, Scope, TargetId};
 
 use crate::moa::align::align_down;
 use crate::moa::sizes::Sizes;
@@ -49,8 +49,7 @@ impl Board {
         let core =
             plan.core_groups().next().ok_or_else(|| Error::other("target has no core group"))?;
         let affinities: Vec<_> = cpus.iter().map(|cpu| cpu.mpidr_affinity).collect();
-        let loader =
-            spec.loader_plan(&affinities, LoaderRequirements::default()).map_err(Error::other)?;
+        let loader = spec.loader_plan(&affinities).map_err(Error::other)?;
         Ok(Self { qemu: *qemu, core, loader, cpus })
     }
 

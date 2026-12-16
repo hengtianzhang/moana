@@ -2,11 +2,22 @@
 
 use moatargets::{
     Capability, Codegen, ConfigError, ConstValue, CoreGroup, CoreParameters, Cpu, LoaderPlan,
-    LoaderRequirements, Parameter, Scope, TargetId, TargetSpec,
+    Parameter, TargetId, TargetSpec,
 };
 
 const A53: CoreGroup = TargetId::QemuVirtCortexA53.spec().core_groups[0];
-const A76: CoreGroup = TargetId::QemuVirtCortexA76.spec().core_groups[0];
+const A76_FULL: CoreGroup = TargetId::QemuVirtCortexA76.spec().core_groups[0];
+const A76: CoreGroup = CoreGroup {
+    enable: &[
+        Capability::Crc32,
+        Capability::Atomics,
+        Capability::CacheIdc,
+        Capability::Aes,
+        Capability::Pmull,
+        Capability::Pmuv3,
+    ],
+    ..A76_FULL
+};
 
 const MIXED_TARGET: TargetSpec = TargetSpec {
     core_groups: &[A53, A76],
@@ -19,36 +30,34 @@ const MIXED_TARGET: TargetSpec = TargetSpec {
 };
 
 #[test]
-fn selects_only_the_requested_part_of_the_common_kernel_baseline() {
-    const CORE: CoreGroup = CoreGroup {
-        enable: &[Capability::Crc32, Capability::Atomics, Capability::CacheIdc],
-        ..A76
-    };
-    let target = TargetSpec { core_groups: &[CORE, CORE], ..MIXED_TARGET };
-    let requirements = LoaderRequirements {
-        codegen: &[Codegen::Crc],
-        capabilities: &[Capability::CacheIdc],
-        ..LoaderRequirements::default()
-    };
-    let plan = target.loader_plan(&[0, 0x400, 0x600], requirements).unwrap();
-    assert_eq!(plan.target_triple(), target.build.kernel.triple);
-    assert_eq!(plan.common_codegen(), &[Codegen::Crc, Codegen::Lse]);
-    assert!(plan.capabilities().contains(&Capability::Crc32));
+fn loader_uses_the_intersection_of_its_executing_groups() {
+    let plan = MIXED_TARGET.loader_plan(&[0, 0x400]).unwrap();
+    assert_eq!(plan.target_triple(), MIXED_TARGET.build.kernel.triple);
+    assert_eq!(plan.common_codegen(), &[Codegen::Crc, Codegen::Pmuv3]);
+    for cap in [Capability::Crc32, Capability::Pmuv3, Capability::Aes, Capability::Pmull] {
+        assert!(plan.capabilities().contains(&cap));
+    }
+    for cap in [Capability::Atomics, Capability::CacheIdc] {
+        assert!(!plan.capabilities().contains(&cap));
+    }
+    let flags = plan.rustflags().iter().filter_map(|flag| flag.strip_prefix("-Ctarget-feature="));
+    assert_eq!(flags.collect::<Vec<_>>(), ["+crc,+pmuv3"]);
+
+    let plan = MIXED_TARGET.loader_plan(&[0x400, 0x600]).unwrap();
+    assert_eq!(plan.common_codegen(), &[Codegen::Crc, Codegen::Lse, Codegen::Pmuv3]);
+    assert!(plan.capabilities().contains(&Capability::Atomics));
     assert!(plan.capabilities().contains(&Capability::CacheIdc));
-    assert_eq!(plan.capabilities().len(), 2);
-    assert!(plan.rustflags().iter().any(|flag| flag == "-Ctarget-feature=+crc"));
-    assert!(!plan.rustflags().iter().any(|flag| flag.contains("+lse")));
+    let flags = plan.rustflags().iter().filter_map(|flag| flag.strip_prefix("-Ctarget-feature="));
+    assert_eq!(flags.collect::<Vec<_>>(), ["+crc,+lse,+pmuv3"]);
 }
 
 #[test]
-fn limits_the_intersection_to_the_cores_that_execute_the_loader() {
-    let requirements =
-        LoaderRequirements { codegen: &[Codegen::Lse], ..LoaderRequirements::default() };
-    let plan = MIXED_TARGET.loader_plan(&[0x400, 0x600], requirements).unwrap();
-    assert!(plan.rustflags().iter().any(|flag| flag == "-Ctarget-feature=+lse"));
+fn unimplemented_capabilities_block_the_loader_when_they_are_common() {
+    let target = TargetSpec { core_groups: &[A53, A76_FULL], ..MIXED_TARGET };
+    target.loader_plan(&[0, 0x400]).unwrap();
     assert_eq!(
-        MIXED_TARGET.loader_plan(&[0, 0x400], requirements).unwrap_err(),
-        ConfigError::LoaderCodegenUnavailable(Codegen::Lse)
+        target.loader_plan(&[0x400]).unwrap_err(),
+        ConfigError::Unimplemented(Capability::Dcpop)
     );
 }
 
@@ -80,7 +89,7 @@ fn boot_constants_follow_the_executing_core_groups() {
     let value = |plan: &LoaderPlan, name: &str| {
         plan.constants().iter().find(|item| item.name == name).unwrap().value.clone()
     };
-    let plan = target.loader_plan(&[0, 0x400], LoaderRequirements::default()).unwrap();
+    let plan = target.loader_plan(&[0, 0x400]).unwrap();
     assert_eq!(value(&plan, "ICACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(32));
     assert_eq!(value(&plan, "DCACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(64));
     assert_eq!(value(&plan, "DCACHE_LINE_BYTES"), ConstValue::U32(64));
@@ -91,7 +100,7 @@ fn boot_constants_follow_the_executing_core_groups() {
     let ConstValue::CpuCap(cap) = value(&plan, "CPU_CAP") else { panic!() };
     assert!(cap.has_crc32 && !cap.has_atomics);
 
-    let plan = target.loader_plan(&[0x400], LoaderRequirements::default()).unwrap();
+    let plan = target.loader_plan(&[0x400]).unwrap();
     assert_eq!(value(&plan, "ICACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(128));
     assert_eq!(value(&plan, "DCACHE_MAINTENANCE_STEP_BYTES"), ConstValue::U32(64));
     assert_eq!(value(&plan, "ICACHE_PIPT"), ConstValue::Bool(true));
@@ -114,72 +123,42 @@ fn rejects_cache_steps_larger_than_the_core_line() {
         let target = TargetSpec { core_groups: groups, ..MIXED_TARGET };
         let error = ConfigError::Parameter(parameter);
         assert_eq!(target.validate().unwrap_err(), error);
-        assert_eq!(target.loader_plan(&[0], LoaderRequirements::default()).unwrap_err(), error);
+        assert_eq!(target.loader_plan(&[0]).unwrap_err(), error);
     }
 }
 
 #[test]
-fn merges_required_workarounds_from_any_executing_group() {
-    const GROUPS: &[CoreGroup] =
-        &[CoreGroup { enable: &[Capability::Crc32, Capability::Erratum2441007], ..A53 }, A76];
+fn merges_workarounds_from_any_executing_group() {
+    const GROUPS: &[CoreGroup] = &[
+        CoreGroup { enable: &[Capability::Crc32, Capability::Erratum2441007], ..A53 },
+        CoreGroup { enable: &[Capability::Crc32, Capability::MitigationV4], ..A76 },
+    ];
     let target = TargetSpec { core_groups: GROUPS, ..MIXED_TARGET };
-    let requirements = LoaderRequirements {
-        workarounds: &[Capability::Erratum2441007],
-        ..LoaderRequirements::default()
-    };
     assert_eq!(
-        target.loader_plan(&[0, 0x400], requirements).unwrap_err(),
+        target.loader_plan(&[0, 0x400]).unwrap_err(),
         ConfigError::Unimplemented(Capability::Erratum2441007)
     );
-    let plan = target.loader_plan(&[0x400], requirements).unwrap();
-    assert!(plan.capabilities().is_empty());
+    assert_eq!(
+        target.loader_plan(&[0x400]).unwrap_err(),
+        ConfigError::Unimplemented(Capability::MitigationV4)
+    );
 }
 
 #[test]
-fn rk3399_a72_reports_unimplemented_spectre_workarounds() {
-    let target = TargetId::Rk3399.spec();
-    for workaround in [Capability::MitigationV4, Capability::MitigationBhb] {
-        let requirements =
-            LoaderRequirements { workarounds: &[workaround], ..LoaderRequirements::default() };
-        assert_eq!(
-            target.loader_plan(&[0x100], requirements).unwrap_err(),
-            ConfigError::Unimplemented(workaround)
-        );
-    }
-}
-
-#[test]
-fn inherits_mandatory_linker_fixes_without_an_explicit_request() {
+fn inherits_mandatory_linker_fixes_from_any_executing_group() {
     const GROUPS: &[CoreGroup] =
         &[CoreGroup { enable: &[Capability::Crc32, Capability::Erratum843419], ..A53 }, A76];
     let target = TargetSpec { core_groups: GROUPS, ..MIXED_TARGET };
-    let requirements = LoaderRequirements::default();
     assert_eq!(
-        target.loader_plan(&[0, 0x400], requirements).unwrap_err(),
+        target.loader_plan(&[0, 0x400]).unwrap_err(),
         ConfigError::Unimplemented(Capability::Erratum843419)
     );
-    target.loader_plan(&[0x400], requirements).unwrap();
+    target.loader_plan(&[0x400]).unwrap();
 }
 
 #[test]
-fn rejects_user_only_settings_and_invalid_cpu_selection() {
+fn rejects_invalid_cpu_selection() {
     let target = TargetId::QemuVirtCortexA53.spec();
-    let empty = LoaderRequirements::default();
-    assert_eq!(target.loader_plan(&[], empty).unwrap_err(), ConfigError::NoLoaderCpus);
-    assert_eq!(
-        target.loader_plan(&[0x100], empty).unwrap_err(),
-        ConfigError::UnknownLoaderCpu(0x100)
-    );
-    assert_eq!(
-        target
-            .loader_plan(&[0], LoaderRequirements { codegen: &[Codegen::Neon], ..empty })
-            .unwrap_err(),
-        ConfigError::CodegenScope(Codegen::Neon, Scope::Kernel)
-    );
-    assert_eq!(
-        target
-            .loader_plan(&[0], LoaderRequirements { capabilities: &[Capability::Fp], ..empty })
-            .unwrap_err(),
-        ConfigError::MissingCapability(Capability::Fp)
-    );
+    assert_eq!(target.loader_plan(&[]).unwrap_err(), ConfigError::NoLoaderCpus);
+    assert_eq!(target.loader_plan(&[0x100]).unwrap_err(), ConfigError::UnknownLoaderCpu(0x100));
 }

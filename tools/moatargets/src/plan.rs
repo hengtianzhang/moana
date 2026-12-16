@@ -196,17 +196,6 @@ impl BuildPlan {
     }
 }
 
-/// 一份加载器镜像主动使用的能力、代码生成策略及软件勘误。
-#[derive(Clone, Copy, Debug, Default)]
-pub struct LoaderRequirements<'a> {
-    /// 加载器请求的内核侧代码生成策略。
-    pub codegen: &'a [Codegen],
-    /// 加载器代码要求在所有执行核心上可用的能力。
-    pub capabilities: &'a [Capability],
-    /// 加载器代码路径涉及的规避，在任一执行核心组选中时纳入。
-    pub workarounds: &'a [Capability],
-}
-
 /// 一份加载器镜像的 Rust 目标三元组、共同编译策略和已校验的构建参数。
 #[derive(Debug)]
 pub struct LoaderPlan {
@@ -223,14 +212,12 @@ impl LoaderPlan {
         self.target_triple
     }
 
-    /// 所有执行核心组的能力共同满足的内核侧策略。
-    ///
-    /// 实际启用的策略还取决于加载器请求和勘误约束。
+    /// 根据所有执行核心组的共同能力启用的编译策略。
     pub fn common_codegen(&self) -> &[Codegen] {
         &self.common_codegen
     }
 
-    /// 加载器实际需要的能力及规避，包含依赖。
+    /// 执行核心组的能力交集和勘误及缓解的并集。
     pub fn capabilities(&self) -> &[Capability] {
         &self.capabilities
     }
@@ -257,16 +244,11 @@ impl TargetSpec {
 
     /// 为指定处理器生成共用加载器计划，处理器用完整 MPIDR affinity 指定。
     ///
-    /// 按执行组的共同能力核验请求的内核编译策略，并合并这些组的强制编译和链接修复。
-    /// 软件规避的适用路径由 `requirements.workarounds` 指明。
+    /// 从执行组的能力交集推导编译策略，并纳入任一执行组选择的勘误和缓解。
     ///
     /// # Errors
     /// 处理器归属无效，或所需能力、编译策略及规避无法满足时返回错误。
-    pub fn loader_plan(
-        self,
-        cpu_affinities: &[u64],
-        requirements: LoaderRequirements<'_>,
-    ) -> Result<LoaderPlan, ConfigError> {
+    pub fn loader_plan(self, cpu_affinities: &[u64]) -> Result<LoaderPlan, ConfigError> {
         if cpu_affinities.is_empty() {
             return Err(ConfigError::NoLoaderCpus);
         }
@@ -314,23 +296,11 @@ impl TargetSpec {
             baseline.dcache_maintenance_step_bytes =
                 baseline.dcache_maintenance_step_bytes.min(p.dcache_maintenance_step_bytes);
         }
-        let common_codegen: Vec<_> = Codegen::available(Scope::Kernel, |capability| {
-            groups.iter().all(|&group| self.has_selected_capability(group, capability))
-        })
-        .collect();
-        for &choice in requirements.codegen {
-            if !choice.definition().scopes.contains(&Scope::Kernel) {
-                return Err(ConfigError::CodegenScope(choice, Scope::Kernel));
-            }
-            if !common_codegen.contains(&choice) {
-                return Err(ConfigError::LoaderCodegenUnavailable(choice));
-            }
-        }
-
-        let capabilities = self.loader_capabilities(&groups, requirements)?;
-        let rustflags = loader_rustflags(self.build, requirements.codegen, &capabilities)?;
-        let constants =
-            boot_constants(&self, baseline, |cap| groups.iter().all(|&group| self.has(group, cap)));
+        let has_common = |capability| groups.iter().all(|&group| self.has(group, capability));
+        let capabilities = self.loader_capabilities(&groups, has_common)?;
+        let common_codegen = Codegen::infer(Scope::Kernel, has_common)?;
+        let rustflags = loader_rustflags(self.build, &common_codegen, &capabilities)?;
+        let constants = boot_constants(&self, baseline, has_common);
         Ok(LoaderPlan {
             target_triple: self.build.kernel.triple,
             common_codegen,
@@ -343,45 +313,27 @@ impl TargetSpec {
     fn loader_capabilities(
         self,
         groups: &[CoreGroup],
-        requirements: LoaderRequirements<'_>,
+        has_common: impl Fn(Capability) -> bool,
     ) -> Result<Vec<Capability>, ConfigError> {
-        let codegen_requires = requirements
-            .codegen
+        let capabilities: Vec<_> = Capability::ALL
             .iter()
-            .flat_map(|choice| choice.definition().requirements(requirements.codegen));
-        let mut common: Vec<_> =
-            requirements.capabilities.iter().copied().chain(codegen_requires).collect();
-        let mut capabilities = Vec::new();
-        for &capability in Capability::ALL {
-            let definition = capability_definition(capability);
-            let kernel = definition.kernel;
-            if (requirements.workarounds.contains(&capability)
-                || !kernel.target_features.is_empty()
-                || !kernel.linker_fixes.is_empty())
-                && groups.iter().any(|&group| self.has_selected_capability(group, capability))
-            {
-                capabilities.push(capability);
-                common.extend_from_slice(definition.requires);
-            }
-        }
-        let mut checked = Vec::new();
-        while let Some(capability) = common.pop() {
-            if checked.contains(&capability) {
-                continue;
-            }
-            if !groups.iter().all(|&group| self.has_selected_capability(group, capability)) {
-                return Err(ConfigError::MissingCapability(capability));
-            }
-            common.extend_from_slice(capability_definition(capability).requires);
-            checked.push(capability);
-        }
-        for capability in checked {
-            if !capabilities.contains(&capability) {
-                capabilities.push(capability);
-            }
-        }
+            .copied()
+            .filter(|&capability| {
+                let definition = capability_definition(capability);
+                if definition.is_workaround() {
+                    groups.iter().any(|&group| self.has(group, capability))
+                } else {
+                    has_common(capability)
+                }
+            })
+            .collect();
         for &capability in &capabilities {
             let definition = capability_definition(capability);
+            if let Some(&missing) =
+                definition.requires.iter().find(|dep| !capabilities.contains(dep))
+            {
+                return Err(ConfigError::MissingCapability(missing));
+            }
             if let Some(&conflict) =
                 definition.conflicts.iter().find(|other| capabilities.contains(other))
             {
@@ -393,9 +345,12 @@ impl TargetSpec {
             if definition.status != Status::Implemented {
                 return Err(ConfigError::Unimplemented(capability));
             }
-            for &group in
-                groups.iter().filter(|&&group| self.has_selected_capability(group, capability))
-            {
+            for &group in groups.iter().filter(|&&group| self.has(group, capability)) {
+                for &dep in definition.requires {
+                    if !self.has(group, dep) {
+                        return Err(ConfigError::MissingCapability(dep));
+                    }
+                }
                 for &parameter in definition.parameters {
                     let value = parameter
                         .value(self.parameters, group.parameters)
@@ -492,16 +447,7 @@ fn core_rustflags(
     scope: Scope,
 ) -> Result<Vec<String>, ConfigError> {
     let has = |capability| target.has(core, capability);
-    // 用户 ABI 已启用 NEON。
-    let codegen: Vec<_> =
-        Codegen::available(scope, has).filter(|&choice| choice != Codegen::Neon).collect();
-    if let Some(missing) = codegen
-        .iter()
-        .flat_map(|choice| choice.definition().requirements(&codegen))
-        .find(|&capability| !has(capability))
-    {
-        return Err(ConfigError::MissingCapability(missing));
-    }
+    let codegen = Codegen::infer(scope, has)?;
     let capabilities = Capability::ALL.iter().copied().filter(|&capability| has(capability));
     image_rustflags(target.build, scope, &codegen, capabilities)
         .map_err(|name| ConfigError::TargetFeatureConflict(scope, name))

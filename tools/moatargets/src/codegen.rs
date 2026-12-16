@@ -1,7 +1,7 @@
 //! 编译器指令扩展策略；与硬件能力及配置常量分开。
 
 use crate::catalog::catalog;
-use crate::{Capability, Scope};
+use crate::{Capability, ConfigError, Scope};
 
 /// `LLVM` 有效指令集引出的附加能力约束。
 #[derive(Clone, Copy, Debug)]
@@ -363,13 +363,28 @@ Ras => CodegenDef {
 }
 
 impl Codegen {
-    pub(crate) fn available(
+    pub(crate) fn infer(
         scope: Scope,
         has: impl Fn(Capability) -> bool,
-    ) -> impl Iterator<Item = Self> {
-        Self::ALL.iter().copied().filter(move |choice| {
-            let definition = choice.definition();
-            definition.scopes.contains(&scope) && definition.requires.iter().copied().all(&has)
-        })
+    ) -> Result<Vec<Self>, ConfigError> {
+        let choices: Vec<_> = Self::ALL
+            .iter()
+            .copied()
+            .filter(|&choice| {
+                let definition = choice.definition();
+                // 用户 ABI 已启用 NEON。
+                choice != Self::Neon
+                    && definition.scopes.contains(&scope)
+                    && definition.requires.iter().copied().all(&has)
+            })
+            .collect();
+        if let Some(missing) = choices
+            .iter()
+            .flat_map(|choice| choice.definition().requirements(&choices))
+            .find(|&capability| !has(capability))
+        {
+            return Err(ConfigError::MissingCapability(missing));
+        }
+        Ok(choices)
     }
 }

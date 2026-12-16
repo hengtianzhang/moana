@@ -46,7 +46,7 @@
 //! 构建计划按 [`CodegenDef::scopes`] 和 [`CodegenDef::requires`] 推导每组的内核及用户编译开关。
 //! 共用开关要求同一核心组具备全部前提。例如 `+aes` 要求 AES 和 PMULL。
 //! 组合后产生的附加前提由 [`CodegenDef::requires_if`] 检查。
-//! 加载器按实际执行组的共同能力核验其显式请求的编译策略。
+//! 加载器按实际执行组的能力交集推导编译策略，并合并这些组的勘误和缓解。
 //! 扩展代码生成策略时，必须核验 LLVM 隐含扩展、
 //! 函数级 `target_feature`、手写汇编及预编译代码，不能只检查 flags 字符串。
 //! 勘误要求的 [`Implementation::target_features`]、
@@ -121,6 +121,6 @@ pub use moa_cpucap::Capability;
 pub use parameters::{
     CoreParameters, Parameter, ParameterRule, ParameterValue, TargetParameters, TranslationMode,
 };
-pub use plan::{BuildPlan, ConstItem, ConstValue, CorePlan, LoaderPlan, LoaderRequirements};
+pub use plan::{BuildPlan, ConstItem, ConstValue, CorePlan, LoaderPlan};
 pub use target::{CoreGroup, Cpu, CpuModel, TargetId, TargetSpec};
 pub use validation::ConfigError;
