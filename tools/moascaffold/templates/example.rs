@@ -214,7 +214,12 @@ fn run(
     let fixture = workspace.user_assets.join("apppkg/message.txt");
     let with_app = example == "apppkg";
     let packages = Step::action("package", "boot", move || {
-        package::write_kernel(&kernel_pkg, &kernel_elf, &user_elf, cpus)?;
+        package::write_kernel(
+            &kernel_pkg,
+            &[("kernel", &kernel_elf)],
+            &user_elf,
+            std::iter::repeat_n(0, cpus),
+        )?;
         if with_app {
             package::write_app(&app_pkg, &[("message.txt", &fixture)], u64::MAX)
         } else {

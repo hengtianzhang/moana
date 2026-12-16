@@ -1,36 +1,59 @@
-//! 根据目标构建计划生成 QEMU 加载器和内核配置。
+//! 根据目标构建计划生成加载器和内核配置。
 
 use std::fmt::Write as _;
 use std::io::{self, Error};
 
 use moa_boot::{GicV3Config, IrqchipConfig};
 use moaqemu::Qemu;
-use moatargets::{ConstItem, CorePlan, Cpu, LoaderPlan, Scope, TargetId};
+use moatargets::{ConstItem, CorePlan, LoaderPlan, Scope, SharedUserPlan, TargetId, TargetSpec};
 
 use crate::moa::align::align_down;
 use crate::moa::sizes::Sizes;
 
-const RAM_BASE: u64 = Qemu::RAM_BASE;
-const UART: u64 = 0x0900_0000;
+const QEMU_UART: u64 = 0x0900_0000;
 const RTC: u64 = 0x0901_0000;
 const FW_CFG: u64 = 0x0902_0000;
 
+const RK3399_RAM_START: u64 = u64::SZ_16M;
+const RK3399_RAM_END: u64 = u64::SZ_512M;
+const RK3399_LOAD_ADDRESS: u64 = u64::SZ_32M;
+const RK3399_UART2: u64 = 0xff1a_0000;
+
 pub(crate) const PROJECT_APP_RAM: u64 = u64::SZ_2M;
 
+enum Layout {
+    Qemu { ram_end: u64 },
+    Rk3399,
+}
+
+impl Layout {
+    const fn ram(&self) -> (u64, u64) {
+        match *self {
+            Self::Qemu { ram_end } => (Qemu::RAM_BASE, ram_end),
+            Self::Rk3399 => (RK3399_RAM_START, RK3399_RAM_END),
+        }
+    }
+}
+
 pub(crate) struct Board {
-    pub(crate) qemu: Qemu,
-    pub(crate) core: CorePlan,
+    pub(crate) spec: TargetSpec,
+    pub(crate) cores: Vec<CorePlan>,
     pub(crate) loader: LoaderPlan,
-    pub(crate) cpus: &'static [Cpu],
+    pub(crate) user: SharedUserPlan,
+    layout: Layout,
 }
 
 impl Board {
     pub(crate) fn new(target: TargetId) -> io::Result<Self> {
-        let qemu = Qemu::for_target(target).ok_or_else(|| {
-            Error::other(format!("no QEMU board configuration for {}", target.name()))
-        })?;
-        Self::from_qemu(&qemu)
-            .map_err(|error| Error::other(format!("target {}: {error}", target.name())))
+        let board = if target == TargetId::Rk3399 {
+            Self::from_spec(target.spec(), Layout::Rk3399)
+        } else {
+            let qemu = Qemu::for_target(target).ok_or_else(|| {
+                Error::other(format!("no board configuration for {}", target.name()))
+            })?;
+            Self::from_qemu(&qemu)
+        };
+        board.map_err(|error| Error::other(format!("target {}: {error}", target.name())))
     }
 
     fn from_qemu(qemu: &Qemu) -> io::Result<Self> {
@@ -45,24 +68,36 @@ impl Board {
             })?;
             spec.irqchip = IrqchipConfig::GicV3(GicV3Config::new(config.distributor(), ranges));
         }
-        let plan = spec.build_plan().map_err(Error::other)?;
-        let core =
-            plan.core_groups().next().ok_or_else(|| Error::other("target has no core group"))?;
-        let affinities: Vec<_> = cpus.iter().map(|cpu| cpu.mpidr_affinity).collect();
-        let loader = spec.loader_plan(&affinities).map_err(Error::other)?;
-        Ok(Self { qemu: *qemu, core, loader, cpus })
+        let ram_end = Qemu::RAM_BASE + qemu.memory_mib.default as u64 * u64::SZ_1M;
+        Self::from_spec(spec, Layout::Qemu { ram_end })
     }
 
-    pub(crate) fn kernel_source(&self, examples: bool) -> String {
-        let mut source = boot_imports("moana", self.qemu.target.irqchip.version());
+    fn from_spec(spec: TargetSpec, layout: Layout) -> io::Result<Self> {
+        let plan = spec.build_plan().map_err(Error::other)?;
+        let user = plan.shared_user_plan().map_err(Error::other)?;
+        let cores = plan.core_groups().collect();
+        let affinities: Vec<_> = spec.cpus.iter().map(|cpu| cpu.mpidr_affinity).collect();
+        let loader = spec.loader_plan(&affinities).map_err(Error::other)?;
+        Ok(Self { spec, cores, loader, user, layout })
+    }
+
+    pub(crate) const fn load_address(&self) -> u64 {
+        match self.layout {
+            Layout::Qemu { .. } => Qemu::KERNEL_LOAD_ADDRESS,
+            Layout::Rk3399 => RK3399_LOAD_ADDRESS,
+        }
+    }
+
+    pub(crate) fn kernel_source(&self, core: &CorePlan, examples: bool) -> String {
+        let mut source = boot_imports("moana", self.spec.irqchip.version());
         source.push_str("use moana::config::KernelConfig;\n");
         if examples {
             source.push_str("use moana::config::{SuspendConfig, SuspendState, Tick};\n");
         }
         source.push_str("\n#[moana::runtime]\nstruct Board;\n");
-        write_boot_config(&mut source, &self.core.constants(Scope::Kernel));
+        write_boot_config(&mut source, &core.constants(Scope::Kernel));
         source.push_str("\nimpl KernelConfig for Board {\n");
-        for item in self.core.kernel_config_constants() {
+        for item in core.kernel_config_constants() {
             writeln!(source, "    const {}: {} = {};", item.name, item.value.ty(), item.value)
                 .unwrap();
         }
@@ -90,15 +125,19 @@ impl Board {
     }
 
     pub(crate) fn loader_source(&self, examples: bool) -> String {
-        let mut source = boot_imports("moana_ldr", self.qemu.target.irqchip.version());
-        source.push_str("use moana_ldr::config::{CpuMapEntry, IrqTrigger, LoaderConfig, Pl011Config, SerialBaudrate, SerialConfig, SpiConfig};\n");
+        let mut source = boot_imports("moana_ldr", self.spec.irqchip.version());
+        source.push_str("use moana_ldr::config::{CpuMapEntry, IrqTrigger, LoaderConfig, SerialBaudrate, SerialConfig, SpiConfig};\n");
+        match self.layout {
+            Layout::Qemu { .. } => source.push_str("use moana_ldr::config::Pl011Config;\n"),
+            Layout::Rk3399 => source.push_str("use moana_ldr::config::{SerialDataBits, SerialLineConfig, SerialParity, SerialStopBits, Uart16550Config, Uart16550IoWidth, Uart16550Registers};\n"),
+        }
         source.push_str("\n#[moana_ldr::runtime_ldr]\nstruct Board;\n");
         write_boot_config(&mut source, self.loader.constants());
-        let ram_end = RAM_BASE + self.qemu.memory_mib.default as u64 * u64::SZ_1M;
-        let cpu_count = self.cpus.len() as u64;
+        let (ram_base, ram_end) = self.layout.ram();
+        let cpu_count = self.spec.cpus.len() as u64;
         let shared = if examples {
             // 大页区从整 GiB 边界开始，前面保留私有 RAM 和其他共享区。
-            let (large_start, large_end, console_end) = if ram_end >= RAM_BASE + u64::SZ_2G {
+            let (large_start, large_end, console_end) = if ram_end >= ram_base + u64::SZ_2G {
                 let end = align_down(ram_end, u64::SZ_1G);
                 let start = end - u64::SZ_1G;
                 (start, end, start - u64::SZ_4K)
@@ -116,8 +155,8 @@ impl Board {
         } else {
             [(ram_end - PROJECT_APP_RAM, ram_end), (ram_end, ram_end), (ram_end, ram_end)]
         };
-        let stride = align_down((shared[0].0 - RAM_BASE) / cpu_count, u64::SZ_2M);
-        let name = self.qemu.target.name;
+        let stride = align_down((shared[0].0 - ram_base) / cpu_count, u64::SZ_2M);
+        let name = self.spec.name;
         let domains = if examples { 2 } else { 1 };
         writeln!(
             source,
@@ -127,12 +166,26 @@ impl Board {
         writeln!(
             source,
             "    const LOADER_ALLOC_RAM: PhysRange = PhysRange::new({:#x}, {:#x});",
-            RAM_BASE + u64::SZ_4K,
-            RAM_BASE + 9 * u64::SZ_4K
+            ram_base + u64::SZ_4K,
+            ram_base + 9 * u64::SZ_4K
         )
         .unwrap();
-        writeln!(source, "    const LOADER_RAM: &'static [PhysRange] = &[PhysRange::new({RAM_BASE:#x}, {ram_end:#x})];").unwrap();
-        writeln!(source, "    const SERIAL: SerialConfig = SerialConfig::Pl011(Pl011Config::new(PhysAddr::from({UART:#x}), 24_000_000, SerialBaudrate::B115200));").unwrap();
+        writeln!(source, "    const LOADER_RAM: &'static [PhysRange] = &[PhysRange::new({ram_base:#x}, {ram_end:#x})];").unwrap();
+        match self.layout {
+            Layout::Qemu { .. } => writeln!(source, "    const SERIAL: SerialConfig = SerialConfig::Pl011(Pl011Config::new(PhysAddr::from({QEMU_UART:#x}), 24_000_000, SerialBaudrate::B115200));").unwrap(),
+            Layout::Rk3399 => writeln!(source, r"
+    const SERIAL: SerialConfig = SerialConfig::Uart16550(Uart16550Config::new(
+        PhysAddr::from({RK3399_UART2:#x}),
+        &Uart16550Registers {{ offset: 0, shift: 2, width: Uart16550IoWidth::Word }},
+        &SerialLineConfig {{
+            clock_hz: 24_000_000,
+            baudrate: SerialBaudrate::B1500000,
+            data_bits: SerialDataBits::Eight,
+            parity: SerialParity::None,
+            stop_bits: SerialStopBits::One,
+        }},
+    ));").unwrap(),
+        }
         source.push_str("    const SHARED_RAM: &'static [PhysRange] = &[\n");
         for (start, end) in shared {
             if start != end {
@@ -140,13 +193,13 @@ impl Board {
             }
         }
         source.push_str("    ];\n    const CPU_MAP: &'static [CpuMapEntry] = &[\n");
-        for (i, cpu) in self.cpus.iter().enumerate() {
-            let start = RAM_BASE + i as u64 * stride;
+        for (i, cpu) in self.spec.cpus.iter().enumerate() {
+            let start = ram_base + i as u64 * stride;
             let end = start + stride;
             let affinity = cpu.mpidr_affinity;
             let group = cpu.core_group;
             writeln!(source, "        CpuMapEntry::new({affinity:#x}, {group}, {domains}, &[PhysRange::new({start:#x}, {end:#x})],").unwrap();
-            cpu_devices(&mut source, i, examples);
+            cpu_devices(&mut source, &self.layout, i, examples);
             source.push_str("        ),\n");
         }
         source.push_str("    ];\n}\n");
@@ -172,18 +225,23 @@ fn write_boot_config(source: &mut String, constants: &[ConstItem]) {
     source.push_str("}\n");
 }
 
-fn cpu_devices(source: &mut String, cpu: usize, examples: bool) {
+fn cpu_devices(source: &mut String, layout: &Layout, cpu: usize, examples: bool) {
     if cpu != 0 {
         source.push_str("            &[], &[],\n");
         return;
     }
-    write!(source, "            &[PhysRange::new({UART:#x}, {:#x})", UART + u64::SZ_4K).unwrap();
+    let (uart, intid) = match layout {
+        Layout::Qemu { .. } => (QEMU_UART, 33),
+        Layout::Rk3399 => (RK3399_UART2, 132),
+    };
+    write!(source, "            &[PhysRange::new({uart:#x}, {:#x})", uart + u64::SZ_4K).unwrap();
     if examples {
         for base in [RTC, FW_CFG] {
             write!(source, ", PhysRange::new({base:#x}, {:#x})", base + u64::SZ_4K).unwrap();
         }
     }
-    source.push_str("],\n            &[SpiConfig { intid: 33, trigger: IrqTrigger::Level },");
+    write!(source, "],\n            &[SpiConfig {{ intid: {intid}, trigger: IrqTrigger::Level }},")
+        .unwrap();
     if examples {
         source.push_str(" SpiConfig { intid: 34, trigger: IrqTrigger::Level },");
     }
@@ -204,7 +262,8 @@ mod tests {
             let mut qemu = Qemu::for_target(id).unwrap();
             qemu.target.timer_intid = 28;
             qemu.target.pmu_intid = 24;
-            let source = Board::from_qemu(&qemu).unwrap().kernel_source(false);
+            let board = Board::from_qemu(&qemu).unwrap();
+            let source = board.kernel_source(&board.cores[0], false);
             assert!(source.contains("const TIMER_INTID: u16 = 28;"));
             assert!(source.contains("const PMU_INTID: u16 = 24;"));
         }
@@ -226,15 +285,15 @@ mod tests {
             qemu.target.enable = &[Capability::Gicv3];
             qemu.target.core_groups = groups;
             let board = Board::from_qemu(&qemu).unwrap();
-            let IrqchipConfig::GicV3(config) = &board.qemu.target.irqchip else {
+            let IrqchipConfig::GicV3(config) = &qemu.target.irqchip else {
                 panic!("expected GICv3 for {}", id.name());
             };
-            let ranges = &config.redistributors()[..board.cpus.len()];
+            let ranges = &config.redistributors()[..board.spec.cpus.len()];
             assert!(ranges.len() < config.redistributors().len());
             let irqchip = IrqchipConfig::GicV3(GicV3Config::new(config.distributor(), ranges));
             let line =
                 format!("    const IRQCHIP: IrqchipConfig = {};", ConstValue::Irqchip(irqchip));
-            assert!(board.kernel_source(true).lines().any(|decl| decl == line));
+            assert!(board.kernel_source(&board.cores[0], true).lines().any(|decl| decl == line));
             assert!(board.loader_source(true).lines().any(|decl| decl == line));
         }
     }

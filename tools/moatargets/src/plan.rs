@@ -166,6 +166,15 @@ impl CorePlan {
     }
 }
 
+/// 在所有核心组运行的用户镜像的编译选项。
+#[derive(Debug)]
+pub struct SharedUserPlan {
+    /// 传入 Cargo 裸机编译的参数。
+    pub rustflags: Vec<String>,
+    /// 写入 Rust 目标规范的强制后端特性。
+    pub target_spec_features: Vec<&'static str>,
+}
+
 /// 通过完整校验的构建计划。调用者不能自行构造或修改。
 #[derive(Debug)]
 pub struct BuildPlan {
@@ -182,6 +191,27 @@ impl BuildPlan {
     /// 取出各核心组的构建计划，顺序与 [`TargetSpec::core_groups`] 一致。
     pub fn core_groups(self) -> impl Iterator<Item = CorePlan> {
         self.core_groups.into_iter()
+    }
+
+    /// 为可以在所有核心组运行的共用用户镜像生成编译选项。
+    ///
+    /// 指令集按能力交集推导，勘误和缓解按并集应用。
+    ///
+    /// # Errors
+    /// 共同能力不足以满足编译策略，或合并后的配置互斥时返回错误。
+    pub fn shared_user_plan(&self) -> Result<SharedUserPlan, ConfigError> {
+        let target = self.target;
+        let groups = target.core_groups;
+        let has_common = |capability| groups.iter().all(|&group| target.has(group, capability));
+        let capabilities = target.shared_capabilities(groups, has_common)?;
+        let codegen = Codegen::infer(Scope::User, has_common)?;
+        let rustflags =
+            image_rustflags(target.build, Scope::User, &codegen, capabilities.iter().copied())
+                .map_err(|name| ConfigError::TargetFeatureConflict(Scope::User, name))?;
+        Ok(SharedUserPlan {
+            rustflags,
+            target_spec_features: target_spec_features(Scope::User, capabilities.into_iter()),
+        })
     }
 
     fn new(target: &TargetSpec) -> Result<Self, ConfigError> {
@@ -309,7 +339,7 @@ impl TargetSpec {
                 baseline.dcache_maintenance_step_bytes.min(p.dcache_maintenance_step_bytes);
         }
         let has_common = |capability| groups.iter().all(|&group| self.has(group, capability));
-        let capabilities = self.loader_capabilities(&groups, has_common)?;
+        let capabilities = self.shared_capabilities(&groups, has_common)?;
         let common_codegen = Codegen::infer(Scope::Kernel, has_common)?;
         let rustflags = loader_rustflags(self.build, &common_codegen, &capabilities)?;
         let constants =
@@ -323,7 +353,7 @@ impl TargetSpec {
         })
     }
 
-    fn loader_capabilities(
+    fn shared_capabilities(
         self,
         groups: &[CoreGroup],
         has_common: impl Fn(Capability) -> bool,

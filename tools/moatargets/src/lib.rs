@@ -6,7 +6,8 @@
 //! # 核心组与异构
 //!
 //! [`TargetSpec::cpus`] 逐核记录 MPIDR affinity 和核心组下标。
-//! 每个 [`CoreGroup`] 对应一份内核镜像，用户程序也按所属核心组的策略编译。
+//! 每个 [`CoreGroup`] 对应一份内核镜像。
+//! 用户镜像可按核心组构建，也可用 [`BuildPlan::shared_user_plan`] 生成各组共用的编译选项。
 //! [`BuildPlan::core_groups`] 提供各组的计划，每个已启动的内核实例管理一个核心。
 //!
 //! # 配置与构建许可
@@ -121,6 +122,6 @@ pub use moa_cpucap::Capability;
 pub use parameters::{
     CoreParameters, Parameter, ParameterRule, ParameterValue, TargetParameters, TranslationMode,
 };
-pub use plan::{BuildPlan, ConstItem, ConstValue, CorePlan, LoaderPlan};
+pub use plan::{BuildPlan, ConstItem, ConstValue, CorePlan, LoaderPlan, SharedUserPlan};
 pub use target::{CoreGroup, Cpu, CpuModel, TargetId, TargetSpec};
 pub use validation::ConfigError;

@@ -189,6 +189,11 @@ fn rk3399_builds_both_hardware_groups_and_the_shared_loader() {
 
     assert_eq!(target.unimplemented_capabilities().next(), None);
     let plan = target.build_plan().unwrap();
+    let user = plan.shared_user_plan().unwrap();
+    assert!(user.rustflags.iter().any(|flag| flag == "-Ctarget-feature=+aes,+crc,+sha2"));
+    assert!(user.rustflags.iter().any(|flag| flag == "--cfg=moa_harden_sls"));
+    assert!(user.rustflags.iter().any(|flag| flag == "-Clink-arg=--fix-cortex-a53-843419"));
+    assert!(user.target_spec_features.contains(&"+fix-cortex-a53-835769"));
     for (index, core) in plan.core_groups().enumerate() {
         let big = index == 1;
         for capability in [
@@ -309,6 +314,8 @@ fn core_group_selections_do_not_leak_between_groups() {
     assert!(info.has(*second, Capability::Gicv3));
     assert!(!info.has(*first, Capability::Atomics));
     assert!(info.has(*second, Capability::Atomics));
+    let user = info.build_plan().unwrap().shared_user_plan().unwrap();
+    assert!(user.rustflags.iter().any(|flag| flag == "-Ctarget-feature=+crc"));
 }
 
 #[test]

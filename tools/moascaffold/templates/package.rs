@@ -12,15 +12,25 @@ const TRAILER: &str = "TRAILER!!!";
 
 pub(crate) fn write_kernel(
     output: &Path,
-    kernel: &Path,
+    kernels: &[(&str, &Path)],
     root: &Path,
-    cpus: usize,
+    core_groups: impl IntoIterator<Item = usize>,
 ) -> io::Result<()> {
     let mut archive = Vec::new();
-    entry(&mut archive, "elf/kernel", FILE, &fs::read(kernel)?)?;
+    for &(name, kernel) in kernels {
+        entry(&mut archive, &format!("elf/{name}"), FILE, &fs::read(kernel)?)?;
+    }
     entry(&mut archive, "elf/root", FILE, &fs::read(root)?)?;
-    for cpu in 0..cpus {
-        entry(&mut archive, &format!("kernel/cpu{cpu}"), SYMLINK, b"../elf/kernel")?;
+    for (cpu, group) in core_groups.into_iter().enumerate() {
+        let &(name, _) = kernels.get(group).ok_or_else(|| {
+            Error::new(ErrorKind::InvalidInput, format!("CPU{cpu} has no kernel for group {group}"))
+        })?;
+        entry(
+            &mut archive,
+            &format!("kernel/cpu{cpu}"),
+            SYMLINK,
+            format!("../elf/{name}").as_bytes(),
+        )?;
         entry(&mut archive, &format!("root_task/cpu{cpu}"), SYMLINK, b"../elf/root")?;
     }
     entry(&mut archive, TRAILER, 0, &[])?;

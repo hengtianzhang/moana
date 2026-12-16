@@ -12,8 +12,8 @@ use clap::{Args, Parser, Subcommand};
 use moaterm::{Runner, Step};
 
 use crate::targets::{
-    APP_PACKAGE_LIMIT, CPU_COUNT, KERNEL_RUSTFLAGS, KERNEL_TARGET, LOADER_RUSTFLAGS, LOADER_TARGET,
-    USER_RUSTFLAGS, USER_TARGET,
+    APP_PACKAGE_LIMIT, CPU_GROUPS, KERNELS, LOADER_RUSTFLAGS, LOADER_TARGET, USER_RUSTFLAGS,
+    USER_TARGET,
 };
 
 #[derive(Args)]
@@ -82,36 +82,23 @@ impl CargoTask {
             host.arg("--all-targets");
         }
         steps.push(Step::new(name, "host", host).with_scope("workspace"));
-        match self {
-            Self::Clippy => {
-                let targets = [
-                    (KERNEL_TARGET, KERNEL_RUSTFLAGS),
-                    (LOADER_TARGET, LOADER_RUSTFLAGS),
-                    (USER_TARGET, USER_RUSTFLAGS),
-                ];
-                for (index, &(target, flags)) in targets.iter().enumerate() {
-                    if targets[..index].contains(&(target, flags)) {
-                        continue;
-                    }
-                    let mut check = self.command(root);
-                    cargo::target(&mut check, target, flags);
-                    check.args(["--workspace", "--exclude", "xtask"]);
-                    steps.push(Step::new(name, target, check).with_scope("workspace"));
-                }
-            },
-            Self::Doc => {
-                for (scope, target, flags, packages) in [
-                    ("kernel", KERNEL_TARGET, KERNEL_RUSTFLAGS, &["-p", "kernel"][..]),
-                    ("loader", LOADER_TARGET, LOADER_RUSTFLAGS, &["-p", "loader"][..]),
-                    ("user", USER_TARGET, USER_RUSTFLAGS, &["-p", "root", "-p", "apps"][..]),
-                ] {
-                    let mut doc = self.command(root);
-                    cargo::target(&mut doc, target, flags);
-                    doc.args(packages);
-                    steps.push(Step::new(name, target, doc).with_scope(scope));
-                }
-            },
-            Self::Test => {},
+        if matches!(self, Self::Test) {
+            return name;
+        }
+        for kernel in KERNELS {
+            let mut check = self.command(root);
+            check.args(["-p", "kernel", "--bin", kernel.bin]);
+            cargo::target(&mut check, kernel.target, kernel.flags);
+            steps.push(Step::new(name, kernel.target, check).with_scope(kernel.bin));
+        }
+        for (scope, target, flags, packages) in [
+            ("loader", LOADER_TARGET, LOADER_RUSTFLAGS, &["-p", "loader"][..]),
+            ("user", USER_TARGET, USER_RUSTFLAGS, &["-p", "root", "-p", "apps"][..]),
+        ] {
+            let mut check = self.command(root);
+            check.args(packages);
+            cargo::target(&mut check, target, flags);
+            steps.push(Step::new(name, target, check).with_scope(scope));
         }
         name
     }
@@ -135,10 +122,16 @@ fn append_build(root: &Path, target_dir: &Path, steps: &mut Vec<Step>) {
         steps.push(Step::new("build", USER_TARGET, user).with_scope(package));
     }
 
-    let mut kernel = command(root, "build");
-    kernel.args(["-p", "kernel"]);
-    cargo::kernel(&mut kernel, KERNEL_TARGET, KERNEL_RUSTFLAGS);
-    steps.push(Step::new("build", KERNEL_TARGET, kernel).with_scope("kernel"));
+    let mut kernels = Vec::with_capacity(KERNELS.len());
+    for kernel in KERNELS {
+        let mut build = command(root, "build");
+        build.args(["-p", "kernel", "--bin", kernel.bin]);
+        cargo::kernel(&mut build, kernel.target, kernel.flags);
+        steps.push(Step::new("build", kernel.target, build).with_scope(kernel.bin));
+        let path =
+            target_dir.join(cargo::target_name(kernel.target)).join("release").join(kernel.bin);
+        kernels.push((kernel.bin, path));
+    }
 
     let output = target_dir.join("moana");
     let kernel_pkg = output.join("kernel.pkg");
@@ -150,11 +143,17 @@ fn append_build(root: &Path, target_dir: &Path, steps: &mut Vec<Step>) {
         .env("MOANA_APP_PACKAGE", &app_pkg);
     cargo::target(&mut loader, LOADER_TARGET, LOADER_RUSTFLAGS);
 
-    let kernel = target_dir.join(cargo::target_name(KERNEL_TARGET)).join("release/kernel");
     let user = target_dir.join(cargo::target_name(USER_TARGET)).join("release");
     let packages = Step::action("build", "", move || {
         fs::create_dir_all(output)?;
-        package::write_kernel(&kernel_pkg, &kernel, &user.join("root"), CPU_COUNT)?;
+        let kernels =
+            kernels.iter().map(|&(name, ref path)| (name, path.as_path())).collect::<Vec<_>>();
+        package::write_kernel(
+            &kernel_pkg,
+            &kernels,
+            &user.join("root"),
+            CPU_GROUPS.iter().copied(),
+        )?;
         package::write_app(
             &app_pkg,
             &[("elf/app1", &user.join("app1")), ("elf/app2", &user.join("app2"))],

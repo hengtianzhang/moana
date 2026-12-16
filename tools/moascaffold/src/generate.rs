@@ -9,12 +9,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use moaqemu::Qemu;
-use moatargets::{BuildConfig, Scope, TargetId};
+use moatargets::{BuildConfig, CorePlan, Scope, TargetId};
 
 use crate::assets::Assets;
 use crate::board::{Board, PROJECT_APP_RAM};
 use crate::example::{self, BuildTarget, ExampleConfig, ExampleGroup, ExampleTarget};
-use crate::{catalog, package};
+use crate::{cargo, catalog, package};
 
 const KERNEL: &str = include_str!("../templates/kernel.rs");
 const KERNEL_BUILD: &str = include_str!("../templates/kernel_build.rs");
@@ -65,7 +65,7 @@ pub fn create(
     }
     let board = Board::new(target)?;
     let local = local.map(Path::canonicalize).transpose()?;
-    let build = &board.qemu.target.build;
+    let build = &board.spec.build;
     let manifest = workspace(kind, build, local.as_deref(), assets)?;
     let catalog =
         if matches!(kind, Kind::Examples(_)) { catalog::read(assets)? } else { Vec::new() };
@@ -103,7 +103,7 @@ pub(crate) fn refresh_examples(
     // 文件改名或删除时使用新的工作区路径。文件内容更新时继续复用原路径和 Cargo 缓存。
     let root = target_dir.join("moana/examples").join(format!("{:016x}", layout.finish()));
     let kind = Kind::Examples(default);
-    let manifest = workspace(kind, &board.qemu.target.build, Some(repo), assets)?;
+    let manifest = workspace(kind, &board.spec.build, Some(repo), assets)?;
     let output = Output { root: &root, refresh: true };
     write_workspace(&output, kind, &board, &manifest, assets, catalog)?;
     Ok(root)
@@ -147,28 +147,12 @@ fn write_workspace(
     output.write("loader/Cargo.toml", &loader)?;
     output.write(
         "loader/build.rs",
-        &format!("{LOADER_BUILD}\nconst LOAD_ADDRESS: u64 = {:#x};\n", Qemu::KERNEL_LOAD_ADDRESS),
+        &format!("{LOADER_BUILD}\nconst LOAD_ADDRESS: u64 = {:#x};\n", board.load_address()),
     )?;
     match kind {
         Kind::Examples(target) => examples(output, target, assets, catalog),
-        Kind::Project(_) => {
-            image_sources(output, board, "kernel/src/main.rs", "loader/src/main.rs", false)?;
-            let targets = image_targets(output, board, example::short_target(kind.target()))?;
-            output.write("xtask/src/targets.rs", &target_source(board, &targets))?;
-            project(output, board, assets)
-        },
+        Kind::Project(_) => project(output, board, assets),
     }
-}
-
-fn image_sources(
-    output: &Output<'_>,
-    board: &Board,
-    kernel: &str,
-    loader: &str,
-    examples: bool,
-) -> io::Result<()> {
-    output.write(kernel, &format!("{KERNEL}\n{}", board.kernel_source(examples)))?;
-    output.write(loader, &format!("{LOADER}\n{}", board.loader_source(examples)))
 }
 
 fn init_directory(path: &Path) -> io::Result<()> {
@@ -286,9 +270,11 @@ fn example_images(output: &Output<'_>, default: TargetId) -> io::Result<()> {
     let mut targets = Vec::new();
     for id in buildable_example_targets() {
         let board = Board::new(id)?;
-        let qemu = &board.qemu;
+        let qemu = Qemu::for_target(id).ok_or_else(|| Error::other("expected QEMU target"))?;
+        let [core] = board.cores.as_slice() else {
+            return Err(Error::other("expected one QEMU core group"));
+        };
         let name = example::short_target(id);
-        let [kernel, loader, user] = image_targets(output, &board, name)?;
         let target = ExampleTarget {
             name: name.to_owned(),
             cpus: qemu.cpus.default,
@@ -296,16 +282,17 @@ fn example_images(output: &Output<'_>, default: TargetId) -> io::Result<()> {
             qemu_args: qemu
                 .args(qemu.cpus.default, &qemu.memory_mib.default.to_string())
                 .map_err(Error::other)?,
-            kernel,
-            loader,
-            user,
+            kernel: kernel_target(output, core, &format!("{name}-kernel"))?,
+            loader: loader_target(output, &board, name)?,
+            user: user_target(output, &board, name)?,
         };
-        image_sources(
-            output,
-            &board,
+        output.write(
             &format!("kernel/src/bin/{}.rs", target.binary("kernel")),
+            &format!("{KERNEL}\n{}", board.kernel_source(core, true)),
+        )?;
+        output.write(
             &format!("loader/src/bin/{}.rs", target.binary("loader")),
-            true,
+            &format!("{LOADER}\n{}", board.loader_source(true)),
         )?;
         targets.push(target);
     }
@@ -314,31 +301,34 @@ fn example_images(output: &Output<'_>, default: TargetId) -> io::Result<()> {
     output.write("xtask/targets.json", &serde_json::to_string_pretty(&config)?)
 }
 
-fn image_targets(output: &Output<'_>, board: &Board, name: &str) -> io::Result<[BuildTarget; 3]> {
-    let build = &board.qemu.target.build;
-    Ok([
-        image_target(
-            output,
-            &format!("{name}-kernel"),
-            build.kernel.triple,
-            board.core.rustflags(Scope::Kernel),
-            &board.core.target_spec_features(Scope::Kernel),
-        )?,
-        image_target(
-            output,
-            &format!("{name}-loader"),
-            board.loader.target_triple(),
-            board.loader.rustflags(),
-            &board.loader.target_spec_features(),
-        )?,
-        image_target(
-            output,
-            &format!("{name}-user"),
-            build.user.triple,
-            board.core.rustflags(Scope::User),
-            &board.core.target_spec_features(Scope::User),
-        )?,
-    ])
+fn kernel_target(output: &Output<'_>, core: &CorePlan, name: &str) -> io::Result<BuildTarget> {
+    image_target(
+        output,
+        name,
+        core.target().build.kernel.triple,
+        core.rustflags(Scope::Kernel),
+        &core.target_spec_features(Scope::Kernel),
+    )
+}
+
+fn loader_target(output: &Output<'_>, board: &Board, name: &str) -> io::Result<BuildTarget> {
+    image_target(
+        output,
+        &format!("{name}-loader"),
+        board.loader.target_triple(),
+        board.loader.rustflags(),
+        &board.loader.target_spec_features(),
+    )
+}
+
+fn user_target(output: &Output<'_>, board: &Board, name: &str) -> io::Result<BuildTarget> {
+    image_target(
+        output,
+        &format!("{name}-user"),
+        board.spec.build.user.triple,
+        &board.user.rustflags,
+        &board.user.target_spec_features,
+    )
 }
 
 fn image_target(
@@ -377,6 +367,35 @@ fn project(output: &Output<'_>, board: &Board, assets: &Assets<'_>) -> io::Resul
     output.write("rustfmt.toml", assets.get("rustfmt.toml")?)?;
     output.write("clippy.toml", assets.get("clippy.toml")?)?;
     xtask(output, false)?;
+    let mut kernels = Vec::with_capacity(board.cores.len());
+    let mut kernel_sources = Vec::with_capacity(board.cores.len());
+    for (index, core) in board.cores.iter().enumerate() {
+        let model = core.core_group().model;
+        let (bin, path) = if board.cores.len() == 1 {
+            ("kernel".to_owned(), "kernel/src/main.rs".to_owned())
+        } else {
+            let model_name = model.to_string();
+            let suffix = model_name.strip_prefix("cortex-").unwrap_or(&model_name);
+            let group =
+                if board.cores.iter().filter(|other| other.core_group().model == model).count() > 1
+                {
+                    format!("{suffix}-{index}")
+                } else {
+                    suffix.to_owned()
+                };
+            let bin = format!("kernel-{group}");
+            let path = format!("kernel/src/bin/{bin}.rs");
+            (bin, path)
+        };
+        let target = kernel_target(output, core, &format!("{}-{bin}", board.spec.name))?;
+        output.write(&path, &format!("{KERNEL}\n{}", board.kernel_source(core, false)))?;
+        kernels.push((bin, target));
+        kernel_sources.push(path);
+    }
+    output.write("loader/src/main.rs", &format!("{LOADER}\n{}", board.loader_source(false)))?;
+    let loader = loader_target(output, board, board.spec.name)?;
+    let user = user_target(output, board, board.spec.name)?;
+    output.write("xtask/src/targets.rs", &target_source(board, &kernels, &loader, &user))?;
     for name in ["root", "apps"] {
         output.write(
             &format!("user/{name}/Cargo.toml"),
@@ -391,17 +410,41 @@ fn project(output: &Output<'_>, board: &Board, assets: &Assets<'_>) -> io::Resul
     {
         output.write(entry, USER)?;
     }
-    output.write(
-        "README.md",
-        &include_str!("../templates/project.md").replace("@TARGET@", board.qemu.target.name),
-    )
+    let kernel_sources =
+        kernel_sources.iter().map(|path| format!("- `{path}`")).collect::<Vec<_>>().join("\n");
+    let readme = include_str!("../templates/project.md")
+        .replace("@TARGET@", board.spec.name)
+        .replace("@LOADER_TARGET@", cargo::target_name(&loader.target))
+        .replace("@KERNEL_SOURCES@", &kernel_sources)
+        .replace(
+            "@BOARD_NOTES@",
+            if board.spec.name == TargetId::Rk3399.name() {
+                include_str!("../templates/rk3399.md")
+            } else {
+                ""
+            },
+        );
+    output.write("README.md", &readme)
 }
 
-fn target_source(board: &Board, targets: &[BuildTarget; 3]) -> String {
-    let mut source = String::from("//! 板型构建计划。\n");
-    for (name, BuildTarget { target, flags }) in
-        ["KERNEL", "LOADER", "USER"].into_iter().zip(targets)
-    {
+fn target_source(
+    board: &Board,
+    kernels: &[(String, BuildTarget)],
+    loader: &BuildTarget,
+    user: &BuildTarget,
+) -> String {
+    let mut source = String::from(
+        "//! 板型构建计划。\n\npub(crate) struct KernelTarget {\n    pub(crate) bin: &'static str,\n    pub(crate) target: &'static str,\n    pub(crate) flags: &'static [&'static str],\n}\n\npub(crate) const KERNELS: &[KernelTarget] = &[\n",
+    );
+    for (bin, BuildTarget { target, flags }) in kernels {
+        writeln!(
+            source,
+            "    KernelTarget {{ bin: {bin:?}, target: {target:?}, flags: &{flags:?} }},"
+        )
+        .unwrap();
+    }
+    source.push_str("];\n");
+    for (name, BuildTarget { target, flags }) in [("LOADER", loader), ("USER", user)] {
         writeln!(source, "\npub(crate) const {name}_TARGET: &str = {target:?};").unwrap();
         writeln!(source, "pub(crate) const {name}_RUSTFLAGS: &[&str] = &[").unwrap();
         for flag in flags {
@@ -409,7 +452,8 @@ fn target_source(board: &Board, targets: &[BuildTarget; 3]) -> String {
         }
         source.push_str("];\n");
     }
-    writeln!(source, "\npub(crate) const CPU_COUNT: usize = {};", board.cpus.len()).unwrap();
+    let cpu_groups = board.spec.cpus.iter().map(|cpu| cpu.core_group).collect::<Vec<_>>();
+    writeln!(source, "\npub(crate) const CPU_GROUPS: &[usize] = &{cpu_groups:?};").unwrap();
     writeln!(source, "\npub(crate) const APP_PACKAGE_LIMIT: u64 = {PROJECT_APP_RAM};").unwrap();
     source
 }
