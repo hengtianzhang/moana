@@ -25,7 +25,11 @@ pub(super) fn check<C: KernelConfig>() -> Result<()> {
 fn check_fp_asimd_and_gicv3_interface<C: KernelConfig>() -> Result<()> {
     let pfr0 = Pfr0::read();
     // 用户 ABI 要求基础 FP 和 ASIMD。
-    let valid = pfr0.has_fp && pfr0.has_asimd && (!C::CPU_CAP.has_gicv3 || pfr0.has_gicv3);
+    let valid = pfr0.has_fp()
+        && pfr0.has_asimd()
+        && (!C::CPU_CAP.has_fphp || pfr0.has_fphp())
+        && (!C::CPU_CAP.has_asimdhp || pfr0.has_asimdhp())
+        && (!C::CPU_CAP.has_gicv3 || pfr0.has_gicv3());
     valid.then_some(()).ok_or(KernelBootStatus::CPU_CAP_MISMATCH)
 }
 

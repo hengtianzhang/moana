@@ -370,6 +370,8 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::Sha2
                     | Capability::Crc32
                     | Capability::Atomics
+                    | Capability::Fphp
+                    | Capability::Asimdhp
                     | Capability::Gicv3
                     | Capability::GicPrioMasking
                     | Capability::GicRelaxedSync

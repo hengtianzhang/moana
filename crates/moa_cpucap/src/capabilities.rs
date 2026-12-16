@@ -116,10 +116,10 @@ capabilities! {
     Crc32(has_crc32, hwcap = 7, when_enabled),
     /// `LSE` 原子指令
     Atomics(has_atomics, hwcap = 8, when_enabled),
-    /// 标量半精度浮点
-    Fphp(has_fphp, hwcap = 9),
-    /// `SIMD` 半精度浮点
-    Asimdhp(has_asimdhp, hwcap = 10),
+    /// `AArch64` 用户态标量半精度浮点算术。向量半精度算术由 `Asimdhp` 通告。
+    Fphp(has_fphp, hwcap = 9, when_enabled),
+    /// `AArch64` 用户态 `Advanced SIMD` 半精度浮点算术。
+    Asimdhp(has_asimdhp, hwcap = 10, when_enabled),
     /// `SIMD` 舍入倍乘累加
     Asimdrdm(has_asimdrdm, hwcap = 12),
     /// `JavaScript` 语义浮点到整数转换

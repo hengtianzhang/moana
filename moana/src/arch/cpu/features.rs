@@ -5,22 +5,43 @@ use moa_types::newtype;
 
 use crate::arch::regs;
 
-/// `ID_AA64PFR0_EL1` 报告的处理器能力。
-pub(crate) struct Pfr0 {
-    pub(crate) has_fp: bool,
-    pub(crate) has_asimd: bool,
-    pub(crate) has_gicv3: bool,
+newtype! {
+    /// `ID_AA64PFR0_EL1` 报告的处理器能力。
+    pub(crate) struct Pfr0(u64);
 }
 
 impl Pfr0 {
     #[inline]
     pub(crate) fn read() -> Self {
-        let pfr0 = regs::id_aa64pfr0_el1();
-        Self {
-            has_fp: matches!((pfr0 >> 16) & 0xf, 0 | 1),
-            has_asimd: matches!((pfr0 >> 20) & 0xf, 0 | 1),
-            has_gicv3: matches!((pfr0 >> 24) & 0xf, 1 | 3),
-        }
+        Self::from(regs::id_aa64pfr0_el1())
+    }
+
+    pub(crate) const fn has_fp(self) -> bool {
+        matches!(self.fp(), 0 | 1)
+    }
+
+    pub(crate) const fn has_fphp(self) -> bool {
+        self.fp() == 1
+    }
+
+    pub(crate) const fn has_asimd(self) -> bool {
+        matches!(self.asimd(), 0 | 1)
+    }
+
+    pub(crate) const fn has_asimdhp(self) -> bool {
+        self.asimd() == 1
+    }
+
+    pub(crate) const fn has_gicv3(self) -> bool {
+        matches!((self.value() >> 24) & 0xf, 1 | 3)
+    }
+
+    const fn fp(self) -> u64 {
+        (self.value() >> 16) & 0xf
+    }
+
+    const fn asimd(self) -> u64 {
+        (self.value() >> 20) & 0xf
     }
 }
 
@@ -143,7 +164,24 @@ impl Ctr {
 
 #[cfg(test)]
 mod tests {
-    use super::Isar0;
+    use super::{Isar0, Pfr0};
+
+    #[test]
+    fn scalar_and_vector_half_precision_follow_their_own_fields() {
+        for (fp, asimd, expected) in [
+            (0, 0, (false, false)),
+            (1, 0, (true, false)),
+            (0, 1, (false, true)),
+            (1, 1, (true, true)),
+            (0xf, 1, (false, true)),
+            (1, 0xf, (true, false)),
+        ] {
+            let pfr0 = Pfr0::from((fp << 16) | (asimd << 20));
+            assert_eq!(pfr0.has_fp(), fp != 0xf);
+            assert_eq!(pfr0.has_asimd(), asimd != 0xf);
+            assert_eq!((pfr0.has_fphp(), pfr0.has_asimdhp()), expected);
+        }
+    }
 
     #[test]
     fn sha_extensions_follow_their_own_fields() {

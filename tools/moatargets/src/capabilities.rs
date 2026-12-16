@@ -329,7 +329,7 @@ Atomics => CapabilityDef { id: "features.atomics", status: Status::Implemented,
 // HWCAP_FPHP
 //
 // hardware:
-// 逐核核验：ID_AA64PFR0_EL1.FP 为 0b0001；其他编码须按规范确认。
+// 启动时逐核核验 ID_AA64PFR0_EL1.FP == 0b0001。
 // 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
 //
 //
@@ -339,22 +339,20 @@ Atomics => CapabilityDef { id: "features.atomics", status: Status::Implemented,
 //
 //
 // kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
+// 使用 CPU_CAP.has_fphp 校验硬件，根任务启动信息通过 HWCAP_FPHP 通告。
+// 线程复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复。普通内核代码保持 softfloat。
 //
 //
 // user:
 // 使用标量半精度浮点运算；核对舍入、非正规数和异常行为，不能把基础 FP 支持当成 FP16 运算支持。
-Fphp => CapabilityDef { id: "features.fphp", status: Status::Unimplemented,
- requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FPHP"), user: Implementation::constant("FPSIMD_FPHP") },
+Fphp => CapabilityDef { id: "features.fphp", status: Status::Implemented,
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hwcap:
 // HWCAP_ASIMDHP
 //
 // hardware:
-// 逐核核验：ID_AA64PFR0_EL1.AdvSIMD 为 0b0001；其他编码须按规范确认。
+// 启动时逐核核验 ID_AA64PFR0_EL1.AdvSIMD == 0b0001。
 // 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
 //
 //
@@ -364,16 +362,14 @@ Fphp => CapabilityDef { id: "features.fphp", status: Status::Unimplemented,
 //
 //
 // kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
+// 使用 CPU_CAP.has_asimdhp 校验硬件，根任务启动信息通过 HWCAP_ASIMDHP 通告。
+// 线程复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复。普通内核代码保持 softfloat。
 //
 //
 // user:
 // 使用半精度浮点向量运算；每个 lane 的精度、舍入及异常行为遵循 FP16 指令定义。
-Asimdhp => CapabilityDef { id: "features.asimdhp", status: Status::Unimplemented,
- requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_ASIMDHP"), user: Implementation::constant("FPSIMD_ASIMDHP") },
+Asimdhp => CapabilityDef { id: "features.asimdhp", status: Status::Implemented,
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hwcap:
 // HWCAP_ASIMDRDM
