@@ -79,6 +79,9 @@ cfg_select! {
         2:
             ldp x2, x3, [x2, #16 * 1]
             eret
+            "#,
+            moa_barrier::sls_barrier_asm!(),
+            r#"
         .size __return_to_ipc, . - __return_to_ipc
         .size __return_to_user, . - __return_to_user
 
@@ -181,6 +184,7 @@ pub(super) unsafe fn return_to_current(current: *mut Tcb) -> ! {
                     restore_x6_to_x29!(),
                     "ldp x2, x3, [sp, #16 * 1]",
                     "eret",
+                    moa_barrier::sls_barrier_asm!(),
                     frame = in(reg) &raw mut (*current).frame,
                     LR = const TrapFrame::LR,
                     options(noreturn),

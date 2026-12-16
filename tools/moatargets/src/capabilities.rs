@@ -21,20 +21,33 @@ pub struct Implementation {
     pub target_features: &'static [&'static str],
     /// 通过 Rust 目标规范启用的 LLVM 后端特性。
     pub target_spec_features: &'static [&'static str],
+    /// 编译目标镜像及其依赖时设置的 Rust `cfg`。
+    pub compile_cfgs: &'static [&'static str],
     /// 最终 `ELF` 必须应用的链接修复。
     pub linker_fixes: &'static [&'static str],
 }
 
 impl Implementation {
     /// 没有配置常量、指令集开关和链接修复的一侧。
-    pub const NONE: Self =
-        Self { constant: None, target_features: &[], target_spec_features: &[], linker_fixes: &[] };
+    pub const NONE: Self = Self {
+        constant: None,
+        target_features: &[],
+        target_spec_features: &[],
+        compile_cfgs: &[],
+        linker_fixes: &[],
+    };
 
     /// 只声明配置常量名的一侧。
     pub const fn constant(name: &'static str) -> Self {
         Self { constant: Some(name), ..Self::NONE }
     }
 }
+
+const SLS_IMPLEMENTATION: Implementation = Implementation {
+    target_spec_features: &["+harden-sls-retbr", "+harden-sls-blr"],
+    compile_cfgs: &["moa_harden_sls"],
+    ..Implementation::NONE
+};
 
 /// 能力、勘误或安全缓解的依赖信息。
 #[derive(Clone, Copy, Debug)]
@@ -4428,32 +4441,11 @@ MitigationV4 => CapabilityDef { id: "mitigations.v4", status: Status::Implemente
 MitigationBhb => CapabilityDef { id: "mitigations.bhb", status: Status::Unimplemented,
  requires: &[Capability::MitigationV2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MITIGATION_BHB"), user: Implementation::NONE },
 
-// affected:
-// 按芯片资料判断相关返回及间接分支的推测行为；需要覆盖内核和用户代码，不能仅凭 CSV2、
-// SSBS 或 BTI 判定已缓解。
-// LLVM 的 harden-sls-retbr 针对 RET/BR，harden-sls-blr 针对 BLR；它们不是所有控制转移的通用修复。
-// 手写 ERET 等异常入口/返回序列不会因普通函数的代码生成开关自动修复，须按硬件要求单独审查。
-//
-//
 // compiler:
-// 对于 -Ctarget-feature=+harden-sls-retbr,+harden-sls-blr，
-// 当前工具链报 unknown and unstable feature 警告。
-// 两种目标的探针均可生成 RET 后的 DSB SY/ISB 及 BLR 替代跳板，
-// 但这不能作为可无警告接入构建的参数承诺。
-// 不压制警告，也不把候选开关放入可输出字段；待确认受支持的入口及最终链接结果后再定义强制编译参数。
-//
-//
-// kernel:
-// 经核验的工具链对内核及其目标依赖统一执行 SLS 硬化；启动汇编、异常返回和内联汇编分别补齐所需序列。
-// 检查最终 ELF 的屏障与间接调用跳板，不能只检查普通 Rust 函数或 cfg 是否存在。
-// 硬化会增加代码体积、指令缓存压力及部分调用开销；尚未确认可用的构建入口，
-// 因此暂不输出参数或分配替代它的 cfg。
-//
-//
-// user:
-// 所有用户程序及其依赖执行相同的编译器硬化，手写汇编和预编译输入另行核验；
-// 只处理内核不能修复用户代码。
-// 最终链接须正确保留和解析编译器生成的跳板，静态库及 LTO 产物也须检查最终机器码。
-MitigationSls => CapabilityDef { id: "mitigations.sls", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
+// 通过 Rust 目标规范为 RET、BR 和 BLR 启用 LLVM 的 SLS 缓解。
+// 编译器在间接跳转和返回后生成屏障，并将间接调用改为经带屏障的跳板执行。
+// 目标 cfg 同时为 Moana 的手写间接跳转和返回启用 DSB SY、ISB。
+// 加载器、内核、用户镜像及其目标依赖采用同一规则。外部预编译代码须已经硬化。
+MitigationSls => CapabilityDef { id: "mitigations.sls", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: SLS_IMPLEMENTATION, user: SLS_IMPLEMENTATION },
 }

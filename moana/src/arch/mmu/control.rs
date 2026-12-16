@@ -72,6 +72,7 @@ pub(crate) unsafe fn install_kernel_mmu(pgd: PhysAddr, offset: u64) {
                     "adr {addr}, 2f",
                     "sub {addr}, {addr}, {offset}",
                     "br {addr}",
+                    moa_barrier::sls_barrier_asm!(),
                     "2:",
                     "dsb ishst",
                     "mrs {tcr}, tcr_el1",
@@ -89,6 +90,7 @@ pub(crate) unsafe fn install_kernel_mmu(pgd: PhysAddr, offset: u64) {
                     "adr {addr}, 3f",
                     "add {addr}, {addr}, {offset}",
                     "br {addr}",
+                    moa_barrier::sls_barrier_asm!(),
                     "3:",
                     // 已在新 TTBR1 中取指。先禁止低地址遍历，再清除本核缓存的恒等映射。
                     "orr {tcr}, {tcr}, #{EPD0}",

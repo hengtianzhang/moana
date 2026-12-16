@@ -16,9 +16,11 @@ use qsupport::{Setup, boot_info, counter, millis, tick_rate};
 
 const BASE: usize = usize::SZ_32M;
 
-// AArch64 的 movz w0, #imm 和 ret，共两条指令。
+// AArch64 指令编码。返回后放置屏障以阻断顺序推测执行。
 const MOVZ_W0: u32 = 0x5280_0000;
 const RET: u32 = 0xd65f_03c0;
+const DSB_SY: u32 = 0xd503_3f9f;
+const ISB: u32 = 0xd503_3fdf;
 const IMMEDIATE_SHIFT: u32 = 5;
 
 const FW_CFG_PA: u64 = 0x0902_0000;
@@ -103,6 +105,8 @@ unsafe fn demonstrate(setup: &mut Setup) {
         let code = data.cast::<u32>();
         code.write_volatile(MOVZ_W0 | (7 << IMMEDIATE_SHIFT));
         code.add(1).write_volatile(RET);
+        code.add(2).write_volatile(DSB_SY);
+        code.add(3).write_volatile(ISB);
         cap::page_unify_instruction(frame, 0, bytes).expect("Frame instruction unify");
         cap::page_map(frame, space, base, CapRights::READ, VmAttributes::DEFAULT)
             .expect("make code executable");
@@ -129,7 +133,7 @@ unsafe fn demonstrate(setup: &mut Setup) {
 unsafe fn execute() -> u32 {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
-            // SAFETY: 调用者已安装两条已同步的指令，它们符合无参返回 u32 的调用约定。
+            // SAFETY: 调用者已安装并同步符合无参返回 u32 调用约定的指令。
             let function = unsafe { core::mem::transmute::<usize, fn() -> u32>(BASE) };
             function()
         }

@@ -529,6 +529,9 @@ fn image_rustflags(
             features.into_iter().map(|(name, sign)| format!("{sign}{name}")).collect();
         flags.push(format!("-Ctarget-feature={}", features.join(",")));
     }
+    let cfgs: BTreeSet<_> =
+        implementations.clone().flat_map(|item| item.compile_cfgs.iter().copied()).collect();
+    flags.extend(cfgs.into_iter().map(|cfg| format!("--cfg={cfg}")));
     let linker_fixes: BTreeSet<_> =
         implementations.flat_map(|item| item.linker_fixes.iter().copied()).collect();
     flags.extend(linker_fixes.into_iter().map(|fix| format!("-Clink-arg=--fix-{fix}")));

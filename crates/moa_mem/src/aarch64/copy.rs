@@ -6,6 +6,7 @@
 // Source: https://github.com/ARM-software/optimized-routines/blob/afd6244a1f8d9229/string/aarch64/memcpy.S
 
 core::arch::global_asm!(
+    concat!(".macro moa_ret\nret\n", moa_barrier::sls_barrier_asm!(), "\n.endm"),
     r#"
 .section .text.moa_mem_memcpy, "ax", %progbits
 .p2align 4
@@ -29,7 +30,7 @@ memmove:
     ldp x12, x13, [x4, -16]
     stp x6, x7, [x0]
     stp x12, x13, [x5, -16]
-    ret
+    moa_ret
 
     // 8 至 15 字节用首尾两个 8 字节块，写入前先读完。
 .L_memcpy_copy16:
@@ -38,7 +39,7 @@ memmove:
     ldr x7, [x4, -8]
     str x6, [x0]
     str x7, [x5, -8]
-    ret
+    moa_ret
 
     .p2align 3
 
@@ -49,7 +50,7 @@ memmove:
     ldr w8, [x4, -4]
     str w6, [x0]
     str w8, [x5, -4]
-    ret
+    moa_ret
 
     // 最多 3 字节，用首、中、尾字节覆盖整个范围。
 .L_memcpy_copy4:
@@ -62,7 +63,7 @@ memmove:
     strb w8, [x0, x14]
     strb w10, [x5, -1]
 .L_memcpy_copy0:
-    ret
+    moa_ret
 
     .p2align 4
 
@@ -78,7 +79,7 @@ memmove:
     stp x8, x9, [x0, 16]
     stp x10, x11, [x5, -32]
     stp x12, x13, [x5, -16]
-    ret
+    moa_ret
 
     .p2align 4
 
@@ -98,7 +99,7 @@ memmove:
     stp x16, x17, [x0, 48]
     stp x10, x11, [x5, -32]
     stp x12, x13, [x5, -16]
-    ret
+    moa_ret
 
     .p2align 4
 
@@ -150,7 +151,7 @@ memmove:
     stp x6, x7, [x5, -48]
     stp x8, x9, [x5, -32]
     stp x10, x11, [x5, -16]
-    ret
+    moa_ret
 
     .p2align 4
 
@@ -195,10 +196,11 @@ memmove:
     stp x6, x7, [x0, 32]
     stp x8, x9, [x0, 16]
     stp x10, x11, [x0]
-    ret
+    moa_ret
 
 .size memcpy, .-memcpy
 .size memmove, .-memmove
 "#,
+    ".purgem moa_ret",
     options(raw),
 );

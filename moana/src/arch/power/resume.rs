@@ -142,6 +142,7 @@ cfg_select! {
                 add sp, sp, #{FRAME_BYTES}
                 ret
             ",
+                moa_barrier::sls_barrier_asm!(),
                 HVC = const HVC as u8,
                 FRAME_BYTES = const size_of::<ResumeFrame>(),
                 X21 = const offset_of!(ResumeFrame, x21_x22),
@@ -179,6 +180,9 @@ cfg_select! {
                     adr x9, 3f
                     msr elr_el2, x9
                     eret
+                    ",
+                    moa_barrier::sls_barrier_asm!(),
+                    r"
                 3:  msr spsel, #1
                     mrs x9, id_aa64dfr0_el1
                     ubfx x9, x9, #8, #4
@@ -204,6 +208,9 @@ cfg_select! {
                     msr sctlr_el1, x14
                     isb
                     br x10
+                    ",
+                    moa_barrier::sls_barrier_asm!(),
+                    r"
                     // 启用 MMU 后跳到链接虚址。固件在各核不同的物理地址执行同一镜像。
                     .balign 8
                 5:  .quad 6f
@@ -241,6 +248,7 @@ cfg_select! {
                     ldp x19, x20, [sp], #{FRAME_BYTES}
                     ret
                 ",
+                    moa_barrier::sls_barrier_asm!(),
                     context = sym KERNEL,
                     RESUME_OFFSET = const offset_of!(KernelState, power.resume),
                     FRAME_BYTES = const size_of::<ResumeFrame>(),

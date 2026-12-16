@@ -6,6 +6,7 @@
 // Source: https://github.com/ARM-software/optimized-routines/blob/414526d7a12976a70f882082ed25d8c8752fea35/string/aarch64/memset-scalar.S
 
 core::arch::global_asm!(
+    concat!(".macro moa_ret\nret\n", moa_barrier::sls_barrier_asm!(), "\n.endm"),
     r#"
 .section .text.moa_mem_memset, "ax", %progbits
 .p2align 4
@@ -36,7 +37,7 @@ memset:
     stp x1, x1, [x3]
     stp x1, x1, [x5, -16]
     stp x1, x1, [x4, -16]
-    ret
+    moa_ret
 
     .p2align 4
     // 短块用范围内的重叠存储覆盖首尾。
@@ -51,7 +52,7 @@ memset:
     str w1, [x0, x3, lsl 2]
     str w1, [x5, -4]
     str w1, [x4, -4]
-    ret
+    moa_ret
 
 1:
     cbz x2, 2f
@@ -60,7 +61,7 @@ memset:
     strb w1, [x0, x3]
     strb w1, [x4, -1]
 2:
-    ret
+    moa_ret
 
     .p2align 4
     // 65 至 128 字节用首尾各 64 字节覆盖。
@@ -77,7 +78,7 @@ memset:
     stp x1, x1, [x4, -48]
     stp x1, x1, [x4, -32]
     stp x1, x1, [x4, -16]
-    ret
+    moa_ret
 
     .p2align 4
     // 足够长的零填充可用 64 字节的 DC ZVA，首尾用普通存储。
@@ -121,7 +122,7 @@ memset:
     dc zva, x3
 
 .L_memset_done:
-    ret
+    moa_ret
 
     .p2align 3
     // 普通长路径每轮写入 64 字节，最后从末尾覆盖尾段。
@@ -144,8 +145,9 @@ memset:
     stp x1, x1, [x4, -48]
     stp x1, x1, [x4, -32]
     stp x1, x1, [x4, -16]
-    ret
+    moa_ret
 .size memset, .-memset
 "#,
+    ".purgem moa_ret",
     options(raw),
 );

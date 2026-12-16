@@ -172,8 +172,17 @@ fn try_write(address: u64) -> ! {
 fn try_execute(address: u64) -> ! {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
+            use moana_std::moa::barrier;
+
             // SAFETY: 根线程保持目标页映射并捕捉该跳转引发的权限异常。
-            unsafe { core::arch::asm!("br {target}", target = in(reg) address, options(noreturn)) }
+            unsafe {
+                core::arch::asm!(
+                    "br {target}",
+                    barrier::sls_barrier_asm!(),
+                    target = in(reg) address,
+                    options(noreturn),
+                )
+            }
         }
         _ => { let _ = address; unreachable!() }
     }

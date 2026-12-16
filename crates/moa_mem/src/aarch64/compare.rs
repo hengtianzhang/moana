@@ -6,6 +6,7 @@
 // Source: https://github.com/ARM-software/optimized-routines/blob/e823e3abf5f89ecb/string/aarch64/memcmp.S
 
 core::arch::global_asm!(
+    concat!(".macro moa_ret\nret\n", moa_barrier::sls_barrier_asm!(), "\n.endm"),
     r#"
 .section .text.moa_mem_memcmp, "ax", %progbits
 .p2align 4
@@ -86,7 +87,7 @@ bcmp:
 .L_memcmp_ret_eq:
     cset w0, ne
     cneg w0, w0, lo
-    ret
+    moa_ret
 
     .p2align 4
 
@@ -109,10 +110,11 @@ bcmp:
     ccmp w3, w5, 0, ne
     b.eq .L_memcmp_byte_loop
     sub w0, w3, w5
-    ret
+    moa_ret
 
 .size memcmp, .-memcmp
 .size bcmp, .-bcmp
 "#,
+    ".purgem moa_ret",
     little_endian = const cfg!(target_endian = "little") as u8,
 );

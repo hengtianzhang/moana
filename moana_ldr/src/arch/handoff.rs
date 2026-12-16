@@ -32,6 +32,7 @@ pub(crate) unsafe fn enter_kernel(launch: &KernelLaunch) -> ! {
                     "isb",
                     "mov x30, xzr",
                     "br x1",
+                    moa_barrier::sls_barrier_asm!(),
                     epd1 = const TCR_EPD1,
                     in("x0") launch.bootinfo,
                     in("x1") launch.entry,

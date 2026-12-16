@@ -25,7 +25,14 @@ fn default_panic(_: &PanicInfo<'_>) -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             // SAFETY: 目标地址未映射，跳转将产生取指故障，控制流不会返回此处。
-            unsafe { core::arch::asm!("mov x16, #0x0de0", "br x16", options(noreturn, nostack)) }
+            unsafe {
+                core::arch::asm!(
+                    "mov x16, #0x0de0",
+                    "br x16",
+                    moa_barrier::sls_barrier_asm!(),
+                    options(noreturn, nostack),
+                )
+            }
         }
         _ => { unreachable!() }
     }

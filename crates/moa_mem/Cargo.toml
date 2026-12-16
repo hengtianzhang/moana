@@ -8,5 +8,8 @@ rust-version.workspace = true
 repository.workspace = true
 description = "Moana 的 AArch64 裸机内存操作实现"
 
+[dependencies]
+moa_barrier.workspace = true
+
 [lints]
 workspace = true

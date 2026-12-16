@@ -72,6 +72,7 @@ quote = "1.0"
 syn = { version = "2.0", features = ["full"] }
 
 [workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(moa_harden_sls)"] }
 # 警告缺少文档
 missing_docs = "warn"
 # unsafe fn 内部也必须显式 unsafe {} 块

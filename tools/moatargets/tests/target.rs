@@ -208,7 +208,8 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
         assert!(!blockers.contains(&(group, Capability::GicRelaxedSync)));
         assert!(target.has(target.core_groups[group], Capability::ErratumRk3399Gic));
         assert!(!blockers.contains(&(group, Capability::ErratumRk3399Gic)));
-        assert!(blockers.contains(&(group, Capability::MitigationSls)));
+        assert!(target.has(target.core_groups[group], Capability::MitigationSls));
+        assert!(!blockers.contains(&(group, Capability::MitigationSls)));
     }
     assert_eq!(
         id.spec().build_plan().unwrap_err(),
@@ -391,6 +392,7 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::ErratumA53835769
                     | Capability::ErratumRk3399Gic
                     | Capability::MitigationV4
+                    | Capability::MitigationSls
                     | Capability::TlbRange
                     | Capability::CacheGeometry
             )

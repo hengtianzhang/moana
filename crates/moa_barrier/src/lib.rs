@@ -12,6 +12,17 @@
 
 use core::sync::atomic::{self, Ordering};
 
+/// 供手写 `AArch64` 汇编使用，紧跟间接跳转或返回，阻断顺序推测执行。
+#[macro_export]
+macro_rules! sls_barrier_asm {
+    () => {
+        ::core::cfg_select! {
+            all(target_arch = "aarch64", target_os = "none", moa_harden_sls) => { "dsb sy\nisb" }
+            _ => { "" }
+        }
+    };
+}
+
 /// 自旋等待中的处理器提示，不调用调度器或阻塞当前线程。
 ///
 /// # Panics
