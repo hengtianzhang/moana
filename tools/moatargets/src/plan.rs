@@ -591,8 +591,10 @@ mod tests {
                 ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
             },
             CoreGroup {
-                enable: &[Capability::Crc32, Capability::GicPrioMasking],
-                ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
+                enable: &[Capability::Crc32, Capability::Fphp],
+                kernel_codegen: &[Codegen::Crc],
+                user_codegen: &[Codegen::Crc],
+                ..TargetId::QemuVirtCortexA76.spec().core_groups[0]
             },
         ];
         let mut target = TargetId::QemuVirtCortexA72.spec();
@@ -600,14 +602,10 @@ mod tests {
         target.core_groups = CORE_GROUPS;
         target.cpus = TWO_GROUP_CPUS;
         target.validate().unwrap();
-        assert!(
-            target
-                .unimplemented_capabilities()
-                .any(|entry| entry == (1, Capability::GicPrioMasking))
-        );
+        assert!(target.unimplemented_capabilities().any(|entry| entry == (1, Capability::Fphp)));
         assert_eq!(
             BuildPlan::new(&target).unwrap_err(),
-            ConfigError::Unimplemented(Capability::GicPrioMasking)
+            ConfigError::Unimplemented(Capability::Fphp)
         );
     }
 

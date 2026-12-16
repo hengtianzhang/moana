@@ -173,7 +173,7 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
     }
 
     let blockers: Vec<_> = target.unimplemented_capabilities().collect();
-    assert_eq!(blockers.first(), Some(&(0, Capability::GicPrioMasking)));
+    assert_eq!(blockers.first(), Some(&(0, Capability::Erratum843419)));
     for capability in [Capability::Erratum843419, Capability::ErratumA53835769] {
         assert!(blockers.contains(&(0, capability)));
         assert!(!blockers.contains(&(1, capability)));
@@ -183,14 +183,16 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
     for group in 0..2 {
         assert!(target.has(target.core_groups[group], Capability::Evtstrm));
         assert!(!blockers.contains(&(group, Capability::Evtstrm)));
-        assert!(blockers.contains(&(group, Capability::GicPrioMasking)));
-        assert!(blockers.contains(&(group, Capability::GicRelaxedSync)));
+        assert!(target.has(target.core_groups[group], Capability::GicPrioMasking));
+        assert!(!blockers.contains(&(group, Capability::GicPrioMasking)));
+        assert!(target.has(target.core_groups[group], Capability::GicRelaxedSync));
+        assert!(!blockers.contains(&(group, Capability::GicRelaxedSync)));
         assert!(blockers.contains(&(group, Capability::ErratumRk3399Gic)));
         assert!(blockers.contains(&(group, Capability::MitigationSls)));
     }
     assert_eq!(
         id.spec().build_plan().unwrap_err(),
-        ConfigError::Unimplemented(Capability::GicPrioMasking)
+        ConfigError::Unimplemented(Capability::Erratum843419)
     );
 }
 
@@ -369,6 +371,8 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::Crc32
                     | Capability::Atomics
                     | Capability::Gicv3
+                    | Capability::GicPrioMasking
+                    | Capability::GicRelaxedSync
                     | Capability::CacheDic
                     | Capability::CacheIdc
                     | Capability::TlbRange

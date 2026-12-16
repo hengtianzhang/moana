@@ -348,9 +348,11 @@ capabilities! {
     Gicv3(has_gicv3),
     /// `GICv5` `CPU` `interface`
     Gicv5(has_gicv5),
-    /// 用 `GIC` 优先级屏蔽中断
+    /// `GICv3` 提供本核中断优先级门槛 `ICC_PMR_EL1`。
+    /// Moana 的 IRQ 使用相同优先级，内核通过 `DAIF.I` 屏蔽 IRQ。
     GicPrioMasking(has_gic_prio_masking),
-    /// `GIC` 优先级变化后的同步优化
+    /// `PMHE=0` 时放宽 PMR 门槛无需专用的全系统屏障。
+    /// Moana 通过 `DAIF.I` 屏蔽 IRQ，现有路径无需单独优化。
     GicRelaxedSync(has_gic_relaxed_sync),
     /// 52 位地址及新页表编码
     Lpa2(has_lpa2),

@@ -23,8 +23,8 @@ const CPUS: &[Cpu] = &[
 /// Cortex-A53 r0p3 及更新修订依赖固件在复位时应用 855873 规避。
 /// [TF-A RK3399 构建配置]默认启用该规避。
 ///
-/// GIC 优先级屏蔽依赖固件提供可用的安全配置，参见 [Linux RK3399 规避]。
-/// 同步优化只在优先级屏蔽生效且 `ICC_CTLR_EL1.PMHE=0` 时使用。
+/// 内核使用同优先级 IRQ，并以 `DAIF.I` 屏蔽 IRQ。
+/// GIC 安全配置仍须核对，参见 [Linux RK3399 规避]。
 ///
 /// [Linux 设备树]: https://github.com/torvalds/linux/blob/v7.0/arch/arm64/boot/dts/rockchip/rk3399-base.dtsi
 /// [Linux RK3399 规避]: https://github.com/torvalds/linux/blob/v7.0/drivers/irqchip/irq-gic-v3.c#L168-L190

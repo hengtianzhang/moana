@@ -3351,43 +3351,42 @@ Gicv5 => CapabilityDef { id: "features.gicv5", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GICV5"), user: Implementation::NONE },
 
 // hardware:
-// 检查 GIC 优先级屏蔽寄存器的有效位、安全状态映射和 CPU interface 权限；这是一种内核中断策略，
-// 不是独立 ISA。
+// GICv3 CPU 接口通过 ICC_PMR_EL1 设置本核的中断优先级门槛。
 //
 //
 // compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
+// 本项无需额外的编译选项或配置常量。
 //
 //
 // kernel:
-// 使用 ICC_PMR_EL1 管理屏蔽级别，在嵌套异常和返回时恢复；
-// 明确与 DAIF 的配合以及伪 NMI 允许的上下文。
+// Moana 为所管理的 IRQ 使用相同优先级，内核执行期间通过 DAIF.I 屏蔽 IRQ。
+// 长操作在显式抢占点检查待处理中断。内核不允许中断嵌套，无需动态调整 PMR。
+// 现有 GICv3 路径在启动时设置 PMR，并在电源状态转换时保存和恢复该寄存器。
 //
 //
 // user:
-// 用户无需配置；该策略影响中断延迟及内核可抢占区间。
-GicPrioMasking => CapabilityDef { id: "features.gic_prio_masking", status: Status::Unimplemented,
- requires: &[Capability::Gicv3], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GIC_PRIO_MASKING"), user: Implementation::NONE },
+// 用户无需配置。
+GicPrioMasking => CapabilityDef { id: "features.gic_prio_masking", status: Status::Implemented,
+ requires: &[Capability::Gicv3], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hardware:
-// 在启用 GIC 优先级屏蔽后检查 ICC_CTLR_EL1.PMHE=0 及具体同步保证；
-// 未授权接口时不能为探测本项贸然访问寄存器。
+// ICC_CTLR_EL1.PMHE=0 时，GIC 不使用 PMR 作为中断分发提示。
+// 此时放宽 PMR 门槛无需为该写入单独执行 DSB SY。
 //
 //
 // compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
+// 本项无需额外的编译选项或配置常量。
 //
 //
 // kernel:
-// 仅在 PMR 同步条件成立时省略不必要的强同步，保留架构要求的屏障；验证中断屏蔽生效时刻和嵌套路径。
+// Moana 通过 DAIF.I 屏蔽 IRQ，PMR 只在 GICv3 初始化和电源恢复时写入。
+// 当前路径没有专用于 PMR 写入的 DSB SY。重分发器恢复所需的屏障照常执行。
 //
 //
 // user:
-// 用户无需配置；由内核在保持中断语义的前提下减少屏障开销。
-GicRelaxedSync => CapabilityDef { id: "features.gic_relaxed_sync", status: Status::Unimplemented,
- requires: &[Capability::GicPrioMasking], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GIC_RELAXED_SYNC"), user: Implementation::NONE },
+// 用户无需配置。
+GicRelaxedSync => CapabilityDef { id: "features.gic_relaxed_sync", status: Status::Implemented,
+ requires: &[Capability::GicPrioMasking], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hardware:
 // 按所选 4 KiB/16 KiB 页粒度检查 ID_AA64MMFR0_EL1.TGran4/TGran16 的 LPA2 编码，
