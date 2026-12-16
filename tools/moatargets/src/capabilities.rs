@@ -3747,21 +3747,18 @@ Erratum832075 => CapabilityDef { id: "errata.832075", status: Status::Unimplemen
 // Cortex-A53 r0p0–r0p4；r0p4 且 REVIDR bit8 已标明修复者例外。Brahma-B53 r0p0。
 //
 // compiler:
-// ld.lld/GNU ld 对应 --fix-cortex-a53-843419；通过 cc 驱动链接时使用 -Wl,--fix-cortex-a53-843419。
-// 构建入口核验实际链接器支持，并与目标内置参数去重；当前 aarch64-unknown-none 已带此修复，
-// softfloat 目标未带。
-// 修复以最终指令布局为依据；无需为相同功能额外定义内核 cfg。
+// 构建计划通过 linker_fixes 向最终 ELF 统一传入 --fix-cortex-a53-843419。
+// 固定工具链的 aarch64-unknown-none 目标自带该参数，LLD 将重复的启用参数视为同一开关。
 //
 //
 // kernel:
-// 内核最终 ELF 必须应用 ADRP 链接修复，覆盖启动代码与参与链接的库。
-// 链接脚本须容纳修复跳板，并通过最终反汇编核对；跳板可能增加代码体积和分支开销。
+// 受影响核心组的内核 ELF 应用链接规避，加载器按执行核心组的勘误并集应用。
+// 修复以最终指令布局为依据，跳板位于被修复指令所在的可执行输出段。
 //
 //
 // user:
-// 每个用户最终 ELF 同样应用链接修复；仅修复内核不能保护用户程序。
-// 预先链接好的 ELF 必须独立核验，不能由外层镜像链接自动补救。
-Erratum843419 => CapabilityDef { id: "errata.843419", status: Status::Unimplemented,
+// 每个用户 ELF 都在最终链接时应用修复。外部预链接的 ELF 须由其构建流程完成规避。
+Erratum843419 => CapabilityDef { id: "errata.843419", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { constant: None, target_features: &[], linker_fixes: &["cortex-a53-843419"] }, user: Implementation { constant: None, target_features: &[], linker_fixes: &["cortex-a53-843419"] } },
 
 // affected:

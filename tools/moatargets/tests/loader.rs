@@ -2,7 +2,7 @@
 
 use moatargets::{
     Capability, Codegen, ConfigError, ConstValue, CoreGroup, CoreParameters, Cpu, LoaderPlan,
-    Parameter, TargetId, TargetSpec,
+    Parameter, Scope, TargetId, TargetSpec,
 };
 
 const A53: CoreGroup = TargetId::QemuVirtCortexA53.spec().core_groups[0];
@@ -151,11 +151,17 @@ fn inherits_mandatory_linker_fixes_from_any_executing_group() {
     const GROUPS: &[CoreGroup] =
         &[CoreGroup { enable: &[Capability::Crc32, Capability::Erratum843419], ..A53 }, A76];
     let target = TargetSpec { core_groups: GROUPS, ..MIXED_TARGET };
-    assert_eq!(
-        target.loader_plan(&[0, 0x400]).unwrap_err(),
-        ConfigError::Unimplemented(Capability::Erratum843419)
-    );
-    target.loader_plan(&[0x400]).unwrap();
+    let fix = "-Clink-arg=--fix-cortex-a53-843419";
+    let shared = target.loader_plan(&[0, 0x400]).unwrap();
+    assert!(shared.rustflags().iter().any(|flag| flag == fix));
+    let a76_only = target.loader_plan(&[0x400]).unwrap();
+    assert!(a76_only.rustflags().iter().all(|flag| flag != fix));
+
+    for (index, core) in target.build_plan().unwrap().core_groups().enumerate() {
+        for scope in [Scope::Kernel, Scope::User] {
+            assert_eq!(core.rustflags(scope).iter().any(|flag| flag == fix), index == 0);
+        }
+    }
 }
 
 #[test]
