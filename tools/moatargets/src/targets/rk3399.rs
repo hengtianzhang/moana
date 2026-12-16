@@ -23,11 +23,12 @@ const CPUS: &[Cpu] = &[
 /// Cortex-A53 r0p3 及更新修订依赖固件在复位时应用 855873 规避。
 /// [TF-A RK3399 构建配置]默认启用该规避。
 ///
-/// 内核使用同优先级 IRQ，并以 `DAIF.I` 屏蔽 IRQ。
-/// GIC 安全配置仍须核对，参见 [Linux RK3399 规避]。
+/// [RK3399 的 GIC 集成]向非安全 EL1 暴露了安全寄存器视图。
+/// Moana 要求 GIC 在启动和恢复时处于单安全状态，即 `GICD_CTLR.DS=1`。
+/// 加载器在初始化 GIC 前校验该位。
 ///
 /// [Linux 设备树]: https://github.com/torvalds/linux/blob/v7.0/arch/arm64/boot/dts/rockchip/rk3399-base.dtsi
-/// [Linux RK3399 规避]: https://github.com/torvalds/linux/blob/v7.0/drivers/irqchip/irq-gic-v3.c#L168-L190
+/// [RK3399 的 GIC 集成]: https://github.com/torvalds/linux/blob/v7.0/drivers/irqchip/irq-gic-v3.c#L168-L190
 /// [TF-A 平台定义]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/plat/rockchip/rk3399/rk3399_def.h
 /// [TF-A Cortex-A72 实现]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/lib/cpus/aarch64/cortex_a72.S
 /// [TF-A RK3399 构建配置]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/plat/rockchip/rk3399/platform.mk

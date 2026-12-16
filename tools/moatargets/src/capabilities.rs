@@ -4305,11 +4305,10 @@ ErratumAsr8601001 => CapabilityDef { id: "errata.asr_8601001", status: Status::U
 // affected:
 // Rockchip RK3399；Linux 同时检查对应 GIC IIDR/mask 和 rockchip,rk3399 compatible。
 //
-// kernel:
-// 核验固件暴露的 Group0/安全状态和写权限，再选择允许的 DS 配置与中断处理路径。
-// 不能可靠提供优先级屏蔽时禁用相应策略，不对外承诺该路径的 NMI 能力；不得盲写安全寄存器。
-ErratumRk3399Gic => CapabilityDef { id: "errata.rk3399_gic", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_RK3399_GIC"), user: Implementation::NONE },
+// loader:
+// 在首次写入 GIC 寄存器之前要求 GICD_CTLR.DS=1，再走通用 GICv3 初始化。
+ErratumRk3399Gic => CapabilityDef { id: "errata.rk3399_gic", status: Status::Implemented,
+ requires: &[Capability::Gicv3], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // affected:
 // TF-A 匹配 Cortex-A53 r0p0–r0p4，其中 r0p2–r0p4 且 REVIDR bit7 置位者已修复。

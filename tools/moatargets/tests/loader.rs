@@ -147,6 +147,23 @@ fn merges_workarounds_from_any_executing_group() {
 }
 
 #[test]
+fn emits_rk3399_gic_erratum_for_every_cpu_in_a_shared_loader() {
+    const GROUPS: &[CoreGroup] =
+        &[CoreGroup { enable: &[Capability::ErratumRk3399Gic], ..A53 }, A76];
+    let target = TargetSpec {
+        core_groups: GROUPS,
+        cpus: MIXED_TARGET.cpus,
+        ..TargetId::QemuVirtCortexA76.spec()
+    };
+    for (cpus, enabled) in [(&[0, 0x400][..], true), (&[0x400][..], false)] {
+        let plan = target.loader_plan(cpus).unwrap();
+        let cpu_cap = plan.constants().iter().find(|item| item.name == "CPU_CAP").unwrap();
+        let ConstValue::CpuCap(cap) = &cpu_cap.value else { panic!("expected CpuCap") };
+        assert_eq!(cap.has_erratum_rk3399_gic, enabled);
+    }
+}
+
+#[test]
 fn inherits_mandatory_linker_fixes_from_any_executing_group() {
     const GROUPS: &[CoreGroup] =
         &[CoreGroup { enable: &[Capability::Crc32, Capability::Erratum843419], ..A53 }, A76];

@@ -30,6 +30,7 @@ const GICD_CTLR_RWP: u32 = 1 << 31;
 const GICD_CTLR_ARE_NS: u32 = 1 << 4;
 const GICD_CTLR_ENABLE_G1A: u32 = 1 << 1;
 const GICD_CTLR_ENABLE_G1: u32 = 1;
+const GICD_CTLR_DS: u32 = 1 << 6;
 const GICD_TYPER_RSS: u32 = 1 << 26;
 const GICD_TYPER_LINES_MASK: u32 = 0x1f;
 const GIC_PIDR2_ARCH_SHIFT: u32 = 4;
@@ -99,8 +100,17 @@ impl Irqchip for GicV3 {
                 "GICv3: unsupported distributor architecture {arch:#x}"
             );
 
+            let control = if const { C::CPU_CAP.has_erratum_rk3399_gic } {
+                let control = readl_relaxed(dist + GICD_CTLR);
+                assert!(control & GICD_CTLR_DS != 0, "RK3399: GICD_CTLR.DS must be 1");
+                // 关闭中断组时保留单安全状态和已启用的亲和性路由。
+                control & (GICD_CTLR_DS | GICD_CTLR_ARE_NS)
+            } else {
+                0
+            };
+
             // 关闭当前安全状态可见的中断组。RWP 清零后再修改共享中断配置。
-            writel_relaxed(dist + GICD_CTLR, 0);
+            writel_relaxed(dist + GICD_CTLR, control);
             wait_clear(dist + GICD_CTLR, GICD_CTLR_RWP, "GICD_CTLR.RWP");
 
             // ITLinesNumber 按 32 条中断计数，常规 INTID 的上限为 1019。
@@ -117,7 +127,10 @@ impl Irqchip for GicV3 {
             // ARE_NS 启用 IROUTER 的 affinity 路由。
             // 低两位涵盖单安全状态、非安全视图的 Group 1 使能位。
             // 仍由 ICENABLER 配置保持所有 SPI 禁用，板型路由稍后逐条写入。
-            writel(dist + GICD_CTLR, GICD_CTLR_ARE_NS | GICD_CTLR_ENABLE_G1A | GICD_CTLR_ENABLE_G1);
+            writel(
+                dist + GICD_CTLR,
+                control | GICD_CTLR_ARE_NS | GICD_CTLR_ENABLE_G1A | GICD_CTLR_ENABLE_G1,
+            );
             wait_clear(dist + GICD_CTLR, GICD_CTLR_RWP, "GICD_CTLR.RWP");
             self.dist.set(Distributor { base: dist, irqs });
             (arch, irq_count)

@@ -300,7 +300,8 @@ impl TargetSpec {
         let capabilities = self.loader_capabilities(&groups, has_common)?;
         let common_codegen = Codegen::infer(Scope::Kernel, has_common)?;
         let rustflags = loader_rustflags(self.build, &common_codegen, &capabilities)?;
-        let constants = boot_constants(&self, baseline, has_common);
+        let constants =
+            boot_constants(&self, baseline, |capability| capabilities.contains(&capability));
         Ok(LoaderPlan {
             target_triple: self.build.kernel.triple,
             common_codegen,
@@ -379,6 +380,7 @@ fn boot_constants(
         has_cache_idc: has(Capability::CacheIdc),
         has_crc32: has(Capability::Crc32),
         has_dcpop: has(Capability::Dcpop),
+        has_erratum_rk3399_gic: has(Capability::ErratumRk3399Gic),
         has_evtstrm: has(Capability::Evtstrm),
         has_fphp: has(Capability::Fphp),
         has_gicv3: has(Capability::Gicv3),
