@@ -20,6 +20,7 @@ const CPUS: &[Cpu] = &[
 /// CPU 拓扑、缓存行、GICv3、PSCI 通道、定时器及 PMU 中断参考 [Linux 设备树]。
 /// 系统计数器频率参考 [TF-A 平台定义]。
 /// Cortex-A72 的 Spectre-v4 和 BHB 缓解参考 [TF-A Cortex-A72 实现]。
+/// A72 的固件须通过 SMCCC 报告 Spectre-v4 已受保护，或提供 `ARCH_WORKAROUND_2`。
 /// Cortex-A53 r0p3 及更新修订依赖固件在复位时应用 855873 规避。
 /// [TF-A RK3399 构建配置]默认启用该规避。
 ///

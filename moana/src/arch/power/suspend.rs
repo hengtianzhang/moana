@@ -6,7 +6,7 @@ use moa_time::Tick;
 use moa_uapi::ErrorCode;
 
 use super::resume::{self, Resume};
-use crate::arch::{Timer, irq, timer};
+use crate::arch::{self, Timer, irq, timer};
 use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
 use crate::object::Tcb;
@@ -95,6 +95,10 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
             }
             paused = timer::counter() - before;
             if status == 1 {
+                // 重启的核须先恢复固件缓解，再继续处理内核和用户状态。
+                if arch::check_ssbd::<C>().is_err() {
+                    arch::__halt();
+                }
                 // 恢复入口已关闭 CNTV，与软件记录同步。
                 k.context.timer = Timer::new();
                 k.context.debug.reset();

@@ -68,6 +68,39 @@ impl PsciConduit {
     /// 调用者须在相应特权态满足该功能的电源、内存和入口约定。
     #[inline]
     pub unsafe fn invoke(self, function: PsciFunction, a: u64, b: u64, c: u64) -> i32 {
+        if matches!(function, PsciFunction::On | PsciFunction::Off | PsciFunction::Suspend) {
+            moa_barrier::system_complete();
+        }
+        // SAFETY: 调用方满足该 PSCI 功能的调用约定。
+        unsafe { self.call(function.value(), a, b, c) }
+    }
+
+    /// 为本核启用固件管理的 Speculative Store Bypass Disable。
+    /// 固件报告无需调用或本核不受影响时，也返回 `true`。
+    ///
+    /// # Safety
+    /// 调用者须使用板型指定的 SMCCC 通道，并确认本核由固件管理此缓解。
+    /// 由操作系统管理的 `FEAT_SSBS` 须使用相应的体系结构接口。
+    pub unsafe fn enable_firmware_ssbd(self) -> bool {
+        const ARCH_FEATURES: u32 = 0x8000_0001;
+        const ARCH_WORKAROUND_2: u32 = 0x8000_7fff;
+        const NOT_REQUIRED: i32 = -2;
+        const UNAFFECTED: i32 = 1;
+
+        // SAFETY: 调用方保证通道和缓解方式有效。
+        match unsafe { self.call(ARCH_FEATURES, u64::from(ARCH_WORKAROUND_2), 0, 0) } {
+            0 => {
+                // SAFETY: 查询确认支持 WA2，参数 1 请求启用缓解。
+                unsafe { self.call(ARCH_WORKAROUND_2, 1, 0, 0) };
+                true
+            },
+            NOT_REQUIRED | UNAFFECTED => true,
+            _ => false,
+        }
+    }
+
+    #[inline]
+    unsafe fn call(self, function: u32, a: u64, b: u64, c: u64) -> i32 {
         core::cfg_select! {
             all(target_arch = "aarch64", target_os = "none") => {
                 use core::arch::asm;
@@ -75,13 +108,10 @@ impl PsciConduit {
                 let result: i32;
                 macro_rules! invoke {
                     ($op:literal) => {
-                        unsafe { asm!($op, inlateout("w0") function.value() => result,
+                        unsafe { asm!($op, inlateout("w0") function => result,
                             inlateout("x1") a => _, inlateout("x2") b => _, inlateout("x3") c => _,
                             clobber_abi("C"), options(nostack)) }
                     };
-                }
-                if matches!(function, PsciFunction::On | PsciFunction::Off | PsciFunction::Suspend) {
-                    moa_barrier::system_complete();
                 }
                 match self {
                     Self::Hvc => invoke!("hvc #0"),

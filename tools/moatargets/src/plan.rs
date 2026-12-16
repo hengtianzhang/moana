@@ -385,6 +385,7 @@ fn boot_constants(
         has_fphp: has(Capability::Fphp),
         has_gicv3: has(Capability::Gicv3),
         has_lrcpc: has(Capability::Lrcpc),
+        has_mitigation_v4: has(Capability::MitigationV4),
         has_pan: has(Capability::Pan),
         has_pmuv3: has(Capability::Pmuv3),
         has_pmull: has(Capability::Pmull),

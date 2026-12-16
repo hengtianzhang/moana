@@ -4396,35 +4396,13 @@ MitigationV2 => CapabilityDef { id: "mitigations.v2", status: Status::Unimplemen
 MitigationV3a => CapabilityDef { id: "mitigations.v3a", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// affected:
-// 逐核核验型号/修订和 ID_AA64PFR1_EL1.SSBS；支持 SSBS 说明存在控制机制，不表示已经启用缓解。
-// 不支持硬件控制时，核验 SMCCC ARCH_FEATURES 对 ARCH_WORKAROUND_2 的返回值及固件实际行为。
-// 硬件 PSTATE 控制与用户直接读写 SSBS 的能力等级不同，
-// 本项不强制依赖提供 HWCAP_SSBS 的 features.ssbs。
-// 使用 SSBS 时还须核对 errata.3194386。受影响的目标须同时选择并落实该勘误。
-//
-//
-// compiler:
-// 本项不自动输出 +ssbs：该参数只允许相应指令编码，既不会设置 PSTATE，也不能替代固件方案。
-// 硬件控制由经核验的专用寄存器操作或汇编实现。
-//
-//
 // kernel:
-// 选中本项后，按平台约定为全部任务设置固定的 SSB 限制策略。
-// 硬件路径核验 SSBS 后设置 PSTATE.SSBS=0，并配置异常入口的 SCTLR_EL1.DSSBS=0；
-// 正确维护任务保存状态和返回状态。
-// 不能依赖用户遗留的 SSBS 值保护内核；受同步勘误影响的写入必须执行相应屏障。
-// 固件路径使用 ARCH_WORKAROUND_2 启用限制，按接口保证核对其跨入口、切换及恢复后的有效范围。
-// 启用限制可能降低推测访存性能；固件调用与屏障的频次和延迟须按实际路径评估。
-//
-//
-// user:
-// 普通用户程序通过内核配置获得相应运行状态，无需为本项设置 +ssbs。
-// 若硬件允许 EL0 直接修改 SSBS，用户仍能改变自身状态；固定内核策略不等于硬件禁止用户自行关闭。
-// 需进程内隔离的运行时须维持自己的限制状态，
-// 不能依赖 HWCAP_SSBS 的存在或内核恢复状态来覆盖整个用户执行过程。
-MitigationV4 => CapabilityDef { id: "mitigations.v4", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MITIGATION_V4"), user: Implementation::NONE },
+// 当前实现适用于由固件管理缓解的核心，例如 RK3399 的 Cortex-A72。
+// 启动和掉电恢复时查询 ARCH_WORKAROUND_2，接受由固件持续缓解或不受影响的核心，
+// 或调用固件启用并保持缓解。体系结构 SSBS 需单独实现 PSTATE 和返回状态的维护。
+// 任务切换保持该缓解，板型须在掉电退出时延中计入固件调用。
+MitigationV4 => CapabilityDef { id: "mitigations.v4", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // affected:
 // 逐核检查型号/修订、CSV2.3 的硬件保证、ID_AA64MMFR1_EL1.ECBHB 及 CLRBHB 指令能力。

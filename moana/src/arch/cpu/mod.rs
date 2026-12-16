@@ -16,7 +16,7 @@ pub(crate) use debug::{
     DebugControl, DebugRegisterState, INSTRUCTION_BYTES, read_debug_slots, watchpoint_base,
 };
 pub(super) use debug::{DebugException, debug_exception};
-pub(crate) use features::{Ctr, Isar0, Isar1, Pfr0, asid_bits, check_pan};
+pub(crate) use features::{Ctr, Isar0, Isar1, Pfr0, asid_bits, check_pan, check_ssbd};
 pub(crate) use fp::FpRegisterState;
 pub(super) use fp::fp_exception;
 pub use halt::__halt;

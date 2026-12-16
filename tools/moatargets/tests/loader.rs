@@ -133,7 +133,7 @@ fn rejects_cache_steps_larger_than_the_core_line() {
 fn merges_workarounds_from_any_executing_group() {
     const GROUPS: &[CoreGroup] = &[
         CoreGroup { enable: &[Capability::Crc32, Capability::Erratum2441007], ..A53 },
-        CoreGroup { enable: &[Capability::Crc32, Capability::MitigationV4], ..A76 },
+        CoreGroup { enable: &[Capability::Crc32, Capability::MitigationV2], ..A76 },
     ];
     let target = TargetSpec { core_groups: GROUPS, ..MIXED_TARGET };
     assert_eq!(
@@ -142,7 +142,7 @@ fn merges_workarounds_from_any_executing_group() {
     );
     assert_eq!(
         target.loader_plan(&[0x400]).unwrap_err(),
-        ConfigError::Unimplemented(Capability::MitigationV4)
+        ConfigError::Unimplemented(Capability::MitigationV2)
     );
 }
 

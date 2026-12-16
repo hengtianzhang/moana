@@ -195,6 +195,8 @@ fn rk3399_tracks_hardware_groups_and_reports_unimplemented_capabilities() {
     assert!(!blockers.contains(&(1, Capability::ErratumA53835769)));
     assert!(!blockers.contains(&(0, Capability::MitigationV3a)));
     assert!(blockers.contains(&(1, Capability::MitigationV3a)));
+    assert!(target.has(*a72, Capability::MitigationV4));
+    assert!(!blockers.contains(&(1, Capability::MitigationV4)));
     for group in 0..2 {
         assert!(target.has(target.core_groups[group], Capability::Evtstrm));
         assert!(!blockers.contains(&(group, Capability::Evtstrm)));
@@ -385,6 +387,7 @@ fn catalog_has_unique_ids_and_no_dependency_cycles() {
                     | Capability::HwAf
                     | Capability::Erratum843419
                     | Capability::ErratumRk3399Gic
+                    | Capability::MitigationV4
                     | Capability::TlbRange
                     | Capability::CacheGeometry
             )

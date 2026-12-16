@@ -4,8 +4,8 @@
 use moa_boot::{KernelBootStatus, Result};
 
 use crate::arch::{
-    Ctr, Isar0, Isar1, Pfr0, asid_bits, check_pan, check_pmu, check_user_cache_maintenance,
-    check_user_counter,
+    Ctr, Isar0, Isar1, Pfr0, asid_bits, check_pan, check_pmu, check_ssbd,
+    check_user_cache_maintenance, check_user_counter,
 };
 use crate::config::KernelConfig;
 
@@ -25,6 +25,7 @@ pub(super) fn check<C: KernelConfig>() -> Result<()> {
 
     check_pan::<C>()?;
     check_pmu::<C>()?;
+    check_ssbd::<C>()?;
     check_user_cache_maintenance()?;
     check_user_counter::<C>()
 }
