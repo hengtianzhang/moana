@@ -3,7 +3,7 @@
 
 use moa_boot::{KernelBootStatus, Result};
 
-use crate::arch::{Ctr, Isar0, Pfr0, asid_bits, check_pmu, check_user_counter};
+use crate::arch::{Ctr, Isar0, Isar1, Pfr0, asid_bits, check_pmu, check_user_counter};
 use crate::config::KernelConfig;
 
 #[moa_sec_macros::init]
@@ -36,6 +36,8 @@ fn check_fp_asimd_and_gicv3_interface<C: KernelConfig>() -> Result<()> {
 #[inline(always)]
 fn check_instruction_set_extensions<C: KernelConfig>() -> Result<()> {
     if C::CPU_CAP.has_aes
+        || C::CPU_CAP.has_asimddp
+        || C::CPU_CAP.has_asimdrdm
         || C::CPU_CAP.has_crc32
         || C::CPU_CAP.has_atomics
         || C::CPU_CAP.has_pmull
@@ -45,13 +47,20 @@ fn check_instruction_set_extensions<C: KernelConfig>() -> Result<()> {
     {
         let isar0 = Isar0::read();
         let valid = (!C::CPU_CAP.has_aes || isar0.has_aes())
+            && (!C::CPU_CAP.has_asimddp || isar0.has_asimddp())
+            && (!C::CPU_CAP.has_asimdrdm || isar0.has_asimdrdm())
             && (!C::CPU_CAP.has_crc32 || isar0.has_crc32())
             && (!C::CPU_CAP.has_atomics || isar0.has_atomics())
             && (!C::CPU_CAP.has_pmull || isar0.has_pmull())
             && (!C::CPU_CAP.has_sha1 || isar0.has_sha1())
             && (!C::CPU_CAP.has_sha2 || isar0.has_sha2())
             && (!C::CPU_CAP.has_tlb_range || isar0.has_tlb_range());
-        return valid.then_some(()).ok_or(KernelBootStatus::CPU_CAP_MISMATCH);
+        if !valid {
+            return Err(KernelBootStatus::CPU_CAP_MISMATCH);
+        }
+    }
+    if C::CPU_CAP.has_lrcpc && !Isar1::read().has_lrcpc() {
+        return Err(KernelBootStatus::CPU_CAP_MISMATCH);
     }
     Ok(())
 }

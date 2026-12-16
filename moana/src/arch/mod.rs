@@ -12,7 +12,7 @@ mod trap;
 pub use boot::__entry;
 pub use cpu::__halt;
 pub(crate) use cpu::{
-    Ctr, DebugControl, DebugRegisterState, FpRegisterState, INSTRUCTION_BYTES, Isar0,
+    Ctr, DebugControl, DebugRegisterState, FpRegisterState, INSTRUCTION_BYTES, Isar0, Isar1,
     PMU_CYCLE_COUNTER, Pfr0, PmuRegisterState, asid_bits, cache_batch_end, cache_uses_va,
     check_pmu, clean_data, clean_invalidate_data, invalidate_data, read_debug_slots,
     unify_instruction, watchpoint_base, word_to_usize,

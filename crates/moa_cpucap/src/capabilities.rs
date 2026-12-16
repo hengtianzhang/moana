@@ -121,13 +121,13 @@ capabilities! {
     /// `AArch64` 用户态 `Advanced SIMD` 半精度浮点算术。
     Asimdhp(has_asimdhp, hwcap = 10, when_enabled),
     /// `SIMD` 舍入倍乘累加
-    Asimdrdm(has_asimdrdm, hwcap = 12),
+    Asimdrdm(has_asimdrdm, hwcap = 12, when_enabled),
     /// `JavaScript` 语义浮点到整数转换
     Jscvt(has_jscvt, hwcap = 13),
     /// 复数浮点运算
     Fcma(has_fcma, hwcap = 14),
     /// `RCpc` `acquire` `load`
-    Lrcpc(has_lrcpc, hwcap = 15),
+    Lrcpc(has_lrcpc, hwcap = 15, when_enabled),
     /// 清缓存至持久化点 `PoP`
     Dcpop(has_dcpop, hwcap = 16),
     /// `SHA`-3 指令
@@ -137,7 +137,7 @@ capabilities! {
     /// `SM4` 分组密码指令
     Sm4(has_sm4, hwcap = 19),
     /// 整数点积
-    Asimddp(has_asimddp, hwcap = 20),
+    Asimddp(has_asimddp, hwcap = 20, when_enabled),
     /// `SHA`-512 指令
     Sha512(has_sha512, hwcap = 21),
     /// 可伸缩向量基础

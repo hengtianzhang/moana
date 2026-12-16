@@ -406,7 +406,9 @@ fn boot_constants(
     let platform = target.parameters;
     let cpu_cap = CpuCap {
         has_aes: has(Capability::Aes),
+        has_asimddp: has(Capability::Asimddp),
         has_asimdhp: has(Capability::Asimdhp),
+        has_asimdrdm: has(Capability::Asimdrdm),
         has_atomics: has(Capability::Atomics),
         has_cache_dic: has(Capability::CacheDic),
         has_cache_idc: has(Capability::CacheIdc),
@@ -414,6 +416,7 @@ fn boot_constants(
         has_evtstrm: has(Capability::Evtstrm),
         has_fphp: has(Capability::Fphp),
         has_gicv3: has(Capability::Gicv3),
+        has_lrcpc: has(Capability::Lrcpc),
         has_pmuv3: has(Capability::Pmuv3),
         has_pmull: has(Capability::Pmull),
         has_sha1: has(Capability::Sha1),
@@ -593,7 +596,7 @@ mod tests {
                 ..TargetId::QemuVirtCortexA72.spec().core_groups[0]
             },
             CoreGroup {
-                enable: &[Capability::Crc32, Capability::Asimdrdm],
+                enable: &[Capability::Crc32, Capability::Dcpop],
                 kernel_codegen: &[Codegen::Crc],
                 user_codegen: &[Codegen::Crc],
                 ..TargetId::QemuVirtCortexA76.spec().core_groups[0]
@@ -604,12 +607,10 @@ mod tests {
         target.core_groups = CORE_GROUPS;
         target.cpus = TWO_GROUP_CPUS;
         target.validate().unwrap();
-        assert!(
-            target.unimplemented_capabilities().any(|entry| entry == (1, Capability::Asimdrdm))
-        );
+        assert!(target.unimplemented_capabilities().any(|entry| entry == (1, Capability::Dcpop)));
         assert_eq!(
             BuildPlan::new(&target).unwrap_err(),
-            ConfigError::Unimplemented(Capability::Asimdrdm)
+            ConfigError::Unimplemented(Capability::Dcpop)
         );
     }
 

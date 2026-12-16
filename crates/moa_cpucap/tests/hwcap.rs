@@ -8,6 +8,9 @@ fn hwcap_bits_keep_their_word_positions() {
         (Capability::Crc32, HwCap::Crc32, 0, 1 << 7),
         (Capability::Fphp, HwCap::Fphp, 0, 1 << 9),
         (Capability::Asimdhp, HwCap::Asimdhp, 0, 1 << 10),
+        (Capability::Asimdrdm, HwCap::Asimdrdm, 0, 1 << 12),
+        (Capability::Lrcpc, HwCap::Lrcpc, 0, 1 << 15),
+        (Capability::Asimddp, HwCap::Asimddp, 0, 1 << 20),
         (Capability::Dcpodp, HwCap::Dcpodp, 1, 1),
         (Capability::Poe, HwCap::Poe, 1, 1 << 63),
         (Capability::MteFar, HwCap::MteFar, 2, 1),
@@ -38,4 +41,7 @@ fn user_hwcap_exposes_only_baseline_and_enabled_supported_capabilities() {
     assert_eq!(CpuCap { has_atomics: true, ..base }.user_hwcap(), [0x103, 0, 0]);
     assert_eq!(CpuCap { has_fphp: true, ..base }.user_hwcap(), [0x203, 0, 0]);
     assert_eq!(CpuCap { has_asimdhp: true, ..base }.user_hwcap(), [0x403, 0, 0]);
+    assert_eq!(CpuCap { has_asimdrdm: true, ..base }.user_hwcap(), [0x1003, 0, 0]);
+    assert_eq!(CpuCap { has_lrcpc: true, ..base }.user_hwcap(), [0x8003, 0, 0]);
+    assert_eq!(CpuCap { has_asimddp: true, ..base }.user_hwcap(), [0x0010_0003, 0, 0]);
 }

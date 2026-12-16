@@ -375,7 +375,7 @@ Asimdhp => CapabilityDef { id: "features.asimdhp", status: Status::Implemented,
 // HWCAP_ASIMDRDM
 //
 // hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.RDM 为 0b0001；其他编码须按规范确认。
+// 启动时逐核核验 ID_AA64ISAR0_EL1.RDM == 0b0001。
 // 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
 //
 //
@@ -385,16 +385,14 @@ Asimdhp => CapabilityDef { id: "features.asimdhp", status: Status::Implemented,
 //
 //
 // kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
+// 使用 CPU_CAP.has_asimdrdm 校验硬件，根任务启动信息通过 HWCAP_ASIMDRDM 通告。
+// 线程复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复。普通内核代码保持 softfloat。
 //
 //
 // user:
 // 使用 SQRDMLAH/SQRDMLSH 等舍入、饱和倍乘累加指令；检查定点数缩放、饱和边界和 FPSR.QC 状态。
-Asimdrdm => CapabilityDef { id: "features.asimdrdm", status: Status::Unimplemented,
- requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_ASIMDRDM"), user: Implementation::constant("FPSIMD_ASIMDRDM") },
+Asimdrdm => CapabilityDef { id: "features.asimdrdm", status: Status::Implemented,
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hwcap:
 // HWCAP_JSCVT
@@ -451,7 +449,7 @@ Fcma => CapabilityDef { id: "features.fcma", status: Status::Unimplemented,
 // HWCAP_LRCPC
 //
 // hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.LRCPC 为 0b0001/0b0010/0b0011；其他编码须按规范确认。
+// 启动时逐核核验 ID_AA64ISAR1_EL1.LRCPC，等级 1、2 和 3 均支持 LDAPR。
 //
 //
 // compiler:
@@ -459,14 +457,13 @@ Fcma => CapabilityDef { id: "features.fcma", status: Status::Unimplemented,
 //
 //
 // kernel:
-// 核验 RCpc 等级，审查采用 LDAPR 的 acquire 路径与内存模型；无专属上下文状态。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
+// 使用 CPU_CAP.has_lrcpc 校验硬件，根任务启动信息通过 HWCAP_LRCPC 通告。
 //
 //
 // user:
 // 使用 RCpc acquire load 时遵守其传播与排序语义；不能把任意 RCsc 序列机械替换为更弱的序列。
-Lrcpc => CapabilityDef { id: "features.lrcpc", status: Status::Unimplemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LRCPC"), user: Implementation::constant("LRCPC") },
+Lrcpc => CapabilityDef { id: "features.lrcpc", status: Status::Implemented,
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hwcap:
 // HWCAP_DCPOP
@@ -570,7 +567,7 @@ Sm4 => CapabilityDef { id: "features.sm4", status: Status::Unimplemented,
 // HWCAP_ASIMDDP
 //
 // hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.DP 为 0b0001；其他编码须按规范确认。
+// 启动时逐核核验 ID_AA64ISAR0_EL1.DP == 0b0001。
 // 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
 //
 //
@@ -580,16 +577,14 @@ Sm4 => CapabilityDef { id: "features.sm4", status: Status::Unimplemented,
 //
 //
 // kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
+// 使用 CPU_CAP.has_asimddp 校验硬件，根任务启动信息通过 HWCAP_ASIMDDP 通告。
+// 线程复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复。普通内核代码保持 softfloat。
 //
 //
 // user:
 // 用 SDOT/UDOT 对字节元素作点积并累加到较宽整数元素；核对有符号性、累加宽度和溢出语义。
-Asimddp => CapabilityDef { id: "features.asimddp", status: Status::Unimplemented,
- requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_ASIMDDP"), user: Implementation::constant("FPSIMD_ASIMDDP") },
+Asimddp => CapabilityDef { id: "features.asimddp", status: Status::Implemented,
+ requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // hwcap:
 // HWCAP_SHA512

@@ -56,6 +56,8 @@ impl Isar0 {
     const SHA2_SHIFT: u32 = 12;
     const CRC32_SHIFT: u32 = 16;
     const ATOMICS_SHIFT: u32 = 20;
+    const RDM_SHIFT: u32 = 28;
+    const DP_SHIFT: u32 = 44;
     const TLB_SHIFT: u32 = 56;
 
     const AES: u64 = 1;
@@ -93,12 +95,38 @@ impl Isar0 {
         matches!(self.field(Self::ATOMICS_SHIFT), 2 | 3)
     }
 
+    pub(crate) const fn has_asimdrdm(self) -> bool {
+        self.field(Self::RDM_SHIFT) == 1
+    }
+
+    pub(crate) const fn has_asimddp(self) -> bool {
+        self.field(Self::DP_SHIFT) == 1
+    }
+
     pub(crate) const fn has_tlb_range(self) -> bool {
         self.field(Self::TLB_SHIFT) == Self::TLB_RANGE
     }
 
     const fn field(self, shift: u32) -> u64 {
         (self.value() >> shift) & 0xf
+    }
+}
+
+newtype! {
+    /// `ID_AA64ISAR1_EL1` 的指令集扩展字段。
+    pub(crate) struct Isar1(u64);
+}
+
+impl Isar1 {
+    const LRCPC_SHIFT: u32 = 20;
+
+    #[inline]
+    pub(crate) fn read() -> Self {
+        Self::from(regs::id_aa64isar1_el1())
+    }
+
+    pub(crate) const fn has_lrcpc(self) -> bool {
+        matches!((self.value() >> Self::LRCPC_SHIFT) & 0xf, 1..=3)
     }
 }
 
@@ -164,7 +192,7 @@ impl Ctr {
 
 #[cfg(test)]
 mod tests {
-    use super::{Isar0, Pfr0};
+    use super::{Isar0, Isar1, Pfr0};
 
     #[test]
     fn scalar_and_vector_half_precision_follow_their_own_fields() {
@@ -194,6 +222,28 @@ mod tests {
         ] {
             let isar0 = Isar0::from((sha1 << Isar0::SHA1_SHIFT) | (sha2 << Isar0::SHA2_SHIFT));
             assert_eq!((isar0.has_sha1(), isar0.has_sha2()), expected);
+        }
+    }
+
+    #[test]
+    fn rdm_and_dot_product_follow_their_own_fields() {
+        for (rdm, dp, expected) in [
+            (0, 0, (false, false)),
+            (1, 0, (true, false)),
+            (0, 1, (false, true)),
+            (1, 1, (true, true)),
+            (2, 2, (false, false)),
+        ] {
+            let isar0 = Isar0::from((rdm << Isar0::RDM_SHIFT) | (dp << Isar0::DP_SHIFT));
+            assert_eq!((isar0.has_asimdrdm(), isar0.has_asimddp()), expected);
+        }
+    }
+
+    #[test]
+    fn lrcpc_accepts_each_defined_level() {
+        for level in 0..=0xf {
+            let isar1 = Isar1::from(level << Isar1::LRCPC_SHIFT);
+            assert_eq!(isar1.has_lrcpc(), (1..=3).contains(&level));
         }
     }
 }

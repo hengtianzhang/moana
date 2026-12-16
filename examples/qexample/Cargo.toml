@@ -57,8 +57,16 @@ name = "aes"
 path = "src/bin/cpu/aes.rs"
 
 [[bin]]
+name = "asimddp"
+path = "src/bin/cpu/asimddp.rs"
+
+[[bin]]
 name = "asimdhp"
 path = "src/bin/cpu/asimdhp.rs"
+
+[[bin]]
+name = "asimdrdm"
+path = "src/bin/cpu/asimdrdm.rs"
 
 [[bin]]
 name = "atomics"
@@ -75,6 +83,10 @@ path = "src/bin/cpu/evtstrm.rs"
 [[bin]]
 name = "fphp"
 path = "src/bin/cpu/fphp.rs"
+
+[[bin]]
+name = "lrcpc"
+path = "src/bin/cpu/lrcpc.rs"
 
 [[bin]]
 name = "pmull"
