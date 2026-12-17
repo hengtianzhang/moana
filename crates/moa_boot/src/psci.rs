@@ -29,7 +29,7 @@ repr_enum! {
 }
 
 repr_enum! {
-    /// SMCCC 体系结构缓解调用，查询时用作 ARCH_FEATURES 的参数。
+    /// SMCCC 体系结构缓解调用，查询时用作 `ARCH_FEATURES` 的参数。
     pub enum SmcccWorkaround: u32 {
         /// 清理分支预测器。
         BranchPredictor = 0x8000_8000,
@@ -128,8 +128,11 @@ impl PsciConduit {
                     Self::Smc => invoke!("smc #0"),
                 }
                 result
-            }
-            _ => { let _ = (self, function, a, b, c); unreachable!() }
+            },
+            _ => {
+                let _ = (self, function, a, b, c);
+                unreachable!()
+            },
         }
     }
 }

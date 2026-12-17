@@ -75,7 +75,7 @@ pub(super) struct GicV3 {
     dist: InitOnce<Distributor>,
 }
 
-impl const MmioRanges<GicV3Config> for GicV3 {
+const impl MmioRanges<GicV3Config> for GicV3 {
     fn mmio_ranges(config: &GicV3Config) -> &[PhysRange] {
         GicV3Config::mmio_ranges(config)
     }
@@ -366,7 +366,7 @@ unsafe fn enable_system_registers() {
                     assert!(sre & ICC_SRE_EL1_SRE != 0, "GICv3: ICC_SRE_EL1.SRE is unavailable");
                 }
             }
-        }
+        },
         _ => unreachable!("GICv3 CPU interface requires an AArch64 bare-metal softfloat target"),
     }
 }
@@ -403,7 +403,7 @@ unsafe fn group0_accessible() -> bool {
             }
             // EL3 管理 Group 0 时，非安全 PMR 视图会丢弃这一位。
             readback != 0
-        }
+        },
         _ => unreachable!("GICv3 CPU interface requires an AArch64 bare-metal softfloat target"),
     }
 }
@@ -458,10 +458,10 @@ unsafe fn cpu_interface_init(needs_rss: bool) {
                 );
                 context_sync();
             }
-        }
+        },
         _ => {
             let _ = needs_rss;
             unreachable!("GICv3 CPU interface requires an AArch64 bare-metal softfloat target");
-        }
+        },
     }
 }

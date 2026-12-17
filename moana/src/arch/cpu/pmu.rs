@@ -261,7 +261,8 @@ impl PmuRegisterState {
             if live {
                 self.harvest_overflows();
             }
-            for (counter, words) in (*context).counters().iter().zip(output.chunks_exact_mut(2)) {
+            let (records, _) = output.as_chunks_mut::<2>();
+            for (counter, words) in (*context).counters().iter().zip(records) {
                 let delta = if live { self.read_counter(counter.index) } else { 0 };
                 words[0] = u64::from(counter.event.value());
                 words[1] = counter.count.saturating_add(delta);

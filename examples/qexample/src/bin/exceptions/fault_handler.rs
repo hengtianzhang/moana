@@ -123,8 +123,10 @@ fn trigger(mode: u64) -> ! {
                     }
                 },
             }
-        }
-        _ => { unreachable!() }
+        },
+        _ => {
+            unreachable!()
+        },
     }
 }
 

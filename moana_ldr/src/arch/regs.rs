@@ -48,6 +48,6 @@ cfg_select! {
 
         pub(super) const ID_AA64MMFR0_PARANGE_SHIFT: u64 = 0;
         pub(super) const ID_AA64MMFR0_TGRAN_SHIFT: u64 = 28;
-    }
-    _ => {}
+    },
+    _ => {},
 }

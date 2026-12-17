@@ -39,7 +39,7 @@ impl Resume {
                         sctlr = out(reg) self.sctlr, options(nomem, nostack, preserves_flags),
                     );
                 }
-            }
+            },
             _ => unreachable!(),
         }
     }
@@ -59,12 +59,19 @@ pub(super) unsafe fn transition<C: KernelConfig>(
             // SAFETY: 调用方已保存恢复现场，本核独占这些寄存器。
             unsafe {
                 match C::PSCI_CONDUIT {
-                    PsciConduit::Hvc => enter::<true>(u64::from(op.value()), u64::from(state), entry, context),
-                    PsciConduit::Smc => enter::<false>(u64::from(op.value()), u64::from(state), entry, context),
+                    PsciConduit::Hvc => {
+                        enter::<true>(u64::from(op.value()), u64::from(state), entry, context)
+                    },
+                    PsciConduit::Smc => {
+                        enter::<false>(u64::from(op.value()), u64::from(state), entry, context)
+                    },
                 }
             }
-        }
-        _ => { let _ = (context, entry, op, state, C::PSCI_CONDUIT); unreachable!() }
+        },
+        _ => {
+            let _ = (context, entry, op, state, C::PSCI_CONDUIT);
+            unreachable!()
+        },
     }
 }
 
@@ -269,8 +276,8 @@ cfg_select! {
                 )
             };
         }
-    }
-    _ => {}
+    },
+    _ => {},
 }
 
 /// 固件在最高可用的非安全异常级进入，通过 PC 相对寻址取得本核恢复现场。
@@ -284,7 +291,7 @@ pub unsafe extern "C" fn __resume<C: KernelConfig>() -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             resume_asm!(C)
-        }
+        },
         _ => unreachable!("cannot resume {} on this target", core::any::type_name::<C>()),
     }
 }

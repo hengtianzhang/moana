@@ -13,8 +13,10 @@ pub fn counter() -> Tick {
                     options(nostack, preserves_flags));
             }
             Tick::from(value)
-        }
-        _ => { unreachable!() }
+        },
+        _ => {
+            unreachable!()
+        },
     }
 }
 
@@ -27,7 +29,7 @@ pub fn tick_rate() -> TickRate {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             let hz = moana_std::moa::time::counter_frequency();
             TickRate::new(hz).expect("counter frequency")
-        }
+        },
         _ => unreachable!(),
     }
 }

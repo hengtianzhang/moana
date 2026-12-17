@@ -22,7 +22,7 @@ bitflags! {
         const READ = 2;
         /// 请求 Grant 权限。
         const GRANT = 4;
-        /// 请求 GrantReply 权限。
+        /// 请求 `GrantReply` 权限。
         const GRANT_REPLY = 8;
         /// 请求保留全部四种权限，实际仍受原能力限制。
         const ALL = Self::WRITE.value()

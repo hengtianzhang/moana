@@ -18,7 +18,7 @@ pub(crate) fn loader_range() -> PhysRange {
                 static _end: u8;
             }
             PhysRange::new((&raw const _head).addr() as u64, (&raw const _end).addr() as u64)
-        }
+        },
         _ => unreachable!("loader image requires an AArch64 bare-metal softfloat target"),
     }
 }
@@ -113,10 +113,10 @@ unsafe fn invalidate_cache(start: u64, len: u64) {
                 );
             }
             system_complete();
-        }
+        },
         _ => {
             let _ = (start, len);
             unreachable!("loader cache maintenance requires an AArch64 bare-metal softfloat target")
-        }
+        },
     }
 }

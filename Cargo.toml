@@ -13,7 +13,7 @@ version = "1.0.1"
 authors = ["Zhang hengtian <hengtian.zhang@foxmail.com>"]
 edition = "2024"
 license = "Apache-2.0"
-rust-version = "1.97"
+rust-version = "1.100"
 repository = "https://github.com/hengtianzhang/moana"
 
 [workspace.dependencies]
@@ -47,8 +47,6 @@ moa_sec_macros = { path = "macros/moa_sec_macros", version = "1.0.1", default-fe
 moana_std = { path = "moana_std", version = "1.0.1", default-features = false }
 
 # tools
-moalinker = { path = "tools/moalinker", version = "1.0.1", default-features = false }
-moalinker_ldr = { path = "tools/moalinker_ldr", version = "1.0.1", default-features = false }
 moalinker_std = { path = "tools/moalinker_std", version = "1.0.1", default-features = false }
 moaqemu = { path = "tools/moaqemu", version = "1.0.1", default-features = false }
 moascaffold = { path = "tools/moascaffold", version = "1.0.1", default-features = false }

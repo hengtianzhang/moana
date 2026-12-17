@@ -55,11 +55,11 @@ use moa_types::repr_enum;
 use crate::{HwCap, IpcBuffer, PhysAddr, PmuEvent};
 
 repr_enum! {
-    /// 根任务初始 CSpace 中的固定能力槽。
+    /// 根任务初始 `CSpace` 中的固定能力槽。
     ///
     /// 槽零保留为空，能力地址按启动信息中的完整根深度解析。
     pub enum InitialCap: u64, start = 1, step = 1 {
-        /// 根 CNode。
+        /// 根 `CNode`。
         RootCNode,
         /// 根任务线程。
         RootTcb,

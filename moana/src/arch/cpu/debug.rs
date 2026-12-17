@@ -203,8 +203,8 @@ impl DebugRegisterState {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 // SAFETY: 本核在 EL1 且已屏蔽异常，先解锁调试寄存器。
                 unsafe { core::arch::asm!("msr oslar_el1, xzr", "isb", options(nostack)) };
-            }
-            _ => {}
+            },
+            _ => {},
         }
         let mask = u32::MAX >> (32 - count);
         // SAFETY: mask 只包含本核实际实现的槽，空上下文禁用所有槽。
@@ -267,8 +267,11 @@ unsafe fn load(state: Option<&DebugContext>, slots: u32, breaks: usize, control:
                 }
                 asm!("isb", options(nostack));
             }
-        }
-        _ => { let _ = (state, slots, breaks, control); unreachable!() }
+        },
+        _ => {
+            let _ = (state, slots, breaks, control);
+            unreachable!()
+        },
     }
 }
 

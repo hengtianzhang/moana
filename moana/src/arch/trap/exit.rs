@@ -16,8 +16,8 @@ cfg_select! {
         macro_rules! eret_to_user {
             () => {
                 cfg_select! {
-                    moa_harden_sls => { "eret\ndsb nsh\nisb" }
-                    _ => { "eret" }
+                    moa_harden_sls => "eret\ndsb nsh\nisb",
+                    _ => "eret",
                 }
             };
         }
@@ -102,8 +102,8 @@ cfg_select! {
             TPIDR_EL0 = const TrapFrame::TPIDR_EL0,
             KEEP_VSPACE_BIT = const mmu::KEEP_VSPACE.trailing_zeros(),
         );
-    }
-    _ => {}
+    },
+    _ => {},
 }
 
 #[inline(always)]
@@ -142,11 +142,12 @@ pub(super) unsafe fn return_to_user<C: KernelConfig>(
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 被选中线程的返回现场已就绪，本核屏蔽异常直至 ERET。
-            unsafe {
-                __return_to_user(&raw mut (*thread).frame, ttbr)
-            }
-        }
-        _ => { let _ = (thread, ttbr); unreachable!() }
+            unsafe { __return_to_user(&raw mut (*thread).frame, ttbr) }
+        },
+        _ => {
+            let _ = (thread, ttbr);
+            unreachable!()
+        },
     }
 }
 
@@ -175,8 +176,11 @@ pub(super) unsafe fn return_to_ipc<C: KernelConfig>(
                     &raw mut (*thread).frame,
                 )
             }
-        }
-        _ => { let _ = (thread, badge, info, ttbr, registers); unreachable!() }
+        },
+        _ => {
+            let _ = (thread, badge, info, ttbr, registers);
+            unreachable!()
+        },
     }
 }
 
@@ -200,8 +204,11 @@ pub(super) unsafe fn return_to_current(current: *mut Tcb) -> ! {
                     options(noreturn),
                 )
             }
-        }
-        _ => { let _ = current; unreachable!() }
+        },
+        _ => {
+            let _ = current;
+            unreachable!()
+        },
     }
 }
 
@@ -216,7 +223,10 @@ pub(super) unsafe fn return_to_stepping_thread(current: *mut Tcb) -> ! {
                 core::arch::asm!("msr spsr_el1, {}", in(reg) spsr, options(nostack, preserves_flags));
                 return_to_current(current);
             }
-        }
-        _ => { let _ = current; unreachable!() }
+        },
+        _ => {
+            let _ = current;
+            unreachable!()
+        },
     }
 }

@@ -183,7 +183,7 @@ impl Tcb {
                     );
                 }
                 tcb
-            }
+            },
             _ => unreachable!(),
         }
     }
@@ -205,11 +205,11 @@ impl Tcb {
                         options(nostack, preserves_flags),
                     );
                 }
-            }
+            },
             _ => {
                 let _ = tcb;
                 unreachable!()
-            }
+            },
         }
     }
 }

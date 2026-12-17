@@ -174,7 +174,7 @@ fn wait_irq() {
             moa_barrier::system_complete();
             // SAFETY: idle 保持 DAIF 屏蔽，从 WFI 唤醒后显式确认 pending IRQ。
             unsafe { core::arch::asm!("wfi", options(nostack, preserves_flags)) }
-        }
+        },
         _ => unreachable!(),
     }
 }

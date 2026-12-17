@@ -19,5 +19,5 @@ fn preserves_range_order_across_groups() {
         (20, 24),
         (5, 6),
     ]));
-    assert!(const { const_mmio_table(&[]) }.is_empty());
+    assert_eq!(const { const_mmio_table(&[]) }, [] as [PhysRange; 0]);
 }

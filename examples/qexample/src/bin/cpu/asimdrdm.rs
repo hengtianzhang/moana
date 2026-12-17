@@ -52,7 +52,10 @@ unsafe fn multiply_accumulate(
                 );
             }
             accumulators
-        }
-        _ => { let _ = (&mut accumulators, left, right); unreachable!() }
+        },
+        _ => {
+            let _ = (&mut accumulators, left, right);
+            unreachable!()
+        },
     }
 }

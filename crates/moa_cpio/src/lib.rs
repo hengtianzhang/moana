@@ -137,7 +137,8 @@ fn parse_entry(bytes: &[u8]) -> Result<Option<(CpioEntry<'_>, &[u8])>, CpioError
     let header = bytes.get(..HEADER_SIZE).ok_or(CpioError::Truncated)?;
     let fields_bytes = header.strip_prefix(NEWC_MAGIC).ok_or(CpioError::BadMagic)?;
     let mut fields = [0; FIELD_COUNT];
-    for (field, encoded) in fields.iter_mut().zip(fields_bytes.chunks_exact(HEX_FIELD_SIZE)) {
+    let (encoded_fields, _) = fields_bytes.as_chunks::<HEX_FIELD_SIZE>();
+    for (field, encoded) in fields.iter_mut().zip(encoded_fields) {
         *field = parse_hex(encoded)?;
     }
     let [ino, mode, uid, gid, nlink, mtime, filesize, _, _, _, _, namesize, check] = fields;

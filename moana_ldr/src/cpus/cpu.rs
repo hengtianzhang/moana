@@ -36,7 +36,7 @@ pub(crate) fn this_affinity() -> u64 {
                 );
             }
             mpidr & MPIDR_AFFINITY_MASK
-        }
+        },
         _ => unreachable!("MPIDR_EL1 requires an AArch64 bare-metal softfloat target"),
     }
 }

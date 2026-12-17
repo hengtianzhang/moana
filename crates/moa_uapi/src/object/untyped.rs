@@ -15,7 +15,7 @@ repr_enum! {
     /// 原型描述对象方法的语义参数，不表示本 crate 提供调用函数；
     /// 参数在消息字和附带能力中的位置由各方法规定。
     pub enum UntypedOp: u64 {
-        /// 从 Untyped 创建对象，并把新能力放入目标 CNode 的连续空槽。
+        /// 从 Untyped 创建对象，并把新能力放入目标 `CNode` 的连续空槽。
         ///
         /// ```text
         /// pub fn untyped_retype(untyped: Cap<Untyped>, ty: ObjectType, object_arg: u64,
@@ -30,12 +30,12 @@ repr_enum! {
         /// | --- | --- | --- | --- |
         /// | MR0 | `x2` | `ty` | [`ObjectType`](crate::ObjectType) 的整数值 |
         /// | MR1 | `x3` | `object_arg` | 对象类型专用参数 |
-        /// | MR2 | `x4` | `dest_index` | 从 `dest_root` 查找目标 CNode 的索引 |
+        /// | MR2 | `x4` | `dest_index` | 从 `dest_root` 查找目标 `CNode` 的索引 |
         /// | MR3 | `x5` | `dest_depth` | 解析 `dest_index` 的位数，范围为 0–64 |
-        /// | MR4 | `msg[4]` | `offset` | 目标 CNode 中首个接收槽的下标 |
+        /// | MR4 | `msg[4]` | `offset` | 目标 `CNode` 中首个接收槽的下标 |
         /// | MR5 | `msg[5]` | `count` | 连续创建的对象和能力数量 |
         /// | MR6 | `msg[6]` | `alignment` | 每个对象的最小对齐字节数，0 使用默认对齐 |
-        /// | 附带能力 0 | `caps_or_badges[0]` | `dest_root` | 查找目标 CNode 的起点 |
+        /// | 附带能力 0 | `caps_or_badges[0]` | `dest_root` | 查找目标 `CNode` 的起点 |
         ///
         /// 回复的 `x0` 为零，`x1` 的 label 按 [`ErrorCode`](crate::ErrorCode) 解释。
         /// 成功回复只有 MR0，返回本批对象末尾相对源 Untyped 物理起点的偏移，
@@ -43,8 +43,8 @@ repr_enum! {
         /// 新能力直接写入目标槽，不通过回复传回；失败时，回复 MR 保存错误详情。
         ///
         /// `dest_depth` 为零时，直接使用 `dest_root` 指向的 CNode，忽略 `dest_index`；
-        /// 否则从 `dest_root` 解析指定的位数，解析结果必须是一个 CNode。
-        /// 从 `offset` 开始的连续 `count` 个槽必须全部为空，且不能越过该 CNode 的边界。
+        /// 否则从 `dest_root` 解析指定的位数，解析结果必须是一个 `CNode`。
+        /// 从 `offset` 开始的连续 `count` 个槽必须全部为空，且不能越过该 `CNode` 的边界。
         /// `count` 的范围为 `1..=UntypedOp::MAX_OBJECTS`。
         ///
         /// `object_arg` 的含义由 `ty` 决定。
@@ -58,7 +58,7 @@ repr_enum! {
         /// - CNode：槽数的以 2 为底的对数，至少为 1。
         /// - 其他类型：内核按类型确定大小，忽略该参数，调用方应填零。
         ///
-        /// 除 Untyped、SchedContext 和 PmuContext 外均要求 `object_arg < 64`。
+        /// 除 Untyped、SchedContext 和 `PmuContext` 外均要求 `object_arg < 64`。
         /// 单个对象至多占用 `1 << ObjectType::MAX_SIZE_BITS` 字节。
         /// 非零的 `alignment` 须为 2 的幂，且至多为单个对象的最大字节数。
         /// 内核以对象默认对齐和 `alignment` 的较大值对齐每个对象的物理起点。
@@ -77,10 +77,10 @@ repr_enum! {
         /// 错误：
         ///
         /// - `IllegalOperation`：方法编号无效，或本核未提供请求的硬件调试或 PMU 上下文。
-        /// - `TruncatedMessage`：不足七个消息字，或缺少目标 CNode 能力。
+        /// - `TruncatedMessage`：不足七个消息字，或缺少目标 `CNode` 能力。
         /// - `InvalidArgument`：对象类型无效、可变对象过小，或内存属性不允许创建该类型。
         /// - `RangeError`：对象参数、对齐、寻址深度、起始槽或对象数量越界。
-        /// - `FailedLookup`：目标 CNode 的寻址失败，或解析结果不是 CNode。
+        /// - `FailedLookup`：目标 `CNode` 的寻址失败，或解析结果不是 `CNode`。
         /// - `DeleteFirst`：目标连续槽中有非空槽。
         /// - `NotEnoughMemory`：Untyped 的剩余空间不足，MR0 为对齐前的剩余字节数。
         ///

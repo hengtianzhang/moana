@@ -107,7 +107,7 @@ impl Uart16550Config {
     }
 }
 
-impl const MmioRanges<Self> for Uart16550Config {
+const impl MmioRanges<Self> for Uart16550Config {
     fn mmio_ranges(config: &Self) -> &[PhysRange] {
         // 窗口从首个寄存器延伸到暂存寄存器 SCR 的最后一个总线字节。
         let stride = 1u64.strict_shl(config.shift);

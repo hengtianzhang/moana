@@ -16,7 +16,7 @@ repr_enum! {
     /// 回复 label 为零表示恢复，非零表示停止；故障回复不传递能力。
     pub enum FaultLabel: u64 {
         /// 能力故障：MR0 为故障 PC，MR1 为能力地址，MR2 为接收标记，
-        /// MR3 起按 [`LookupError`] 编码，不包含 FailedLookup 的源标记。
+        /// MR3 起按 [`LookupError`] 编码，不包含 `FailedLookup` 的源标记。
         Capability = 1,
         /// 未知 syscall：MR0–MR8 为 x0–x8，MR9、MR10 为故障 PC 和 SP。
         /// 零 label 回复按相同顺序更新有效 MR 前缀，未传回的寄存器保留。

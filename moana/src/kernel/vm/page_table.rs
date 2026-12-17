@@ -13,7 +13,7 @@ use crate::config::KernelConfig;
 const LEVELS: [u32; 4] = [PGD_SIZE.ilog2(), PUD_SIZE.ilog2(), PMD_SIZE.ilog2(), PAGE_SIZE.ilog2()];
 
 newtype! {
-    /// Frame 和 PageTable 能力的映射记录。ASID 为零表示未映射。
+    /// Frame 和 `PageTable` 能力的映射记录。ASID 为零表示未映射。
     pub(crate) struct Mapping(u64);
 }
 

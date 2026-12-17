@@ -68,7 +68,8 @@ unsafe fn compress_rounds(state: &mut [u32; 5], words: &[u32; ROUNDS]) {
                         "2:\n",
                         "ld1 {{v2.4s}}, [{words}], #{group_bytes}\n",
                         "sha1h s3, s0\n",
-                        $instruction, " q0, s1, v2.4s\n",
+                        $instruction,
+                        " q0, s1, v2.4s\n",
                         "fmov s1, s3\n",
                         "subs {groups:w}, {groups:w}, #1\n",
                         "b.ne 2b",
@@ -100,7 +101,10 @@ unsafe fn compress_rounds(state: &mut [u32; 5], words: &[u32; ROUNDS]) {
                     options(nostack),
                 );
             }
-        }
-        _ => { let _ = (state, words); unreachable!() }
+        },
+        _ => {
+            let _ = (state, words);
+            unreachable!()
+        },
     }
 }

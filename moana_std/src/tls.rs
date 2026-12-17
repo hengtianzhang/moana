@@ -25,8 +25,10 @@ pub fn thread_rodata() -> u64 {
                 );
             }
             value
-        }
-        _ => { unreachable!() }
+        },
+        _ => {
+            unreachable!()
+        },
     }
 }
 

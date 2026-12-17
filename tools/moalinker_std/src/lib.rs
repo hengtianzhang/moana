@@ -327,9 +327,15 @@ mod tests {
                 let high = u32::from_le_bytes(instructions[..4].try_into().unwrap());
                 let low = u32::from_le_bytes(instructions[4..].try_into().unwrap());
                 // 解码链接后指令中的 TPREL 偏移，核对 ABI 头部与模板内偏移。
-                assert_eq!(high & !0x003f_fc00, 0x9140_0000);
+                // 链接器可将高位立即数为零的 ADD 松弛为 NOP。
+                let high_offset = if high == 0xd503_201f {
+                    0
+                } else {
+                    assert_eq!(high & !0x003f_fc00, 0x9140_0000);
+                    ((high >> 10) & 0xfff) << 12
+                };
                 assert_eq!(low & !0x003f_fc00, 0x9100_0000);
-                let actual = (((high >> 10) & 0xfff) << 12) + ((low >> 10) & 0xfff);
+                let actual = high_offset + ((low >> 10) & 0xfff);
                 assert_eq!(u64::from(actual), align.max(u64::SZ_16) + offset, "{layout:?}: {name}");
             }
         }

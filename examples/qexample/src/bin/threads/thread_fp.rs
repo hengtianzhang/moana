@@ -141,7 +141,9 @@ fn worker_address() -> u64 {
                 qsupport::park();
             }
             run as *const () as u64
-        }
-        _ => { unreachable!() }
+        },
+        _ => {
+            unreachable!()
+        },
     }
 }

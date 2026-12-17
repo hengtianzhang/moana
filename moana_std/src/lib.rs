@@ -11,7 +11,7 @@
 
 #![no_std]
 #![feature(integer_widen_truncate)]
-#![feature(linkage, macro_metavar_expr_concat, never_type, thread_local)]
+#![feature(linkage, macro_metavar_expr_concat, thread_local)]
 
 extern crate moa_mem as _;
 

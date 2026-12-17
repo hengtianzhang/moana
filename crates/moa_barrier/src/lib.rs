@@ -21,14 +21,11 @@ use core::sync::atomic::{self, Ordering};
 pub fn cpu_relax() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
-            // SAFETY: YIELD 只是调度提示，不访问内存，也不改变架构状态。
-            unsafe {
-                core::arch::aarch64::__yield();
-            }
-        }
+            core::arch::aarch64::__yield();
+        },
         _ => {
             unreachable!("cpu_relax is only implemented for aarch64 bare-metal targets");
-        }
+        },
     }
 }
 
@@ -55,10 +52,10 @@ pub fn inner_read_barrier() {
             unsafe {
                 core::arch::aarch64::__dmb(core::arch::aarch64::ISHLD);
             }
-        }
+        },
         _ => {
             unreachable!("inner_read_barrier is only implemented for aarch64 bare-metal targets");
-        }
+        },
     }
 }
 
@@ -77,10 +74,10 @@ pub fn inner_write_barrier() {
             unsafe {
                 core::arch::aarch64::__dmb(core::arch::aarch64::ISHST);
             }
-        }
+        },
         _ => {
             unreachable!("inner_write_barrier is only implemented for aarch64 bare-metal targets");
-        }
+        },
     }
 }
 
@@ -99,10 +96,10 @@ pub fn inner_full_barrier() {
             unsafe {
                 core::arch::aarch64::__dmb(core::arch::aarch64::ISH);
             }
-        }
+        },
         _ => {
             unreachable!("inner_full_barrier is only implemented for aarch64 bare-metal targets");
-        }
+        },
     }
 }
 
@@ -123,10 +120,10 @@ pub fn inner_store_complete() {
             unsafe {
                 core::arch::aarch64::__dsb(core::arch::aarch64::ISHST);
             }
-        }
+        },
         _ => {
             unreachable!("inner_store_complete is only implemented for aarch64 bare-metal targets");
-        }
+        },
     }
 }
 
@@ -144,7 +141,7 @@ pub fn system_complete() {
         all(target_arch = "aarch64", target_os = "none") => {
             // SAFETY: DSB 在 EL0 及更高异常级可执行，SY 指定全系统域内的读写。
             unsafe { core::arch::aarch64::__dsb(core::arch::aarch64::SY) };
-        }
+        },
         _ => unreachable!("system_complete is only implemented for aarch64 bare-metal targets"),
     }
 }
@@ -169,10 +166,10 @@ pub fn dma_read_barrier() {
             unsafe {
                 core::arch::aarch64::__dmb(core::arch::aarch64::OSHLD);
             }
-        }
+        },
         _ => {
             unreachable!("dma_read_barrier is only implemented for aarch64 bare-metal targets");
-        }
+        },
     }
 }
 
@@ -196,10 +193,10 @@ pub fn dma_write_barrier() {
             unsafe {
                 core::arch::aarch64::__dmb(core::arch::aarch64::OSHST);
             }
-        }
+        },
         _ => {
             unreachable!("dma_write_barrier is only implemented for aarch64 bare-metal targets");
-        }
+        },
     }
 }
 
@@ -220,10 +217,10 @@ pub fn dma_full_barrier() {
             unsafe {
                 core::arch::aarch64::__dmb(core::arch::aarch64::OSH);
             }
-        }
+        },
         _ => {
             unreachable!("dma_full_barrier is only implemented for aarch64 bare-metal targets");
-        }
+        },
     }
 }
 
@@ -266,12 +263,12 @@ pub fn after_mmio_read(value: u64) {
                     options(nostack, preserves_flags),
                 );
             }
-        }
+        },
         _ => {
             // 读回值只用于构造 AArch64 控制依赖，其他目标无对应实现。
             let _ = value;
             unreachable!("after_mmio_read is only implemented for aarch64 bare-metal targets");
-        }
+        },
     }
 }
 
@@ -291,9 +288,9 @@ pub fn context_sync() {
             unsafe {
                 core::arch::aarch64::__isb(core::arch::aarch64::SY);
             }
-        }
+        },
         _ => {
             unreachable!("context_sync is only implemented for aarch64 bare-metal targets");
-        }
+        },
     }
 }

@@ -162,10 +162,15 @@ fn try_write(address: u64) -> ! {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             // SAFETY: 根线程保持目标页映射，工作线程的专用端点接收写权限异常。
-            unsafe { core::arch::asm!("str xzr, [{target}]", target = in(reg) address, options(nostack)) };
+            unsafe {
+                core::arch::asm!("str xzr, [{target}]", target = in(reg) address, options(nostack));
+            };
             panic!("write to read-only page succeeded");
-        }
-        _ => { let _ = address; unreachable!() }
+        },
+        _ => {
+            let _ = address;
+            unreachable!()
+        },
     }
 }
 
@@ -180,8 +185,11 @@ fn try_execute(address: u64) -> ! {
                     options(noreturn),
                 )
             }
-        }
-        _ => { let _ = address; unreachable!() }
+        },
+        _ => {
+            let _ = address;
+            unreachable!()
+        },
     }
 }
 

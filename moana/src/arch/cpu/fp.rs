@@ -16,8 +16,8 @@ cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         const Q_PAIR_BYTES: usize = size_of::<[u128; 2]>();
         const LAST_Q_PAIR: usize = core::mem::offset_of!(UserFpContext, fpsr) - Q_PAIR_BYTES;
-    }
-    _ => {}
+    },
+    _ => {},
 }
 
 #[derive(Debug)]
@@ -142,8 +142,11 @@ unsafe fn write_access(access: u64) {
             unsafe {
                 core::arch::asm!("msr cpacr_el1, {}", in(reg) access << 20, options(nostack, preserves_flags));
             }
-        }
-        _ => { let _ = access; unreachable!() }
+        },
+        _ => {
+            let _ = access;
+            unreachable!()
+        },
     }
 }
 
@@ -182,8 +185,11 @@ unsafe fn load(context: *const UserFpContext) {
                     options(nostack, preserves_flags),
                 );
             }
-        }
-        _ => { let _ = context; unreachable!() }
+        },
+        _ => {
+            let _ = context;
+            unreachable!()
+        },
     }
 }
 
@@ -222,7 +228,10 @@ unsafe fn save(context: *mut UserFpContext) {
                     options(nostack, preserves_flags),
                 );
             }
-        }
-        _ => { let _ = context; unreachable!() }
+        },
+        _ => {
+            let _ = context;
+            unreachable!()
+        },
     }
 }

@@ -68,8 +68,11 @@ fn write_user_counter<C: KernelConfig>(control: u64) {
                 }
                 core::arch::asm!("isb", options(nostack, preserves_flags));
             }
-        }
-        _ => { let _ = (control, C::CPU_CAP.has_evtstrm); unreachable!() }
+        },
+        _ => {
+            let _ = (control, C::CPU_CAP.has_evtstrm);
+            unreachable!()
+        },
     }
 }
 
@@ -88,7 +91,7 @@ pub(crate) fn counter() -> Tick {
                 );
             }
             Tick::from(value)
-        }
+        },
         _ => unreachable!(),
     }
 }
@@ -119,10 +122,13 @@ impl Timer {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 // SAFETY: 调用方独占 CNTV，屏障使关闭操作在继续调度前生效。
                 unsafe {
-                    core::arch::asm!("msr cntv_ctl_el0, xzr", "isb",
-                        options(nostack, preserves_flags));
+                    core::arch::asm!(
+                        "msr cntv_ctl_el0, xzr",
+                        "isb",
+                        options(nostack, preserves_flags)
+                    );
                 }
-            }
+            },
             _ => unreachable!(),
         }
     }
@@ -161,7 +167,7 @@ impl Timer {
                     core::arch::asm!("isb", options(nostack, preserves_flags));
                 }
                 self.0 = deadline;
-            }
+            },
             _ => unreachable!(),
         }
     }

@@ -39,7 +39,7 @@ pub(crate) fn tick() -> u64 {
                 );
             }
             value
-        }
+        },
         _ => unreachable!("the loader counter requires an AArch64 bare-metal softfloat target"),
     }
 }

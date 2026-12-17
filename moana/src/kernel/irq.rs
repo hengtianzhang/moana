@@ -31,7 +31,7 @@ impl Interrupts {
     }
 }
 
-pub(crate) fn spi_is_routed(routes: &[u32], irq: usize) -> bool {
+pub(crate) const fn spi_is_routed(routes: &[u32], irq: usize) -> bool {
     routes[irq / 32] & (1 << (irq % 32)) != 0
 }
 

@@ -172,7 +172,7 @@ fn cortex_a53_835769_is_a_target_spec_feature_for_each_image() {
     let mixed = target.loader_plan(&[0, 0x400]).unwrap();
     assert_eq!(mixed.target_spec_features(), [feature]);
     assert!(mixed.rustflags().iter().all(|flag| !flag.contains(feature)));
-    assert!(target.loader_plan(&[0x400]).unwrap().target_spec_features().is_empty());
+    assert_eq!(target.loader_plan(&[0x400]).unwrap().target_spec_features(), [] as [&str; 0]);
 
     let mut cores = target.build_plan().unwrap().core_groups();
     let a53 = cores.next().unwrap();
@@ -180,7 +180,7 @@ fn cortex_a53_835769_is_a_target_spec_feature_for_each_image() {
     for scope in [Scope::Kernel, Scope::User] {
         assert_eq!(a53.target_spec_features(scope), [feature]);
         assert!(a53.rustflags(scope).iter().all(|flag| !flag.contains(feature)));
-        assert!(a76.target_spec_features(scope).is_empty());
+        assert_eq!(a76.target_spec_features(scope), [] as [&str; 0]);
     }
 }
 
@@ -191,16 +191,16 @@ fn sls_only_hardens_exception_returns_in_selected_kernels() {
     let cfg = "--cfg=moa_harden_sls";
 
     let shared = target.loader_plan(&[0, 0x400]).unwrap();
-    assert!(shared.target_spec_features().is_empty());
+    assert_eq!(shared.target_spec_features(), [] as [&str; 0]);
     assert!(shared.rustflags().iter().all(|flag| flag != cfg));
 
     let mut cores = target.build_plan().unwrap().core_groups();
     let a53 = cores.next().unwrap();
     let a76 = cores.next().unwrap();
     for scope in [Scope::Kernel, Scope::User] {
-        assert!(a53.target_spec_features(scope).is_empty());
+        assert_eq!(a53.target_spec_features(scope), [] as [&str; 0]);
         assert_eq!(a53.rustflags(scope).iter().any(|flag| flag == cfg), scope == Scope::Kernel);
-        assert!(a76.target_spec_features(scope).is_empty());
+        assert_eq!(a76.target_spec_features(scope), [] as [&str; 0]);
         assert!(a76.rustflags(scope).iter().all(|flag| flag != cfg));
     }
 }

@@ -40,17 +40,20 @@ impl BootPackages {
                 // SAFETY: 链接脚本保证包的字节范围，且进入 Rust 前已加载这两个包。
                 unsafe {
                     Self {
-                        kernel: package_bytes(&raw const __kernel_pkg_start, &raw const __kernel_pkg_end),
+                        kernel: package_bytes(
+                            &raw const __kernel_pkg_start,
+                            &raw const __kernel_pkg_end,
+                        ),
                         app: package_bytes(&raw const __app_pkg_start, &raw const __app_pkg_end),
                     }
                 }
             }
-        }
+        },
         _ => {
             pub(crate) const fn from_linker() -> Self {
                 Self { kernel: &[], app: &[] }
             }
-        }
+        },
     }
 
     /// 校验所有核的启动包和装载布局，再把应用包写入共享区。

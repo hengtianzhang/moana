@@ -13,7 +13,8 @@ cfg_select! {
 
         use moa_uapi::Syscall;
 
-        use super::{frame::TrapFrame, status};
+        use super::frame::TrapFrame;
+        use super::status;
         use crate::arch;
         use crate::kernel::{KERNEL, KernelState};
         use crate::object::Tcb;
@@ -312,8 +313,7 @@ cfg_select! {
                 handle_user_serror = sym fault::handle_user_serror,
             );
         }
-
-    }
+    },
     _ => {
         // 这些目标仅在编译期引用向量表使用的常量和处理函数。
         pub(crate) unsafe extern "C" fn vector<C: KernelConfig>() -> ! {
@@ -330,5 +330,5 @@ cfg_select! {
             );
             unreachable!()
         }
-    }
+    },
 }

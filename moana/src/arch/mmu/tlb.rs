@@ -13,11 +13,11 @@ pub(crate) unsafe fn tlb_invalidate_asid(asid: u16) {
                 core::arch::asm!("dsb ishst", "tlbi aside1, {asid}", "dsb ish", "isb",
                     asid = in(reg) u64::from(asid) << 48, options(nostack));
             }
-        }
+        },
         _ => {
             let _ = asid;
             unreachable!()
-        }
+        },
     }
 }
 
@@ -38,11 +38,11 @@ pub(crate) unsafe fn tlb_invalidate_asids(asids: &mut impl Iterator<Item = u16>)
             }
             // SAFETY: 等待所有本核失效完成，再同步执行上下文。
             unsafe { asm!("dsb ish", "isb", options(nostack)) };
-        }
+        },
         _ => {
             let _ = asids;
             unreachable!()
-        }
+        },
     }
 }
 
@@ -57,11 +57,11 @@ pub(crate) unsafe fn tlb_invalidate_leaf(asid: u16, address: u64) {
                 core::arch::asm!("dsb ishst", "tlbi vale1, {operand}", "dsb ish", "isb",
                     operand = in(reg) operand, options(nostack));
             }
-        }
+        },
         _ => {
             let _ = (asid, address);
             unreachable!()
-        }
+        },
     }
 }
 
@@ -86,7 +86,8 @@ pub(crate) unsafe fn tlb_invalidate_table<C: KernelConfig>(asid: u16, address: u
                 };
                 if let Some(fields) = fields {
                     let start = moa_align::align_down(address, 1 << bits);
-                    let operand = (u64::from(asid) << 48) | RANGE_TG_4K | fields | (start / PAGE_SIZE);
+                    let operand =
+                        (u64::from(asid) << 48) | RANGE_TG_4K | fields | (start / PAGE_SIZE);
                     // SAFETY: 启动已核验 RANGE。TTL 为零，失效覆盖整个子树及遍历缓存。
                     unsafe {
                         core::arch::asm!(".arch_extension tlb-rmi", "dsb ishst", "tlbi rvae1, {}",
@@ -97,10 +98,10 @@ pub(crate) unsafe fn tlb_invalidate_table<C: KernelConfig>(asid: u16, address: u
             }
             // SAFETY: 调用方已断开子树，失效本核整个 ASID 涵盖该子树。
             unsafe { tlb_invalidate_asid(asid) };
-        }
+        },
         _ => {
             let _ = (C::CPU_CAP.has_tlb_range, asid, address, bits);
             unreachable!()
-        }
+        },
     }
 }

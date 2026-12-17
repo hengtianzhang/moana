@@ -47,11 +47,11 @@ pub(crate) unsafe fn install_root_mmu<C: KernelConfig>(pgd: PhysAddr) {
                     options(nostack, preserves_flags),
                 );
             }
-        }
+        },
         _ => {
             let _ = (pgd, tcr);
             unreachable!()
-        }
+        },
     }
 }
 
@@ -107,11 +107,11 @@ pub(crate) unsafe fn install_kernel_mmu(pgd: PhysAddr, offset: u64) {
                     options(nostack, preserves_flags),
                 );
             }
-        }
+        },
         _ => {
             let _ = (pgd, offset);
             unreachable!()
-        }
+        },
     }
 }
 
@@ -121,11 +121,11 @@ pub(crate) unsafe fn switch_mmu(mmu: u64) {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 调用方屏蔽异常并保活页表，内核代码和栈始终位于 TTBR1。
             unsafe { core::arch::asm!("msr ttbr0_el1, {}", "isb", in(reg) mmu, options(nostack)) };
-        }
+        },
         _ => {
             let _ = mmu;
             unreachable!()
-        }
+        },
     }
 }
 
@@ -134,7 +134,7 @@ pub(crate) fn pte_sync() {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             moa_barrier::inner_store_complete();
-        }
+        },
         _ => unreachable!(),
     }
 }
@@ -143,7 +143,8 @@ pub(crate) fn pte_sync() {
 pub(crate) unsafe fn clear_page(page: *mut u8) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use core::{arch::asm, ptr};
+            use core::arch::asm;
+            use core::ptr;
 
             use moa_sizes::Sizes;
 
@@ -181,10 +182,10 @@ pub(crate) unsafe fn clear_page(page: *mut u8) {
                 // SAFETY: 调用方保证整页均可写。
                 unsafe { ptr::write_bytes(page, 0, usize::SZ_4K) };
             }
-        }
+        },
         _ => {
             let _ = page;
             unreachable!()
-        }
+        },
     }
 }

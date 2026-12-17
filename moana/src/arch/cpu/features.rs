@@ -169,7 +169,7 @@ pub(crate) fn check_pan<C: KernelConfig>() -> Result<()> {
             }
             moa_barrier::context_sync();
             Ok(())
-        }
+        },
         _ => unreachable!(),
     }
 }

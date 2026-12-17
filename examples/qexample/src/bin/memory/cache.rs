@@ -136,8 +136,10 @@ unsafe fn execute() -> u32 {
             // SAFETY: 调用者已安装并同步符合无参返回 u32 调用约定的指令。
             let function = unsafe { core::mem::transmute::<usize, fn() -> u32>(BASE) };
             function()
-        }
-        _ => { unreachable!() }
+        },
+        _ => {
+            unreachable!()
+        },
     }
 }
 

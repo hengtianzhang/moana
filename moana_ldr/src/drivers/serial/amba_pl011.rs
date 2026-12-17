@@ -67,7 +67,7 @@ impl Pl011Config {
     }
 }
 
-impl const MmioRanges<Self> for Pl011Config {
+const impl MmioRanges<Self> for Pl011Config {
     fn mmio_ranges(config: &Self) -> &[PhysRange] {
         assert!(is_aligned(config.phys.value(), u64::SZ_4), "PL011 base must be 4-byte aligned");
         const_mmio_table(&[&[PhysRange::from(config.phys, u64::SZ_4K)]])

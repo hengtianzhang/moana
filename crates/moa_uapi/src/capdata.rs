@@ -8,8 +8,8 @@ use crate::Badge;
 newtype! {
     /// 能力附加数据，占一个 64 位消息字，由被操作能力的类型决定解释方式。
     ///
-    /// Endpoint 和 Notification 使用完整的 badge 值，CNode 使用 guard 和 guard_size。
-    /// 构造函数只编码字段，不校验对象类型、当前 badge 或 CNode 的槽数；
+    /// Endpoint 和 Notification 使用完整的 badge 值，CNode 使用 guard 和 `guard_size`。
+    /// 构造函数只编码字段，不校验对象类型、当前 badge 或 `CNode` 的槽数；
     /// 这些条件由相应的能力操作检查。`from` 保留完整整数。
     pub struct CapData(u64);
 }

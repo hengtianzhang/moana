@@ -40,7 +40,10 @@ unsafe fn clean_to_pop(data: *const u64) {
                 );
             }
             barrier::system_complete();
-        }
-        _ => { let _ = data; unreachable!() }
+        },
+        _ => {
+            let _ = data;
+            unreachable!()
+        },
     }
 }

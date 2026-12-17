@@ -76,7 +76,7 @@ impl GicV2 {
     }
 }
 
-impl const MmioRanges<GicV2Config> for GicV2 {
+const impl MmioRanges<GicV2Config> for GicV2 {
     fn mmio_ranges(config: &GicV2Config) -> &[PhysRange] {
         GicV2Config::mmio_ranges(config)
     }

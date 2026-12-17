@@ -55,7 +55,8 @@ pub unsafe fn pmu_read(pmu: Cap<PmuContext>, output: &mut [PmuCount]) -> Result<
     if len != 0 {
         // SAFETY: 内核已写入回复，输出切片与调用方独占的 IPC buffer 不重叠。
         let buffer = unsafe { IpcBuffer::from_ptr(ipc_buffer()) };
-        for (count, words) in output[..len].iter_mut().zip(buffer.msg.chunks_exact(2)) {
+        let (records, _) = buffer.msg.as_chunks::<2>();
+        for (count, words) in output[..len].iter_mut().zip(records) {
             count.event = PmuEvent::from(u16::try_from(words[0]).map_err(|_| Error::InvalidReply)?);
             count.count = words[1];
         }

@@ -41,7 +41,7 @@ mod sealed {
 
 macro_rules! impl_uint {
     ($($ty:ty),* $(,)?) => {$(
-        impl const sealed::Sealed for $ty {
+        const impl sealed::Sealed for $ty {
             #[inline(always)]
             fn align_up(self, align: Self) -> Self {
                 (self + (align - 1)) & !(align - 1)
@@ -60,17 +60,17 @@ macro_rules! impl_uint {
             #[inline(always)]
             fn ceil_log2(self) -> u32 {
                 // `n - 1` 的有效位数即 `⌈log₂ n⌉`；饱和减法让 0 与 1 同归 0，无需分支。
-                <$ty>::BITS - self.saturating_sub(1).leading_zeros()
+                self.saturating_sub(1).bit_width()
             }
 
             #[inline(always)]
             fn floor_log2(self) -> u32 {
                 // 有效位数减一即 `⌊log₂ n⌋`；饱和减法让 0 与 1 同归 0。
-                (<$ty>::BITS - self.leading_zeros()).saturating_sub(1)
+                self.bit_width().saturating_sub(1)
             }
         }
 
-        impl const Uint for $ty {}
+        const impl Uint for $ty {}
     )*};
 }
 

@@ -60,7 +60,7 @@ pub unsafe extern "C" fn __entry<C: LoaderConfig>() -> ! {
                 enable_mmu = sym enable_mmu,
                 primary_switched = sym primary_switched::<C>,
             )
-        }
+        },
         _ => {
             // SAFETY: 此目标上的 entry_setup 只会触发 panic，不访问硬件。
             unsafe {
@@ -70,7 +70,7 @@ pub unsafe extern "C" fn __entry<C: LoaderConfig>() -> ! {
                 enable_mmu();
                 primary_switched::<C>()
             }
-        }
+        },
     }
 }
 
@@ -106,11 +106,11 @@ pub(crate) unsafe extern "C" fn __secondary_entry<C: LoaderConfig>() -> ! {
                 enable_mmu = sym enable_mmu,
                 secondary_switched = sym secondary_switched::<C>,
             )
-        }
+        },
         _ => {
             // SAFETY: 此目标上的 secondary_switched 直接报告不支持。
             unsafe { secondary_switched::<C>() }
-        }
+        },
     }
 }
 
@@ -163,7 +163,7 @@ unsafe extern "C" fn entry_setup<C: LoaderConfig>() {
                 EL2_SCTLR = const SCTLR_EL2_INITIAL,
                 EL2_GICV3 = const matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)) as u8,
             )
-        }
+        },
         _ => {
             use core::any::type_name;
 
@@ -171,7 +171,7 @@ unsafe extern "C" fn entry_setup<C: LoaderConfig>() {
                 "loader configuration {} requires an AArch64 bare-metal softfloat target",
                 type_name::<C>()
             )
-        }
+        },
     }
 }
 
@@ -241,7 +241,7 @@ unsafe extern "C" fn cpu_setup<C: LoaderConfig>() {
                 TGRAN_SHIFT = const regs::ID_AA64MMFR0_TGRAN_SHIFT,
                 PARANGE_SHIFT = const regs::ID_AA64MMFR0_PARANGE_SHIFT,
             )
-        }
+        },
         _ => {
             use core::any::type_name;
 
@@ -249,7 +249,7 @@ unsafe extern "C" fn cpu_setup<C: LoaderConfig>() {
                 "loader configuration {} requires an AArch64 bare-metal softfloat target",
                 type_name::<C>()
             )
-        }
+        },
     }
 }
 
@@ -274,10 +274,10 @@ unsafe extern "C" fn enable_mmu() {
                 "isb",
                 "ret",
             )
-        }
+        },
         _ => {
             unreachable!("enabling the loader MMU requires an AArch64 bare-metal softfloat target")
-        }
+        },
     }
 }
 
@@ -296,10 +296,9 @@ unsafe extern "C" fn primary_switched<C: LoaderConfig>() -> ! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::mem::size_of;
 
+            use super::trap::boot_vectors;
             use crate::mmap::BOOT_MMIO_OFFSET;
             use crate::stack::__BootStack;
-
-            use super::trap::boot_vectors;
 
             core::arch::naked_asm!(
                 // 安装启动期异常向量。
@@ -348,7 +347,7 @@ unsafe extern "C" fn primary_switched<C: LoaderConfig>() -> ! {
                 mmio_offset = sym BOOT_MMIO_OFFSET,
                 primary = sym primary::<C>,
             )
-        }
+        },
         _ => {
             use crate::mmap::BOOT_MMIO_OFFSET;
 
@@ -356,7 +355,7 @@ unsafe extern "C" fn primary_switched<C: LoaderConfig>() -> ! {
             let cpuid = boot_cpuid::<C>();
             // SAFETY: 此目标上的 boot_cpuid 只会报告不支持。
             unsafe { primary::<C>(cpuid, 0) }
-        }
+        },
     }
 }
 
@@ -371,9 +370,8 @@ unsafe extern "C" fn secondary_switched<C: LoaderConfig>() -> ! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::mem::size_of;
 
-            use crate::stack::__BootStack;
-
             use super::trap::{__boot_panic, boot_vectors};
+            use crate::stack::__BootStack;
 
             core::arch::naked_asm!(
                 // 逻辑 CPU 编号就是栈槽下标，取该槽末尾作为向下增长的栈顶。
@@ -404,11 +402,11 @@ unsafe extern "C" fn secondary_switched<C: LoaderConfig>() -> ! {
                 boot_vectors = sym boot_vectors,
                 secondary = sym secondary::<C>,
             )
-        }
+        },
         _ => {
             // SAFETY: 此目标上的 secondary 在等待主核前报告不支持。
             unsafe { secondary::<C>(0) }
-        }
+        },
     }
 }
 
@@ -420,7 +418,7 @@ extern "C" fn boot_cpuid<C: LoaderConfig>() -> usize {
             use crate::cpus::this_affinity;
 
             CpuMap::new::<C>().cpuid(this_affinity()).unwrap_or(usize::MAX)
-        }
+        },
         _ => {
             use core::any::type_name;
 
@@ -428,6 +426,6 @@ extern "C" fn boot_cpuid<C: LoaderConfig>() -> usize {
                 "loader configuration {} requires an AArch64 bare-metal softfloat target",
                 type_name::<C>()
             )
-        }
+        },
     }
 }

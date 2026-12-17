@@ -48,7 +48,10 @@ unsafe fn dot_products(left: [i8; 8], right: [i8; 8]) -> [i32; 2] {
                 );
             }
             result
-        }
-        _ => { let _ = (left, right); unreachable!() }
+        },
+        _ => {
+            let _ = (left, right);
+            unreachable!()
+        },
     }
 }

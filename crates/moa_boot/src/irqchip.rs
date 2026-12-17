@@ -48,7 +48,7 @@ impl GicV2Config {
     }
 }
 
-impl const MmioRanges<Self> for GicV2Config {
+const impl MmioRanges<Self> for GicV2Config {
     fn mmio_ranges(config: &Self) -> &[PhysRange] {
         const_mmio_table(&[&[
             PhysRange::from(config.distributor, u64::SZ_4K),
@@ -115,7 +115,7 @@ impl GicV3Config {
     }
 }
 
-impl const MmioRanges<Self> for GicV3Config {
+const impl MmioRanges<Self> for GicV3Config {
     fn mmio_ranges(config: &Self) -> &[PhysRange] {
         const_mmio_table(&[
             &[PhysRange::from(config.distributor, u64::SZ_64K)],

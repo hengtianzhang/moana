@@ -49,7 +49,10 @@ unsafe fn add_half(left: u32, right: u32) -> u32 {
                 );
             }
             sum
-        }
-        _ => { let _ = (left, right); unreachable!() }
+        },
+        _ => {
+            let _ = (left, right);
+            unreachable!()
+        },
     }
 }

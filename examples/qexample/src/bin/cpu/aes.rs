@@ -79,7 +79,10 @@ unsafe fn encrypt_block(
                     options(nostack),
                 );
             }
-        }
-        _ => { let _ = (plaintext, round_keys, ciphertext); unreachable!() }
+        },
+        _ => {
+            let _ = (plaintext, round_keys, ciphertext);
+            unreachable!()
+        },
     }
 }

@@ -34,7 +34,7 @@ impl DomainSchedule {
         Self { current: 0, deadline: Tick::MAX, entries: &mut [], start: 0, index: 0 }
     }
 
-    pub(crate) fn init_entries(&mut self, entries: &'static mut [DomainEntry]) {
+    pub(crate) const fn init_entries(&mut self, entries: &'static mut [DomainEntry]) {
         entries[0] = DomainEntry { domain: 0, duration: Tick::MAX };
         self.entries = entries;
     }

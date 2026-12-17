@@ -115,7 +115,9 @@ fn worker_address() -> u64 {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             isolated_worker as *const () as u64
-        }
-        _ => { unreachable!() }
+        },
+        _ => {
+            unreachable!()
+        },
     }
 }

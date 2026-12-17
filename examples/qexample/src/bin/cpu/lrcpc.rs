@@ -41,7 +41,10 @@ unsafe fn load_rcpc(word: &AtomicU32) -> u32 {
                 );
             }
             value
-        }
-        _ => { let _ = word; unreachable!() }
+        },
+        _ => {
+            let _ = word;
+            unreachable!()
+        },
     }
 }

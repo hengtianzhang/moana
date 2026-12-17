@@ -52,7 +52,10 @@ unsafe fn carryless_multiply(left: u64, right: u64) -> u128 {
                 );
             }
             (u128::from(high) << 64) | u128::from(low)
-        }
-        _ => { let _ = (left, right); unreachable!() }
+        },
+        _ => {
+            let _ = (left, right);
+            unreachable!()
+        },
     }
 }

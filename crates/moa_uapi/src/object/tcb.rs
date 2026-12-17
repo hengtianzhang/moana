@@ -19,7 +19,7 @@ impl Priority {
 }
 
 bitflags! {
-    /// ReadRegisters 的控制位，未知位由内核忽略。
+    /// `ReadRegisters` 的控制位，未知位由内核忽略。
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
     pub struct ReadRegistersFlags: u64 {
         /// 读取前挂起目标线程。
@@ -28,7 +28,7 @@ bitflags! {
 }
 
 bitflags! {
-    /// WriteRegisters 的控制位，未知位由内核忽略。
+    /// `WriteRegisters` 的控制位，未知位由内核忽略。
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
     pub struct WriteRegistersFlags: u64 {
         /// 写入后恢复目标线程。
@@ -37,7 +37,7 @@ bitflags! {
 }
 
 bitflags! {
-    /// CopyRegisters 的控制位，未知位由内核忽略。
+    /// `CopyRegisters` 的控制位，未知位由内核忽略。
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
     pub struct CopyRegistersFlags: u64 {
         /// 复制前挂起源线程。
@@ -58,10 +58,10 @@ repr_enum! {
     /// 未知或平台不支持的 label 返回 `IllegalOperation`，参数不足返回 `TruncatedMessage`。
     /// 所有整数参数均按完整消息字检查，不能先窄化后检查。
     ///
-    /// 允许空能力的参数仍占一个附带能力位置，应填写能解析到空槽的 CPtr；
+    /// 允许空能力的参数仍占一个附带能力位置，应填写能解析到空槽的 `CPtr`；
     /// 不省略该位置，也不把数字零本身当作特殊的空能力编码。
     /// 普通、超时和调试故障端点接受空能力以停用；非空时要求 Endpoint 的 Write 权限，
-    /// 并具有 Grant 或 GrantReply 之一。
+    /// 并具有 Grant 或 `GrantReply` 之一。
     ///
     /// 配置对象引用可能涉及旧能力删除与调度队列调整，不承诺固定完成时间。
     pub enum TcbOp: u64, start = 1, step = 1 {
@@ -82,7 +82,7 @@ repr_enum! {
         /// 目标须处于挂起状态，否则返回 `IllegalOperation`。
         /// 通过 [`Resume`](Self::Resume) 启动已配置的线程。
         Configure,
-        /// 设置线程的 CSpace 根能力。
+        /// 设置线程的 `CSpace` 根能力。
         ///
         /// ```text
         /// pub fn tcb_set_cnode(tcb: Cap<Tcb>, cnode: Cap<CNode>, cnode_data: CapData) -> ErrorCode;
@@ -90,18 +90,18 @@ repr_enum! {
         ///
         /// 请求为 `MessageInfo::with_caps(2, 1, 1)`。
         /// MR0 为 `cnode_data`，附带能力 0 为 `cnode`。
-        /// `cnode_data` 为零时保留源 guard，否则按 CapData 设置内部根能力的 guard。
-        /// CNode 无效、guard 位数越界或无法派生时返回 `IllegalOperation`。
+        /// `cnode_data` 为零时保留源 guard，否则按 `CapData` 设置内部根能力的 guard。
+        /// `CNode` 无效、guard 位数越界或无法派生时返回 `IllegalOperation`。
         SetCNode,
-        /// 设置线程的 VSpace 根能力。
+        /// 设置线程的 `VSpace` 根能力。
         ///
         /// ```text
         /// pub fn tcb_set_vspace(tcb: Cap<Tcb>, vspace: Cap<VSpace>) -> ErrorCode;
         /// ```
         ///
         /// 请求为 `MessageInfo::with_caps(3, 1, 0)`，附带能力 0 为 `vspace`。
-        /// VSpace 无效或未分配 ASID 时返回 `IllegalOperation`。
-        /// 调用者须保证已有 IPC buffer 在新 VSpace 中仍对应同一 Frame 和偏移，
+        /// `VSpace` 无效或未分配 ASID 时返回 `IllegalOperation`。
+        /// 调用者须保证已有 IPC buffer 在新 `VSpace` 中仍对应同一 Frame 和偏移，
         /// 或通过 [`SetIpcBuffer`](Self::SetIpcBuffer) 调整绑定。
         SetVSpace,
         /// 设置内核访问 IPC buffer 所需的 Frame 与用户虚拟地址。
@@ -183,7 +183,7 @@ repr_enum! {
         /// 空范围或越界返回 `InvalidArgument`，读取当前调用线程返回 `IllegalOperation`。
         /// 内核把选定的现场字写入调用线程 IPC buffer 的 `msg[start..start + count]`。
         /// 缺少可写缓冲区返回 `TruncatedMessage`。成功回复不含消息字，标准库返回 `count`。
-        /// SUSPEND_SOURCE 在读取前挂起目标，未设置时保持目标等待或运行状态。
+        /// `SUSPEND_SOURCE` 在读取前挂起目标，未设置时保持目标等待或运行状态。
         ReadRegisters,
         /// 写入目标线程指定范围的寄存器。
         ///

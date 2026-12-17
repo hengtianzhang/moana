@@ -12,7 +12,7 @@ repr_enum! {
         Online,
         /// 固件报告 OFF。
         Off,
-        /// 固件已接受 CPU_ON，目标核正在上电。
+        /// 固件已接受 `CPU_ON`，目标核正在上电。
         Starting,
     }
 }
@@ -23,7 +23,7 @@ repr_enum! {
     /// 使用 [`Call`](crate::Syscall::Call) 时，`cap` 位于 `x0`，
     /// 回复 label 为 [`ErrorCode`](crate::ErrorCode)。
     ///
-    /// 每个根任务持有全部四组权限，可通过 CNode Copy 或 Mint 派生所需的子集。
+    /// 每个根任务持有全部四组权限，可通过 `CNode` Copy 或 Mint 派生所需的子集。
     /// 调用所需的权限由 [`Self::required_right`] 给出，权限不足时返回 `IllegalOperation`。
     pub enum PowerControlOp: u64, start = 1, step = 1 {
         /// 以 `WRITE` 权限请求本核进入保留上下文的 standby。

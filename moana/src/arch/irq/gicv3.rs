@@ -84,7 +84,7 @@ impl<C: KernelConfig> Irqchip for GicV3<C> {
                 unsafe { asm!("mrs {}, icc_iar1_el1", out(reg) value, options(nostack)) };
                 let intid = (value & 0xff_ffff) as u32;
                 IrqAck { intid, token: intid }
-            }
+            },
             _ => unreachable!(),
         }
     }
@@ -99,8 +99,11 @@ impl<C: KernelConfig> Irqchip for GicV3<C> {
                 unsafe {
                     asm!("msr icc_eoir1_el1, {irq}", "isb", irq = in(reg) u64::from(ack.token), options(nostack));
                 }
-            }
-            _ => { let _ = ack; unreachable!() },
+            },
+            _ => {
+                let _ = ack;
+                unreachable!()
+            },
         }
     }
 
@@ -114,8 +117,11 @@ impl<C: KernelConfig> Irqchip for GicV3<C> {
                 unsafe {
                     asm!("msr icc_dir_el1, {irq}", "isb", irq = in(reg) u64::from(token), options(nostack));
                 }
-            }
-            _ => { let _ = token; unreachable!() },
+            },
+            _ => {
+                let _ = token;
+                unreachable!()
+            },
         }
     }
 
@@ -129,7 +135,7 @@ impl<C: KernelConfig> Irqchip for GicV3<C> {
                 // SAFETY: 系统寄存器接口已启用，HPPIR 只查询待处理状态。
                 unsafe { asm!("mrs {}, icc_hppir1_el1", out(reg) irq, options(nostack)) };
                 (irq & 0xff_ffff) as u32
-            }
+            },
             _ => unreachable!(),
         }
     }
@@ -242,10 +248,20 @@ impl<C: KernelConfig> IrqchipPower for GicV3<C> {
                     } else {
                         None
                     };
-                    LocalSnapshot { bank, control, mask, binary_point, group1_enable, group0_enable }
+                    LocalSnapshot {
+                        bank,
+                        control,
+                        mask,
+                        binary_point,
+                        group1_enable,
+                        group0_enable,
+                    }
                 }
-            }
-            _ => { let _ = (config, cpuid); unreachable!() },
+            },
+            _ => {
+                let _ = (config, cpuid);
+                unreachable!()
+            },
         }
     }
 
@@ -381,8 +397,11 @@ unsafe fn quiesce_cpu_interface(group0: bool) {
                 }
                 asm!("msr icc_igrpen1_el1, xzr", "isb", options(nostack));
             }
-        }
-        _ => { let _ = group0; unreachable!() }
+        },
+        _ => {
+            let _ = group0;
+            unreachable!()
+        },
     }
 }
 
@@ -397,7 +416,7 @@ unsafe fn enable_system_registers() {
                 asm!("mrs {}, icc_sre_el1", out(reg) sre, options(nostack));
                 asm!("msr icc_sre_el1, {}", "isb", in(reg) sre | 1, options(nostack));
             }
-        }
+        },
         _ => unreachable!(),
     }
 }
@@ -416,8 +435,11 @@ unsafe fn restore_cpu_interface(saved: &LocalSnapshot) {
                     core::arch::asm!("msr icc_igrpen0_el1, {}", "isb", in(reg) *enabled, options(nostack));
                 }
             }
-        }
-        _ => { let _ = (control, mask, binary_point, group1_enable, group0_enable); unreachable!() }
+        },
+        _ => {
+            let _ = (control, mask, binary_point, group1_enable, group0_enable);
+            unreachable!()
+        },
     }
 }
 
@@ -437,7 +459,10 @@ unsafe fn write_sgi(encoded_sgi: u64) {
 
             // SAFETY: 系统寄存器接口已启用，操作数来自已配置的 IPI 能力。
             unsafe { asm!("msr icc_sgi1r_el1, {}", in(reg) encoded_sgi, options(nostack)) };
-        }
-        _ => { let _ = encoded_sgi; unreachable!() }
+        },
+        _ => {
+            let _ = encoded_sgi;
+            unreachable!()
+        },
     }
 }

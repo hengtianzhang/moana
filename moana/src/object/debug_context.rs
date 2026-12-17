@@ -62,7 +62,7 @@ impl DebugContext {
     }
 
     #[inline(always)]
-    pub(crate) fn hardware_slot(&self, index: usize) -> &HardwareDebugSlot {
+    pub(crate) const fn hardware_slot(&self, index: usize) -> &HardwareDebugSlot {
         &self.hardware_slots[index]
     }
 

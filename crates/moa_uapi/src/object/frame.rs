@@ -22,7 +22,7 @@ repr_enum! {
     /// 要求 `0 <= start < end <= 页大小`，否则返回 `InvalidArgument`。
     /// 能力必须记录仍然有效的映射；未映射返回 `IllegalOperation`，
     /// ASID 已失效返回 `FailedLookup`，叶映射与能力记录不符返回 `InvalidCapability`。
-    /// 设备映射的缓存维护返回 IllegalOperation。
+    /// 设备映射的缓存维护返回 `IllegalOperation`。
     /// 大范围请求可分批维护并在批间抢占。成功返回时整个区间已维护。
     /// 调用方须协调该范围内的其他访问和映射改动。续跑时映射失效或与原映射不符，
     /// 调用会返回映射错误，已完成批次的效果保留。
@@ -38,8 +38,8 @@ repr_enum! {
         /// 请求为 `MessageInfo::with_caps(1, 1, 3)`。
         /// MR0–MR2 为 `vaddr`、`rights`、`attr`，附带能力 0 为 `vspace`。
         /// 地址须按 Frame 大小对齐，整个页处于用户地址区域，且路径已有所需页表。
-        /// 权限受 Frame 能力自身读写权限限制，Grant 和 GrantReply 不参与页权限计算。
-        /// AArch64 不支持仅写的用户页；没有 Read 权限时不会得到用户可写映射。
+        /// 权限受 Frame 能力自身读写权限限制，Grant 和 `GrantReply` 不参与页权限计算。
+        /// `AArch64` 不支持仅写的用户页；没有 Read 权限时不会得到用户可写映射。
         /// 内存类型和执行权限由 [`VmAttributes`](crate::VmAttributes) 决定。
         /// 设备 Frame 固定使用 Device 属性。普通 Frame 默认使用普通可缓存内存。
         /// `NOCACHE` 选择普通不可缓存内存，
@@ -51,7 +51,7 @@ repr_enum! {
         /// 被替换映射的其他 Frame 能力可能留下失效记录。
         ///
         /// 对齐错误返回 `AlignmentError`，地址越界或与原记录不同返回 `InvalidArgument`；
-        /// VSpace 无效或与原 ASID 不同返回 `InvalidCapability`，
+        /// `VSpace` 无效或与原 ASID 不同返回 `InvalidCapability`，
         /// ASID 查找失败或页表未到达正确层级返回 `FailedLookup`。
         /// 映射更新包含必要的页表与 TLB 维护，不能据消息长度推断固定耗时。
         Map,
@@ -81,7 +81,7 @@ repr_enum! {
         /// `pub fn page_invalidate_data(frame: Cap<Frame>, start: u64, end: u64) -> ErrorCode;`
         ///
         /// 请求为 `MessageInfo::new(5, 2)`，MR0、MR1 为 `start`、`end`。
-        /// AArch64 EL1 要求实际叶映射可写，否则返回 `IllegalOperation`。
+        /// `AArch64` EL1 要求实际叶映射可写，否则返回 `IllegalOperation`。
         /// 区间内部脏数据可能丢失，调用者须与其他 CPU 或设备协调访问。
         InvalidateData,
         /// 写回并失效指定页内范围的数据缓存。

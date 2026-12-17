@@ -49,7 +49,7 @@ mod sealed {
 
 macro_rules! impl_time_uint {
     ($($ty:ty),* $(,)?) => {$(
-        impl const sealed::Sealed for $ty {
+        const impl sealed::Sealed for $ty {
             const THOUSAND: Self = 1_000;
             const MILLION: Self = 1_000_000;
             const BILLION: Self = 1_000_000_000;
@@ -65,7 +65,7 @@ macro_rules! impl_time_uint {
             }
         }
 
-        impl const TimeUint for $ty {}
+        const impl TimeUint for $ty {}
     )*};
 }
 

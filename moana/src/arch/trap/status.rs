@@ -25,8 +25,8 @@ cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         /// 来自较低异常级的 `AArch64` SVC。
         pub(super) const ESR_EC_LEL_SVC64: u32 = 0x15;
-    }
-    _ => {}
+    },
+    _ => {},
 }
 
 /// 仅在架构化 RAS `SError` 报告错误已纠正或尚未被消费时允许继续执行。

@@ -39,10 +39,10 @@ pub(crate) unsafe fn enter_kernel(launch: &KernelLaunch) -> ! {
                     options(noreturn, nostack),
                 );
             }
-        }
+        },
         _ => {
             let _ = launch;
             unreachable!("kernel handoff requires an AArch64 bare-metal softfloat target")
-        }
+        },
     }
 }

@@ -174,7 +174,10 @@ unsafe fn compress_rounds(state: &mut [u32; 8], words: &[u32; ROUNDS]) {
                     options(nostack),
                 );
             }
-        }
-        _ => { let _ = (state, words); unreachable!() }
+        },
+        _ => {
+            let _ = (state, words);
+            unreachable!()
+        },
     }
 }

@@ -19,7 +19,7 @@ pub fn counter_frequency() -> u32 {
                 );
             }
             hz
-        }
+        },
         _ => unreachable!(),
     }
 }

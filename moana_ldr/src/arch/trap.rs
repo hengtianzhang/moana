@@ -71,8 +71,8 @@ cfg_select! {
   SPSR_EL1  {spsr:#010x}"
             );
         }
-    }
-    _ => {}
+    },
+    _ => {},
 }
 
 /// 解除本核对调试异常、`SError`、`IRQ` 和 `FIQ` 的屏蔽。
@@ -81,7 +81,7 @@ pub(crate) fn enable_exceptions() {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 加载器在 EL1 运行，启动代码负责在异常向量就绪后调用。
             unsafe { core::arch::asm!("msr daifclr, #0xf", options(nostack, preserves_flags)) };
-        }
+        },
         _ => unreachable!(),
     }
 }
@@ -92,7 +92,7 @@ pub(crate) fn disable_exceptions() {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             // SAFETY: 加载器在 EL1 运行，可以修改本核 DAIF。
             unsafe { core::arch::asm!("msr daifset, #0xf", options(nostack, preserves_flags)) };
-        }
+        },
         _ => unreachable!(),
     }
 }
@@ -107,7 +107,7 @@ pub(crate) unsafe extern "C" fn __boot_panic() -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             core::arch::naked_asm!("msr daifset, #0xf", "1: wfe", "wfi", "b 1b")
-        }
+        },
         _ => panic!("loader boot failed"),
     }
 }

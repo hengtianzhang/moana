@@ -1,7 +1,5 @@
 //! 将程序入口的返回值转换为退出状态。
 
-use core::convert::Infallible;
-
 use moa_types::newtype;
 
 newtype! {
@@ -46,12 +44,6 @@ impl Termination for () {
 impl Termination for ! {
     fn report(self) -> ExitCode {
         self
-    }
-}
-
-impl Termination for Infallible {
-    fn report(self) -> ExitCode {
-        match self {}
     }
 }
 

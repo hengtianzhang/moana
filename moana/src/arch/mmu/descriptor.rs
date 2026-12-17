@@ -9,7 +9,7 @@ use moa_types::newtype;
 use moa_uapi::{CapRights, VmAttributes};
 
 newtype! {
-    /// AArch64 阶段一页表中的一个 64 位描述符。
+    /// `AArch64` 阶段一页表中的一个 64 位描述符。
     pub(crate) struct Descriptor(u64);
 }
 

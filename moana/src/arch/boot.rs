@@ -82,10 +82,10 @@ pub unsafe extern "C" fn __entry<C: KernelConfig>() -> ! {
                 validate_bootinfo = sym validate_bootinfo,
                 start_kernel = sym start_kernel::<C>,
             )
-        }
+        },
         _ => {
             let _ = (start_kernel::<C>, vector::<C>);
             unreachable!()
-        }
+        },
     }
 }

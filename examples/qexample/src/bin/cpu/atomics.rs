@@ -46,7 +46,10 @@ unsafe fn lse_fetch_add(value: &AtomicU64, amount: u64) -> u64 {
                 );
             }
             previous
-        }
-        _ => { let _ = (value, amount); unreachable!() }
+        },
+        _ => {
+            let _ = (value, amount);
+            unreachable!()
+        },
     }
 }

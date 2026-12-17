@@ -49,7 +49,10 @@ unsafe fn add_half_vectors(left: [u16; 4], right: [u16; 4]) -> [u16; 4] {
                 );
             }
             sums
-        }
-        _ => { let _ = (left, right); unreachable!() }
+        },
+        _ => {
+            let _ = (left, right);
+            unreachable!()
+        },
     }
 }

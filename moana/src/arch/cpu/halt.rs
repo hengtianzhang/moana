@@ -9,8 +9,10 @@ pub fn __halt() -> ! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 // SAFETY: 内核在 EL1 停机，唤醒后只继续执行等待循环。
                 unsafe { core::arch::asm!("wfe", "wfi", options(nostack, preserves_flags)) };
-            }
-            _ => { moa_barrier::cpu_relax(); }
+            },
+            _ => {
+                moa_barrier::cpu_relax();
+            },
         }
     }
 }

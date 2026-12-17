@@ -22,7 +22,7 @@ impl CpuType {
                     );
                 }
                 Self::from(value)
-            }
+            },
             _ => unreachable!("MIDR_EL1 requires an AArch64 bare-metal softfloat target"),
         }
     }

@@ -42,7 +42,10 @@ unsafe fn checksums(data: &[u8]) -> (u32, u32) {
                 crc32c = __crc32cb(crc32c, byte);
             }
             (!crc32, !crc32c)
-        }
-        _ => { let _ = data; unreachable!() }
+        },
+        _ => {
+            let _ = data;
+            unreachable!()
+        },
     }
 }

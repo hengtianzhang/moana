@@ -20,10 +20,10 @@ repr_enum! {
         ///
         /// 请求为 `MessageInfo::with_caps(1, 1, 1)`。
         /// MR0 为 `vaddr`，附带能力 0 为 `vspace`。
-        /// VSpace 必须已分配 ASID，目标页表能力必须尚未映射。
+        /// `VSpace` 必须已分配 ASID，目标页表能力必须尚未映射。
         /// 挂接层级由遍历结果决定，`vaddr` 的层内偏移被忽略，不要求覆盖范围对齐。
         ///
-        /// 目标能力已映射或 VSpace 无效返回 `InvalidCapability`；
+        /// 目标能力已映射或 `VSpace` 无效返回 `InvalidCapability`；
         /// 地址超出用户区域返回 `InvalidArgument`，ASID 查找失败返回 `FailedLookup`；
         /// 遇到叶映射或已经到达末级页表返回 `DeleteFirst`。
         Map,
@@ -34,7 +34,7 @@ repr_enum! {
         /// 请求为 `MessageInfo::new(2, 0)`。
         /// 必须只剩该页表的最后一份能力，否则返回 `RevokeFirst`。
         /// 未挂接时也成功。成功后清除本能力的映射记录，并执行必要的 TLB 维护。
-        /// 原子树下的 Frame 和 PageTable 能力不会递归删除，映射记录可能已经失效；
+        /// 原子树下的 Frame 和 `PageTable` 能力不会递归删除，映射记录可能已经失效；
         /// 重用这些能力前须逐个 Unmap，以清除旧记录。
         /// 已挂接的页表能力可派生复制，未挂接的页表能力不能复制。
         Unmap,

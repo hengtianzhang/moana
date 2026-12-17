@@ -34,12 +34,19 @@ unsafe fn sample_wait() -> Tick {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             // SAFETY: 调用者已核验事件流，先用本地事件清掉已有的等待标志。
-            unsafe { core::arch::asm!("sevl", "wfe", options(nostack, preserves_flags)); }
+            unsafe {
+                core::arch::asm!("sevl", "wfe", options(nostack, preserves_flags));
+            }
             let start = counter();
             // SAFETY: 本核允许 WFE，后续事件或中断可结束等待。
-            unsafe { core::arch::asm!("wfe", options(nostack, preserves_flags)); }
+            unsafe {
+                core::arch::asm!("wfe", options(nostack, preserves_flags));
+            }
             counter() - start
-        }
-        _ => { let _ = counter; unreachable!() }
+        },
+        _ => {
+            let _ = counter;
+            unreachable!()
+        },
     }
 }

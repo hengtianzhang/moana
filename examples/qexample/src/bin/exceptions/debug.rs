@@ -138,9 +138,14 @@ fn probes() -> (u64, u64, u64) {
                 fn debug_watch();
                 fn debug_step();
             }
-            (debug_instruction as *const () as u64, debug_watch as *const () as u64,
-                debug_step as *const () as u64)
-        }
-        _ => { unreachable!() }
+            (
+                debug_instruction as *const () as u64,
+                debug_watch as *const () as u64,
+                debug_step as *const () as u64,
+            )
+        },
+        _ => {
+            unreachable!()
+        },
     }
 }

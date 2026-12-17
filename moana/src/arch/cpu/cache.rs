@@ -30,7 +30,7 @@ pub(crate) fn check_user_cache_maintenance() -> Result<()> {
             (regs::sctlr_el1() & USER_CACHE_ACCESS == USER_CACHE_ACCESS)
                 .then_some(())
                 .ok_or(KernelBootStatus::CPU_CAP_MISMATCH)
-        }
+        },
         _ => unreachable!(),
     }
 }
@@ -73,9 +73,14 @@ pub(crate) unsafe fn clean_data<C: KernelConfig, const SINGLE_LINE: bool>(start:
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 // SAFETY: 调用方已验证当前 TTBR0 中的整段映射，指令只使用段内 VA。
-                unsafe { core::arch::asm!("dc cvac, {}", in(reg) va, options(nostack, preserves_flags)) };
-            }
-            _ => { let _ = va; unreachable!() }
+                unsafe {
+                    core::arch::asm!("dc cvac, {}", in(reg) va, options(nostack, preserves_flags));
+                };
+            },
+            _ => {
+                let _ = va;
+                unreachable!()
+            },
         }
     });
     moa_barrier::system_complete();
@@ -89,6 +94,7 @@ pub(crate) unsafe fn invalidate_data<C: KernelConfig, const SINGLE_LINE: bool>(
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::arch::asm;
+
             use moa_align::align_up;
 
             let line = u64::from(C::DCACHE_LINE_BYTES);
@@ -111,16 +117,24 @@ pub(crate) unsafe fn invalidate_data<C: KernelConfig, const SINGLE_LINE: bool>(
                 if start < first {
                     asm!("dc civac, {}", in(reg) start, options(nostack, preserves_flags));
                 }
-                for_each_line::<false>(first, tail, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
-                    asm!("dc ivac, {}", in(reg) va, options(nostack, preserves_flags));
-                });
+                for_each_line::<false>(
+                    first,
+                    tail,
+                    u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES),
+                    |va| {
+                        asm!("dc ivac, {}", in(reg) va, options(nostack, preserves_flags));
+                    },
+                );
                 if tail < end && first <= tail {
                     asm!("dc civac, {}", in(reg) tail, options(nostack, preserves_flags));
                 }
             }
             moa_barrier::system_complete();
-        }
-        _ => { let _ = (start, end, C::DCACHE_LINE_BYTES); unreachable!() }
+        },
+        _ => {
+            let _ = (start, end, C::DCACHE_LINE_BYTES);
+            unreachable!()
+        },
     }
 }
 
@@ -133,9 +147,14 @@ pub(crate) unsafe fn clean_invalidate_data<C: KernelConfig, const SINGLE_LINE: b
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 // SAFETY: 调用方已验证当前 TTBR0 中的整段映射，指令只使用段内 VA。
-                unsafe { core::arch::asm!("dc civac, {}", in(reg) va, options(nostack, preserves_flags)) };
-            }
-            _ => { let _ = va; unreachable!() }
+                unsafe {
+                    core::arch::asm!("dc civac, {}", in(reg) va, options(nostack, preserves_flags));
+                };
+            },
+            _ => {
+                let _ = va;
+                unreachable!()
+            },
         }
     });
     moa_barrier::system_complete();
@@ -155,9 +174,14 @@ pub(crate) unsafe fn unify_instruction<C: KernelConfig, const SINGLE_LINE: bool>
                 if C::CPU_CAP.has_cache_idc {
                     moa_barrier::inner_store_complete();
                 } else {
-                    for_each_line::<SINGLE_LINE>(start, end, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
-                        asm!("dc cvau, {}", in(reg) va, options(nostack, preserves_flags));
-                    });
+                    for_each_line::<SINGLE_LINE>(
+                        start,
+                        end,
+                        u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES),
+                        |va| {
+                            asm!("dc cvau, {}", in(reg) va, options(nostack, preserves_flags));
+                        },
+                    );
                     asm!("dsb ish", options(nostack, preserves_flags));
                 }
                 if !C::CPU_CAP.has_cache_dic {
@@ -177,8 +201,11 @@ pub(crate) unsafe fn unify_instruction<C: KernelConfig, const SINGLE_LINE: bool>
                 }
             }
             moa_barrier::context_sync();
-        }
-        _ => { let _ = (start, end, C::CPU_CAP); unreachable!() }
+        },
+        _ => {
+            let _ = (start, end, C::CPU_CAP);
+            unreachable!()
+        },
     }
 }
 
