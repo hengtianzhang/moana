@@ -342,8 +342,10 @@ fn image_target(
         triple.to_owned()
     } else {
         let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        // 外层 Cargo 的工具链环境优先于生成工程的 rust-toolchain.toml。
         let result = Command::new(rustc)
             .current_dir(output.root)
+            .env_remove("RUSTUP_TOOLCHAIN")
             .args(["-Zunstable-options", "--print", "target-spec-json", "--target", triple])
             .output()?;
         if !result.status.success() {
