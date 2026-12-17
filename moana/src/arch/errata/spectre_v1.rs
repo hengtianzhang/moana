@@ -10,8 +10,8 @@ pub(crate) fn speculation_barrier() {
     if const { SPECTRE_V1_ENABLED } {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                // SAFETY: DSB 与 ISB 约束推测执行。保留编译器内存屏障。
-                unsafe { core::arch::asm!("dsb sy", "isb", options(nostack, preserves_flags)) };
+                // SAFETY: DSB NSH 与 ISB 约束本核推测执行。此处无跨核排序要求。
+                unsafe { core::arch::asm!("dsb nsh", "isb", options(nostack, preserves_flags)) };
             }
             _ => unreachable!(),
         }

@@ -4341,7 +4341,7 @@ ErratumA53835769 => CapabilityDef { id: "errata.a53_835769", status: Status::Imp
 // kernel:
 // 对寄存器区间、IPC 复制长度及受控索引使用数据依赖与 CSDB。
 // 一级 CSpace 用数据依赖与 CSDB 约束最终槽地址。
-// CSpace 逐级查找、IPC 缓冲区权限、消息长度及 Untyped 区间校验后使用 DSB SY 和 ISB。
+// CSpace 逐级查找、IPC 缓冲区权限、消息长度及 Untyped 区间校验后使用 DSB NSH 和 ISB。
 // 通过 moa_harden_v1 随内核镜像启用。重屏障的等待成本计入相关系统调用的时延预算。
 //
 // user:
