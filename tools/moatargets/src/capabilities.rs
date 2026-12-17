@@ -43,12 +43,6 @@ impl Implementation {
     }
 }
 
-const SLS_IMPLEMENTATION: Implementation = Implementation {
-    target_spec_features: &["+harden-sls-retbr", "+harden-sls-blr"],
-    compile_cfgs: &["moa_harden_sls"],
-    ..Implementation::NONE
-};
-
 /// 能力、勘误或安全缓解的依赖信息。
 #[derive(Clone, Copy, Debug)]
 pub struct CapabilityDef {
@@ -4379,11 +4373,9 @@ MitigationV4 => CapabilityDef { id: "mitigations.v4", status: Status::Implemente
 MitigationBhb => CapabilityDef { id: "mitigations.bhb", status: Status::Implemented,
  requires: &[Capability::MitigationV2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// compiler:
-// 通过 Rust 目标规范为 RET、BR 和 BLR 启用 LLVM 的 SLS 缓解。
-// 编译器在间接跳转和返回后生成屏障，并将间接调用改为经带屏障的跳板执行。
-// 目标 cfg 同时为 Moana 的手写间接跳转和返回启用 DSB SY、ISB。
-// 加载器、内核、用户镜像及其目标依赖采用同一规则。外部预编译代码须已经硬化。
+// kernel:
+// 通过 moa_harden_sls 在返回 EL0 的 ERET 后放置 DSB NSH 和 ISB。
+// 正常异常返回直接跳过屏障，覆盖普通返回与快速 IPC 返回。
 MitigationSls => CapabilityDef { id: "mitigations.sls", status: Status::Implemented,
- requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: SLS_IMPLEMENTATION, user: SLS_IMPLEMENTATION },
+ requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { compile_cfgs: &["moa_harden_sls"], ..Implementation::NONE }, user: Implementation::NONE },
 }

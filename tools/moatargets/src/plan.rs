@@ -205,9 +205,14 @@ impl BuildPlan {
         let has_common = |capability| groups.iter().all(|&group| target.has(group, capability));
         let capabilities = target.shared_capabilities(groups, has_common)?;
         let codegen = Codegen::infer(Scope::User, has_common)?;
-        let rustflags =
-            image_rustflags(target.build, Scope::User, &codegen, capabilities.iter().copied())
-                .map_err(|name| ConfigError::TargetFeatureConflict(Scope::User, name))?;
+        let rustflags = image_rustflags(
+            target.build,
+            Scope::User,
+            &codegen,
+            capabilities.iter().copied(),
+            true,
+        )
+        .map_err(|name| ConfigError::TargetFeatureConflict(Scope::User, name))?;
         Ok(SharedUserPlan {
             rustflags,
             target_spec_features: target_spec_features(Scope::User, capabilities.into_iter()),
@@ -499,7 +504,7 @@ fn core_rustflags(
     let has = |capability| target.has(core, capability);
     let codegen = Codegen::infer(scope, has)?;
     let capabilities = Capability::ALL.iter().copied().filter(|&capability| has(capability));
-    image_rustflags(target.build, scope, &codegen, capabilities)
+    image_rustflags(target.build, scope, &codegen, capabilities, true)
         .map_err(|name| ConfigError::TargetFeatureConflict(scope, name))
 }
 
@@ -514,7 +519,7 @@ fn loader_rustflags(
     codegen: &[Codegen],
     capabilities: &[Capability],
 ) -> Result<Vec<String>, ConfigError> {
-    image_rustflags(build, Scope::Kernel, codegen, capabilities.iter().copied())
+    image_rustflags(build, Scope::Kernel, codegen, capabilities.iter().copied(), false)
         .map_err(ConfigError::LoaderTargetFeatureConflict)
 }
 
@@ -544,6 +549,7 @@ fn image_rustflags(
     scope: Scope,
     codegen: &[Codegen],
     capabilities: impl Iterator<Item = Capability> + Clone,
+    include_compile_cfgs: bool,
 ) -> Result<Vec<String>, &'static str> {
     let strategy_features = codegen.iter().flat_map(|choice| choice.definition().target_features);
     let implementations = capabilities.map(|capability| implementation(scope, capability));
@@ -561,9 +567,11 @@ fn image_rustflags(
             features.into_iter().map(|(name, sign)| format!("{sign}{name}")).collect();
         flags.push(format!("-Ctarget-feature={}", features.join(",")));
     }
-    let cfgs: BTreeSet<_> =
-        implementations.clone().flat_map(|item| item.compile_cfgs.iter().copied()).collect();
-    flags.extend(cfgs.into_iter().map(|cfg| format!("--cfg={cfg}")));
+    if include_compile_cfgs {
+        let cfgs: BTreeSet<_> =
+            implementations.clone().flat_map(|item| item.compile_cfgs.iter().copied()).collect();
+        flags.extend(cfgs.into_iter().map(|cfg| format!("--cfg={cfg}")));
+    }
     let linker_fixes: BTreeSet<_> =
         implementations.flat_map(|item| item.linker_fixes.iter().copied()).collect();
     flags.extend(linker_fixes.into_iter().map(|fix| format!("-Clink-arg=--fix-{fix}")));

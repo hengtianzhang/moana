@@ -332,9 +332,6 @@ dependencies = [
 [[package]]
 name = "moa_mem"
 version = "0.11.0"
-dependencies = [
- "moa_barrier",
-]
 
 [[package]]
 name = "moa_mmio"

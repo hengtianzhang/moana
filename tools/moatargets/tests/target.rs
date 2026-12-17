@@ -191,7 +191,7 @@ fn rk3399_builds_both_hardware_groups_and_the_shared_loader() {
     let plan = target.build_plan().unwrap();
     let user = plan.shared_user_plan().unwrap();
     assert!(user.rustflags.iter().any(|flag| flag == "-Ctarget-feature=+aes,+crc,+sha2"));
-    assert!(user.rustflags.iter().any(|flag| flag == "--cfg=moa_harden_sls"));
+    assert!(user.rustflags.iter().all(|flag| flag != "--cfg=moa_harden_sls"));
     assert!(user.rustflags.iter().any(|flag| flag == "-Clink-arg=--fix-cortex-a53-843419"));
     assert!(user.target_spec_features.contains(&"+fix-cortex-a53-835769"));
     for (index, core) in plan.core_groups().enumerate() {
@@ -217,6 +217,7 @@ fn rk3399_builds_both_hardware_groups_and_the_shared_loader() {
         assert_eq!(core.has(Capability::Erratum843419), !big);
         assert_eq!(core.has(Capability::ErratumA53835769), !big);
         assert!(core.rustflags(Scope::Kernel).iter().any(|flag| flag == "--cfg=moa_harden_v1"));
+        assert!(core.rustflags(Scope::Kernel).iter().any(|flag| flag == "--cfg=moa_harden_sls"));
         let constants = core.constants(Scope::Kernel);
         let ConstValue::CpuCap(cap) =
             &constants.iter().find(|item| item.name == "CPU_CAP").unwrap().value
@@ -234,6 +235,7 @@ fn rk3399_builds_both_hardware_groups_and_the_shared_loader() {
     assert!(loader.capabilities().contains(&Capability::MitigationBhb));
     assert!(loader.capabilities().contains(&Capability::Crc32));
     assert!(loader.target_spec_features().contains(&"+fix-cortex-a53-835769"));
+    assert!(loader.rustflags().iter().all(|flag| flag != "--cfg=moa_harden_sls"));
 }
 
 #[test]

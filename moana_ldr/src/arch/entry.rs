@@ -50,7 +50,6 @@ pub unsafe extern "C" fn __entry<C: LoaderConfig>() -> ! {
                 "bl {enable_mmu}",
                 "ldr x8, ={primary_switched}",
                 "br x8",
-                moa_barrier::sls_barrier_asm!(),
                 entry_setup = sym entry_setup::<C>,
                 boot_stacks = sym __MOANA_LDR_BOOT_STACKS,
                 boot_stack_size = const size_of::<__BootStack>(),
@@ -100,7 +99,6 @@ pub(crate) unsafe extern "C" fn __secondary_entry<C: LoaderConfig>() -> ! {
                 "mov x0, x20",
                 "ldr x8, ={secondary_switched}",
                 "br x8",
-                moa_barrier::sls_barrier_asm!(),
 
                 entry_setup = sym entry_setup::<C>,
                 cpu_setup = sym cpu_setup::<C>,
@@ -147,7 +145,6 @@ unsafe extern "C" fn entry_setup<C: LoaderConfig>() {
                 "msr sctlr_el1, x0",
                 "isb",
                 "ret",
-                moa_barrier::sls_barrier_asm!(),
 
                 "1:",
                 moa_boot::entry_setup_asm!(),
@@ -159,7 +156,6 @@ unsafe extern "C" fn entry_setup<C: LoaderConfig>() {
                 "msr spsr_el2, x0",
                 "msr elr_el2, lr",
                 "eret",
-                moa_barrier::sls_barrier_asm!(),
 
                 CurrentEL_EL2 = const CURRENT_EL_EL2,
                 SCTLR_EL1_RES1_OR_ENDIAN = const regs::SCTLR_EL1_INITIAL,
@@ -232,7 +228,6 @@ unsafe extern "C" fn cpu_setup<C: LoaderConfig>() {
                 "msr tcr_el1, x10",
                 "isb",
                 "ret",
-                moa_barrier::sls_barrier_asm!(),
 
                 boot_panic = sym __boot_panic,
                 MDSCR_EL1_TDCC = const regs::MDSCR_EL1_TDCC,
@@ -278,7 +273,6 @@ unsafe extern "C" fn enable_mmu() {
                 "dsb nsh",
                 "isb",
                 "ret",
-                moa_barrier::sls_barrier_asm!(),
             )
         }
         _ => {

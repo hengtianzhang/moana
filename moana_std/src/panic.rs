@@ -29,7 +29,6 @@ fn default_panic(_: &PanicInfo<'_>) -> ! {
                 core::arch::asm!(
                     "mov x16, #0x0de0",
                     "br x16",
-                    moa_barrier::sls_barrier_asm!(),
                     options(noreturn, nostack),
                 )
             }

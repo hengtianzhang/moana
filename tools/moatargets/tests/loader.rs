@@ -185,25 +185,21 @@ fn cortex_a53_835769_is_a_target_spec_feature_for_each_image() {
 }
 
 #[test]
-fn sls_hardens_generated_code_and_assembly_in_each_image() {
+fn sls_only_hardens_exception_returns_in_selected_kernels() {
     const GROUPS: &[CoreGroup] = &[CoreGroup { enable: &[Capability::MitigationSls], ..A53 }, A76];
     let target = TargetSpec { core_groups: GROUPS, ..MIXED_TARGET };
-    let features = ["+harden-sls-blr", "+harden-sls-retbr"];
     let cfg = "--cfg=moa_harden_sls";
 
     let shared = target.loader_plan(&[0, 0x400]).unwrap();
-    assert_eq!(shared.target_spec_features(), features);
-    assert!(shared.rustflags().iter().any(|flag| flag == cfg));
-    let a76_only = target.loader_plan(&[0x400]).unwrap();
-    assert!(a76_only.target_spec_features().is_empty());
-    assert!(a76_only.rustflags().iter().all(|flag| flag != cfg));
+    assert!(shared.target_spec_features().is_empty());
+    assert!(shared.rustflags().iter().all(|flag| flag != cfg));
 
     let mut cores = target.build_plan().unwrap().core_groups();
     let a53 = cores.next().unwrap();
     let a76 = cores.next().unwrap();
     for scope in [Scope::Kernel, Scope::User] {
-        assert_eq!(a53.target_spec_features(scope), features);
-        assert!(a53.rustflags(scope).iter().any(|flag| flag == cfg));
+        assert!(a53.target_spec_features(scope).is_empty());
+        assert_eq!(a53.rustflags(scope).iter().any(|flag| flag == cfg), scope == Scope::Kernel);
         assert!(a76.target_spec_features(scope).is_empty());
         assert!(a76.rustflags(scope).iter().all(|flag| flag != cfg));
     }

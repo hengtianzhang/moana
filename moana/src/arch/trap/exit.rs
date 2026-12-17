@@ -12,6 +12,16 @@ cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         use super::frame::TrapFrame;
 
+        // 屏障紧跟 ERET，阻断沿异常返回指令之后的顺序推测执行。
+        macro_rules! eret_to_user {
+            () => {
+                cfg_select! {
+                    moa_harden_sls => { "eret\ndsb nsh\nisb" }
+                    _ => { "eret" }
+                }
+            };
+        }
+
         // x0 至 x5 由各返回入口准备，此处恢复其余通用寄存器。
         macro_rules! restore_x6_to_x29 {
             () => {
@@ -78,9 +88,8 @@ cfg_select! {
             msr ttbr0_el1, x3
         2:
             ldp x2, x3, [x2, #16 * 1]
-            eret
             "#,
-            moa_barrier::sls_barrier_asm!(),
+            eret_to_user!(),
             r#"
         .size __return_to_ipc, . - __return_to_ipc
         .size __return_to_user, . - __return_to_user
@@ -183,8 +192,7 @@ pub(super) unsafe fn return_to_current(current: *mut Tcb) -> ! {
                     "ldp x4, x5, [sp, #16 * 2]",
                     restore_x6_to_x29!(),
                     "ldp x2, x3, [sp, #16 * 1]",
-                    "eret",
-                    moa_barrier::sls_barrier_asm!(),
+                    eret_to_user!(),
                     frame = in(reg) &raw mut (*current).frame,
                     LR = const TrapFrame::LR,
                     options(noreturn),

@@ -6,7 +6,6 @@
 // Source: https://github.com/ARM-software/optimized-routines/blob/98e4d6a5c13c8e54/string/aarch64/strlen.S
 
 core::arch::global_asm!(
-    concat!(".macro moa_ret\nret\n", moa_barrier::sls_barrier_asm!(), "\n.endm"),
     r#"
 .equ STRLEN_REP8_01, 0x0101010101010101
 .equ STRLEN_REP8_7f, 0x7f7f7f7f7f7f7f7f
@@ -44,7 +43,7 @@ strlen:
     clz x4, x4
     csel x0, xzr, x0, cc
     add x0, x0, x4, lsr 3
-    moa_ret
+    ret
 
     .p2align 4
 .L_strlen_main_loop_entry:
@@ -93,7 +92,7 @@ strlen:
     clz x4, x4
     csel x0, x0, x5, cc
     add x0, x0, x4, lsr 3
-    moa_ret
+    ret
 
     // 精确检测使用 (x - 0x01…) & ~(x | 0x7f…)。
 .L_strlen_nonascii_loop:
@@ -140,6 +139,5 @@ strlen:
 
 .size strlen, .-strlen
 "#,
-    ".purgem moa_ret",
     little_endian = const cfg!(target_endian = "little") as u8,
 );
