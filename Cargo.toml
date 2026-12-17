@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.11.0"
+version = "1.0.0"
 authors = ["Zhang hengtian <hengtian.zhang@foxmail.com>"]
 edition = "2024"
 license = "Apache-2.0"
@@ -18,42 +18,42 @@ repository = "https://github.com/hengtianzhang/moana"
 
 [workspace.dependencies]
 # crates
-moa_align = { path = "crates/moa_align", version = "0.11", default-features = false }
-moa_barrier = { path = "crates/moa_barrier", version = "0.11", default-features = false }
-moa_bitflags = { path = "crates/moa_bitflags", version = "0.11", default-features = false }
-moa_boot = { path = "crates/moa_boot", version = "0.11", default-features = false }
-moa_cpio = { path = "crates/moa_cpio", version = "0.11", default-features = false }
-moa_cpucap = { path = "crates/moa_cpucap", version = "0.11", default-features = false }
-moa_elf = { path = "crates/moa_elf", version = "0.11", default-features = false }
-moa_mem = { path = "crates/moa_mem", version = "0.11", default-features = false }
-moa_mmio = { path = "crates/moa_mmio", version = "0.11", default-features = false }
-moa_sizes = { path = "crates/moa_sizes", version = "0.11", default-features = false }
-moa_sync = { path = "crates/moa_sync", version = "0.11", default-features = false }
-moa_time = { path = "crates/moa_time", version = "0.11", default-features = false }
-moa_types = { path = "crates/moa_types", version = "0.11", default-features = false }
-moa_uapi = { path = "crates/moa_uapi", version = "0.11", default-features = false }
+moa_align = { path = "crates/moa_align", version = "1.0", default-features = false }
+moa_barrier = { path = "crates/moa_barrier", version = "1.0", default-features = false }
+moa_bitflags = { path = "crates/moa_bitflags", version = "1.0", default-features = false }
+moa_boot = { path = "crates/moa_boot", version = "1.0", default-features = false }
+moa_cpio = { path = "crates/moa_cpio", version = "1.0", default-features = false }
+moa_cpucap = { path = "crates/moa_cpucap", version = "1.0", default-features = false }
+moa_elf = { path = "crates/moa_elf", version = "1.0", default-features = false }
+moa_mem = { path = "crates/moa_mem", version = "1.0", default-features = false }
+moa_mmio = { path = "crates/moa_mmio", version = "1.0", default-features = false }
+moa_sizes = { path = "crates/moa_sizes", version = "1.0", default-features = false }
+moa_sync = { path = "crates/moa_sync", version = "1.0", default-features = false }
+moa_time = { path = "crates/moa_time", version = "1.0", default-features = false }
+moa_types = { path = "crates/moa_types", version = "1.0", default-features = false }
+moa_uapi = { path = "crates/moa_uapi", version = "1.0", default-features = false }
 
 # examples
-qruntime = { path = "examples/qruntime", version = "0.11", default-features = false }
-qsupport = { path = "examples/qsupport", version = "0.11", default-features = false }
+qruntime = { path = "examples/qruntime", version = "1.0", default-features = false }
+qsupport = { path = "examples/qsupport", version = "1.0", default-features = false }
 
 # macros
-moa_rt_ldr_macros = { path = "macros/moa_rt_ldr_macros", version = "0.11", default-features = false }
-moa_rt_macros = { path = "macros/moa_rt_macros", version = "0.11", default-features = false }
-moa_rt_std_macros = { path = "macros/moa_rt_std_macros", version = "0.11", default-features = false }
-moa_sec_macros = { path = "macros/moa_sec_macros", version = "0.11", default-features = false }
+moa_rt_ldr_macros = { path = "macros/moa_rt_ldr_macros", version = "1.0", default-features = false }
+moa_rt_macros = { path = "macros/moa_rt_macros", version = "1.0", default-features = false }
+moa_rt_std_macros = { path = "macros/moa_rt_std_macros", version = "1.0", default-features = false }
+moa_sec_macros = { path = "macros/moa_sec_macros", version = "1.0", default-features = false }
 
 # moana_std
-moana_std = { path = "moana_std", version = "0.11", default-features = false }
+moana_std = { path = "moana_std", version = "1.0", default-features = false }
 
 # tools
-moalinker = { path = "tools/moalinker", version = "0.11", default-features = false }
-moalinker_ldr = { path = "tools/moalinker_ldr", version = "0.11", default-features = false }
-moalinker_std = { path = "tools/moalinker_std", version = "0.11", default-features = false }
-moaqemu = { path = "tools/moaqemu", version = "0.11", default-features = false }
-moascaffold = { path = "tools/moascaffold", version = "0.11", default-features = false }
-moatargets = { path = "tools/moatargets", version = "0.11", default-features = false }
-moaterm = { path = "tools/moaterm", version = "0.11", default-features = false }
+moalinker = { path = "tools/moalinker", version = "1.0", default-features = false }
+moalinker_ldr = { path = "tools/moalinker_ldr", version = "1.0", default-features = false }
+moalinker_std = { path = "tools/moalinker_std", version = "1.0", default-features = false }
+moaqemu = { path = "tools/moaqemu", version = "1.0", default-features = false }
+moascaffold = { path = "tools/moascaffold", version = "1.0", default-features = false }
+moatargets = { path = "tools/moatargets", version = "1.0", default-features = false }
+moaterm = { path = "tools/moaterm", version = "1.0", default-features = false }
 
 # 第三方依赖（std）
 clap = { version = "4", features = ["derive"] }
