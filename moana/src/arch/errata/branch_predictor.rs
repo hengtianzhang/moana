@@ -15,13 +15,15 @@ const SMCCC_UNAFFECTED: i32 = 1;
 /// 本核在启动时选定的勘误策略。
 #[derive(Debug)]
 pub(crate) struct ErrataState {
-    // CPU 恢复沿用本核内核状态及同一固件通道。WA1 和 WA3 按次调用。
-    branch_workaround: Option<SmcccWorkaround>,
+    needs_wa1: bool,
+    needs_wa3: bool,
 }
 
 impl ErrataState {
+    pub(crate) const WA3_OFFSET: usize = core::mem::offset_of!(Self, needs_wa3);
+
     pub(crate) const fn new() -> Self {
-        Self { branch_workaround: None }
+        Self { needs_wa1: false, needs_wa3: false }
     }
 
     #[moa_sec_macros::init]
@@ -37,15 +39,15 @@ impl ErrataState {
         }
         let workaround = SmcccWorkaround::BranchPredictor;
         // SAFETY: 本核启动时使用已经校验的板型固件通道。
-        self.branch_workaround = match unsafe { C::PSCI_CONDUIT.workaround_status(workaround) } {
-            SMCCC_SUCCESS => Some(workaround),
-            SMCCC_UNAFFECTED => None,
+        self.needs_wa1 = match unsafe { C::PSCI_CONDUIT.workaround_status(workaround) } {
+            SMCCC_SUCCESS => true,
+            SMCCC_UNAFFECTED => false,
             _ => {
                 if const { C::CPU_CAP.has_mitigation_bhb } {
                     let workaround = SmcccWorkaround::BranchHistory;
                     // SAFETY: 使用与 WA1 查询相同的固件通道。
                     if unsafe { C::PSCI_CONDUIT.workaround_status(workaround) } == SMCCC_SUCCESS {
-                        self.branch_workaround = Some(workaround);
+                        self.needs_wa3 = true;
                         return Ok(());
                     }
                 }
@@ -58,47 +60,17 @@ impl ErrataState {
     /// 切换用户地址空间或处理特定 EL0 异常时执行 WA1。
     #[inline(always)]
     pub(crate) fn harden_branch_predictor<C: KernelConfig>(&self) {
-        if C::CPU_CAP.has_mitigation_v2
-            && self.branch_workaround == Some(SmcccWorkaround::BranchPredictor)
-        {
+        if C::CPU_CAP.has_mitigation_v2 && self.needs_wa1 {
             // SAFETY: 启动时已为本核确认固件支持 WA1。
             unsafe { C::PSCI_CONDUIT.apply_workaround(SmcccWorkaround::BranchPredictor) };
         }
     }
 
-    /// 从 EL0 进入时，在异常分发的首次间接分支前清理分支历史。
+    /// # Safety
+    /// 启动时须已为本核确认固件支持 WA3。
     #[inline(never)]
-    pub(crate) extern "C" fn harden_bhb_on_entry<C: KernelConfig>(&self) {
-        cfg_select! {
-            all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                if const { C::CPU_CAP.has_mitigation_bhb } {
-                    const A72_BHB_ITERATIONS: u8 = 8;
-
-                    if self.branch_workaround == Some(SmcccWorkaround::BranchHistory) {
-                        // SAFETY: 启动时已为本核确认固件支持 WA3。
-                        unsafe { C::PSCI_CONDUIT.apply_workaround(SmcccWorkaround::BranchHistory) };
-                        return;
-                    }
-                    // SAFETY: 启动已确认 Cortex-A72。循环只使用暂存寄存器及局部标签。
-                    unsafe {
-                        core::arch::asm!(
-                            "mov {count:w}, #{iterations}",
-                            "2: b 3f",
-                            "3: subs {count:w}, {count:w}, #1",
-                            "b.ne 2b",
-                            "dsb nsh",
-                            "isb",
-                            count = out(reg) _,
-                            iterations = const A72_BHB_ITERATIONS,
-                            options(nostack),
-                        );
-                    }
-                }
-            }
-            _ => {
-                let _ = (self, C::CPU_CAP.has_mitigation_bhb);
-                unreachable!()
-            }
-        }
+    pub(crate) unsafe extern "C" fn apply_wa3<C: KernelConfig>() {
+        // SAFETY: 调用方已校验固件接口。
+        unsafe { C::PSCI_CONDUIT.apply_workaround(SmcccWorkaround::BranchHistory) };
     }
 }

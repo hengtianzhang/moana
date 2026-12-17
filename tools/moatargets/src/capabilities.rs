@@ -4367,7 +4367,7 @@ MitigationV4 => CapabilityDef { id: "mitigations.v4", status: Status::Implemente
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
 // kernel:
-// Cortex-A72 在 EL0 异常入口执行八次分支循环和同步屏障，独立确认 v2 缓解。
+// Cortex-A72 在现有 EL0 异常入口内联八次分支循环和同步屏障。
 // 本核需要固件缓解 v2 且缺少 WA1 时，使用同时缓解两者的 WA3。
 // 循环、屏障及可能的固件调用成本计入异常入口的时延预算。
 MitigationBhb => CapabilityDef { id: "mitigations.bhb", status: Status::Implemented,

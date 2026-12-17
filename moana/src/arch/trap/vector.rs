@@ -63,10 +63,17 @@ cfg_select! {
         macro_rules! harden_bhb {
             () => {
                 r"
-                // 用户入口尚未取得内核状态的独占借用。
-                adrp x0, {kernel} + {ERRATA_OFFSET}
-                add  x0, x0, :lo12:({kernel} + {ERRATA_OFFSET})
-                bl   {harden}
+                // 用户寄存器已保存，x21 可用于检查 WA3 并执行循环。
+                adrp x21, {kernel} + {WA3_OFFSET}
+                ldrb w21, [x21, :lo12:({kernel} + {WA3_OFFSET})]
+                cbnz w21, 5f
+                mov w21, #8
+            3:
+                b . + 4
+                subs w21, w21, #1
+                b.ne 3b
+                dsb nsh
+                isb
                 "
             };
         }
@@ -206,17 +213,23 @@ cfg_select! {
                 "mov x20, sp",
                 kernel_stack!(),
                 harden_bhb!(),
+                "6:",
                 ".if {IRQ}",
                 "sub x0, x20, #{TCB_FRAME}",
                 "b {handle_interrupt}",
                 ".else",
+                dispatch_el0_sync!(""),
+                "b {other_svc}",
+                ".endif",
+                "5:",
+                "bl {apply_wa3}",
+                ".if !{IRQ}",
                 // 系统调用快捷入口继续使用原 x0、x1、x6 和 x8。
                 "ldp x0, x1, [x20]",
                 "ldr x6, [x20, #16 * 3]",
                 "ldr x8, [x20, #16 * 4]",
-                dispatch_el0_sync!(""),
-                "b {other_svc}",
                 ".endif",
+                "b 6b",
                 IRQ = const IRQ as u8,
                 LR = const TrapFrame::LR,
                 ELR_EL1 = const TrapFrame::PC,
@@ -226,8 +239,8 @@ cfg_select! {
                 ESR_EC_LEL_SVC64 = const status::ESR_EC_LEL_SVC64,
                 SYSCALL_CALL = const Syscall::Call.value(),
                 kernel = sym KERNEL,
-                ERRATA_OFFSET = const offset_of!(KernelState, errata),
-                harden = sym ErrataState::harden_bhb_on_entry::<C>,
+                WA3_OFFSET = const offset_of!(KernelState, errata) + ErrataState::WA3_OFFSET,
+                apply_wa3 = sym ErrataState::apply_wa3::<C>,
                 handle_interrupt = sym dispatch::handle_interrupt::<C>,
                 user_exception = sym user_exception::<C>,
                 handle_call = sym syscall::handle_call::<C>,
@@ -285,23 +298,28 @@ cfg_select! {
                 harden_bhb!(),
                 ".endif",
                 "b   {handle_user_serror}",
+                ".if {HARDEN_BHB}",
+                "5: bl {apply_wa3}",
+                "b {handle_user_serror}",
+                ".endif",
                 LR = const TrapFrame::LR,
                 ELR_EL1 = const TrapFrame::PC,
                 TPIDR_EL0 = const TrapFrame::TPIDR_EL0,
                 HARDEN_BHB = const C::CPU_CAP.has_mitigation_bhb as u8,
                 kernel = sym KERNEL,
-                ERRATA_OFFSET = const offset_of!(KernelState, errata),
-                harden = sym ErrataState::harden_bhb_on_entry::<C>,
+                WA3_OFFSET = const offset_of!(KernelState, errata) + ErrataState::WA3_OFFSET,
+                apply_wa3 = sym ErrataState::apply_wa3::<C>,
                 handle_user_serror = sym fault::handle_user_serror,
             );
         }
 
     }
     _ => {
-        // 这些目标仅在编译期引用向量表的 Rust 处理函数。
+        // 这些目标仅在编译期引用向量表使用的常量和处理函数。
         pub(crate) unsafe extern "C" fn vector<C: KernelConfig>() -> ! {
             let _ = (
-                ErrataState::harden_bhb_on_entry::<C>,
+                ErrataState::WA3_OFFSET,
+                ErrataState::apply_wa3::<C>,
                 dispatch::handle_interrupt::<C>,
                 fault::handle_user_exception::<C>,
                 syscall::handle_call::<C>,
