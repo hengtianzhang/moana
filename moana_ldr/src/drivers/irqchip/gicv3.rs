@@ -227,6 +227,7 @@ unsafe fn rk3399_group1_control(dist: usize, control: u32) -> u32 {
     unsafe {
         if control & GICD_CTLR_DS == 0 && group0_accessible() {
             writel_relaxed(dist + GICD_CTLR, control | GICD_CTLR_DS);
+            wait_clear(dist + GICD_CTLR, GICD_CTLR_RWP, "GICD_CTLR.RWP");
             control = readl_relaxed(dist + GICD_CTLR);
         }
     }
