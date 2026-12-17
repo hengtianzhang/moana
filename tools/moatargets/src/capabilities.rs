@@ -4344,7 +4344,7 @@ MitigationV1 => CapabilityDef { id: "mitigations.v1", status: Status::Implemente
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { compile_cfgs: &["moa_harden_v1"], ..Implementation::NONE }, user: Implementation::NONE },
 
 // kernel:
-// 在每次 EL0 异常进入时按本核策略清理预测器，随后可返回同一或另一地址空间。
+// 切换用户地址空间时执行 WA1。EL0 异常涉及内核地址时也可执行 WA1。
 // 支持 CSV2 或固件报告本核不受影响时可跳过 WA1。
 // 否则须确认固件支持 WA1。启用 BHB 时也可回退到同时缓解两者的 WA3。
 MitigationV2 => CapabilityDef { id: "mitigations.v2", status: Status::Implemented,

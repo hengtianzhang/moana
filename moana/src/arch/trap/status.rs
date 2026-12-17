@@ -18,6 +18,8 @@ pub(super) const ESR_EC_FP_ASIMD: u64 = 0x07;
 pub(super) const ESR_EC_LEL_DABT: u64 = 0x24;
 /// 来自较低异常级的指令中止。
 pub(super) const ESR_EC_LEL_IABT: u64 = 0x20;
+/// 指令地址对齐异常。
+pub(super) const ESR_EC_PC_ALIGN: u64 = 0x22;
 
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {

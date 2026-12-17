@@ -116,13 +116,6 @@ unsafe fn handoff<C: KernelConfig>(kernel: &mut KernelState, ipc: &IpcHandoff) -
     // SAFETY: 快速 IPC 已完成所有权交接，目标不同于发起调用的线程且其 ASID 有效。
     unsafe {
         Tcb::set_current(ipc.thread);
-        exit::return_to_ipc::<C>(
-            &mut kernel.context,
-            ipc.thread,
-            ipc.badge,
-            ipc.info,
-            ipc.ttbr,
-            ipc.registers,
-        )
+        exit::return_to_ipc::<C>(kernel, ipc.thread, ipc.badge, ipc.info, ipc.ttbr, ipc.registers)
     }
 }

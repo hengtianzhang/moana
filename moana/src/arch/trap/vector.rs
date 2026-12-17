@@ -60,7 +60,7 @@ cfg_select! {
             };
         }
 
-        macro_rules! harden_branches {
+        macro_rules! harden_bhb {
             () => {
                 r"
                 // 用户入口尚未取得内核状态的独占借用。
@@ -163,7 +163,7 @@ cfg_select! {
             kernel_ventry {invalid_trap}                         // EL1 FIQ
             kernel_ventry {invalid_trap}                         // EL1 SError
 
-            .if {HARDEN_BRANCHES}
+            .if {HARDEN_BHB}
             kernel_ventry {hardened_sync}                       // EL0 64-bit Synchronous
             kernel_ventry {hardened_irq}                        // EL0 64-bit IRQ
             .else
@@ -183,7 +183,7 @@ cfg_select! {
             ELR_EL1 = const TrapFrame::PC,
             TPIDR_EL0 = const TrapFrame::TPIDR_EL0,
             TCB_FRAME = const offset_of!(Tcb, frame),
-            HARDEN_BRANCHES = const (C::CPU_CAP.has_mitigation_v2 || C::CPU_CAP.has_mitigation_bhb) as u8,
+            HARDEN_BHB = const C::CPU_CAP.has_mitigation_bhb as u8,
             ESR_EC_SHIFT = const status::ESR_EC_SHIFT,
             ESR_EC_LEL_SVC64 = const status::ESR_EC_LEL_SVC64,
             SYSCALL_CALL = const Syscall::Call.value(),
@@ -205,7 +205,7 @@ cfg_select! {
                 kernel_enter!(),
                 "mov x20, sp",
                 kernel_stack!(),
-                harden_branches!(),
+                harden_bhb!(),
                 ".if {IRQ}",
                 "sub x0, x20, #{TCB_FRAME}",
                 "b {handle_interrupt}",
@@ -227,7 +227,7 @@ cfg_select! {
                 SYSCALL_CALL = const Syscall::Call.value(),
                 kernel = sym KERNEL,
                 ERRATA_OFFSET = const offset_of!(KernelState, errata),
-                harden = sym ErrataState::harden_user_entry::<C>,
+                harden = sym ErrataState::harden_bhb_on_entry::<C>,
                 handle_interrupt = sym dispatch::handle_interrupt::<C>,
                 user_exception = sym user_exception::<C>,
                 handle_call = sym syscall::handle_call::<C>,
@@ -281,17 +281,17 @@ cfg_select! {
             core::arch::naked_asm!(
                 kernel_enter!(),
                 kernel_stack!(),
-                ".if {HARDEN_BRANCHES}",
-                harden_branches!(),
+                ".if {HARDEN_BHB}",
+                harden_bhb!(),
                 ".endif",
                 "b   {handle_user_serror}",
                 LR = const TrapFrame::LR,
                 ELR_EL1 = const TrapFrame::PC,
                 TPIDR_EL0 = const TrapFrame::TPIDR_EL0,
-                HARDEN_BRANCHES = const (C::CPU_CAP.has_mitigation_v2 || C::CPU_CAP.has_mitigation_bhb) as u8,
+                HARDEN_BHB = const C::CPU_CAP.has_mitigation_bhb as u8,
                 kernel = sym KERNEL,
                 ERRATA_OFFSET = const offset_of!(KernelState, errata),
-                harden = sym ErrataState::harden_user_entry::<C>,
+                harden = sym ErrataState::harden_bhb_on_entry::<C>,
                 handle_user_serror = sym fault::handle_user_serror,
             );
         }
@@ -301,7 +301,7 @@ cfg_select! {
         // 这些目标仅在编译期引用向量表的 Rust 处理函数。
         pub(crate) unsafe extern "C" fn vector<C: KernelConfig>() -> ! {
             let _ = (
-                ErrataState::harden_user_entry::<C>,
+                ErrataState::harden_bhb_on_entry::<C>,
                 dispatch::handle_interrupt::<C>,
                 fault::handle_user_exception::<C>,
                 syscall::handle_call::<C>,

@@ -55,43 +55,48 @@ impl ErrataState {
         Ok(())
     }
 
-    /// 每次从 EL0 进入后，在异常分发的首次间接分支前清理预测状态。
-    ///
-    /// 返回另一地址空间时，上一线程的 EL0 预测状态已清理。
-    /// 本核在两者之间只执行可信的 EL1 代码。
+    /// 切换用户地址空间或处理特定 EL0 异常时执行 WA1。
+    #[inline(always)]
+    pub(crate) fn harden_branch_predictor<C: KernelConfig>(&self) {
+        if C::CPU_CAP.has_mitigation_v2
+            && self.branch_workaround == Some(SmcccWorkaround::BranchPredictor)
+        {
+            // SAFETY: 启动时已为本核确认固件支持 WA1。
+            unsafe { C::PSCI_CONDUIT.apply_workaround(SmcccWorkaround::BranchPredictor) };
+        }
+    }
+
+    /// 从 EL0 进入时，在异常分发的首次间接分支前清理分支历史。
     #[inline(never)]
-    pub(crate) extern "C" fn harden_user_entry<C: KernelConfig>(&self) {
+    pub(crate) extern "C" fn harden_bhb_on_entry<C: KernelConfig>(&self) {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                if const { C::CPU_CAP.has_mitigation_v2 || C::CPU_CAP.has_mitigation_bhb } {
-                    if let Some(workaround) = self.branch_workaround {
-                        // SAFETY: 启动时已为本核确认固件支持该调用。
-                        unsafe { C::PSCI_CONDUIT.apply_workaround(workaround) };
-                        if workaround == SmcccWorkaround::BranchHistory {
-                            return;
-                        }
+                if const { C::CPU_CAP.has_mitigation_bhb } {
+                    const A72_BHB_ITERATIONS: u8 = 8;
+
+                    if self.branch_workaround == Some(SmcccWorkaround::BranchHistory) {
+                        // SAFETY: 启动时已为本核确认固件支持 WA3。
+                        unsafe { C::PSCI_CONDUIT.apply_workaround(SmcccWorkaround::BranchHistory) };
+                        return;
                     }
-                    if const { C::CPU_CAP.has_mitigation_bhb } {
-                        const A72_BHB_ITERATIONS: u8 = 8;
-                        // SAFETY: 启动已确认 Cortex-A72。循环只使用暂存寄存器及局部标签。
-                        unsafe {
-                            core::arch::asm!(
-                                "mov {count:w}, #{iterations}",
-                                "2: b 3f",
-                                "3: subs {count:w}, {count:w}, #1",
-                                "b.ne 2b",
-                                "dsb nsh",
-                                "isb",
-                                count = out(reg) _,
-                                iterations = const A72_BHB_ITERATIONS,
-                                options(nostack),
-                            );
-                        }
+                    // SAFETY: 启动已确认 Cortex-A72。循环只使用暂存寄存器及局部标签。
+                    unsafe {
+                        core::arch::asm!(
+                            "mov {count:w}, #{iterations}",
+                            "2: b 3f",
+                            "3: subs {count:w}, {count:w}, #1",
+                            "b.ne 2b",
+                            "dsb nsh",
+                            "isb",
+                            count = out(reg) _,
+                            iterations = const A72_BHB_ITERATIONS,
+                            options(nostack),
+                        );
                     }
                 }
             }
             _ => {
-                let _ = (self, C::CPU_CAP.has_mitigation_v2);
+                let _ = (self, C::CPU_CAP.has_mitigation_bhb);
                 unreachable!()
             }
         }

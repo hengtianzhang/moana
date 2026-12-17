@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 将 EL0 同步异常和 `SError` 转为内核故障或恢复执行。
 
+use moa_boot::USER_STACK_TOP;
 use moa_uapi::FaultLabel;
 
 use super::dispatch::finish;
@@ -17,8 +18,12 @@ pub(super) extern "C" fn handle_user_exception<C: KernelConfig>(class: u64, esr:
     unsafe {
         let current = Tcb::current();
         if matches!(class, status::ESR_EC_LEL_DABT | status::ESR_EC_LEL_IABT) {
-            let instruction = u64::from(class == status::ESR_EC_LEL_IABT);
-            fault::<C>(current, FaultLabel::Vm, &[regs::far_el1(), esr, instruction])
+            let instruction = class == status::ESR_EC_LEL_IABT;
+            let far = regs::far_el1();
+            if C::CPU_CAP.has_mitigation_v2 && instruction && far >= USER_STACK_TOP {
+                KERNEL.fake_lock().errata.harden_branch_predictor::<C>();
+            }
+            fault::<C>(current, FaultLabel::Vm, &[far, esr, u64::from(instruction)])
         }
         handle_non_vm_exception::<C>(current, class, esr)
     }
@@ -32,7 +37,18 @@ unsafe fn handle_non_vm_exception<C: KernelConfig>(current: *mut Tcb, class: u64
         if class == status::ESR_EC_FP_ASIMD && cpu::fp_exception(current) {
             exit::return_to_current(current);
         }
-        let Some(class) = DebugException::try_from(class) else {
+        let debug_exception = DebugException::try_from(class);
+        if C::CPU_CAP.has_mitigation_v2
+            && (class == status::ESR_EC_PC_ALIGN
+                || matches!(
+                    debug_exception,
+                    Some(DebugException::Breakpoint | DebugException::SingleStep)
+                ))
+            && (*current).frame.user.pc >= USER_STACK_TOP
+        {
+            KERNEL.fake_lock().errata.harden_branch_predictor::<C>();
+        }
+        let Some(class) = debug_exception else {
             fault::<C>(current, FaultLabel::UserException, &[esr, 0, 0])
         };
         if let Some(details) = cpu::debug_exception(current, class, esr) {

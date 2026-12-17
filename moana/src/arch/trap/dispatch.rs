@@ -14,9 +14,18 @@ use crate::object::{Tcb, TcbSlot};
 
 #[moa_sec_macros::trap]
 pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(current: *mut Tcb) -> ! {
+    const TTBR_SELECT_BIT: u64 = 1 << 55;
+
     // SAFETY: IRQ 入口已屏蔽异常，本核独占中断控制器和调度状态。
     unsafe {
         let mut kernel = KERNEL.fake_lock();
+        // EL0 IRQ 检查入口保存的 ELR_EL1。用户跳转的目标地址可能位于 TTBR1 一侧。
+        if C::CPU_CAP.has_mitigation_v2
+            && !current.is_null()
+            && (*current).frame.user.pc & TTBR_SELECT_BIT != 0
+        {
+            kernel.errata.harden_branch_predictor::<C>();
+        }
         let next = interrupt::<C>(&mut kernel, current);
         // EL0 向量传入被打断的线程，EL1 空闲入口传入空指针。
         if !next.is_null() && current == next {
@@ -155,7 +164,7 @@ unsafe fn dispatch<C: KernelConfig>(
         if current != next {
             Tcb::set_current(next);
         }
-        exit::return_to_user::<C>(&mut kernel.context, next, ttbr)
+        exit::return_to_user::<C>(kernel, next, ttbr)
     }
 }
 
