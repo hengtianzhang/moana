@@ -4322,7 +4322,8 @@ ErratumAsr8601001 => CapabilityDef { id: "errata.asr_8601001", status: Status::U
 // Rockchip RK3399；Linux 同时检查对应 GIC IIDR/mask 和 rockchip,rk3399 compatible。
 //
 // loader:
-// 在首次写入 GIC 寄存器之前要求 GICD_CTLR.DS=1，再走通用 GICv3 初始化。
+// 按 Linux 探测 Group 0 的访问权限，有权限时尝试设置 GICD_CTLR.DS。
+// DS 保持为零时，使用安全视图的非安全 Group 1 控制位继续初始化。
 ErratumRk3399Gic => CapabilityDef { id: "errata.rk3399_gic", status: Status::Implemented,
  requires: &[Capability::Gicv3], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 

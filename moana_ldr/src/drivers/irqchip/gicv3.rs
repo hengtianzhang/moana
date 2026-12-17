@@ -31,6 +31,7 @@ const GICD_CTLR_ARE_NS: u32 = 1 << 4;
 const GICD_CTLR_ENABLE_G1A: u32 = 1 << 1;
 const GICD_CTLR_ENABLE_G1: u32 = 1;
 const GICD_CTLR_DS: u32 = 1 << 6;
+const GICD_CTLR_ARE_NS_SECURE_VIEW: u32 = 1 << 5;
 const GICD_TYPER_RSS: u32 = 1 << 26;
 const GICD_TYPER_LINES_MASK: u32 = 0x1f;
 const GIC_PIDR2_ARCH_SHIFT: u32 = 4;
@@ -101,10 +102,8 @@ impl Irqchip for GicV3 {
             );
 
             let control = if const { C::CPU_CAP.has_erratum_rk3399_gic } {
-                let control = readl_relaxed(dist + GICD_CTLR);
-                assert!(control & GICD_CTLR_DS != 0, "RK3399: GICD_CTLR.DS must be 1");
-                // 关闭中断组时保留单安全状态和已启用的亲和性路由。
-                control & (GICD_CTLR_DS | GICD_CTLR_ARE_NS)
+                readl_relaxed(dist + GICD_CTLR)
+                    & (GICD_CTLR_DS | GICD_CTLR_ARE_NS | GICD_CTLR_ARE_NS_SECURE_VIEW)
             } else {
                 0
             };
@@ -112,6 +111,12 @@ impl Irqchip for GicV3 {
             // 关闭当前安全状态可见的中断组。RWP 清零后再修改共享中断配置。
             writel_relaxed(dist + GICD_CTLR, control);
             wait_clear(dist + GICD_CTLR, GICD_CTLR_RWP, "GICD_CTLR.RWP");
+
+            let enable_group1 = if const { C::CPU_CAP.has_erratum_rk3399_gic } {
+                rk3399_group1_control(dist, control)
+            } else {
+                GICD_CTLR_ARE_NS | GICD_CTLR_ENABLE_G1A | GICD_CTLR_ENABLE_G1
+            };
 
             // ITLinesNumber 按 32 条中断计数，常规 INTID 的上限为 1019。
             let typer = readl_relaxed(dist + GICD_TYPER);
@@ -124,13 +129,8 @@ impl Irqchip for GicV3 {
             gic_dist_config(dist, irqs);
             wait_clear(dist + GICD_CTLR, GICD_CTLR_RWP, "GICD_CTLR.RWP");
 
-            // ARE_NS 启用 IROUTER 的 affinity 路由。
-            // 低两位涵盖单安全状态、非安全视图的 Group 1 使能位。
-            // 仍由 ICENABLER 配置保持所有 SPI 禁用，板型路由稍后逐条写入。
-            writel(
-                dist + GICD_CTLR,
-                control | GICD_CTLR_ARE_NS | GICD_CTLR_ENABLE_G1A | GICD_CTLR_ENABLE_G1,
-            );
+            // 启用 Group 1 和亲和路由，板型稍后逐条设置 SPI 路由。
+            writel(dist + GICD_CTLR, enable_group1);
             wait_clear(dist + GICD_CTLR, GICD_CTLR_RWP, "GICD_CTLR.RWP");
             self.dist.set(Distributor { base: dist, irqs });
             (arch, irq_count)
@@ -217,6 +217,29 @@ impl Irqchip for GicV3 {
 }
 
 pub(super) static GIC: GicV3 = GicV3 { dist: InitOnce::uninit() };
+
+/// # Safety
+/// 分发器须已映射并由本核独占，所有中断组均已关闭。本核须能访问 CPU 接口。
+#[inline(always)]
+unsafe fn rk3399_group1_control(dist: usize, control: u32) -> u32 {
+    let mut control = control;
+    // SAFETY: 调用方保证中断组已关闭、本核屏蔽 IRQ 且可以访问寄存器。
+    unsafe {
+        if control & GICD_CTLR_DS == 0 && group0_accessible() {
+            writel_relaxed(dist + GICD_CTLR, control | GICD_CTLR_DS);
+            control = readl_relaxed(dist + GICD_CTLR);
+        }
+    }
+    let ds = control & GICD_CTLR_DS != 0;
+    println!("RK3399: GICD_CTLR.DS={}", u8::from(ds));
+    if ds {
+        GICD_CTLR_DS | GICD_CTLR_ARE_NS | GICD_CTLR_ENABLE_G1A | GICD_CTLR_ENABLE_G1
+    } else {
+        // 双安全状态下，RK3399 的 MMIO 暴露安全视图。
+        // bit 4 是 ARE_S，bit 5 才是 ARE_NS。bit 1 启用非安全 Group 1。
+        (control & GICD_CTLR_ARE_NS) | GICD_CTLR_ARE_NS_SECURE_VIEW | GICD_CTLR_ENABLE_G1A
+    }
+}
 
 const fn needs_rss<C: LoaderConfig>() -> bool {
     // SGI 的目标列表有 16 位。Aff0 高半字节非零时，需要用 RSS 选择目标范围。
@@ -312,11 +335,12 @@ unsafe fn rdist_init(rdist: usize) {
     }
 }
 
-/// 设置并启用本核的 Group 1 CPU 接口。
+/// 开放本核的 `GICv3` 系统寄存器接口。
 ///
 /// # Safety
-/// 本核须在 EL1，EL2 或固件须已开放 GIC 系统寄存器访问。调用时本核 IRQ 须屏蔽。
-unsafe fn cpu_interface_init(needs_rss: bool) {
+/// 本核须在 EL1，EL2 或固件须允许开启 GIC 系统寄存器。调用时本核 IRQ 须屏蔽。
+#[inline(always)]
+unsafe fn enable_system_registers() {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::arch::asm;
@@ -324,10 +348,6 @@ unsafe fn cpu_interface_init(needs_rss: bool) {
             use moa_barrier::context_sync;
 
             const ICC_SRE_EL1_SRE: u64 = 1;
-            const ICC_PMR_DEFAULT: u64 = 0xf0;
-            const ICC_CTLR_EOIMODE: u64 = 1 << 1;
-            const ICC_CTLR_RSS: u64 = 1 << 18;
-            const ICC_IGRPEN1_ENABLE: u64 = 1;
 
             // SAFETY: 调用方保证 EL1 的 GIC 系统寄存器访问权限和本核 IRQ 屏蔽。
             unsafe {
@@ -344,6 +364,67 @@ unsafe fn cpu_interface_init(needs_rss: bool) {
                     asm!("mrs {sre}, icc_sre_el1", sre = out(reg) sre, options(nomem, nostack, preserves_flags));
                     assert!(sre & ICC_SRE_EL1_SRE != 0, "GICv3: ICC_SRE_EL1.SRE is unavailable");
                 }
+            }
+        }
+        _ => unreachable!("GICv3 CPU interface requires an AArch64 bare-metal softfloat target"),
+    }
+}
+
+/// 按 Linux 的方式探测 Group 0 是否由当前异常级控制。
+///
+/// # Safety
+/// 本核须能开启 GIC 系统寄存器接口，并在探测期间屏蔽 IRQ 和 FIQ。
+#[inline(always)]
+unsafe fn group0_accessible() -> bool {
+    // SAFETY: 调用方保证本核可以开启系统寄存器接口。
+    unsafe { enable_system_registers() };
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            let control: u64;
+            let readback: u64;
+            // SAFETY: 探测期间本核屏蔽中断，探测结束后立即还原 PMR。
+            unsafe {
+                core::arch::asm!("mrs {}, icc_ctlr_el1", out(reg) control, options(nomem, nostack, preserves_flags));
+                // PRIbits 编码为位数减一。选择最低的可写位。
+                let priority = 1_u64 << (7 - ((control >> 8) & 7));
+                core::arch::asm!(
+                    "mrs {saved}, icc_pmr_el1",
+                    "msr icc_pmr_el1, {priority}",
+                    "isb",
+                    "mrs {readback}, icc_pmr_el1",
+                    "msr icc_pmr_el1, {saved}",
+                    "isb",
+                    priority = in(reg) priority,
+                    saved = out(reg) _,
+                    readback = out(reg) readback,
+                    options(nomem, nostack, preserves_flags),
+                );
+            }
+            // EL3 管理 Group 0 时，非安全 PMR 视图会丢弃这一位。
+            readback != 0
+        }
+        _ => unreachable!("GICv3 CPU interface requires an AArch64 bare-metal softfloat target"),
+    }
+}
+
+/// 设置并启用本核的 Group 1 CPU 接口。
+/// # Safety
+/// 本核须在 EL1，EL2 或固件须已开放 GIC 系统寄存器访问。调用时本核 IRQ 须屏蔽。
+unsafe fn cpu_interface_init(needs_rss: bool) {
+    cfg_select! {
+        all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
+            use core::arch::asm;
+
+            use moa_barrier::context_sync;
+
+            const ICC_PMR_DEFAULT: u64 = 0xf0;
+            const ICC_CTLR_EOIMODE: u64 = 1 << 1;
+            const ICC_CTLR_RSS: u64 = 1 << 18;
+            const ICC_IGRPEN1_ENABLE: u64 = 1;
+
+            // SAFETY: 调用方保证 EL1 的 GIC 系统寄存器访问权限和本核 IRQ 屏蔽。
+            unsafe {
+                enable_system_registers();
 
                 // PMR 放行数值小于 0xf0 的优先级，BPR1 设为硬件允许的最小分界点。
                 asm!(

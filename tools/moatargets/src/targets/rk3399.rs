@@ -27,8 +27,9 @@ const CPUS: &[Cpu] = &[
 /// [TF-A RK3399 构建配置]默认启用该规避。
 ///
 /// [RK3399 的 GIC 集成]向非安全 EL1 暴露了安全寄存器视图。
-/// Moana 要求 GIC 在启动和恢复时处于单安全状态，即 `GICD_CTLR.DS=1`。
-/// 加载器在初始化 GIC 前校验该位。
+/// 加载器按 Linux 的方式探测 Group 0 权限，有权限时尝试切到单安全状态。
+/// 保持双安全状态时，使用非安全 Group 1 交付中断。
+/// 通用初始化会重设中断分组，固件须允许加载器接管常规中断。
 ///
 /// [Linux 设备树]: https://github.com/torvalds/linux/blob/v7.0/arch/arm64/boot/dts/rockchip/rk3399-base.dtsi
 /// [RK3399 的 GIC 集成]: https://github.com/torvalds/linux/blob/v7.0/drivers/irqchip/irq-gic-v3.c#L168-L190
