@@ -471,7 +471,7 @@ fn workspace(
         Kind::Project(_) => "[\"kernel\", \"loader\", \"user/root\", \"user/apps\", \"xtask\"]",
     };
     let mut result = format!(
-        "cargo-features = [\"trim-paths\"]\n\n[workspace]\nresolver = \"3\"\nmembers = {members}\n\n[workspace.package]\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = {:?}\nrust-version = {:?}\npublish = false\n\n[workspace.dependencies]\n",
+        "[workspace]\nresolver = \"3\"\nmembers = {members}\n\n[workspace.package]\nversion = \"0.1.0\"\nedition = \"2024\"\nlicense = {:?}\nrust-version = {:?}\npublish = false\n\n[workspace.dependencies]\n",
         env!("CARGO_PKG_LICENSE"),
         env!("CARGO_PKG_RUST_VERSION"),
     );
