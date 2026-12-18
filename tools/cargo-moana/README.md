@@ -49,4 +49,5 @@ cargo xtask run
 | `-L <PATH>`、`--local <PATH>` | 从指定 Moana 源码仓库引用依赖。省略时使用 crates.io 上的 Moana crates。 |
 | `-n`、`--no-git` | 跳过 Git 初始化。默认创建 Git 仓库，初始分支为 `main`。 |
 
-QEMU 目标支持短名和完整名称。两类工程都带有 `rust-toolchain.toml`，普通工程还带有 `rustfmt.toml` 和 `clippy.toml`。
+QEMU 目标支持短名和完整名称。两类工程都带有 `rust-toolchain.toml` 和 `rustfmt.toml`，普通工程还带有 `clippy.toml`。
+创建时会在新工程根目录执行 `cargo fmt`，格式化失败时创建命令返回错误。

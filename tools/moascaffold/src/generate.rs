@@ -50,7 +50,7 @@ impl Kind {
 /// `example_assets` 以生成的工作区为根目录，仅写入示例工程。
 ///
 /// # Errors
-/// 目标或本地仓库无效、输出目录非空、写入失败或 Git 初始化失败时返回错误。
+/// 目标或本地仓库无效、输出目录非空、写入、格式化或 Git 初始化失败时返回错误。
 pub fn create(
     path: &Path,
     kind: Kind,
@@ -80,6 +80,7 @@ pub fn create(
             output.write_bytes(name, bytes)?;
         }
     }
+    format_workspace(path)?;
     println!("Created workspace at {}", path.display());
     Ok(())
 }
@@ -123,7 +124,7 @@ fn write_workspace(
 ) -> io::Result<()> {
     output.write("Cargo.toml", manifest)?;
     output.write(".gitignore", "/target\n")?;
-    for file in [".editorconfig", ".gitattributes", "rust-toolchain.toml"] {
+    for file in [".editorconfig", ".gitattributes", "rust-toolchain.toml", "rustfmt.toml"] {
         output.write(file, assets.get(file)?)?;
     }
     output.write(".cargo/config.toml", CARGO_CONFIG)?;
@@ -152,6 +153,22 @@ fn write_workspace(
     match kind {
         Kind::Examples(target) => examples(output, target, assets, catalog),
         Kind::Project(_) => project(output, board, assets),
+    }
+}
+
+fn format_workspace(path: &Path) -> io::Result<()> {
+    // 虚拟工作区默认格式化全部成员。加 --all 还会改写工程外的本地路径依赖。
+    // 让 rustup 按新工程的 rust-toolchain.toml 选择工具链。
+    let status = Command::new("cargo")
+        .current_dir(path)
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .arg("fmt")
+        .status()
+        .map_err(|error| Error::other(format!("start cargo fmt in {}: {error}", path.display())))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::other(format!("cargo fmt in {} exited with {status}", path.display())))
     }
 }
 
@@ -366,7 +383,6 @@ fn image_target(
 }
 
 fn project(output: &Output<'_>, board: &Board, assets: &Assets<'_>) -> io::Result<()> {
-    output.write("rustfmt.toml", assets.get("rustfmt.toml")?)?;
     output.write("clippy.toml", assets.get("clippy.toml")?)?;
     xtask(output, false)?;
     let mut kernels = Vec::with_capacity(board.cores.len());
