@@ -40,7 +40,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     C::early_init();
 
     drivers::serial_init::<C>();
-    println!("Entering Moana loader ({})", C::BOARDNAME);
+    println!("Moana loader on {}", C::BOARDNAME);
     tick_init::<C>();
     psci_init::<C>();
 
