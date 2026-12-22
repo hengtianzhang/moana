@@ -6,6 +6,7 @@ use moa_uapi::PhysRange;
 
 use super::cpu::{self, CpuMapEntry};
 use super::irqchip;
+use super::its::{self, ItsConfig};
 use super::memory::{BootResourceRam, LoaderLayout};
 use super::serial::SerialConfig;
 
@@ -47,6 +48,10 @@ pub trait LoaderConfig: BootConfig {
     /// 主核在 [`Self::early_init`] 返回后初始化串口，届时电源、时钟和引脚须已就绪。
     const SERIAL: SerialConfig;
 
+    /// ITS 拓扑和静态 MSI 路由。
+    /// 硬件表从 [`Self::BOOT_RESOURCES`] 分配。
+    const ITS: ItsConfig = ItsConfig::NONE;
+
     /// 主核在串口和中断控制器的 MMIO 映射建立后、设备初始化前执行一次。
     /// 调用时本地 IRQ 已屏蔽，钩子执行期间须保持屏蔽。
     fn early_init() {}
@@ -66,5 +71,6 @@ pub const fn __validate<C: LoaderConfig>() {
     validate_boot_config::<C>();
     cpu::validate::<C>();
     irqchip::validate::<C>();
+    its::validate::<C>();
     let _ = LoaderLayout::new::<C>();
 }

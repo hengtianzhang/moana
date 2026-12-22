@@ -4,8 +4,8 @@
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 pub use moa_uapi::{
-    BootMemory, BootMemoryKind, BootSlots, BootTable, HwCap, InitialCap, PhysAddr, PhysRange,
-    RootBootInfo,
+    BootLpis, BootMemory, BootMemoryKind, BootSlots, BootTable, HwCap, InitialCap, PhysAddr,
+    PhysRange, RootBootInfo,
 };
 
 static BOOTARG: AtomicUsize = AtomicUsize::new(0);

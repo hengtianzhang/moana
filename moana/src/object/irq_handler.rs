@@ -3,7 +3,7 @@
 
 use core::ptr;
 
-use moa_boot::FIRST_SPI;
+use moa_boot::{FIRST_LPI, FIRST_SPI};
 use moa_uapi::{CapRights, ErrorCode, IrqHandlerOp, PhysAddr};
 
 use super::Tcb;
@@ -84,18 +84,24 @@ impl KernelState {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
             }
             let number = request.word(0);
-            let irq_count = self.irq.lines.len() as u64;
-            if number >= irq_count {
-                return Err(InvocationError::range(0, irq_count - 1));
+            let lpi = number >= u64::from(FIRST_LPI) && !self.irq.lpis.is_empty();
+            let (lines, base) = if lpi {
+                (&mut *self.irq.lpis, u64::from(self.irq.lpi_base))
+            } else {
+                (&mut *self.irq.lines, 0)
+            };
+            let count = lines.len() as u64;
+            let index = number.wrapping_sub(base);
+            if index >= count {
+                return Err(InvocationError::range(base, base + count - 1));
             }
-            let index = arch::word_to_usize(arch::mask_index_for_speculation(number, irq_count));
-            let line = self.irq.lines.get_unchecked_mut(index);
-            let pmu_irq = C::CPU_CAP.has_pmuv3 && index == usize::from(C::PMU_INTID);
-            if index == usize::from(C::TIMER_INTID)
-                || pmu_irq
-                || (index >= FIRST_SPI && !spi_is_routed(self.irq.routed_spis, index))
-                || !line.is_null()
-            {
+            let index = arch::word_to_usize(arch::mask_index_for_speculation(index, count));
+            let line = lines.get_unchecked_mut(index);
+            let reserved = !lpi
+                && (index == usize::from(C::TIMER_INTID)
+                    || (C::CPU_CAP.has_pmuv3 && index == usize::from(C::PMU_INTID))
+                    || (index >= FIRST_SPI && !spi_is_routed(self.irq.routed_spis, index)));
+            if reserved || !line.is_null() {
                 return Err(InvocationError::new(ErrorCode::RevokeFirst));
             }
             *line = handler.state::<C>();
@@ -142,6 +148,9 @@ impl KernelState {
 
     #[inline(always)]
     pub(crate) unsafe fn ack_irq<C: KernelConfig>(&mut self, handler: &IrqHandlerCap) {
+        if handler.intid() >= FIRST_LPI {
+            return;
+        }
         // SAFETY: 当前核独占由 handler 保活的 IRQ 状态和对应的 GIC 路由。
         unsafe {
             let state = &mut *handler.state::<C>();
@@ -167,7 +176,8 @@ impl KernelState {
         // SAFETY: 最后一份 handler 删除时，本核独占归属表和对应的通知槽。
         unsafe {
             let state = &mut *handler.state::<C>();
-            if !matches!(state.status, IrqStatus::Disabled) {
+            let lpi = intid >= FIRST_LPI;
+            if !lpi && !matches!(state.status, IrqStatus::Disabled) {
                 arch::irqchip_mask::<C>(self.cpuid(), intid);
                 if let IrqStatus::AwaitingAck(token) = state.status {
                     arch::irqchip_end::<C>(token);
@@ -175,7 +185,11 @@ impl KernelState {
                 state.status = IrqStatus::Disabled;
             }
             self.delete_slot::<C>(current, &raw mut state.notification)?;
-            self.irq.lines[intid as usize] = ptr::null_mut();
+            if lpi {
+                self.irq.lpis[(intid - self.irq.lpi_base) as usize] = ptr::null_mut();
+            } else {
+                self.irq.lines[intid as usize] = ptr::null_mut();
+            }
         }
         Ok(())
     }

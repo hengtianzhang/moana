@@ -96,6 +96,7 @@ pub(super) unsafe fn prepare_bootinfo<C: KernelConfig>(
         page_tables: mappings.page_tables,
         domain_count: boot.domain_count,
         pmu_events: *pmu_events,
+        lpi_intids: boot.lpi_intids,
     }
 }
 

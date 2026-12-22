@@ -7,28 +7,28 @@ use moana_std::cap::{self, Cap, CapRights, Error, ObjectType, SuspendMode};
 use moana_std::moa::sizes::Sizes;
 use moana_std::sched;
 
-use crate::{Pl031, Setup, boot_info, counter, millis, tick_rate};
+use crate::{Pl031, Setup, counter, millis, tick_rate};
 
-const BASE: usize = usize::SZ_32M;
+const BASE: usize = usize::SZ_16M;
 const BADGE: u64 = 0x08;
 
-/// 使用本核的 `PowerControl` 请求指定深度，并从原入口继续执行。
+/// 请求指定深度。RTC 通知成功交付时返回 `true`。
 ///
 /// # Panics
-/// 示例未以单核启动、未获授 RTC 或唤醒检查失败时触发。
+/// 示例未获授 RTC 或唤醒检查失败时触发。
 ///
 /// # Safety
-/// 调用方须独占 RTC、其 SPI、由 `first_free_slot` 起的空槽和根线程 IPC buffer。
+/// 调用方须独占 RTC、其 SPI、启动资源和根线程 IPC buffer。
 /// 调用方须保留 RTC 映射使用的虚拟页，并保持其余设备空闲。
 pub unsafe fn suspend_with_rtc(
     mode: SuspendMode,
-    first_free_slot: u64,
+    setup: &mut Setup,
     log: impl Fn(&Arguments<'_>),
     flush: impl FnOnce(),
-) {
+) -> bool {
     // SAFETY: 调用者独占 RTC、SPI 和所需的根线程资源。
     let outcome = unsafe {
-        run(mode, first_free_slot, || {
+        run(mode, setup, || {
             log(&format_args!("CPU0: Request {mode:?} suspend with a PL031 alarm set for 2 s"));
             flush();
         })
@@ -37,9 +37,11 @@ pub unsafe fn suspend_with_rtc(
         Ok((elapsed, pending)) => {
             log(&format_args!("  CPU0 resumed after {elapsed} ns"));
             log(&format_args!("  Alarm notification badge {BADGE:#x}: {pending}"));
+            true
         },
         Err(Error::IllegalOperation) => {
             log(&format_args!("{mode:?} suspend unavailable in this board/firmware configuration"));
+            false
         },
         Err(error) => panic!("suspend with RTC: {error}"),
     }
@@ -47,14 +49,12 @@ pub unsafe fn suspend_with_rtc(
 
 unsafe fn run(
     mode: SuspendMode,
-    first_free_slot: u64,
+    setup: &mut Setup,
     ready: impl FnOnce(),
 ) -> Result<(u64, &'static str), Error> {
     // SAFETY: 根线程独占 RTC 和它的 IRQ，只有 RTC 闹钟被配置为唤醒源。
     unsafe {
-        let mut setup = Setup::new(boot_info(), first_free_slot);
-        assert_eq!(setup.info.cpu_count, 1, "RTC suspend example requires one online CPU");
-        let mut rtc = Pl031::map(&mut setup, BASE);
+        let mut rtc = Pl031::map(setup, BASE);
         let handler = setup.object(ObjectType::IrqHandler, 0);
         let notification = setup.object(ObjectType::Notification, 0);
         let signal = setup.badge(notification, CapRights::WRITE, BADGE);

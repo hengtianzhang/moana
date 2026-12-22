@@ -14,6 +14,7 @@ use super::common::{
 use super::dispatch::{Irqchip, pending_with};
 use super::gicv2::GicV2;
 use super::gicv3::GicV3;
+use super::its;
 use crate::arch::timer;
 use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
@@ -374,14 +375,27 @@ unsafe fn suspend_with<I: IrqchipPower, C: KernelConfig>(
         let distributor = state
             .save_distributor
             .then(|| save_distributor_state(base, spi_snapshot::<I>(kernel.power.spi_save)));
-        let interrupted = interrupted(kernel);
-        let quiesce = state.quiesce_gic && !interrupted;
-        let result = if interrupted {
+        let mut quiesce = false;
+        let result = if interrupted(kernel) {
             if offline { Err(busy) } else { Ok(0) }
-        } else if quiesce && !I::quiesce_local(config, cpuid, &saved, timeout) {
-            Err(busy)
         } else {
-            enter(kernel)
+            let suspend = |kernel: &mut KernelState| {
+                quiesce = state.quiesce_gic;
+                if quiesce && !I::quiesce_local(config, cpuid, &saved, timeout) {
+                    return Err(busy);
+                }
+                enter(kernel)
+            };
+            if offline || kernel.power.its.is_empty() {
+                suspend(kernel)
+            } else if its::save_disable::<C>(kernel.power.its, timeout) {
+                // ITS 静止后检查待处理中断，再关闭本地接口。
+                let result = if interrupted(kernel) { Ok(0) } else { suspend(kernel) };
+                its::restore::<C>(kernel.power.its, timeout);
+                result
+            } else {
+                Err(busy)
+            }
         };
         if matches!(result, Ok(1))
             && let Some(control) = distributor

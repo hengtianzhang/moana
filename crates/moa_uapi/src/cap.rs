@@ -175,7 +175,8 @@ macro_rules! object_capabilities {
             ///
             /// 通过 [`Retype`](crate::UntypedOp::Retype) 创建，
             /// 经 [`IrqControlOp::ConfigureHandler`](crate::IrqControlOp::ConfigureHandler) 启用。
-            /// 最后一份能力删除时，内核屏蔽中断、解除通知绑定并释放 INTID 的领取状态。
+            /// 最后一份能力删除时，内核解除通知绑定并释放 INTID 的领取状态。
+            /// 普通中断由内核屏蔽，LPI 由驱动事先屏蔽设备侧向量。
             /// 接受 [`IrqHandlerOp`](crate::IrqHandlerOp) 定义的对象方法。
             IrqHandler,
             /// 向固定的逻辑 CPU 集合发送指定核间中断（IPI）的能力。

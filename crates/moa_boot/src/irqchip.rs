@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 加载器和内核共享的中断控制器物理布局。
+//! 加载器和内核共享的中断编号及控制器物理布局。
 
 use moa_sizes::Sizes;
 use moa_uapi::{PhysAddr, PhysRange};
@@ -14,6 +14,12 @@ pub const FIRST_SPI: usize = 32;
 
 /// 常规 INTID 的排他上界，1020 至 1023 为特殊编号。
 pub const MAX_GIC_IRQS: u32 = 1020;
+
+/// 首个物理 LPI 的 INTID。
+pub const FIRST_LPI: u32 = 8192;
+
+/// `GICv3` 的 24 位硬件中断号空间的排他上界。
+pub const LPI_INTID_LIMIT: u32 = 1 << 24;
 
 /// `GICv2` 分发器和 CPU 接口的物理寄存器布局。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -131,7 +137,7 @@ pub enum IrqchipConfig {
     /// `irqchip_data` 按逻辑核号存放每核一个字节的目标掩码。
     GicV2(GicV2Config),
     /// `GICv3` 使用系统寄存器访问 CPU 接口。
-    /// `irqchip_data` 为空。
+    /// `irqchip_data` 存放 [`BootIts`](crate::BootIts) 记录。
     GicV3(GicV3Config),
 }
 

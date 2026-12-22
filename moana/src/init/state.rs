@@ -7,7 +7,7 @@ use moa_boot::{BootInfo, IrqchipConfig, PAGE_SIZE, Result};
 
 use super::memblock::{Memblock, allocate, copy_boot_table};
 use super::paging;
-use crate::arch::{self, SgiTarget};
+use crate::arch::{self, ItsState, SgiTarget};
 use crate::config::KernelConfig;
 use crate::kernel::{DomainEntry, KERNEL, ReadyDomain, ReadyQueues};
 use crate::object::{AsidTable, IrqState};
@@ -58,6 +58,16 @@ pub(super) unsafe fn init_runtime<C: KernelConfig>(
             align_of::<*mut IrqState>() as u64,
         )?;
         k.irq.lines = slice::from_raw_parts_mut(lines, irq_count);
+        if boot.lpi_intids.count != 0 {
+            let count = boot.lpi_intids.count as usize;
+            let lpis = allocate::<C, *mut IrqState>(
+                memblock,
+                (count * size_of::<*mut IrqState>()) as u64,
+                align_of::<*mut IrqState>() as u64,
+            )?;
+            k.irq.lpi_base = boot.lpi_intids.base;
+            k.irq.lpis = slice::from_raw_parts_mut(lpis, count);
+        }
         let banks = irq_count.div_ceil(32);
         let routes = allocate::<C, u32>(
             memblock,
@@ -71,7 +81,6 @@ pub(super) unsafe fn init_runtime<C: KernelConfig>(
         }
         k.irq.routed_spis = routes;
 
-        let irqchip_data = boot.irqchip_data();
         let cpus = k.topology.cpus;
         let targets = if matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)) {
             let storage = allocate::<C, SgiTarget>(
@@ -84,8 +93,23 @@ pub(super) unsafe fn init_runtime<C: KernelConfig>(
             &mut []
         };
         k.irq.sgi_groups = arch::irqchip_init_ipi::<C>(cpus, targets);
-        k.irq.irqchip_data = copy_boot_table::<C, _>(memblock, irqchip_data)?;
         k.irq.sgi_targets = targets;
+        if matches!(C::IRQCHIP, IrqchipConfig::GicV2(_)) {
+            k.irq.irqchip_data = copy_boot_table::<C, _>(memblock, boot.irqchip_data())?;
+        } else if C::SUSPEND.deep.is_some() {
+            let instances = boot.its();
+            if !instances.is_empty() {
+                let storage = allocate::<C, ItsState>(
+                    memblock,
+                    (instances.len() * size_of::<ItsState>()) as u64,
+                    align_of::<ItsState>() as u64,
+                )?;
+                for (index, instance) in instances.iter().enumerate() {
+                    storage.add(index).write(ItsState::new(instance));
+                }
+                k.power.its = slice::from_raw_parts_mut(storage, instances.len());
+            }
+        }
         if C::SUSPEND.deep.as_ref().is_some_and(|state| state.save_distributor) {
             let (bytes, align) = arch::irqchip_spi_snapshot_layout::<C>(irq_count);
             if bytes != 0 {

@@ -67,7 +67,7 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
 
     let loader = loader_range();
     let tables = PhysRange::new(C::LOADER_ALLOC_RAM.start.value().max(PAGE_SIZE), allocated_end);
-    // SAFETY: 主核独占应用包和本核尾表的目标范围，并在全部从核之后交接。
+    // SAFETY: 所有核已完成本地 GIC 初始化，主核独占启动包和硬件表的目标内存。
     let packages = unsafe { packages.prepare::<C>(cpuid, &loader, &tables) };
 
     let boot_timeout = const { C::COUNTER_FREQUENCY_HZ as u64 * KERNEL_BOOT_TIMEOUT_SECS };

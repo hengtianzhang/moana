@@ -7,12 +7,17 @@ use moa_boot::{GicV3Config, IrqchipConfig};
 use moaqemu::Qemu;
 use moatargets::{ConstItem, CorePlan, LoaderPlan, Scope, SharedUserPlan, TargetId, TargetSpec};
 
+use crate::example::{PcieMsi, PcieMsiRoute};
 use crate::moa::align::align_down;
 use crate::moa::sizes::Sizes;
 
 const QEMU_UART: u64 = 0x0900_0000;
 const RTC: u64 = 0x0901_0000;
 const FW_CFG: u64 = 0x0902_0000;
+const QEMU_ITS: u64 = 0x0808_0000;
+const QEMU_ECAM: u64 = 0x40_1000_0000;
+const QEMU_PCI_MMIO: u64 = 0x1000_0000;
+const PCIE_MSI_CFG: &str = "feature = \"example-pcie_msi\"";
 
 const RK3399_RAM_START: u64 = u64::SZ_16M;
 const RK3399_RAM_END: u64 = u64::SZ_512M;
@@ -124,8 +129,32 @@ impl Board {
         source
     }
 
+    pub(crate) fn pcie_msi(&self) -> Option<PcieMsi> {
+        if !matches!(self.layout, Layout::Qemu { .. }) || self.spec.irqchip.version() != 3 {
+            return None;
+        }
+        let receiver = u16::try_from(self.spec.cpus.len() - 1).unwrap();
+        Some(PcieMsi {
+            ecam: QEMU_ECAM,
+            mmio: QEMU_PCI_MMIO,
+            mmio_bytes: u64::SZ_4M,
+            its: QEMU_ITS,
+            message_address: QEMU_ITS + 0x1_0040,
+            owner: 0,
+            routes: vec![
+                PcieMsiRoute { device: 2, event: 0, cpu: receiver },
+                PcieMsiRoute { device: 5, event: 7, cpu: 0 },
+                PcieMsiRoute { device: 7, event: 13, cpu: receiver },
+            ],
+        })
+    }
+
     pub(crate) fn loader_source(&self, examples: bool) -> String {
         let mut source = boot_imports("moana_ldr", self.spec.irqchip.version());
+        let pcie = examples.then(|| self.pcie_msi()).flatten();
+        if pcie.is_some() {
+            writeln!(source, "#[cfg({PCIE_MSI_CFG})]\nuse moana_ldr::config::{{ItsConfig, ItsDevice, ItsInstance}};").unwrap();
+        }
         source.push_str("use moana_ldr::config::{BootResourceRam, CpuMapEntry, IrqTrigger, LoaderConfig, SerialBaudrate, SerialConfig, SpiConfig};\n");
         match self.layout {
             Layout::Qemu { .. } => source.push_str("use moana_ldr::config::Pl011Config;\n"),
@@ -196,6 +225,9 @@ impl Board {
         }},
     ));").unwrap(),
         }
+        if let Some(pcie) = pcie.as_ref() {
+            write_its(&mut source, pcie);
+        }
         source.push_str("    const SHARED_RAM: &'static [PhysRange] = &[\n");
         for (start, end) in shared {
             if start != end {
@@ -209,7 +241,7 @@ impl Board {
             let affinity = cpu.mpidr_affinity;
             let group = cpu.core_group;
             writeln!(source, "        CpuMapEntry::new({affinity:#x}, {group}, {domains}, &[PhysRange::new({start:#x}, {end:#x})],").unwrap();
-            cpu_devices(&mut source, &self.layout, i, examples);
+            cpu_devices(&mut source, &self.layout, i, examples, pcie.as_ref());
             source.push_str("        ),\n");
         }
         source.push_str("    ];\n}\n");
@@ -218,6 +250,26 @@ impl Board {
         );
         source
     }
+}
+
+fn write_its(source: &mut String, pcie: &PcieMsi) {
+    writeln!(
+        source,
+        "    #[cfg({PCIE_MSI_CFG})]\n    const ITS: ItsConfig = ItsConfig {{\n        instances: &[ItsInstance {{ base: PhysAddr::from({:#x}) }}],\n        devices: &[",
+        pcie.its,
+    )
+    .unwrap();
+    for route in &pcie.routes {
+        writeln!(
+            source,
+            "            ItsDevice {{ its: 0, device_id: {}, first_event: {}, targets: &[{}] }},",
+            route.requester(),
+            route.event,
+            route.cpu,
+        )
+        .unwrap();
+    }
+    source.push_str("        ],\n    };\n");
 }
 
 fn boot_imports(runtime: &str, gic: u8) -> String {
@@ -235,9 +287,20 @@ fn write_boot_config(source: &mut String, constants: &[ConstItem]) {
     source.push_str("}\n");
 }
 
-fn cpu_devices(source: &mut String, layout: &Layout, cpu: usize, examples: bool) {
+fn cpu_devices(
+    source: &mut String,
+    layout: &Layout,
+    cpu: usize,
+    examples: bool,
+    pcie: Option<&PcieMsi>,
+) {
+    let pcie = pcie.filter(|pcie| pcie.owner == cpu);
     if cpu != 0 {
-        source.push_str("            &[], &[],\n");
+        source.push_str("            &[");
+        if let Some(pcie) = pcie {
+            write_pcie_ranges(source, pcie);
+        }
+        source.push_str("], &[],\n");
         return;
     }
     let (uart, intid) = match layout {
@@ -250,12 +313,28 @@ fn cpu_devices(source: &mut String, layout: &Layout, cpu: usize, examples: bool)
             write!(source, ", PhysRange::new({base:#x}, {:#x})", base + u64::SZ_4K).unwrap();
         }
     }
+    if let Some(pcie) = pcie {
+        source.push(',');
+        write_pcie_ranges(source, pcie);
+    }
     write!(source, "],\n            &[SpiConfig {{ intid: {intid}, trigger: IrqTrigger::Level }},")
         .unwrap();
     if examples {
         source.push_str(" SpiConfig { intid: 34, trigger: IrqTrigger::Level },");
     }
     source.push_str("],\n");
+}
+
+fn write_pcie_ranges(source: &mut String, pcie: &PcieMsi) {
+    writeln!(
+        source,
+        "\n                #[cfg({PCIE_MSI_CFG})]\n                PhysRange::new({:#x}, {:#x}),\n                #[cfg({PCIE_MSI_CFG})]\n                PhysRange::new({:#x}, {:#x}),",
+        pcie.ecam,
+        pcie.ecam + u64::SZ_2M,
+        pcie.mmio,
+        pcie.mmio + pcie.mmio_bytes,
+    )
+    .unwrap();
 }
 
 #[cfg(test)]

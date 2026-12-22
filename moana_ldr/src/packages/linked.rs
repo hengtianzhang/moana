@@ -8,6 +8,7 @@ use moa_uapi::{PhysAddr, PhysRange};
 
 use super::load::PreparedPackages;
 use crate::config::LoaderConfig;
+use crate::drivers;
 use crate::mmap::phys_ranges;
 
 /// 借用加载器镜像内的两个启动包。
@@ -61,6 +62,7 @@ impl BootPackages {
     /// 静态配置须如实描述本次启动可写的物理内存及其恒等映射。
     /// 源包须位于 `loader` 区间内，调用期间须独占应用包的目标区间。
     /// 主核的启动信息由加载器独占至所有从核交接完成。
+    /// 启用 ITS 时，各核须已完成本地 GIC 初始化，设备尚未发送 MSI。
     pub(crate) unsafe fn prepare<'a, C: LoaderConfig>(
         &'a self,
         primary: usize,
@@ -81,6 +83,13 @@ impl BootPackages {
             remaining.start = PhysAddr::from(align_up(range.end.value(), PAGE_SIZE));
             range
         };
+        let app_pages_end = remaining.start;
+        if !C::ITS.instances.is_empty() {
+            // SAFETY: 启动资源区由主核独占，应用包页已从剩余区间划出。
+            let used = unsafe { drivers::init_its::<C>(&remaining) };
+            remaining.start = used.end;
+            phys_ranges("ITS tables", [&used]);
+        }
         // SAFETY: 主核在交接任何内核之前独占各核已配置的私有 RAM。
         let packages = unsafe {
             PreparedPackages::new::<C>(primary, self.kernel, &app_range, loader, tables, &remaining)
@@ -94,7 +103,7 @@ impl BootPackages {
                     self.app.len(),
                 );
                 let end = app_range.end.value();
-                let padding = remaining.start.value() - end;
+                let padding = app_pages_end.value() - end;
                 ptr::write_bytes(end as *mut u8, 0, usize::try_from(padding).unwrap());
             }
             phys_ranges("Loaded app.pkg", [&app_range]);

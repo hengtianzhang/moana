@@ -6,6 +6,7 @@
 
 mod exit_lifecycle;
 mod machine;
+mod pci;
 mod pl031;
 mod register_ipc;
 mod setup;
@@ -14,6 +15,7 @@ mod suspend;
 mod worker;
 
 pub use machine::{counter, tick_rate};
+pub use pci::{PciFunction, PciRoot, bind_lpi};
 pub use pl031::Pl031;
 pub use register_ipc::Packet;
 pub use setup::{Setup, boot_info, millis};

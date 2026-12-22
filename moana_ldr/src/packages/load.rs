@@ -6,8 +6,8 @@ use core::{ptr, slice};
 
 use moa_align::{align_down, align_up};
 use moa_boot::{
-    BootCpu, BootInfo, ImageRegion, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus, PAGE_SIZE,
-    PMD_SIZE, PT_ENTRIES, RootTaskImage, RootTaskStack,
+    BootCpu, BootInfo, BootIts, ImageRegion, IrqchipConfig, KERNEL_LINK_BASE, KERNEL_OFFSET,
+    KernelBootStatus, PAGE_SIZE, PMD_SIZE, PT_ENTRIES, RootTaskImage, RootTaskStack,
 };
 use moa_cpio::CpioArchive;
 use moa_elf::{Elf64, SegmentFlags};
@@ -182,11 +182,7 @@ impl<'a> PreparedPackages<'a> {
             let devices = write_table(info, &mut table_offset, cpu.devices().iter().copied());
             let spi_intids =
                 write_table(info, &mut table_offset, cpu.spis().iter().map(|spi| spi.intid));
-            let irqchip_data = write_table(
-                info,
-                &mut table_offset,
-                drivers::irqchip_init_boot_data::<C>().iter().copied(),
-            );
+            let irqchip_data = write_irqchip_data::<C>(info, &mut table_offset);
             let header = info as *mut BootInfo;
             header.write(BootInfo {
                 magic: BootInfo::MAGIC,
@@ -215,6 +211,7 @@ impl<'a> PreparedPackages<'a> {
                 devices,
                 spi_intids,
                 irqchip_data,
+                lpi_intids: drivers::boot_lpis::<C>(cpuid),
             });
             let root_task = &mut (*header).root_task;
             image::load_root(
@@ -270,7 +267,8 @@ impl<'a> PreparedPackages<'a> {
             + C::CPU_MAP.len() * size_of::<BootCpu>()
             + range_count * size_of::<PhysRange>()
             + align_up(spi_count * size_of::<u16>(), size_of::<u64>())
-            + align_up(drivers::irqchip_init_boot_data::<C>().len(), size_of::<u64>());
+            + align_up(drivers::irqchip_init_boot_data::<C>().len(), size_of::<u64>())
+            + drivers::boot_its_count::<C>() * size_of::<BootIts>();
         let info_len = u64::from(u32::try_from(info_len).expect("BootInfo exceeds maximum length"));
         let root_end = rams.iter().map(|range| range.end.value()).max().unwrap_or(0);
         let root_end = align_down(root_end, PAGE_SIZE);
@@ -312,6 +310,24 @@ impl<'a> PreparedPackages<'a> {
         );
 
         CpuImages { kernel, root, root_link_base: root_span.start, root_stack, layout }
+    }
+}
+
+/// # Safety
+/// 调用方须为中断控制器尾表预留存储，且控制器已完成初始化。
+unsafe fn write_irqchip_data<C: LoaderConfig>(info: u64, offset: &mut usize) -> BootTable {
+    // SAFETY: 尾表存储和控制器映射均由加载器独占。
+    unsafe {
+        match C::IRQCHIP {
+            IrqchipConfig::GicV2(_) => {
+                write_table(info, offset, drivers::irqchip_init_boot_data::<C>().iter().copied())
+            },
+            IrqchipConfig::GicV3(_) => {
+                let mut table = write_table(info, offset, drivers::boot_its::<C>());
+                table.count *= BootIts::BYTES;
+                table
+            },
+        }
     }
 }
 

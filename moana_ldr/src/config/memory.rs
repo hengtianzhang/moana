@@ -159,7 +159,7 @@ const fn validate_ram(mut ranges: &[PhysRange], board_ram: &[PhysRange]) {
     }
 }
 
-const fn overlaps_any(range: &PhysRange, mut others: &[PhysRange]) -> bool {
+pub(super) const fn overlaps_any(range: &PhysRange, mut others: &[PhysRange]) -> bool {
     while let Some((other, rest)) = others.split_first() {
         if range.start.value() < other.end.value() && other.start.value() < range.end.value() {
             return true;

@@ -220,6 +220,10 @@ path = "src/bin/exceptions/ipi.rs"
 name = "irq_uart"
 path = "src/bin/exceptions/irq_uart.rs"
 
+[[bin]]
+name = "pcie_msi"
+path = "src/bin/exceptions/pcie_msi.rs"
+
 # 电源管理
 [[bin]]
 name = "cpu_hotplug"

@@ -3,7 +3,7 @@
 
 use core::ptr;
 
-use moa_boot::{IrqchipConfig, MAX_GIC_IRQS};
+use moa_boot::{FIRST_LPI, IrqchipConfig, MAX_GIC_IRQS};
 use moa_time::Tick;
 
 use super::exit;
@@ -70,7 +70,7 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
     // SAFETY: 异常入口和空闲轮询均已屏蔽 IRQ。
     unsafe {
         let ack = irq::irqchip_acknowledge::<C>();
-        if ack.intid >= MAX_GIC_IRQS {
+        if (MAX_GIC_IRQS..FIRST_LPI).contains(&ack.intid) {
             return current;
         }
         let now = timer::counter();
@@ -81,15 +81,23 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
         if pmu_irq {
             kernel.context.pmu.harvest_overflows();
         }
-        let awaiting_ack = if !timer_irq
+        let end_interrupt = if ack.intid >= FIRST_LPI {
+            let index = ack.intid.wrapping_sub(kernel.irq.lpi_base) as usize;
+            if let Some(&line) = kernel.irq.lpis.get(index)
+                && let Some(state) = line.as_ref()
+            {
+                kernel.signal_irq::<C>(state);
+            }
+            false
+        } else if !timer_irq
             && !pmu_irq
             && let Some(&line) = kernel.irq.lines.get(ack.intid as usize)
             && let Some(state) = line.as_mut()
         {
             kernel.notify_irq::<C>(state, ack.token);
-            true
-        } else {
             false
+        } else {
+            true
         };
         let (next, deadline) = if let Some(thread) = current.as_ref()
             && let Some(deadline) = kernel.continuation_deadline(thread)
@@ -100,7 +108,7 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
         };
         // 定时器中断是电平触发。去激活前移走已到期的比较值或关闭定时器。
         kernel.context.timer.update(deadline);
-        if !awaiting_ack {
+        if end_interrupt {
             // CNTV 更新已完成指令同步，GICv3 通过系统寄存器去激活。
             if !timer_irq || matches!(C::IRQCHIP, IrqchipConfig::GicV2(_)) {
                 moa_barrier::system_complete();

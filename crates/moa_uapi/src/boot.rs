@@ -16,7 +16,7 @@
 //! 0x0000_ffff_ffff_c000  +--------------------------------------+  stack_base
 //!                        | Stack grows toward lower addresses   |
 //!                        +--------------------------------------+  +0x00 (x0 = initial SP)
-//!                        | RootBootInfo header (176 B)          |
+//!                        | RootBootInfo header (184 B)          |
 //!                        |   +0x00 cpuid, +0x04 cnode_radix     |
 //!                        |   +0x08 first_free_slot              |
 //!                        |   +0x10 ipc_buffer                   |
@@ -32,19 +32,20 @@
 //!                        |   +0x88 page_tables (start, end)     |
 //!                        |   +0x98 domain_count                 |
 //!                        |   +0x9c padding (4 B)                |
-//!                        |   +0xa0 pmu_events (2 x u64)        |
-//!                        +--------------------------------------+  +176 (memory.offset)
+//!                        |   +0xa0 pmu_events (2 x u64)         |
+//!                        |   +0xb0 lpi_intids (base, count)     |
+//!                        +--------------------------------------+  memory.offset
 //!                        | BootMemory[N] (32 B per entry)       |
-//!                        +--------------------------------------+  +176 + 32*N (spi_intids.offset)
+//!                        +--------------------------------------+  memory.offset + 32*N
+//!                        | Alignment padding (0-14 B)          |
+//!                        +--------------------------------------+  spi_intids.offset
 //!                        | SPI INTID[M] (u16, 2 B per entry)    |
-//!                        +--------------------------------------+  +176 + 32*N + 2*M
-//!                        | Stack-end padding (0-14 B)           |
 //! 0x0001_0000_0000_0000  +--------------------------------------+  exclusive stack end
 //! High addresses
 //! ```
 //!
-//! 内核从栈区上界减去头部和两张表的总长度，再向下对齐到 16 字节，得到初始 SP。
-//! 对齐产生的填充在 SPI 表之后。头部、两张表和填充均位于栈区最高的 4 KiB 页内，
+//! 内核从栈区上界减去启动信息块的长度，再向下对齐到 16 字节，得到初始 SP。
+//! 对齐产生的填充在 SPI 表之前。整个启动信息块位于栈区最高的 4 KiB 页内，
 //! 默认布局下该页起点为 `0x0000_ffff_ffff_f000`。
 //! 默认栈区总长 16 KiB，初始 SP 到栈区下界的距离是根任务实际可用的栈空间。
 
@@ -178,6 +179,16 @@ pub struct BootMemory {
     pub kind: BootMemoryKind,
 }
 
+/// 本核可领取的连续 LPI INTID 范围。
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct BootLpis {
+    /// 首个 LPI。仅当 `count` 非零时有效。
+    pub base: u32,
+    /// 本核的 LPI 数量。
+    pub count: u32,
+}
+
 /// 每核首个用户任务通过 x0 收到的启动信息。尾随表偏移均相对于本头部起点。
 #[repr(C)]
 #[derive(Debug)]
@@ -218,6 +229,8 @@ pub struct RootBootInfo {
     /// 本核可配置的通用 PMU 事件。两字分别从事件 `0x0000` 和 `0x4000` 起按位编号。
     /// 未启用 PMU 时两字均为零。启用时始终通告专用计数器的 `CPU_CYCLES`。
     pub pmu_events: [u64; 2],
+    /// 本核可领取的 LPI INTID 范围。
+    pub lpi_intids: BootLpis,
 }
 
 impl RootBootInfo {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 建立内核内存窗口和掉电恢复使用的恒等映射。
 
-use moa_boot::{BootInfo, KernelBootStatus, PMD_SIZE, Result};
+use moa_boot::{BootInfo, IrqchipConfig, KernelBootStatus, PMD_SIZE, Result};
 use moa_uapi::PhysAddr;
 
 use super::builder::{IdentityMapping, PageTables, alloc_table};
@@ -79,6 +79,13 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
     let device_end = PhysAddr::from(base + DEVICE_WINDOW_SIZE);
     for range in arch::irqchip_mmio_ranges::<C>() {
         tables.map_window(range, device_offset, device_end, Descriptor::DEVICE_BLOCK)?;
+    }
+
+    if C::SUSPEND.deep.is_some() && matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)) {
+        // SAFETY: 启动配置已校验 ITS 尾表及专用区间。
+        for its in unsafe { bootinfo.its() } {
+            tables.map_window(&its.mmio(), device_offset, device_end, Descriptor::DEVICE_BLOCK)?;
+        }
     }
 
     // SAFETY: 新表保持镜像内所有在用地址的翻译，且本核仍可通过 TTBR0 执行切换代码。

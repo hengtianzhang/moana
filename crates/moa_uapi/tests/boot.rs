@@ -6,7 +6,9 @@
 use core::mem::offset_of;
 use core::ptr;
 
-use moa_uapi::{BootMemory, BootSlots, BootTable, HwCap, PhysRange, PmuEvent, RootBootInfo};
+use moa_uapi::{
+    BootLpis, BootMemory, BootSlots, BootTable, HwCap, PhysRange, PmuEvent, RootBootInfo,
+};
 
 #[test]
 fn root_boot_info_packs_cpu_id_and_cnode_radix_into_first_word() {
@@ -15,7 +17,7 @@ fn root_boot_info_packs_cpu_id_and_cnode_radix_into_first_word() {
     assert_eq!(offset_of!(RootBootInfo, cnode_radix), 4);
     assert_eq!(offset_of!(RootBootInfo, first_free_slot), 8);
     assert_eq!(offset_of!(RootBootInfo, ipc_buffer), 16);
-    assert_eq!(size_of::<RootBootInfo>(), 176);
+    assert_eq!(size_of::<RootBootInfo>(), 184);
 }
 
 #[test]
@@ -49,6 +51,15 @@ fn boot_table_borrows_exactly_the_declared_items() {
     let items = unsafe { block.table.as_slice::<u64>(&block) };
     assert_eq!(items, &block.values[..2]);
     assert_eq!(items.as_ptr(), block.values.as_ptr());
+}
+
+#[test]
+fn root_boot_info_reports_the_local_lpi_range() {
+    let _: fn(&RootBootInfo) -> BootLpis = |info| info.lpi_intids;
+    assert_eq!(size_of::<BootLpis>(), 8);
+    assert_eq!(offset_of!(BootLpis, base), 0);
+    assert_eq!(offset_of!(BootLpis, count), 4);
+    assert_eq!(offset_of!(RootBootInfo, lpi_intids), 176);
 }
 
 #[test]
@@ -101,6 +112,7 @@ fn root_boot_info_queries_hwcap_and_pmu_events() {
         page_tables: empty_slots,
         domain_count: 1,
         pmu_events: [(1 << 0x08) | (1 << 0x11), 1 << 63],
+        lpi_intids: BootLpis { base: 8192, count: 0 },
     };
     assert!(info.has_hwcap(HwCap::Crc32));
     assert!(info.has_hwcap(HwCap::Poe));

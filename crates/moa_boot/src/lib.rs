@@ -14,15 +14,16 @@
 //! 加载器原样传递板型配置中的本核私有 RAM、共享 RAM 和本核设备 MMIO 区间。
 //! 各核的 [`BootInfo::cpus`] 尾表各自保存在私有 RAM 中，按逻辑核号索引。
 //!
-//! ## SPI 分配
+//! ## 中断交接
 //!
 //! 加载器配置 SPI 的路由和触发方式，交接时各条 SPI 保持禁用。
 //! [`BootInfo::irq_count`] 记录硬件实现的常规 INTID 数量，
 //! [`BootInfo::spi_intids`] 记录分配给本核的 SPI 硬件 INTID。
 //! 内核须以该表限制 `IrqControl` 的 SPI 领取范围。
-//! 首个用户任务通过内核提供的启动信息获知本核分配到的 SPI INTID。
-//! [`BootInfo::irqchip_data`] 保存加载器交接的中断控制器私有数据。
-//! `GICv3` 的重分发器区间由加载器和内核共用的 [`GicV3Config`] 给出。
+//!
+//! [`GicV3Config`] 描述重分发器区间。加载器为每核分配全板唯一的 LPI INTID，
+//! 将范围写入 [`BootInfo::lpi_intids`]。ITS 硬件表占用常驻专用 RAM。
+//! [`BootInfo::irqchip_data`] 的格式由 [`IrqchipConfig`] 定义。
 //!
 //! ## 私有 RAM 布局
 //!
@@ -135,6 +136,7 @@ mod config;
 mod descriptor;
 mod entry;
 mod irqchip;
+mod its;
 mod layout;
 mod mmio;
 mod paging;
@@ -149,13 +151,23 @@ pub use descriptor::{
     DESC_NORMAL_NC, DESC_PXN, DESC_TABLE, DESC_TYPE_MASK, DESC_UXN, DESC_VALID, MAIR_ATTR,
 };
 pub use entry::{CURRENT_EL_EL2, PSR_EL1H_MASKED, SCTLR_EL1_SPAN, SCTLR_EL2_INITIAL};
-pub use irqchip::{FIRST_PPI, FIRST_SPI, GicV2Config, GicV3Config, IrqchipConfig, MAX_GIC_IRQS};
+pub use irqchip::{
+    FIRST_LPI, FIRST_PPI, FIRST_SPI, GicV2Config, GicV3Config, IrqchipConfig, LPI_INTID_LIMIT,
+    MAX_GIC_IRQS,
+};
+pub use its::{
+    BootIts, GICR_ENABLE_LPIS, GICR_PENDBASER, GICR_PENDBASER_PTZ, GICR_PROPBASER, GITS_BASER,
+    GITS_BASER_COUNT, GITS_CBASER, GITS_CREADR, GITS_CTLR, GITS_CWRITER, GITS_ENABLE,
+    GITS_IMMEDIATE_DISABLE, GITS_QUIESCENT, GITS_TABLE_VALID, GITS_TYPER, ItsCommand,
+    its_hardware_collections,
+};
 pub use layout::{
     KERNEL_LINK_BASE, KERNEL_OFFSET, KERNEL_RESUME_FIELD, KERNEL_STACK_SIZE, KERNEL_WINDOW_BASE,
     LOADER_STACK_SIZE, ROOT_TASK_STACK_SIZE, USER_LINK_BASE, USER_STACK_TOP,
 };
 pub use mmio::{MmioRanges, const_mmio_table};
 pub use moa_elf::SegmentFlags;
+pub use moa_uapi::BootLpis;
 pub use paging::{
     PAGE_SIZE, PGD_SIZE, PMD_CONT_SIZE, PMD_SIZE, PT_ENTRIES, PUD_SIZE, TCR_EPD0, TCR_EPD1,
 };

@@ -10,13 +10,13 @@ use moa_sizes::Sizes;
 use moa_sync::InitOnce;
 use moa_uapi::PhysRange;
 
-use super::dispatch::Irqchip;
 use crate::config::{IrqTrigger, LoaderConfig, spi_routes};
 use crate::cpus::this_affinity;
+use crate::drivers::irqchip::dispatch::Irqchip;
 use crate::mmap::{phys_ranges, phys_to_device_virt};
 
 const GICD_CTLR: usize = 0x0000;
-const GICD_TYPER: usize = 0x0004;
+pub(super) const GICD_TYPER: usize = 0x0004;
 const GICD_IGROUPR: usize = 0x0080;
 const GICD_ICENABLER: usize = 0x0180;
 const GICD_ICPENDR: usize = 0x0280;
@@ -39,8 +39,8 @@ const GIC_PIDR2_ARCH_MASK: u32 = 0xf0;
 const GIC_PIDR2_ARCH_GICV3: u32 = 0x30;
 const GIC_PIDR2_ARCH_GICV4: u32 = 0x40;
 
-const GICR_CTLR: usize = 0x0000;
-const GICR_TYPER: usize = 0x0008;
+pub(super) const GICR_CTLR: usize = 0x0000;
+pub(super) const GICR_TYPER: usize = 0x0008;
 const GICR_WAKER: usize = 0x0014;
 const GICR_PIDR2: usize = 0xffe8;
 const GICR_SGI_BASE: usize = usize::SZ_64K;
@@ -53,7 +53,7 @@ const GICR_ICACTIVER0: usize = 0x0380;
 const GICR_IPRIORITYR: usize = 0x0400;
 const GICR_ICFGR1: usize = 0x0c04;
 
-const GICR_CTLR_RWP: u32 = 1 << 3;
+pub(super) const GICR_CTLR_RWP: u32 = 1 << 3;
 const GICR_WAKER_PROCESSOR_SLEEP: u32 = 1 << 1;
 const GICR_WAKER_CHILDREN_ASLEEP: u32 = 1 << 2;
 
@@ -71,7 +71,7 @@ struct Distributor {
 }
 
 /// 加载器的 `GICv3` 运行状态。
-pub(super) struct GicV3 {
+pub(crate) struct GicV3 {
     dist: InitOnce<Distributor>,
 }
 
@@ -216,7 +216,7 @@ impl Irqchip for GicV3 {
     }
 }
 
-pub(super) static GIC: GicV3 = GicV3 { dist: InitOnce::uninit() };
+pub(crate) static GIC: GicV3 = GicV3 { dist: InitOnce::uninit() };
 
 /// # Safety
 /// 分发器须已映射并由本核独占，所有中断组均已关闭。本核须能访问 CPU 接口。

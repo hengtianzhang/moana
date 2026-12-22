@@ -1,5 +1,6 @@
 //! 仓库与导出工程共用的 QEMU 示例命令。
 
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Error};
 use std::path::{Path, PathBuf};
@@ -54,11 +55,47 @@ pub(crate) struct BuildTarget {
 }
 
 #[derive(Deserialize, Serialize)]
+pub(crate) struct PcieMsiRoute {
+    pub(crate) device: u8,
+    pub(crate) event: u16,
+    pub(crate) cpu: u16,
+}
+
+impl PcieMsiRoute {
+    pub(crate) const fn requester(&self) -> u16 {
+        (self.device as u16) << 3
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct PcieMsi {
+    pub(crate) ecam: u64,
+    pub(crate) mmio: u64,
+    pub(crate) mmio_bytes: u64,
+    pub(crate) its: u64,
+    pub(crate) message_address: u64,
+    pub(crate) owner: usize,
+    pub(crate) routes: Vec<PcieMsiRoute>,
+}
+
+impl PcieMsi {
+    fn guest_config(&self) -> String {
+        let mut config =
+            format!("{} {} {} {}\n", self.ecam, self.mmio, self.message_address, self.owner);
+        for route in &self.routes {
+            writeln!(config, "{} {} {}", route.requester(), route.event, route.cpu).unwrap();
+        }
+        config
+    }
+}
+
+#[derive(Deserialize, Serialize)]
 pub(crate) struct ExampleTarget {
     pub(crate) name: String,
     pub(crate) cpus: usize,
     pub(crate) executable: String,
     pub(crate) qemu_args: Vec<String>,
+    pub(crate) pcie_msi: Option<PcieMsi>,
     pub(crate) kernel: BuildTarget,
     pub(crate) loader: BuildTarget,
     pub(crate) user: BuildTarget,
@@ -171,6 +208,9 @@ fn run(
 ) -> io::Result<bool> {
     let cpus = target.cpus;
     match example {
+        "pcie_msi" if target.pcie_msi.is_none() => {
+            return Err(Error::other("this example requires a QEMU GICv3 target"));
+        },
         "shared_memory" | "cpu_hotplug" if cpus < 2 => {
             return Err(Error::other("this example needs at least two CPUs"));
         },
@@ -189,6 +229,10 @@ fn run(
     let build = Build { root, artifacts: &artifacts, cache: &cache };
     let mut user = build.binary("user", example);
     cargo::target(&mut user, &target.user.target, &target.user.flags);
+    let pcie = target.pcie_msi.as_ref().filter(|_| example == "pcie_msi");
+    if let Some(pcie) = pcie {
+        user.env("MOANA_EXAMPLE_PCIE_MSI", pcie.guest_config());
+    }
 
     let kernel_bin = target.binary("kernel");
     let mut kernel = build.binary("kernel", &kernel_bin);
@@ -207,7 +251,7 @@ fn run(
         .env("MOANA_APP_PACKAGE", &app_pkg);
 
     let image = build.artifact(&target.loader.target, &loader_bin);
-    let mut emulator = qemu_command(target, example, &image);
+    let mut emulator = qemu_command(target, example, &image, pcie);
 
     let kernel_elf = build.artifact(&target.kernel.target, &kernel_bin);
     let user_elf = build.artifact(&target.user.target, example);
@@ -243,18 +287,28 @@ fn run(
     Ok(true)
 }
 
-fn qemu_command(target: &ExampleTarget, example: &str, image: &Path) -> Command {
+fn qemu_command(
+    target: &ExampleTarget,
+    example: &str,
+    image: &Path,
+    pcie: Option<&PcieMsi>,
+) -> Command {
     let mut command = Command::new(&target.executable);
     command.args(&target.qemu_args);
+    if let Some(pcie) = pcie {
+        command.args(["-machine", "its=on"]);
+        for route in &pcie.routes {
+            command.args(["-device", &format!("edu,addr={:02x}.0", route.device)]);
+        }
+    }
     if example == "cache" {
         command.args(["-fw_cfg", "name=opt/moana/cache,string=moana-dma"]);
     }
     if example == "system_reset" {
         command.arg("-no-reboot");
     }
-    command
-        .args(["-display", "none", "-monitor", "none", "-serial", "stdio", "-kernel"])
-        .arg(image);
+    command.args(["-display", "none", "-monitor", "none", "-serial", "stdio"]);
+    command.arg("-kernel").arg(image);
     command
 }
 

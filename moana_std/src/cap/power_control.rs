@@ -33,8 +33,8 @@ unsafe fn command(cap: Cap<PowerControl>, op: PowerControlOp) -> Result<()> {
 ///
 /// # Safety
 ///
-/// 能力槽须持有相应权限。调用者须准备好唤醒源及设备，
-/// 并在深睡期间协调其他应用保持各核下线。
+/// 能力槽须持有相应权限。调用者须准备好唤醒源。
+/// 深睡前须确保其余核下线、停发并排空 MSI，恢复后再启用 MSI。
 pub unsafe fn suspend(cap: Cap<PowerControl>, mode: SuspendMode) -> Result<()> {
     let op = match mode {
         SuspendMode::Light => PowerControlOp::SuspendLight,
@@ -52,7 +52,7 @@ pub unsafe fn suspend(cap: Cap<PowerControl>, mode: SuspendMode) -> Result<()> {
 ///
 /// # Safety
 ///
-/// 能力须允许本核下线，调用者须停用本核设备并协调其他核停止发往本核的工作。
+/// 能力须允许本核下线。调用者须停止发往本核的设备中断和核间工作，并排空在途 MSI。
 pub unsafe fn offline(cap: Cap<PowerControl>) -> Result<()> {
     unsafe { command(cap, PowerControlOp::Offline) }
 }

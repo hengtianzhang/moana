@@ -4,7 +4,10 @@
 use core::iter;
 use core::marker::PhantomData;
 
-use moa_boot::{BootCpu, FIRST_SPI, GicV3Config};
+use moa_boot::{
+    BootCpu, FIRST_SPI, GICR_ENABLE_LPIS, GICR_PENDBASER, GICR_PENDBASER_PTZ, GICR_PROPBASER,
+    GicV3Config,
+};
 use moa_mmio::{readl_relaxed, readq_relaxed, writel_relaxed, writeq_relaxed};
 use moa_sizes::Sizes;
 use moa_time::Tick;
@@ -35,8 +38,14 @@ pub(crate) struct SgiTarget {
     group: usize,
 }
 
+struct LpiTables {
+    properties: u64,
+    pending: u64,
+}
+
 pub(super) struct LocalSnapshot {
     bank: LocalBank,
+    lpi_tables: Option<LpiTables>,
     control: u32,
     mask: u32,
     binary_point: u32,
@@ -239,8 +248,13 @@ impl<C: KernelConfig> IrqchipPower for GicV3<C> {
                     asm!("mrs {:x}, icc_ctlr_el1", "mrs {:x}, icc_pmr_el1", "mrs {:x}, icc_bpr1_el1",
                          "mrs {}, icc_igrpen1_el1", out(reg) control, out(reg) mask,
                          out(reg) binary_point, out(reg) group1_enable, options(nostack));
-                    let sgi = redistributor::<C>(config, cpuid) + GICR_SGI_OFFSET;
-                    let bank = LocalBank::save(sgi);
+                    let rd = redistributor::<C>(config, cpuid);
+                    let bank = LocalBank::save(rd + GICR_SGI_OFFSET);
+                    let lpi_tables =
+                        (readl_relaxed(rd) & GICR_ENABLE_LPIS != 0).then(|| LpiTables {
+                            properties: readq_relaxed(rd + GICR_PROPBASER),
+                            pending: readq_relaxed(rd + GICR_PENDBASER),
+                        });
                     let group0_enable = if readl_relaxed(Self::distributor(config)) & GICD_DS != 0 {
                         let enabled: u64;
                         asm!("mrs {}, icc_igrpen0_el1", out(reg) enabled, options(nostack));
@@ -250,6 +264,7 @@ impl<C: KernelConfig> IrqchipPower for GicV3<C> {
                     };
                     LocalSnapshot {
                         bank,
+                        lpi_tables,
                         control,
                         mask,
                         binary_point,
@@ -298,6 +313,23 @@ impl<C: KernelConfig> IrqchipPower for GicV3<C> {
                 }
             });
             wait_rwp(rd, GICR_RWP, timeout);
+            if let Some(tables) = saved.lpi_tables.as_ref() {
+                let control = readl_relaxed(rd);
+                if control & GICR_ENABLE_LPIS == 0 {
+                    writeq_relaxed(rd + GICR_PROPBASER, tables.properties);
+                    writeq_relaxed(rd + GICR_PENDBASER, tables.pending & !GICR_PENDBASER_PTZ);
+                    moa_barrier::system_complete();
+                    writel_relaxed(rd, control | GICR_ENABLE_LPIS);
+                    if !common::wait_bits(
+                        rd,
+                        GICR_ENABLE_LPIS | GICR_RWP,
+                        GICR_ENABLE_LPIS,
+                        timeout,
+                    ) {
+                        arch::__halt();
+                    }
+                }
+            }
             restore_cpu_interface(saved);
         }
         moa_barrier::system_complete();

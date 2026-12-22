@@ -299,6 +299,7 @@ fn example_images(output: &Output<'_>, default: TargetId) -> io::Result<()> {
             qemu_args: qemu
                 .args(qemu.cpus.default, &qemu.memory_mib.default.to_string())
                 .map_err(Error::other)?,
+            pcie_msi: board.pcie_msi(),
             kernel: kernel_target(output, core, &format!("{name}-kernel"))?,
             loader: loader_target(output, &board, name)?,
             user: user_target(output, &board, name)?,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 交付设备中断并处理线程调度。
 
+use moa_boot::FIRST_LPI;
+
 use super::KernelState;
 use crate::arch::SgiTarget;
 use crate::config::KernelConfig;
@@ -17,6 +19,8 @@ pub(crate) struct Interrupts {
     pub(crate) sgi_groups: usize,
     pub(crate) lines: &'static mut [*mut IrqState],
     pub(crate) routed_spis: &'static [u32],
+    pub(crate) lpi_base: u32,
+    pub(crate) lpis: &'static mut [*mut IrqState],
 }
 
 impl Interrupts {
@@ -27,6 +31,8 @@ impl Interrupts {
             sgi_groups: 0,
             lines: &mut [],
             routed_spis: &[],
+            lpi_base: FIRST_LPI,
+            lpis: &mut [],
         }
     }
 }
@@ -41,10 +47,20 @@ impl KernelState {
     /// # Safety
     ///
     /// 本核已对中断降优先级，并独占仍处于 active 的中断及其状态。
-    #[inline]
+    #[inline(always)]
     pub(crate) unsafe fn notify_irq<C: KernelConfig>(&mut self, state: &mut IrqState, token: u32) {
         state.status = IrqStatus::AwaitingAck(token);
-        // SAFETY: 入口保证对象有效，通知能力的 MDB 关系保持对象存活。
+        // SAFETY: 已登记的 IRQ 对象保活通知能力。
+        unsafe { self.signal_irq::<C>(state) };
+    }
+
+    /// 向 IRQ 绑定的通知对象发信号。
+    ///
+    /// # Safety
+    /// 中断状态和能力图由本核独占。
+    #[inline(always)]
+    pub(crate) unsafe fn signal_irq<C: KernelConfig>(&mut self, state: &IrqState) {
+        // SAFETY: MDB 关系保活通知对象。
         unsafe {
             if let Some(cap) = NotificationCap::checked_from(&state.notification.cap) {
                 self.send_signal(cap.notification::<C>(), cap.badge());

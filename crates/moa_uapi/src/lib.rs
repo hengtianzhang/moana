@@ -32,7 +32,7 @@ mod vmattr;
 
 pub use badge::Badge;
 pub use boot::{
-    BootMemory, BootMemoryKind, BootSlots, BootTable, InitialCap, PhysRange, RootBootInfo,
+    BootLpis, BootMemory, BootMemoryKind, BootSlots, BootTable, InitialCap, PhysRange, RootBootInfo,
 };
 pub use cap::{
     AnyObject, AsidControl, AsidPool, CNode, Cap, DebugContext, DomainControl, Endpoint, FpContext,

@@ -4,7 +4,7 @@
 use core::sync::atomic::Ordering;
 
 use moa_barrier::cpu_relax;
-use moa_boot::{BootInfo, KernelBootStatus, PAGE_SIZE, Result as BootResult};
+use moa_boot::{BootInfo, IrqchipConfig, KernelBootStatus, PAGE_SIZE, Result as BootResult};
 use moa_sizes::Sizes;
 use moa_uapi::{PhysAddr, PhysRange};
 
@@ -55,12 +55,29 @@ pub(crate) unsafe fn init_memblock<C: KernelConfig>(
         if pages.end > ram_end
             || memblock.memory().overlaps(&pages)
             || devices.overlaps(&pages)
-            || arch::irqchip_mmio_ranges::<C>()
-                .iter()
-                .any(|range| pages.start < range.end && range.start < pages.end)
+            || arch::irqchip_mmio_ranges::<C>().iter().any(|range| overlaps(&pages, range))
             || memblock.share().overlaps(&pages)
         {
             return Err(KernelBootStatus::MEMBLOCK_FAILED);
+        }
+    }
+
+    if matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)) {
+        // SAFETY: 启动配置已校验 ITS 尾表。
+        let instances = unsafe { info.its() };
+        let app_pages = layout::app_package_pages(app);
+        let irqchip = arch::irqchip_mmio_ranges::<C>();
+        for (i, its) in instances.iter().enumerate() {
+            let range = &its.mmio();
+            if memblock.memory().overlaps(range)
+                || memblock.share().overlaps(range)
+                || devices.overlaps(range)
+                || overlaps(range, &app_pages)
+                || irqchip.iter().any(|reserved| overlaps(range, reserved))
+                || instances[..i].iter().any(|other| overlaps(range, &other.mmio()))
+            {
+                return Err(KernelBootStatus::MEMBLOCK_FAILED);
+            }
         }
     }
 
@@ -79,6 +96,11 @@ pub(crate) unsafe fn init_memblock<C: KernelConfig>(
         }
     }
     Ok(())
+}
+
+#[inline(always)]
+fn overlaps(range: &PhysRange, other: &PhysRange) -> bool {
+    !other.is_empty() && range.start < other.end && other.start < range.end
 }
 
 #[moa_sec_macros::init]

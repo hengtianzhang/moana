@@ -2,6 +2,7 @@
 
 mod cpu;
 mod irqchip;
+mod its;
 mod loader;
 mod memory;
 mod serial;
@@ -10,6 +11,8 @@ pub(crate) use cpu::CpuMap;
 pub use cpu::CpuMapEntry;
 pub(crate) use irqchip::spi_routes;
 pub use irqchip::{IrqTrigger, SpiConfig};
+pub(crate) use its::its_mmio;
+pub use its::{ItsConfig, ItsDevice, ItsInstance};
 #[doc(hidden)]
 pub use loader::__validate;
 pub use loader::LoaderConfig;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 中断控制器接口及运行时操作的静态分发。
 
-use moa_boot::{FIRST_PPI, IrqchipConfig, MAX_GIC_IRQS};
+use moa_boot::{FIRST_LPI, FIRST_PPI, IrqchipConfig, MAX_GIC_IRQS};
 use moa_time::Tick;
 use moa_uapi::IpiNumber;
 
@@ -27,7 +27,7 @@ pub(super) trait Irqchip {
     /// 读取确认寄存器，取得当前最高优先级的待处理中断。
     unsafe fn acknowledge(config: &Self::Config) -> IrqAck;
 
-    /// 写 EOIR 完成第一阶段，释放运行优先级并保留 active 状态。
+    /// 写 EOIR 释放运行优先级。有 active 状态的中断保留该状态。
     unsafe fn handoff(config: &Self::Config, ack: IrqAck);
 
     /// 写 DIR 完全结束本次中断。调用方先完成设备侧写入。
@@ -109,7 +109,7 @@ pub(super) unsafe fn pending_with<I: Irqchip>(config: &I::Config, lines: &[*mut 
                 .as_ref()
                 .is_some_and(|state| matches!(state.status, IrqStatus::Enabled));
         }
-        intid < MAX_GIC_IRQS
+        !(MAX_GIC_IRQS..FIRST_LPI).contains(&intid)
     }
 }
 

@@ -24,7 +24,8 @@ pub struct SuspendState {
 pub struct SuspendConfig {
     /// 本核的 standby 状态，固件直接返回并保留本核虚拟定时器寄存器。
     pub light: Option<SuspendState>,
-    /// 最后一个在线核使用的 powerdown 状态，要求保留内核及用户 RAM。
+    /// 最后一个在线核使用的 powerdown 状态，要求保留内核、用户和中断表 RAM。
+    /// 固件须保留 ITS 完整现场，或以复位状态交还 ITS。
     pub deep: Option<SuspendState>,
 }
 
@@ -37,6 +38,7 @@ impl SuspendConfig {
 ///
 /// 内核二进制程序按核心组实现此 trait，通用配置来自 `moatargets` 的构建计划。
 /// 固件睡眠状态由板型按其支持的深度提供。
+/// 掉电时，固件须保留 LPI 待处理状态或在复位前同步到表 RAM。
 pub trait KernelConfig: BootConfig {
     /// 板型提供的休眠配置。
     const SUSPEND: SuspendConfig = SuspendConfig::NONE;

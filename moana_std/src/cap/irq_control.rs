@@ -6,7 +6,7 @@ pub use moa_uapi::{IpiNumber, IrqControl, IrqControlOp};
 use super::error::{Error, Result, decode_status};
 use crate::ipc::{call1_2, call4_2, ipc_buffer};
 
-/// 为通过 `Retype` 创建的 handler 领取中断，保留现有触发方式。
+/// 为通过 `Retype` 创建的 handler 领取普通中断或已路由到本核的 LPI。
 ///
 /// # Errors
 ///

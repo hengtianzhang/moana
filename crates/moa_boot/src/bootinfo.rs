@@ -8,6 +8,8 @@ use moa_elf::SegmentFlags;
 use moa_types::newtype;
 use moa_uapi::{BootTable, PhysAddr, PhysRange};
 
+use crate::{BootIts, BootLpis};
+
 /// 已装载映像的物理位置、目标虚拟地址和大小。
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -167,6 +169,8 @@ pub struct BootInfo {
     /// 中断控制器的启动数据，`count` 为字节数，格式由板型的中断控制器决定。
     /// 交接格式见 [`IrqchipConfig`](crate::IrqchipConfig)。
     pub irqchip_data: BootTable,
+    /// 分配给本核的连续 LPI INTID 范围。
+    pub lpi_intids: BootLpis,
 }
 
 impl BootInfo {
@@ -252,5 +256,22 @@ impl BootInfo {
     pub unsafe fn irqchip_data(&self) -> &[u8] {
         // SAFETY: 交接协议规定此表按字节读取。
         unsafe { self.irqchip_data.as_slice(self) }
+    }
+
+    /// 借用 ITS 恢复表。
+    ///
+    /// # Safety
+    /// `irqchip_data` 须符合 `GICv3` 尾表布局，借用期间有效且只读。
+    #[inline(always)]
+    pub unsafe fn its(&self) -> &[BootIts] {
+        if self.irqchip_data.count == 0 {
+            return &[];
+        }
+        let table = BootTable {
+            offset: self.irqchip_data.offset,
+            count: self.irqchip_data.count / BootIts::BYTES,
+        };
+        // SAFETY: 调用方保证 ITS 尾表的布局和生命周期。
+        unsafe { table.as_slice(self) }
     }
 }

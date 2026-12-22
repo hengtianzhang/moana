@@ -6,6 +6,7 @@ use moa_time::Tick;
 use moa_uapi::ErrorCode;
 
 use super::resume::{self, Resume};
+use crate::arch::irq::ItsState;
 use crate::arch::{self, Timer, irq, timer};
 use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
@@ -17,12 +18,13 @@ use crate::syscall::{InvocationError, Result};
 #[repr(C)]
 pub(crate) struct PowerState {
     pub(crate) spi_save: &'static mut [u8],
+    pub(crate) its: &'static mut [ItsState],
     pub(crate) resume: Resume,
 }
 
 impl PowerState {
     pub(crate) const fn new() -> Self {
-        Self { spi_save: &mut [], resume: Resume::new() }
+        Self { spi_save: &mut [], its: &mut [], resume: Resume::new() }
     }
 }
 

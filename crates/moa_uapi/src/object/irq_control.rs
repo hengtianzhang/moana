@@ -13,12 +13,12 @@ repr_enum! {
     ///
     /// 通过 [`Syscall::Call`](crate::Syscall::Call) 调用，目标能力位于 `x0`。
     /// 原型描述语义参数。回复 label 为 [`ErrorCode`](crate::ErrorCode)，
-    /// 成功时原地启用附带能力，回复不含 MR 或能力。
+    /// 成功时原地配置附带能力，回复不含 MR 或能力。
     /// 未知 label 或对象已配置返回 `IllegalOperation`。
     /// 消息字或附带能力不足返回 `TruncatedMessage`。
     /// 附带对象类型错误返回 `InvalidCapability`，参数序号为 0。
     pub enum IrqControlOp: u64, start = 1, step = 1 {
-        /// 为未配置的 `IrqHandler` 领取一个中断，保留现有触发方式。
+        /// 为未配置的 `IrqHandler` 领取指定 INTID，沿用硬件触发方式。
         ///
         /// ```text
         /// pub fn irq_control_configure_handler(ctl: Cap<IrqControl>, handler: Cap<IrqHandler>,
@@ -27,9 +27,8 @@ repr_enum! {
         ///
         /// 请求为 `MessageInfo::with_caps(1, 1, 1)`，MR0 为 `irq`，
         /// 附带能力 0 为通过 [`Retype`](crate::UntypedOp::Retype) 创建的 `handler`。
-        /// 中断号超出平台范围返回 `RangeError`。已领取、被内核占用或未路由到本核时，
-        /// 返回 `RevokeFirst`。
-        /// 删除 handler 的最后一份能力后，可以重新领取此中断。
+        /// 普通中断超出平台范围，或 LPI 超出本核分配范围时返回 `RangeError`。
+        /// 已领取、被内核占用或 SPI 未路由到本核时返回 `RevokeFirst`。
         ConfigureHandler,
         /// 为未配置的 `IpiSignal` 设定编号和目标核集合。
         ///

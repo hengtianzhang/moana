@@ -23,9 +23,9 @@ pub(crate) use errata::{
     speculation_barrier,
 };
 pub(crate) use irq::{
-    SgiTarget, irqchip_encode_ipi, irqchip_end, irqchip_init_ipi, irqchip_init_spi_snapshot,
-    irqchip_mask, irqchip_mmio_ranges, irqchip_send_ipi, irqchip_spi_snapshot_layout,
-    irqchip_unmask,
+    ItsState, SgiTarget, irqchip_encode_ipi, irqchip_end, irqchip_init_ipi,
+    irqchip_init_spi_snapshot, irqchip_mask, irqchip_mmio_ranges, irqchip_send_ipi,
+    irqchip_spi_snapshot_layout, irqchip_unmask,
 };
 pub(crate) use mmu::{
     DEVICE_VIRT_BASE, DEVICE_WINDOW_SIZE, Descriptor, RAM_VIRT_BASE, RAM_WINDOW_SIZE, clear_page,
