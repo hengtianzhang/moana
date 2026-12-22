@@ -11,6 +11,7 @@ use moa_uapi::{
 use super::cap::MappingSlots;
 use crate::arch;
 use crate::config::KernelConfig;
+use crate::init::layout;
 use crate::init::memblock::Memblock;
 use crate::init::paging::RootPages;
 use crate::kernel::CapabilitySlot;
@@ -19,6 +20,7 @@ use crate::object::UntypedCap;
 #[moa_sec_macros::init]
 fn memory_regions(
     memblock: &Memblock,
+    app_package: &PhysRange,
     ram_end: u64,
     mut visit: impl FnMut(usize, &PhysRange, BootMemoryKind),
 ) -> usize {
@@ -44,6 +46,10 @@ fn memory_regions(
     }
     for range in memblock.share().regions() {
         region(range, BootMemoryKind::Shared);
+    }
+    let app = layout::app_package_pages(app_package);
+    if !app.is_empty() {
+        region(&app, BootMemoryKind::Shared);
     }
     for range in memblock.device().regions() {
         region(range, BootMemoryKind::Device);
@@ -102,7 +108,7 @@ pub(super) unsafe fn publish_regions<C: KernelConfig>(
     header: &mut RootBootInfo,
 ) -> u64 {
     let ram_end = const { C::PHYS_BASE.value() + arch::RAM_WINDOW_SIZE };
-    let regions = memory_regions(memblock, ram_end, |_, _, _| {});
+    let regions = memory_regions(memblock, &header.app_package, ram_end, |_, _, _| {});
     let spi_bytes = header.spi_intids.count as usize * size_of::<u16>();
     let spi_offset = usize::SZ_4K - spi_bytes;
     let bytes = size_of::<RootBootInfo>() + regions * size_of::<BootMemory>() + spi_bytes;
@@ -114,7 +120,7 @@ pub(super) unsafe fn publish_regions<C: KernelConfig>(
         let info = (arch::phys_to_virt::<C>(stack_page) + offset as u64) as *mut RootBootInfo;
         let records = info.add(1).cast::<BootMemory>();
         let mut next = header.first_free_slot;
-        memory_regions(memblock, ram_end, |index, range, kind| {
+        memory_regions(memblock, &header.app_package, ram_end, |index, range, kind| {
             records.add(index).write(BootMemory { range: *range, slot: next, kind });
             assert!(next < 1 << header.cnode_radix);
             cnode.add(arch::word_to_usize(next)).write(CapabilitySlot::new(
@@ -154,12 +160,17 @@ mod tests {
             let end = start + chunks.iter().sum::<u64>();
             memblock.add_memory(&PhysRange::new(start, end)).unwrap();
             let mut next = start;
-            let count = memory_regions(&memblock, RAM_WINDOW_SIZE, |index, range, kind| {
-                assert_eq!(kind, BootMemoryKind::Private);
-                assert_eq!(range.start.value(), next);
-                next += chunks[index];
-                assert_eq!(range.end.value(), next);
-            });
+            let count = memory_regions(
+                &memblock,
+                &PhysRange::new(0, 0),
+                RAM_WINDOW_SIZE,
+                |index, range, kind| {
+                    assert_eq!(kind, BootMemoryKind::Private);
+                    assert_eq!(range.start.value(), next);
+                    next += chunks[index];
+                    assert_eq!(range.end.value(), next);
+                },
+            );
             assert_eq!(count, chunks.len());
         }
     }
@@ -170,11 +181,35 @@ mod tests {
         let end = u64::SZ_128T - u64::SZ_4K;
         let page = end - u64::SZ_4K;
         memblock.add_memory(&PhysRange::new(page, end)).unwrap();
-        let count = memory_regions(&memblock, RAM_WINDOW_SIZE, |index, range, kind| {
-            assert_eq!(index, 0);
-            assert_eq!(*range, PhysRange::new(page, end));
-            assert_eq!(kind, BootMemoryKind::Private);
-        });
+        let count = memory_regions(
+            &memblock,
+            &PhysRange::new(0, 0),
+            RAM_WINDOW_SIZE,
+            |index, range, kind| {
+                assert_eq!(index, 0);
+                assert_eq!(*range, PhysRange::new(page, end));
+                assert_eq!(kind, BootMemoryKind::Private);
+            },
+        );
         assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn publishes_dedicated_package_pages_as_shared_without_extending_other_grants() {
+        let mut memblock = Memblock::new();
+        memblock.add_share(&PhysRange::new(0x2000, 0x3000)).unwrap();
+        memblock.add_memory(&PhysRange::new(0x4000, 0x5000)).unwrap();
+        let package = PhysRange::new(0x3000, 0x3300);
+        let expected = [
+            (0x4000, 0x5000, BootMemoryKind::Private),
+            (0x2000, 0x3000, BootMemoryKind::Shared),
+            (0x3000, 0x4000, BootMemoryKind::Shared),
+        ];
+        let count = memory_regions(&memblock, &package, RAM_WINDOW_SIZE, |index, range, kind| {
+            let (start, end, expected_kind) = expected[index];
+            assert_eq!(*range, PhysRange::new(start, end));
+            assert_eq!(kind, expected_kind);
+        });
+        assert_eq!(count, expected.len());
     }
 }

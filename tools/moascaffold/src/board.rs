@@ -126,7 +126,7 @@ impl Board {
 
     pub(crate) fn loader_source(&self, examples: bool) -> String {
         let mut source = boot_imports("moana_ldr", self.spec.irqchip.version());
-        source.push_str("use moana_ldr::config::{CpuMapEntry, IrqTrigger, LoaderConfig, SerialBaudrate, SerialConfig, SpiConfig};\n");
+        source.push_str("use moana_ldr::config::{BootResourceRam, CpuMapEntry, IrqTrigger, LoaderConfig, SerialBaudrate, SerialConfig, SpiConfig};\n");
         match self.layout {
             Layout::Qemu { .. } => source.push_str("use moana_ldr::config::Pl011Config;\n"),
             Layout::Rk3399 => source.push_str("use moana_ldr::config::{SerialDataBits, SerialLineConfig, SerialParity, SerialStopBits, Uart16550Config, Uart16550IoWidth, Uart16550Registers};\n"),
@@ -153,9 +153,11 @@ impl Board {
                 (large_start, large_end),
             ]
         } else {
-            [(ram_end - PROJECT_APP_RAM, ram_end), (ram_end, ram_end), (ram_end, ram_end)]
+            [(ram_end, ram_end); 3]
         };
-        let stride = align_down((shared[0].0 - ram_base) / cpu_count, u64::SZ_2M);
+        let resources_end = shared[0].0;
+        let resources_start = resources_end - PROJECT_APP_RAM;
+        let stride = align_down((resources_start - ram_base) / cpu_count, u64::SZ_2M);
         let name = self.spec.name;
         let domains = if examples { 2 } else { 1 };
         writeln!(
@@ -171,6 +173,14 @@ impl Board {
         )
         .unwrap();
         writeln!(source, "    const LOADER_RAM: &'static [PhysRange] = &[PhysRange::new({ram_base:#x}, {ram_end:#x})];").unwrap();
+        writeln!(
+            source,
+            "    const BOOT_RESOURCES: BootResourceRam = BootResourceRam {{
+        ram: PhysRange::new({resources_start:#x}, {resources_end:#x}),
+        remaining_cpu: 0,
+    }};"
+        )
+        .unwrap();
         match self.layout {
             Layout::Qemu { .. } => writeln!(source, "    const SERIAL: SerialConfig = SerialConfig::Pl011(Pl011Config::new(PhysAddr::from({QEMU_UART:#x}), 24_000_000, SerialBaudrate::B115200));").unwrap(),
             Layout::Rk3399 => writeln!(source, r"

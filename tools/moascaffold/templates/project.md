@@ -49,9 +49,9 @@ cargo xtask build
 | `target/moana/kernel.pkg` | 各核心组的内核 ELF、`elf/root`，以及各核的 `kernel/cpuN` 和 `root_task/cpuN` 链接 |
 | `target/moana/app.pkg` | `elf/app1` 和 `elf/app2` |
 
-启动时，加载器按核装载内核和根任务，并把应用包放入共享 RAM。根任务通过
-`RootBootInfo.app_package` 取得应用包的物理区间，项目可据此实现应用的加载和启动。
-初始工程里的根任务和两个应用都只循环。
+`BOOT_RESOURCES.ram` 存放应用包，须与私有 RAM、共享 RAM 和设备区间互不重叠。
+剩余完整页归 `BOOT_RESOURCES.remaining_cpu` 指定的核。
+根任务从 `RootBootInfo.app_package` 取得包的物理区间。
 
 @BOARD_NOTES@
 ## 日常开发

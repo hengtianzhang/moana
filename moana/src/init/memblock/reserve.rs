@@ -4,7 +4,7 @@
 use core::sync::atomic::Ordering;
 
 use moa_barrier::cpu_relax;
-use moa_boot::{BootInfo, KernelBootStatus, Result as BootResult};
+use moa_boot::{BootInfo, KernelBootStatus, PAGE_SIZE, Result as BootResult};
 use moa_sizes::Sizes;
 use moa_uapi::{PhysAddr, PhysRange};
 
@@ -35,10 +35,6 @@ pub(crate) unsafe fn init_memblock<C: KernelConfig>(
     for range in unsafe { info.shared_ram() } {
         memblock.add_share(range)?;
     }
-    let app = &info.app_package;
-    if app.start != app.end && !contains(memblock.share(), app) {
-        return Err(KernelBootStatus::MEMBLOCK_FAILED);
-    }
     // SAFETY: 加载器提供的设备区间表在启动期间有效且只读。
     for range in unsafe { info.devices() } {
         memblock.add_device(range)?;
@@ -46,6 +42,26 @@ pub(crate) unsafe fn init_memblock<C: KernelConfig>(
     let devices = memblock.device();
     if arch::irqchip_mmio_ranges::<C>().iter().any(|range| devices.overlaps(range)) {
         return Err(KernelBootStatus::MEMBLOCK_FAILED);
+    }
+    let app = &info.app_package;
+    if app.start != app.end {
+        if app.is_empty()
+            || app.start < C::PHYS_BASE
+            || app.end.value() > u64::MAX - (PAGE_SIZE - 1)
+        {
+            return Err(KernelBootStatus::MEMBLOCK_FAILED);
+        }
+        let pages = layout::app_package_pages(app);
+        if pages.end > ram_end
+            || memblock.memory().overlaps(&pages)
+            || devices.overlaps(&pages)
+            || arch::irqchip_mmio_ranges::<C>()
+                .iter()
+                .any(|range| pages.start < range.end && range.start < pages.end)
+            || memblock.share().overlaps(&pages)
+        {
+            return Err(KernelBootStatus::MEMBLOCK_FAILED);
+        }
     }
 
     for range in [layout::bootinfo_range(info), layout::kernel_image(info)] {

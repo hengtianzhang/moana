@@ -19,9 +19,9 @@ const _: () = assert!(KERNEL_WINDOW_BASE.wrapping_neg() == PGD_SIZE * PT_ENTRIES
 /// 为一个 CPU 建立私有 RAM 的 `TTBR0`，使用 1 GiB 的 PUD 块。
 ///
 /// # Safety
-/// `tables` 从页边界开始，须能容纳 PGD 和每个命中 PGD 槽的一页 PUD。
-/// 所有页表须可写、恒等映射、独占且未启用，私有 RAM 须位于 48 位低地址空间内。
-pub(crate) unsafe fn write_kernel_ttbr0(tables: PhysAddr, rams: &[PhysRange]) {
+/// `tables` 须按页对齐、可写、恒等映射且独占，页表尚未启用。
+/// 须预留一页 PGD 和每个命中槽的一页 PUD。RAM 须位于 48 位低地址空间内。
+pub(crate) unsafe fn write_kernel_ttbr0(tables: PhysAddr, rams: &[PhysRange], extra: &[PhysRange]) {
     let pgd = tables.value();
     let mut next = pgd + PAGE_SIZE;
     // SAFETY: 调用者预留了足够的独占页，清零 PGD 和每张新分配的 PUD。
@@ -29,6 +29,7 @@ pub(crate) unsafe fn write_kernel_ttbr0(tables: PhysAddr, rams: &[PhysRange]) {
         let clear = |page: u64| ptr::write_bytes(page as *mut u64, 0, PT_ENTRIES);
         clear(pgd);
         map_pud_blocks(pgd, rams, 0, BOOT_MM_NORMALFLAGS, &mut next, clear);
+        map_pud_blocks(pgd, extra, 0, BOOT_MM_NORMALFLAGS, &mut next, clear);
     }
 }
 
@@ -159,7 +160,7 @@ mod tests {
         let mut tables = std::vec![Page([u64::MAX; PT_ENTRIES]); 5];
         let pgd = tables.as_mut_ptr() as u64;
         // SAFETY: 前四页对齐、连续且独占，第五页用于检查写入边界。
-        unsafe { write_kernel_ttbr0(PhysAddr::from(pgd), &rams) };
+        unsafe { write_kernel_ttbr0(PhysAddr::from(pgd), &rams, &[]) };
 
         for (slot, &entry) in tables[0].0.iter().enumerate() {
             let blocks: &[usize] = match slot {

@@ -9,6 +9,20 @@ use super::loader::LoaderConfig;
 use crate::drivers;
 use crate::mmap::{contiguous_end, count_pud_tables};
 
+/// 启动资源区配置。
+#[derive(Debug)]
+pub struct BootResourceRam {
+    /// 按页对齐的物理 RAM 区间，须与私有 RAM、共享 RAM 和设备区间互不重叠。
+    pub ram: PhysRange,
+    /// 剩余完整页归属的逻辑核号。
+    pub remaining_cpu: usize,
+}
+
+impl BootResourceRam {
+    /// 板型未配置启动资源区。
+    pub const NONE: Self = Self { ram: PhysRange::new(0, 0), remaining_cpu: 0 };
+}
+
 #[derive(Debug)]
 pub(crate) struct LoaderLayout {
     pub(crate) mmio: &'static [PhysRange],
@@ -85,6 +99,20 @@ const fn validate_assignments<C: LoaderConfig>() -> usize {
     let board_ram = C::LOADER_RAM;
     let shared_ram = C::SHARED_RAM;
     validate_ram(shared_ram, board_ram);
+    let config = &C::BOOT_RESOURCES;
+    let resources = &config.ram;
+    if resources.is_empty() {
+        assert!(resources.start.value() == resources.end.value(), "inverted BOOT_RESOURCES RAM");
+    } else {
+        assert!(
+            is_aligned(resources.start.value(), PAGE_SIZE)
+                && is_aligned(resources.end.value(), PAGE_SIZE),
+            "BOOT_RESOURCES RAM must be page aligned"
+        );
+        assert!(config.remaining_cpu < C::CPU_MAP.len(), "invalid BOOT_RESOURCES remaining_cpu");
+        validate_ram(core::slice::from_ref(resources), board_ram);
+        assert!(!overlaps_any(resources, shared_ram), "BOOT_RESOURCES RAM overlaps shared RAM");
+    }
     let area = C::LOADER_ALLOC_RAM;
     let mut owner = None;
     let mut cpuid = 0;
@@ -93,6 +121,10 @@ const fn validate_assignments<C: LoaderConfig>() -> usize {
         let rams = cpu.rams();
         assert!(!rams.is_empty(), "each CPU in CPU_MAP requires private RAM");
         validate_ram(rams, board_ram);
+        assert!(
+            resources.is_empty() || !overlaps_any(resources, rams),
+            "BOOT_RESOURCES RAM overlaps private RAM"
+        );
         let mut ranges = rams;
         while let Some((range, rest)) = ranges.split_first() {
             assert!(!overlaps_any(range, shared_ram), "private and shared RAM ranges overlap");

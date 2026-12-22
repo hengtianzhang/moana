@@ -6,7 +6,7 @@ use moa_uapi::PhysRange;
 
 use super::cpu::{self, CpuMapEntry};
 use super::irqchip;
-use super::memory::LoaderLayout;
+use super::memory::{BootResourceRam, LoaderLayout};
 use super::serial::SerialConfig;
 
 /// 由加载器二进制程序实现的静态配置。
@@ -32,13 +32,16 @@ pub trait LoaderConfig: BootConfig {
     const SHARED_RAM: &'static [PhysRange];
 
     /// 板型提供的全部物理 RAM，可包含多个不连续区间。
-    /// 须完整覆盖各核的私有 RAM 和 [`Self::SHARED_RAM`]。
+    /// 须覆盖各核的私有 RAM、[`Self::SHARED_RAM`] 和 [`BootResourceRam::ram`]。
     /// 加载器按 Normal 内存属性建立恒等映射。
     const LOADER_RAM: &'static [PhysRange];
 
     /// 加载器分配页表的物理 RAM，宜选在启动主核私有 RAM 的低地址处。
     /// 区间须位于启动主核的私有 RAM 内，按页对齐，并与加载器映像分开。
     const LOADER_ALLOC_RAM: PhysRange;
+
+    /// 常驻启动资源区。
+    const BOOT_RESOURCES: BootResourceRam = BootResourceRam::NONE;
 
     /// 早期串口的硬件配置。
     /// 主核在 [`Self::early_init`] 返回后初始化串口，届时电源、时钟和引脚须已就绪。

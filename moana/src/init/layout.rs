@@ -3,7 +3,8 @@
 
 use core::ptr;
 
-use moa_boot::{BootInfo, KERNEL_LINK_BASE};
+use moa_align::{align_down, align_up};
+use moa_boot::{BootInfo, KERNEL_LINK_BASE, PAGE_SIZE};
 use moa_uapi::{PhysAddr, PhysRange};
 
 // 内核链接脚本提供这些镜像边界。
@@ -52,5 +53,17 @@ pub(super) fn kernel_text(info: &BootInfo) -> PhysRange {
     PhysRange::new(
         (&raw const __text_start).addr() as u64 - offset,
         (&raw const __text_end).addr() as u64 - offset,
+    )
+}
+
+/// 将包区间扩至整页。结束地址须能向上对齐。
+#[moa_sec_macros::init]
+pub(super) const fn app_package_pages(package: &PhysRange) -> PhysRange {
+    if package.is_empty() {
+        return *package;
+    }
+    PhysRange::new(
+        align_down(package.start.value(), PAGE_SIZE),
+        align_up(package.end.value(), PAGE_SIZE),
     )
 }

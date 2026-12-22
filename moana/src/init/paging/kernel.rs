@@ -71,6 +71,10 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
         let range = tables.memblock.share().regions()[i];
         tables.map_window(&range, ram_offset, ram_end, Descriptor::RAM_BLOCK)?;
     }
+    let app = layout::app_package_pages(&bootinfo.app_package);
+    if !app.is_empty() {
+        tables.map_window(&app, ram_offset, ram_end, Descriptor::RAM_BLOCK)?;
+    }
     let device_offset = DEVICE_VIRT_BASE - base;
     let device_end = PhysAddr::from(base + DEVICE_WINDOW_SIZE);
     for range in arch::irqchip_mmio_ranges::<C>() {

@@ -2,11 +2,11 @@
 
 use core::ptr;
 
+use moa_align::align_up;
 use moa_boot::PAGE_SIZE;
-use moa_uapi::PhysRange;
+use moa_uapi::{PhysAddr, PhysRange};
 
 use super::load::PreparedPackages;
-use super::memory;
 use crate::config::LoaderConfig;
 use crate::mmap::phys_ranges;
 
@@ -56,7 +56,7 @@ impl BootPackages {
         },
     }
 
-    /// 校验所有核的启动包和装载布局，再把应用包写入共享区。
+    /// 放置应用包并准备各核的装载布局。
     /// # Safety
     /// 静态配置须如实描述本次启动可写的物理内存及其恒等映射。
     /// 源包须位于 `loader` 区间内，调用期间须独占应用包的目标区间。
@@ -67,18 +67,35 @@ impl BootPackages {
         loader: &'a PhysRange,
         tables: &'a PhysRange,
     ) -> PreparedPackages<'a> {
-        let app_range = memory::app_range::<C>(self.app.len() as u64, loader, PAGE_SIZE);
+        let region = &C::BOOT_RESOURCES.ram;
+        let app_len = self.app.len() as u64;
+        let mut remaining = *region;
+        let app_range = if app_len == 0 {
+            PhysRange::new(0, 0)
+        } else {
+            assert!(
+                app_len <= region.end.value() - region.start.value(),
+                "app.pkg exceeds BOOT_RESOURCES RAM"
+            );
+            let range = PhysRange::from(region.start, app_len);
+            remaining.start = PhysAddr::from(align_up(range.end.value(), PAGE_SIZE));
+            range
+        };
         // SAFETY: 主核在交接任何内核之前独占各核已配置的私有 RAM。
-        let packages =
-            unsafe { PreparedPackages::new::<C>(primary, self.kernel, app_range, loader, tables) };
+        let packages = unsafe {
+            PreparedPackages::new::<C>(primary, self.kernel, &app_range, loader, tables, &remaining)
+        };
         if !self.app.is_empty() {
-            // SAFETY: 校验已确认目标区域在共享 RAM 内，恒等映射且与加载器镜像分开。
+            // SAFETY: 包页由加载器独占，且已恒等映射。
             unsafe {
                 ptr::copy_nonoverlapping(
                     self.app.as_ptr(),
                     app_range.start.value() as *mut u8,
                     self.app.len(),
                 );
+                let end = app_range.end.value();
+                let padding = remaining.start.value() - end;
+                ptr::write_bytes(end as *mut u8, 0, usize::try_from(padding).unwrap());
             }
             phys_ranges("Loaded app.pkg", [&app_range]);
         }

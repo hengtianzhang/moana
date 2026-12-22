@@ -149,7 +149,7 @@ pub struct BootInfo {
 
     /// 已经装载到本核私有 RAM 的首个用户任务。
     pub root_task: RootTaskImage,
-    /// 所有内核共用的应用包，区间须完全位于 `shared_ram` 中。
+    /// 应用包的字节区间，无包时为空。
     pub app_package: PhysRange,
 
     /// 按逻辑核号索引的 [`BootCpu`] 表，本核持有独立副本。

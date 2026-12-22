@@ -7,7 +7,7 @@ use core::{ptr, slice};
 use moa_align::{align_down, align_up};
 use moa_boot::{
     BootCpu, BootInfo, ImageRegion, KERNEL_LINK_BASE, KERNEL_OFFSET, KernelBootStatus, PAGE_SIZE,
-    PMD_SIZE, RootTaskImage, RootTaskStack,
+    PMD_SIZE, PT_ENTRIES, RootTaskImage, RootTaskStack,
 };
 use moa_cpio::CpioArchive;
 use moa_elf::{Elf64, SegmentFlags};
@@ -17,7 +17,9 @@ use super::{archive, image, memory};
 use crate::arch::clean_kernel_code;
 use crate::config::LoaderConfig;
 use crate::drivers;
-use crate::mmap::{Ttbr1Tables, phys_ranges, write_kernel_ttbr0, write_kernel_ttbr1};
+use crate::mmap::{
+    Ttbr1Tables, count_pud_tables, phys_ranges, write_kernel_ttbr0, write_kernel_ttbr1,
+};
 
 const EMPTY_REGION: ImageRegion = ImageRegion { paddr: PhysAddr::from(0), vaddr: 0, len: 0 };
 
@@ -87,6 +89,7 @@ pub(crate) struct PreparedPackages<'a> {
     loader: &'a PhysRange,
     loader_tables: &'a PhysRange,
     cpus: &'a [BootCpu],
+    remaining: PhysRange,
 }
 
 impl<'a> PreparedPackages<'a> {
@@ -95,12 +98,19 @@ impl<'a> PreparedPackages<'a> {
     pub(super) unsafe fn new<C: LoaderConfig>(
         primary: usize,
         kernel: &'a [u8],
-        app_range: PhysRange,
+        app_range: &PhysRange,
         loader: &'a PhysRange,
         loader_tables: &'a PhysRange,
+        remaining: &PhysRange,
     ) -> Self {
-        let mut packages =
-            Self { kernel: CpioArchive::new(kernel), app_range, loader, loader_tables, cpus: &[] };
+        let mut packages = Self {
+            kernel: CpioArchive::new(kernel),
+            app_range: *app_range,
+            loader,
+            loader_tables,
+            cpus: &[],
+            remaining: *remaining,
+        };
         // 主核最后交接，直接在它的尾表中备好完整拓扑，再逐核复制。
         let primary_images = packages.plan_cpu::<C>(primary);
         let dest = (primary_images.layout.bootinfo.start.value() + INFO_HEADER_SIZE as u64)
@@ -135,6 +145,7 @@ impl<'a> PreparedPackages<'a> {
         let kernel = &images.kernel;
         let layout = &images.layout;
         let cpu = &C::CPU_MAP[cpuid];
+        let extra = self.extra_ram::<C>(cpuid);
 
         for segment in kernel.load_segments() {
             let paddr = layout.kernel.start.value() + (segment.vaddr() - KERNEL_LINK_BASE);
@@ -146,7 +157,7 @@ impl<'a> PreparedPackages<'a> {
         }
         // SAFETY: 布局按本核 RAM 预留了两套独占页表，已校验容量、对齐及可写范围。
         unsafe {
-            write_kernel_ttbr0(layout.ttbr0.start, cpu.rams());
+            write_kernel_ttbr0(layout.ttbr0.start, cpu.rams(), extra);
             write_kernel_ttbr1(layout.ttbr1.start, &layout.mapped);
         }
 
@@ -165,7 +176,8 @@ impl<'a> PreparedPackages<'a> {
                 ptr::copy_nonoverlapping(self.cpus.as_ptr(), dest, self.cpus.len());
             }
             table_offset += size_of_val(self.cpus);
-            let private_ram = write_table(info, &mut table_offset, cpu.rams().iter().copied());
+            let private_ram =
+                write_table(info, &mut table_offset, cpu.rams().iter().chain(extra).copied());
             let shared_ram = write_table(info, &mut table_offset, C::SHARED_RAM.iter().copied());
             let devices = write_table(info, &mut table_offset, cpu.devices().iter().copied());
             let spi_intids =
@@ -216,7 +228,7 @@ impl<'a> PreparedPackages<'a> {
         }
 
         println!("CPU{cpuid}: Boot layout");
-        phys_ranges("Private RAM", cpu.rams());
+        phys_ranges("Private RAM", cpu.rams().iter().chain(extra));
         phys_ranges("Device MMIO", cpu.devices());
         for (label, range) in [
             ("BootInfo", &layout.bootinfo),
@@ -232,6 +244,14 @@ impl<'a> PreparedPackages<'a> {
         (launch, layout.bootinfo.start)
     }
 
+    const fn extra_ram<C: LoaderConfig>(&self, cpuid: usize) -> &[PhysRange] {
+        if cpuid == C::BOOT_RESOURCES.remaining_cpu && !self.remaining.is_empty() {
+            slice::from_ref(&self.remaining)
+        } else {
+            &[]
+        }
+    }
+
     fn plan_cpu<C: LoaderConfig>(&self, cpuid: usize) -> CpuImages<'a> {
         let cpu = &C::CPU_MAP[cpuid];
         let rams = cpu.rams();
@@ -243,7 +263,8 @@ impl<'a> PreparedPackages<'a> {
         let kernel_len = image::kernel_end(&kernel) - KERNEL_LINK_BASE;
         let (root_span, root_stack) = image::root_layout(&root, 1 << C::VA_BITS);
 
-        let range_count = rams.len() + C::SHARED_RAM.len() + cpu.devices().len();
+        let extra = self.extra_ram::<C>(cpuid);
+        let range_count = rams.len() + extra.len() + C::SHARED_RAM.len() + cpu.devices().len();
         let spi_count = cpu.spis().len();
         let info_len = INFO_HEADER_SIZE
             + C::CPU_MAP.len() * size_of::<BootCpu>()
@@ -267,8 +288,14 @@ impl<'a> PreparedPackages<'a> {
                 || self.loader_tables.end <= root_range.start,
             "CPU{cpuid} root task overlaps loader page tables"
         );
-        let layout = Layout::place(root_range, kernel_len, info_len, cpu.ttbr0_pages())
-            .unwrap_or_else(|| {
+        let ttbr0_pages = if extra.is_empty() {
+            cpu.ttbr0_pages()
+        } else {
+            let mut used = [false; PT_ENTRIES];
+            1 + count_pud_tables(rams, 0, &mut used) + count_pud_tables(extra, 0, &mut used)
+        };
+        let layout =
+            Layout::place(root_range, kernel_len, info_len, ttbr0_pages).unwrap_or_else(|| {
                 panic!("CPU{cpuid} cannot place the kernel and boot metadata below its root task")
             });
         assert!(

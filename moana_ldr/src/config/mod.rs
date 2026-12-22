@@ -13,6 +13,7 @@ pub use irqchip::{IrqTrigger, SpiConfig};
 #[doc(hidden)]
 pub use loader::__validate;
 pub use loader::LoaderConfig;
+pub use memory::BootResourceRam;
 pub(crate) use memory::LoaderLayout;
 pub use moa_boot::{BootConfig, GicV2Config, GicV3Config, IrqchipConfig, PsciConduit};
 pub use moa_cpucap::CpuCap;
