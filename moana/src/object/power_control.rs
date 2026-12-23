@@ -7,14 +7,14 @@ use moa_uapi::{CpuState, ErrorCode, PowerControlOp};
 
 use crate::arch;
 use crate::arch::SleepMode;
-use crate::config::{KernelConfig, SuspendState};
+use crate::config::{KernelConfig, SuspendMethod, SuspendState};
 use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
 
 pub(crate) type PowerControlCap = Cap<{ CapabilityKind::PowerControl }>;
 
 const OFFLINE_STATE: SuspendState = SuspendState {
-    parameter: 0,
+    method: SuspendMethod::Cpu(0),
     exit_ticks: Tick::ZERO,
     timer_wakes: false,
     quiesce_gic: true,

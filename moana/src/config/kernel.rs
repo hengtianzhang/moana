@@ -3,11 +3,20 @@
 use moa_boot::BootConfig;
 use moa_time::Tick;
 
+/// PSCI 挂起方式。
+#[derive(Clone, Copy, Debug)]
+pub enum SuspendMethod {
+    /// 使用指定的 `power_state` 调用 `CPU_SUSPEND`。
+    Cpu(u32),
+    /// 调用 `SYSTEM_SUSPEND`，仅用于深睡。
+    System,
+}
+
 /// 由板型固件描述的 PSCI 空闲状态。退出时延使用系统计数器 tick。
 #[derive(Clone, Copy, Debug)]
 pub struct SuspendState {
-    /// 固件接受的 `CPU_SUSPEND` 的 `power_state` 编码。
-    pub parameter: u32,
+    /// 固件挂起方式。
+    pub method: SuspendMethod,
     /// 从唤醒事件到内核可继续执行的最坏时延。
     pub exit_ticks: Tick,
     /// 此状态下本核虚拟定时器能否触发唤醒。

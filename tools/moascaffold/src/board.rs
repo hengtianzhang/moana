@@ -97,7 +97,9 @@ impl Board {
         let mut source = boot_imports("moana", self.spec.irqchip.version());
         source.push_str("use moana::config::KernelConfig;\n");
         if examples {
-            source.push_str("use moana::config::{SuspendConfig, SuspendState, Tick};\n");
+            source.push_str(
+                "use moana::config::{SuspendConfig, SuspendMethod, SuspendState, Tick};\n",
+            );
         }
         source.push_str("\n#[moana::runtime]\nstruct Board;\n");
         write_boot_config(&mut source, &core.constants(Scope::Kernel));
@@ -111,7 +113,7 @@ impl Board {
                 r"
     const SUSPEND: SuspendConfig = {
         let standby = SuspendState {
-            parameter: 0,
+            method: SuspendMethod::Cpu(0),
             exit_ticks: Tick::ZERO,
             timer_wakes: false,
             quiesce_gic: false,
@@ -119,7 +121,7 @@ impl Board {
         };
         SuspendConfig {
             light: Some(standby),
-            deep: Some(SuspendState { parameter: 1 << 16, ..standby }),
+            deep: Some(SuspendState { method: SuspendMethod::Cpu(1 << 16), ..standby }),
         }
     };
 ",
