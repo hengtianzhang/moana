@@ -72,7 +72,7 @@ pub(crate) unsafe fn clean_data<C: KernelConfig, const SINGLE_LINE: bool>(start:
     for_each_line::<SINGLE_LINE>(start, end, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                // SAFETY: 调用方已验证当前 TTBR0 中的整段映射，指令只使用段内 VA。
+                // SAFETY: 调用方保证整段映射有效，指令只使用段内 VA。
                 unsafe {
                     core::arch::asm!("dc cvac, {}", in(reg) va, options(nostack, preserves_flags));
                 };

@@ -7,7 +7,7 @@ use moa_uapi::PhysAddr;
 use crate::arch::mmu::root_tcr;
 use crate::config::KernelConfig;
 
-/// 物理入口启用 MMU 前需要的五个字，其余现场保存在原内核栈中。
+/// 恢复 MMU 的固定配置和挂起时的内核栈指针。
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct Resume {
@@ -31,13 +31,16 @@ impl Resume {
         self.tcr = root_tcr::<C>();
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                // SAFETY: 本核 TTBR1 已安装，只读取 EL1 寄存器。
+                // SAFETY: 本核 TTBR1 已安装，恢复现场位于内核映射内。
                 unsafe {
                     core::arch::asm!(
                         "mrs {ttbr1}, ttbr1_el1", "mrs {sctlr}, sctlr_el1",
                         ttbr1 = out(reg) self.ttbr1,
                         sctlr = out(reg) self.sctlr, options(nomem, nostack, preserves_flags),
                     );
+                    // 物理入口在启用数据缓存前读取固定配置。
+                    let start = ptr::from_ref(self).addr() as u64;
+                    arch::clean_data::<C, false>(start, start + offset_of!(Self, stack) as u64);
                 }
             },
             _ => unreachable!(),
@@ -78,9 +81,11 @@ pub(super) unsafe fn transition<C: KernelConfig>(
 cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         use core::mem::offset_of;
+        use core::ptr;
 
         use moa_boot::{CURRENT_EL_EL2, MAIR_ATTR, PSR_EL1H_MASKED, SCTLR_EL2_INITIAL, TCR_EPD0};
 
+        use crate::arch;
         use crate::config::IrqchipConfig;
         use crate::kernel::{KERNEL, KernelState};
 
@@ -203,7 +208,6 @@ cfg_select! {
                     msr tcr_el1, x12
                     ldp x13, x14, [x0, #{TTBR1}]
                     msr ttbr1_el1, x13
-                    ldr x9, [x0, #{STACK}]
                     ldr x10, 5f
                     isb
                     tlbi vmalle1
@@ -218,8 +222,10 @@ cfg_select! {
                     // 启用 MMU 后跳到链接虚址。固件在各核不同的物理地址执行同一镜像。
                     .balign 8
                 5:  .quad 6f
-                // 来自恒等映射入口，x9 为原内核栈，x12 保留 TCR。
-                6:  mov sp, x9
+                // 通过内核虚址读取栈指针，x12 保留 TCR。
+                6:  adrp x9, {context} + {STACK_OFFSET}
+                    ldr x9, [x9, :lo12:({context} + {STACK_OFFSET})]
+                    mov sp, x9
                     orr x11, x12, #{TCR_EPD0}
                     msr tcr_el1, x11
                     isb
@@ -272,7 +278,7 @@ cfg_select! {
                     PAN = const <$config>::CPU_CAP.has_pan as u8,
                     TTBR1 = const offset_of!(Resume, ttbr1),
                     SCTLR = const offset_of!(Resume, sctlr),
-                    STACK = const offset_of!(Resume, stack),
+                    STACK_OFFSET = const offset_of!(KernelState, power.resume.stack),
                 )
             };
         }
