@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! 运行期物理恢复入口。本核栈、内核映像、恢复恒等页表须保留在 RAM 中。
 
+use moa_boot::PsciFunction;
 use moa_uapi::PhysAddr;
 
 use crate::arch::mmu::root_tcr;
-use crate::config::{KernelConfig, SuspendMethod};
+use crate::config::KernelConfig;
 
 /// 恢复 MMU 的固定配置和挂起时的内核栈指针。
 #[repr(C)]
@@ -50,29 +51,28 @@ impl Resume {
 pub(super) unsafe fn transition<C: KernelConfig>(
     context: &mut Resume,
     entry: PhysAddr,
-    method: Option<SuspendMethod>,
+    op: PsciFunction,
+    state: u32,
 ) -> i32 {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            use moa_boot::{PsciConduit, PsciFunction};
+            use moa_boot::PsciConduit;
 
-            let (op, arg1, arg2) = match method {
-                None => (PsciFunction::Off, 0, 0),
-                Some(SuspendMethod::System) => (PsciFunction::SystemSuspend, entry.value(), 0),
-                Some(SuspendMethod::Cpu(parameter)) => {
-                    (PsciFunction::Suspend, u64::from(parameter), entry.value())
-                },
-            };
+            let entry = if op == PsciFunction::Suspend { entry.value() } else { 0 };
             // SAFETY: 调用方已保存恢复现场，本核独占这些寄存器。
             unsafe {
                 match C::PSCI_CONDUIT {
-                    PsciConduit::Hvc => enter::<true>(u64::from(op.value()), arg1, arg2, context),
-                    PsciConduit::Smc => enter::<false>(u64::from(op.value()), arg1, arg2, context),
+                    PsciConduit::Hvc => {
+                        enter::<true>(u64::from(op.value()), u64::from(state), entry, context)
+                    },
+                    PsciConduit::Smc => {
+                        enter::<false>(u64::from(op.value()), u64::from(state), entry, context)
+                    },
                 }
             }
         },
         _ => {
-            let _ = (context, entry, method, C::PSCI_CONDUIT);
+            let _ = (context, entry, op, state, C::PSCI_CONDUIT);
             unreachable!()
         },
     }
@@ -115,8 +115,8 @@ cfg_select! {
         #[unsafe(naked)]
         unsafe extern "C" fn enter<const HVC: bool>(
             _op: u64,
-            _arg1: u64,
-            _arg2: u64,
+            _state: u64,
+            _entry: u64,
             _va: *mut Resume,
         ) -> i32 {
             core::arch::naked_asm!(

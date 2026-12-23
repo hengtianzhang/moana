@@ -7,14 +7,12 @@ use moa_types::repr_enum;
 pub const PSCI_0_2: i32 = 2;
 
 repr_enum! {
-    /// PSCI 操作。涉及物理地址的操作使用 64 位调用约定。
+    /// PSCI 的必选操作。涉及物理地址的操作使用 64 位调用约定。
     pub enum PsciFunction: u32 {
         /// 查询固件版本。
         Version = 0x8400_0000,
         /// 请求本核挂起。
         Suspend = 0xc400_0001,
-        /// 请求整机挂起。
-        SystemSuspend = 0xc400_000e,
         /// 本核下线。
         Off = 0x8400_0002,
         /// 启动目标核。
@@ -25,7 +23,7 @@ repr_enum! {
         SystemOff = 0x8400_0008,
         /// 冷复位整机。
         SystemReset = 0x8400_0009,
-        /// 查询 PSCI 函数支持情况和特性。
+        /// PSCI 1.0 起必选，用于识别 `CPU_SUSPEND` 的参数格式。
         Features = 0x8400_000a,
     }
 }
@@ -82,13 +80,7 @@ impl PsciConduit {
     /// 调用者须在相应特权态满足该功能的电源、内存和入口约定。
     #[inline]
     pub unsafe fn invoke(self, function: PsciFunction, a: u64, b: u64, c: u64) -> i32 {
-        if matches!(
-            function,
-            PsciFunction::On
-                | PsciFunction::Off
-                | PsciFunction::Suspend
-                | PsciFunction::SystemSuspend
-        ) {
+        if matches!(function, PsciFunction::On | PsciFunction::Off | PsciFunction::Suspend) {
             moa_barrier::system_complete();
         }
         // SAFETY: 调用方满足该 PSCI 功能的调用约定。

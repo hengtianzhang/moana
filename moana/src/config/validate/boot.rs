@@ -6,7 +6,7 @@ use moa_time::counter_frequency;
 
 use super::{cpu, irq, psci};
 use crate::arch;
-use crate::config::{KernelConfig, SuspendMethod};
+use crate::config::KernelConfig;
 use crate::init::boot_panic;
 
 /// 由 `#[moana::runtime]` 在绑定板型时校验内核静态配置。
@@ -14,7 +14,6 @@ use crate::init::boot_panic;
 pub const fn __validate<C: KernelConfig>() {
     if let Some(state) = C::SUSPEND.light.as_ref() {
         assert!(!state.quiesce_gic && !state.save_distributor);
-        assert!(matches!(state.method, SuspendMethod::Cpu(_)), "standby requires CPU_SUSPEND");
     }
     validate_boot_config::<C>();
     let timer_intid = C::TIMER_INTID as usize;

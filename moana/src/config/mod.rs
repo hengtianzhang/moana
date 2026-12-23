@@ -3,7 +3,7 @@
 mod kernel;
 mod validate;
 
-pub use kernel::{KernelConfig, SuspendConfig, SuspendMethod, SuspendState};
+pub use kernel::{KernelConfig, SuspendConfig, SuspendState};
 pub use moa_boot::{BootConfig, GicV2Config, GicV3Config, IrqchipConfig, PsciConduit};
 pub use moa_cpucap::CpuCap;
 pub use moa_time::Tick;

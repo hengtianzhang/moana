@@ -8,7 +8,7 @@ use moa_uapi::ErrorCode;
 use super::resume::{self, Resume};
 use crate::arch::irq::ItsState;
 use crate::arch::{self, Timer, irq, timer};
-use crate::config::{KernelConfig, SuspendMethod, SuspendState};
+use crate::config::{KernelConfig, SuspendState};
 use crate::kernel::KernelState;
 use crate::object::Tcb;
 use crate::syscall::{InvocationError, Result};
@@ -86,15 +86,11 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
             }
             let before = timer::counter();
             let status = if light {
-                let SuspendMethod::Cpu(parameter) = state.method else { unreachable!() };
-                C::PSCI_CONDUIT.invoke(PsciFunction::Suspend, u64::from(parameter), 0, 0)
+                C::PSCI_CONDUIT.invoke(PsciFunction::Suspend, u64::from(state.parameter), 0, 0)
             } else {
+                let function = if offline { PsciFunction::Off } else { PsciFunction::Suspend };
                 let entry = k.topology.cpus[k.cpuid()].resume;
-                resume::transition::<C>(
-                    &mut k.power.resume,
-                    entry,
-                    (!offline).then_some(state.method),
-                )
+                resume::transition::<C>(&mut k.power.resume, entry, function, state.parameter)
             };
             if status < 0 {
                 return Err(denied);

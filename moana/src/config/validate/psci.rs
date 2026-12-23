@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 校验 PSCI 版本和挂起方式。
+//! 本核的 PSCI 固件版本校验。
 
 use moa_boot::{KernelBootStatus, PsciFunction, Result};
 
-use crate::config::{KernelConfig, SuspendMethod};
+use crate::config::KernelConfig;
 
 const PSCI_1_0: u32 = 1 << 16;
 const SUSPEND_EXTENDED_FORMAT: i32 = 1 << 1;
@@ -25,19 +25,19 @@ pub(super) fn check<C: KernelConfig>() -> Result<()> {
     let version = unsafe { C::PSCI_CONDUIT.validate_version() }
         .map_err(|_| KernelBootStatus::UNSUPPORTED_PSCI_VERSION)?;
     let suspend = &C::SUSPEND;
-    // SAFETY: PSCI 1.0 起支持按函数编号查询特性。
-    let query = |op: PsciFunction| unsafe {
-        C::PSCI_CONDUIT.invoke(PsciFunction::Features, u64::from(op.value()), 0, 0)
-    };
-    let light = suspend.light.as_ref().map(|state| state.method);
-    let deep = suspend.deep.as_ref().map(|state| state.method);
-    if matches!(deep, Some(SuspendMethod::System))
-        && (version < PSCI_1_0 || query(PsciFunction::SystemSuspend) < 0)
-    {
-        return Err(KernelBootStatus::INVALID_SUSPEND_STATE);
-    }
-    if light.is_some() || matches!(deep, Some(SuspendMethod::Cpu(_))) {
-        let features = if version >= PSCI_1_0 { query(PsciFunction::Suspend) } else { 0 };
+    if suspend.light.is_some() || suspend.deep.is_some() {
+        let features = if version >= PSCI_1_0 {
+            unsafe {
+                C::PSCI_CONDUIT.invoke(
+                    PsciFunction::Features,
+                    u64::from(PsciFunction::Suspend.value()),
+                    0,
+                    0,
+                )
+            }
+        } else {
+            0
+        };
         if features < 0 {
             return Err(KernelBootStatus::INVALID_SUSPEND_STATE);
         }
@@ -46,9 +46,9 @@ pub(super) fn check<C: KernelConfig>() -> Result<()> {
         } else {
             (ORIGINAL_STATE_MASK, ORIGINAL_POWERDOWN)
         };
-        for (method, down) in [(light, false), (deep, true)] {
-            if let Some(SuspendMethod::Cpu(parameter)) = method
-                && (parameter & !mask != 0 || (parameter & powerdown != 0) != down)
+        for (state, down) in [(suspend.light.as_ref(), false), (suspend.deep.as_ref(), true)] {
+            if let Some(state) = state
+                && (state.parameter & !mask != 0 || (state.parameter & powerdown != 0) != down)
             {
                 return Err(KernelBootStatus::INVALID_SUSPEND_STATE);
             }
