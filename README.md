@@ -1,5 +1,8 @@
 # Moana
 
+[![crates.io](https://img.shields.io/crates/v/moana.svg)](https://crates.io/crates/moana)
+[![License Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+
 **One core. One kernel.**
 
 Moana is a Rust microkernel and development toolkit for building predictable multicore systems on AArch64 (ARM64). It targets embedded applications with hard real-time requirements.
@@ -10,7 +13,47 @@ Moana is a Rust microkernel and development toolkit for building predictable mul
 - **Control over resources and CPU time.** Capabilities govern access to memory, threads and devices. Scheduling contexts let you set execution budgets and periods, and lend a caller's budget to a service.
 - **A Cargo workflow you can change.** [Generate a standalone workspace](#start-a-project) with its own Rust `xtask` crate. Choose what goes into the boot image and add commands for your board alongside your application code.
 
-[Run in QEMU](#run-in-qemu) · [Explore the examples](#explore-the-examples) · [Moana on RK3399](#moana-on-rk3399) · [Start a project](#start-a-project) · [Compatibility](#compatibility)
+[Architecture](#architecture) · [Run in QEMU](#run-in-qemu) · [Explore the examples](#explore-the-examples) · [Moana on RK3399](#moana-on-rk3399) · [Start a project](#start-a-project) · [Compatibility](#compatibility) · [Contributing](#contributing)
+
+## Architecture
+
+At boot, [`moana_ldr`](moana_ldr/) loads a kernel and a root task into each core's private RAM. Cores can use the same kernel image or different images for different CPU groups. Each instance schedules its own threads.
+
+```mermaid
+flowchart TB
+    loader["moana_ldr · Boot loader"]
+    subgraph c0["Core 0 · Private RAM"]
+        direction TB
+        u0["Root task and services<br/>moana_std"]
+        k0["Kernel 0<br/>Local scheduler<br/>Capabilities"]
+        u0 -->|System calls| k0
+    end
+    subgraph c1["Core 1 · Private RAM"]
+        direction TB
+        u1["Root task and services<br/>moana_std"]
+        k1["Kernel 1<br/>Local scheduler<br/>Capabilities"]
+        u1 -->|System calls| k1
+    end
+    subgraph cn["Core N · Private RAM"]
+        direction TB
+        un["Root task and services<br/>moana_std"]
+        kn["Kernel N<br/>Local scheduler<br/>Capabilities"]
+        un -->|System calls| kn
+    end
+    loader -.-> c0 & c1 & cn
+    link["Shared memory<br/>Interprocessor interrupts"]
+    c0 & c1 & cn --- link
+    classDef user fill:#153d3f,stroke:#54c9b2,color:#effefa
+    classDef kernel fill:#1c354a,stroke:#669ac4,color:#eff6ff
+    classDef common fill:#10202e,stroke:#7292a8,color:#f1f6fc
+    class u0,u1,un user
+    class k0,k1,kn kernel
+    class loader,link common
+    classDef core fill:#edf5f8,stroke:#8faebd,color:#10202e
+    class c0,c1,cn core
+```
+
+After boot, each root task can use [`moana_std`](moana_std/) to create threads, assign CPU budgets and grant access to resources. Tasks on different cores communicate through explicitly shared memory and interprocessor interrupts.
 
 **Watch six kernels come online.** On the [Forlinx OK3399-C](#moana-on-rk3399), five secondary cores acknowledge the handoff to their kernels before CPU0 enters its own. Each core then reports when its root task is ready.
 
@@ -172,6 +215,14 @@ cargo xtask publish --dry-run
 ```
 
 Maintainers with crates.io credentials can publish with `cargo xtask publish --wait`. The command uploads crates in dependency order, skips versions already on crates.io and publishes `cargo-moana` last. It waits and retries after rate limits. Rerun the same command to resume an interrupted release.
+
+## Contributing
+
+What are you building with Moana? [Open an issue](https://github.com/hengtianzhang/moana/issues/new) to share your experience, discuss a design idea or report a bug. For bugs, include the steps to reproduce the problem and what you expected to happen.
+
+We welcome documentation fixes, [QEMU examples](examples/qexample/src/bin/), tooling improvements and ARM64 board ports. If you’ve measured how workloads on one core affect another, we’d love to see your setup and results.
+
+For code changes, run `cargo xtask verify` and summarize your tests in the pull request. For target-side changes, include the QEMU or board commands and results.
 
 ## License
 
