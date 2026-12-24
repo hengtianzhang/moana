@@ -24,7 +24,7 @@ Rust 源码时，运行 `cargo xtask verify --all-files`。仅修改不参与构
 涉及启动、系统调用、中断、调度或其他目标侧运行行为时，使用 Release 镜像在 QEMU 上运行受影响的路径，
 覆盖相关目标和配置。从仓库根目录用 `cargo xtask example --list` 查找相关示例。
 例如，核间通知可用 `cargo xtask example --target a53 --example ipi` 验证。
-目标选择和运行方式见 README 的[在 QEMU 上运行](README.md#在-qemu-上运行)。
+目标选择和运行方式见 README 的[在 QEMU 上运行](README.zh-CN.md#在-qemu-上运行)。
 
 涉及板级硬件行为或真实时序的结论，应按任务授权在对应实板上验证。
 交付时记录实际命令、目标、配置和结果。
@@ -298,7 +298,7 @@ moalinker_std.workspace = true
 
 ## 兼容性策略
 
-遵守 README 的[兼容性策略](README.md#兼容性)。维护 `moana_std` 的公开文档接口。
+遵守 README 的[兼容性策略](README.zh-CN.md#兼容性)。维护 `moana_std` 的公开文档接口。
 架构演进阶段允许调整内核和加载器的板型配置接口，须同步更新生成模板并说明迁移方式。
 
 架构演进阶段允许必要的用户态 ABI 调整。尽量保持 `moa_uapi` 中已有字段偏移、编号、

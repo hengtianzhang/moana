@@ -1,39 +1,76 @@
 # Moana
 
-Moana 是一个用 Rust 编写的 AArch64 多内核单核心微内核，面向嵌入式硬实时系统。每个处理器核运行独立的内核实例，管理本核的线程调度、内核对象和地址空间。跨核任务通过共享内存交换数据，并用核间通知协调处理。
+**English** · [简体中文](README.zh-CN.md)
 
-加载器为各核装载内核和根任务。内核通过能力控制用户程序对内存、线程和中断等资源的访问。用户程序通过 `moana_std` 配置地址空间、创建线程、交换 IPC 消息和管理调度预算。
+Moana is a Rust microkernel for AArch64, designed for embedded systems with hard real-time requirements.
 
-## 在 QEMU 上运行
+**Each core runs its own kernel instance.** It schedules local threads and manages its own kernel objects and address spaces. Tasks on different cores exchange data through shared memory and signal each other with interprocessor interrupts.
 
-准备 Git、Rustup 和 QEMU 10.2 或更新版本。确保 `qemu-system-aarch64` 可从 `PATH` 找到。仓库固定 Rust nightly 版本、组件和裸机目标。[rust-toolchain.toml](rust-toolchain.toml)
+[Run in QEMU](#run-in-qemu) · [Explore the examples](#explore-the-examples) · [Start a project](#start-a-project) · [Compatibility](#compatibility)
+
+## Run in QEMU
+
+Boot eight Cortex-A76 cores and watch CPU7 send a value to CPU0. You need Git, rustup and QEMU 10.2 or later, with `qemu-system-aarch64` on your `PATH`. The repository [pins the Rust toolchain and bare-metal targets](rust-toolchain.toml).
 
 ```sh
 git clone https://github.com/hengtianzhang/moana.git
 cd moana
-cargo xtask example
+cargo xtask example --target a76 --example shared_memory
 ```
 
-默认在单核 Cortex-A53 上运行 `hello`。串口输出 `CPU0: Hello, Moana!` 后，示例关闭虚拟机。[hello 源码](examples/qexample/src/main.rs)
+Each core writes `0x1000 + cpu_id` to its own slot in shared RAM, then signals the next core. Look for these two lines in the console output. Other cores may print between them.
 
-用 `--list` 查看示例名称和说明，用 `--example <NAME>` 选择示例，用 `--target <TARGET>` 切换 QEMU 目标。目标选项见命令帮助。
+```text
+CPU7: Wrote 0x1007 to shared RAM; notify CPU0 with SGI 14
+CPU0: Received the interrupt and read CPU7's value 0x1007 from RAM
+```
+
+The interrupt (SGI 14) tells CPU0 when to read. The value itself stays in shared RAM. [Follow the exchange in Rust](examples/qexample/src/bin/memory/shared_memory.rs).
+
+Try the same example with two Cortex-A53 cores. Which value will CPU0 read now?
+
+```sh
+cargo xtask example --target a53 --example shared_memory
+```
+
+With two cores, CPU1 signals CPU0, so CPU0 reads `0x1001`.
+
+## Explore the examples
+
+The loader starts a kernel and a user-space root task on each core. Each example runs as the root task. Through [`moana_std`](moana_std/), it uses capabilities to control access to resources such as memory, threads and interrupts.
+
+| Example | What to look for |
+| --- | --- |
+| [`ipi`](examples/qexample/src/bin/exceptions/ipi.rs) | Send an interrupt to one core or broadcast it to all cores. |
+| [`sched_budget`](examples/qexample/src/bin/threads/sched_budget.rs) | Compare elapsed time and CPU time under three scheduling policies. |
+| [`fault_handler`](examples/qexample/src/bin/exceptions/fault_handler.rs) | Supervise a worker thread and distinguish fault messages from ordinary IPC. |
+
+Use `--example` to select an example and `--target` to choose a QEMU configuration. Browse the [example sources](examples/qexample/src/bin/) by topic or list them from the repository root.
 
 ```sh
 cargo xtask example --list
 cargo xtask example --help
 ```
 
-示例作为根任务运行。源码按主题组织，文件开头的注释说明示例用途。[示例源码](examples/qexample/src/bin/)
+Running `cargo xtask example` without arguments boots [`hello`](examples/qexample/src/main.rs) on a single Cortex-A53 core. It prints `CPU0: Hello, Moana!` and shuts down QEMU.
 
-## 创建独立工程
+If an example fails, [open an issue](https://github.com/hengtianzhang/moana/issues/new) with your host OS, QEMU version, command and first error.
 
-用 Rust nightly 从 crates.io 安装 `cargo-moana`。如果本机还没有 nightly，可以先运行 `rustup toolchain install nightly`。
+## Moana on RK3399
+
+A separate RK3399 project runs Moana on all six cores of the OK3399-C board, with four Cortex-A53 cores and two Cortex-A72 cores. Its board configuration, firmware and applications live outside this repository.
+
+The QEMU examples demonstrate functionality. Timing guarantees require analysis of the target hardware and workload.
+
+## Start a project
+
+Install [`cargo-moana`](tools/cargo-moana/README.md) from crates.io using Rust nightly. If needed, install nightly first with `rustup toolchain install nightly`.
 
 ```sh
 cargo +nightly install cargo-moana
 ```
 
-### 普通工程
+### Application project
 
 ```sh
 cargo moana new my-project
@@ -41,9 +78,9 @@ cd my-project
 cargo xtask build
 ```
 
-普通工程包含加载器、内核、根任务和两个应用入口。`cargo xtask build` 生成嵌有内核包和应用包的加载器 ELF。生成工程的 README 记录产物路径和启动顺序。
+The project includes a loader, a kernel, a root task and two application entry points. The build produces a loader ELF with the kernel and application packages embedded. The generated README describes the output paths and boot sequence.
 
-### 示例工程
+### Example project
 
 ```sh
 cargo moana new moana-demo --example
@@ -52,59 +89,59 @@ cargo xtask run --list
 cargo xtask run
 ```
 
-示例工程包含 QEMU 示例和共用的运行时。`run` 在创建工程时选定的目标上运行 `hello`，也可通过 `--example` 和 `--target` 选择本次运行的示例和目标。创建工程时可通过 `--local <PATH>` 使用本地 Moana 源码。[cargo-moana 使用说明](tools/cargo-moana/README.md)
+This project includes the QEMU examples and their shared runtime. By default, `run` starts `hello` on the target chosen at project creation. Override it with `--target` or select another example with `--example`. To use a local Moana checkout, pass `--local <PATH>` to `cargo moana new`.
 
-## 兼容性
+## Compatibility
 
-架构演进阶段优先保证架构合理和接口简洁。
+While the architecture evolves, Moana prioritizes clear interfaces and a maintainable design.
 
-- **源码 API**。`moana_std` 的公开文档接口在 1.x 内保持向后兼容。内核和加载器的板型配置接口允许调整，升级时可能需要同步修改配置。
-- **用户态 ABI**。允许必要的 ABI 演进，尽量保持已有字段偏移、操作编号、调用约定和语义。兼容方案须权衡运行期开销和维护成本。部署时，用户镜像须与内核支持的 ABI 匹配。
-- **生成工程**。升级时统一更新内核、加载器和构建依赖，重新打包部署。板型配置和生成脚本随工程源码管理。需要采用新版模板时，可用同一板型生成参考工程，再合并项目自己的配置。加载器与内核之间的交接协议随配套版本演进。
+- **Source API.** The documented public API of `moana_std` remains backward compatible throughout 1.x. Kernel and loader board configuration interfaces may change, requiring updates to board configurations.
+- **User-space ABI.** The ABI may evolve. We aim to preserve field offsets, operation numbers, calling conventions and semantics. We weigh compatibility against runtime overhead and maintenance costs. Deploy user images with a kernel that supports their ABI.
+- **Generated projects.** Upgrade the kernel, loader and build dependencies together, then repackage and redeploy. Keep board configurations and build scripts in version control. To adopt a newer template, generate a reference project for the same board and merge your customizations. The loader and kernel must agree on the boot handoff protocol, which can change between releases.
 
-形成生产部署和存量应用后，严格冻结面向生产发布的用户态 ABI。
+Once there are production deployments with existing applications, Moana will freeze the user-space ABI for production releases.
 
-## 仓库结构
+## Repository layout
 
-| 路径 | 内容 |
+| Path | Contents |
 | --- | --- |
-| `moana/` | 微内核，包含能力管理、线程调度、IPC 和虚拟内存。 |
-| `moana_ldr/` | 启动加载器，按核装载内核与根任务。 |
-| `moana_std/` | 用户态运行库与系统调用接口。 |
-| `examples/` | QEMU 示例及共用的串口运行时和辅助库。 |
-| `crates/`、`macros/` | 共享库和过程宏。 |
-| `tools/` | 构建、链接、工程生成和 QEMU 支持工具。 |
+| [`moana/`](moana/) | Microkernel, including capabilities, scheduling, IPC and virtual memory |
+| [`moana_ldr/`](moana_ldr/) | Boot loader for per-core kernels and root tasks |
+| [`moana_std/`](moana_std/) | User-space runtime and system call interfaces |
+| [`examples/`](examples/) | QEMU examples, console runtime and helpers |
+| [`crates/`](crates/), [`macros/`](macros/) | Shared libraries and procedural macros |
+| [`tools/`](tools/) | Build, linking, project generation and QEMU tools |
 
-## 开发
+## Development
 
-在仓库根目录运行完整检查。
+Run the full verification sequence from the repository root.
 
 ```sh
 cargo xtask verify
 ```
 
-`verify` 按下表顺序运行各项任务。编译和文档生成统一使用 Release。
+Verification runs the following steps in order. All compilation and documentation builds use the Release profile.
 
-| 命令 | 作用 |
+| Command | Purpose |
 | --- | --- |
-| `cargo xtask fmt` | 格式化工作区。 |
-| `cargo xtask build` | 构建宿主工作区及两个 AArch64 裸机目标。 |
-| `cargo xtask clippy` | 检查宿主工作区及两个 AArch64 裸机目标。 |
-| `cargo xtask test` | 运行宿主测试。 |
-| `cargo xtask doc` | 生成宿主及两个 AArch64 裸机目标的文档。 |
+| `cargo xtask fmt` | Format the workspace. |
+| `cargo xtask build` | Build the host workspace and both AArch64 bare-metal targets. |
+| `cargo xtask clippy` | Lint the host workspace and both bare-metal targets. |
+| `cargo xtask test` | Run host tests. |
+| `cargo xtask doc` | Generate documentation for the host and both bare-metal targets. |
 
-内核和加载器使用 `aarch64-unknown-none-softfloat`，用户程序使用 `aarch64-unknown-none`。加 `--verbose` 可查看完整命令输出。[仓库开发约定](AGENTS.md)
+The kernel and loader target `aarch64-unknown-none-softfloat`. User programs target `aarch64-unknown-none`. Add `--verbose` to see the full commands. See the [development guidelines (Chinese)](AGENTS.md).
 
-## 发布
+## Publishing
 
-在仓库根目录用 dry run 打包工作区内可发布的 crate，并从归档进行 Release 编译验证。
+From the repository root, package the publishable crates and verify Release builds from their archives.
 
 ```sh
 cargo xtask publish --dry-run
 ```
 
-配置 crates.io 凭据后，运行 `cargo xtask publish --wait` 正式发布。命令按依赖顺序上传，跳过已发布的版本，最后发布 `cargo-moana`。`--wait` 在遇到限流时等待并重试。发布中断后可重新运行同一条命令续跑。
+Maintainers with crates.io credentials can publish with `cargo xtask publish --wait`. The command uploads crates in dependency order, skips versions already on crates.io and publishes `cargo-moana` last. It waits and retries after rate limits. Rerun the same command to resume an interrupted release.
 
-## 许可证
+## License
 
-Moana 使用 Apache License 2.0。[LICENSE](LICENSE)
+Moana is licensed under the [Apache License 2.0](LICENSE).
