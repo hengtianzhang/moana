@@ -1,39 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 从 EL2 进入 EL1 前使用的启动配置。
+//! Startup configuration used before entering EL1 from EL2.
 
-/// `CurrentEL` 中表示 EL2 的值。
+/// The value representing EL2 in `CurrentEL`.
 pub const CURRENT_EL_EL2: u64 = 2 << 2;
 
-/// 进入 `EL1h` 并屏蔽调试异常、SError、IRQ 和 FIQ。
+/// Enter `EL1h` and mask debug exceptions, `SError`, IRQ, and FIQ.
 pub const PSR_EL1H_MASKED: u64 = 0xf << 6 | 0b0101;
 
-/// 指定进入 EL1 异常时保留 `PSTATE.PAN`。
+/// Specify that `PSTATE.PAN` is preserved when entering EL1 exception.
 pub const SCTLR_EL1_SPAN: u64 = 1 << 23;
 
-/// 小端，关闭 EL2 的 MMU 和缓存，并置位架构要求的保留位。
+/// Little-endian, disable EL2's MMU and cache, and set the architecture-required reserved bits.
 pub const SCTLR_EL2_INITIAL: u64 =
     1 << 4 | 1 << 5 | 1 << 11 | 1 << 16 | 1 << 18 | 1 << 22 | 1 << 23 | 1 << 28 | 1 << 29;
 
-/// 供 `naked_asm!` 使用。调用方在 EL2 以小端模式执行，MMU 和数据缓存已关闭。
-/// 使用 `x9` 暂存，汇编操作数为 `EL2_GICV3` 和 `EL2_SCTLR`。
+/// For use by `naked_asm!`. The caller executes in little-endian mode at EL2 with MMU and data
+/// cache disabled.
+/// Use `x9` as a temporary. Assembly operands are `EL2_GICV3` and `EL2_SCTLR`.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! entry_setup_asm {
     () => {
         r"
-        // EL1 使用 AArch64，关闭阶段 2 地址翻译。
+        // EL1 uses `AArch64`, with stage 2 address translation disabled.
         mov x9, #(1 << 31)
         msr hcr_el2, x9
-        // FP 和 SIMD 由 EL1 控制，SVE 访问陷入 EL2。
+        // FP and SIMD are controlled by EL1. SVE access traps to EL2.
         mov x9, #0x33ff
         msr cptr_el2, x9
-        // 允许 EL1 访问物理计数器和定时器，清零虚拟计数器偏移。
+        // Allow EL1 access to physical counters and timers, clear virtual counter offset.
         mrs x9, cnthctl_el2
         orr x9, x9, #3
         msr cnthctl_el2, x9
         msr cntvoff_el2, xzr
         msr vttbr_el2, xzr
-        // 允许 EL1 访问全部架构 PMU 计数器，关闭 EL2 的 PMU 陷入。
+        // Allow EL1 access to all architecture PMU counters, disable EL2 PMU trap.
         mrs x9, id_aa64dfr0_el1
         ubfx x9, x9, #8, #4
         cbz x9, 99f

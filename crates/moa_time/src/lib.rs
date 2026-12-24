@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 时间类型、时间单位及硬件计数器的频率和 tick 换算。
+//! Time types, time units, and hardware counter frequencies and tick conversion.
 //!
-//! 在常量表达式中调用泛型时间单位函数需要启用 `const_trait_impl`。
+//! Calling a generic time unit function in a constant expression requires enabling
+//! `const_trait_impl`.
 
 #![no_std]
 #![feature(const_trait_impl)]

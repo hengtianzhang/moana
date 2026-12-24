@@ -1,4 +1,4 @@
-//! 校验部署目标并生成配置常量和编译选项。
+//! Validate deployment target and generate configuration constants and build options.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -12,33 +12,34 @@ use crate::{
     Parameter, Scope, Status, TargetSpec, capability_definition,
 };
 
-/// 配置常量的取值，类型与运行库配置 trait 中的声明一致。
+/// The value, type of configuration constants matches the declarations in the runtime library
+/// configuration trait.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConstValue {
-    /// `bool`。
+    /// `bool`.
     Bool(bool),
-    /// `u8`。
+    /// `u8`.
     U8(u8),
-    /// `u16`。
+    /// `u16`.
     U16(u16),
-    /// `u32`。
+    /// `u32`.
     U32(u32),
-    /// `u64`。
+    /// `u64`.
     U64(u64),
-    /// `usize`。
+    /// `usize`.
     Usize(usize),
-    /// `PhysAddr`。
+    /// `PhysAddr`.
     PhysAddr(PhysAddr),
-    /// `PsciConduit`。
+    /// `PsciConduit`.
     PsciConduit(PsciConduit),
-    /// `CpuCap`。单独存放完整配置，保持其他常量紧凑。
+    /// `CpuCap`. Stores the full configuration separately to keep other constants compact.
     CpuCap(Box<CpuCap>),
-    /// `IrqchipConfig`。
+    /// `IrqchipConfig`.
     Irqchip(IrqchipConfig),
 }
 
 impl ConstValue {
-    /// 对应的 Rust 类型名。
+    /// The corresponding Rust type name.
     pub const fn ty(&self) -> &'static str {
         match self {
             Self::Bool(_) => "bool",
@@ -55,7 +56,7 @@ impl ConstValue {
     }
 }
 
-/// 按 Rust 常量表达式输出，供板型的构建脚本生成实现。
+/// Output as Rust constant expression for board-specific build scripts to generate implementations.
 impl fmt::Display for ConstValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -103,16 +104,17 @@ impl fmt::Display for ConstValue {
     }
 }
 
-/// 生成工程据此写出配置 trait 的关联常量。
+/// The project generator uses this to define the configuration trait's associated constants.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConstItem {
-    /// 关联常量名。
+    /// Constant name association.
     pub name: &'static str,
-    /// 取值。
+    /// Get value.
     pub value: ConstValue,
 }
 
-/// 构建计划中一个核心组的视图，对应一份内核镜像。调用者不能自行构造。
+/// A view of a core group in the build plan, corresponding to a kernel image. The caller cannot
+/// construct this directly.
 #[derive(Debug)]
 pub struct CorePlan {
     target: TargetSpec,
@@ -122,22 +124,22 @@ pub struct CorePlan {
 }
 
 impl CorePlan {
-    /// 返回所属部署目标的配置。
+    /// Returns the configuration for the associated deployment target.
     pub const fn target(&self) -> TargetSpec {
         self.target
     }
 
-    /// 返回该核心组的定义。
+    /// Return the definition of this core group.
     pub const fn core_group(&self) -> CoreGroup {
         self.core
     }
 
-    /// 查询该核心组的最终能力集合。
+    /// Query the final capability set of this core group.
     pub fn has(&self, capability: Capability) -> bool {
         self.target.has(self.core, capability)
     }
 
-    /// 为内核生成板型的虚拟定时器和 PMU 溢出中断配置。
+    /// Configure board-specific virtual timers and PMU overflow interrupts for the kernel.
     pub const fn kernel_config_constants(&self) -> [ConstItem; 2] {
         [
             ConstItem { name: "TIMER_INTID", value: ConstValue::U16(self.target.timer_intid) },
@@ -145,12 +147,14 @@ impl CorePlan {
         ]
     }
 
-    /// 构建计划为该核心组提供的常量。内核侧返回完整的 `moa_boot::BootConfig`。
+    /// Build plan provides constants for the core group. Kernel side returns a complete
+    /// `moa_boot::BootConfig`.
     pub fn constants(&self, scope: Scope) -> Vec<ConstItem> {
         core_constants(&self.target, self.core, scope)
     }
 
-    /// 该核心组仅对指定目标生效的 rustflags，宿主工具不继承。
+    /// The core group only applies specified rustflags for target-specific usage. The host tool
+    /// does not inherit them.
     pub fn rustflags(&self, scope: Scope) -> &[String] {
         match scope {
             Scope::Kernel => &self.kernel_flags,
@@ -158,7 +162,7 @@ impl CorePlan {
         }
     }
 
-    /// 写入 Rust 目标规范的强制后端特性。
+    /// Mandatory backend features for the Rust target specification.
     pub fn target_spec_features(&self, scope: Scope) -> Vec<&'static str> {
         let capabilities =
             Capability::ALL.iter().copied().filter(|&capability| self.has(capability));
@@ -166,16 +170,16 @@ impl CorePlan {
     }
 }
 
-/// 在所有核心组运行的用户镜像的编译选项。
+/// Compilation options for user images running on all core groups.
 #[derive(Debug)]
 pub struct SharedUserPlan {
-    /// 传入 Cargo 裸机编译的参数。
+    /// Pass parameters for Cargo bare metal compilation.
     pub rustflags: Vec<String>,
-    /// 写入 Rust 目标规范的强制后端特性。
+    /// Mandatory backend features for the Rust target specification.
     pub target_spec_features: Vec<&'static str>,
 }
 
-/// 通过完整校验的构建计划。调用者不能自行构造或修改。
+/// A fully verified build plan. The caller cannot construct or modify it.
 #[derive(Debug)]
 pub struct BuildPlan {
     target: TargetSpec,
@@ -183,22 +187,26 @@ pub struct BuildPlan {
 }
 
 impl BuildPlan {
-    /// 返回所选部署目标的配置。
+    /// Returns the configuration for the selected deployment target.
     pub const fn target(&self) -> TargetSpec {
         self.target
     }
 
-    /// 取出各核心组的构建计划，顺序与 [`TargetSpec::core_groups`] 一致。
+    /// Retrieve the build plans for each core group in the same order as
+    /// [`TargetSpec::core_groups`].
     pub fn core_groups(self) -> impl Iterator<Item = CorePlan> {
         self.core_groups.into_iter()
     }
 
-    /// 为可以在所有核心组运行的共用用户镜像生成编译选项。
+    /// Generate build options for a shared user image that can run on all core groups.
     ///
-    /// 指令集按能力交集推导，勘误和缓解按并集应用。
+    /// Instruction set is derived by capability intersection. Errata and
+    /// workarounds are applied by union.
     ///
     /// # Errors
-    /// 共同能力不足以满足编译策略，或合并后的配置互斥时返回错误。
+    ///
+    /// Common capability is insufficient to satisfy compilation policy, or the merged configuration
+    /// is mutually exclusive when an error is returned.
     pub fn shared_user_plan(&self) -> Result<SharedUserPlan, ConfigError> {
         let target = self.target;
         let groups = target.core_groups;
@@ -238,7 +246,7 @@ impl BuildPlan {
     }
 }
 
-/// 一份加载器镜像的 Rust 目标三元组、共同编译策略和已校验的构建参数。
+/// Rust target triple, common compiler policy, and validated build arguments for a loader image.
 #[derive(Debug)]
 pub struct LoaderPlan {
     target_triple: &'static str,
@@ -249,52 +257,61 @@ pub struct LoaderPlan {
 }
 
 impl LoaderPlan {
-    /// 加载器使用的内核侧 Rust 目标三元组。
+    /// Kernel-side Rust target triple used by the loader.
     pub const fn target_triple(&self) -> &'static str {
         self.target_triple
     }
 
-    /// 根据所有执行核心组的共同能力启用的编译策略。
+    /// Compilation strategy enabled by the common capability of all execution core groups.
     pub fn common_codegen(&self) -> &[Codegen] {
         &self.common_codegen
     }
 
-    /// 执行核心组的能力交集和勘误及缓解的并集。
+    /// Perform the intersection of capabilities among core groups and the union
+    /// of errata and mitigations.
     pub fn capabilities(&self) -> &[Capability] {
         &self.capabilities
     }
 
-    /// 传入加载器构建的编译和链接参数。
+    /// Pass loader-built compile and link parameters.
     pub fn rustflags(&self) -> &[String] {
         &self.rustflags
     }
 
-    /// 写入共用加载器目标规范的强制后端特性。
+    /// Enforce backend features for the shared loader target specification.
     pub fn target_spec_features(&self) -> Vec<&'static str> {
         target_spec_features(Scope::Kernel, self.capabilities.iter().copied())
     }
 
-    /// 本加载器镜像实现 `moa_boot::BootConfig` 所需的全部常量。
+    /// This loader image implements all the constants required by `moa_boot::BootConfig`.
     pub fn constants(&self) -> &[ConstItem] {
         &self.constants
     }
 }
 
 impl TargetSpec {
-    /// 为目标生成构建计划，要求普通描述符、4 KiB 页和 48 位虚拟地址。
+    /// Build a plan for the target requiring a regular descriptor, 4 KiB pages, and
+    /// 48-bit virtual addressing.
     ///
     /// # Errors
-    /// 参数不合法、缺少依赖、能力或指令开关冲突、布局与能力尚未实现时返回错误。
+    ///
+    /// Return an error when parameters are invalid, dependencies are missing, capability or
+    /// instruction switch conflicts occur, or layout and capability
+    /// support are not yet implemented.
     pub fn build_plan(&self) -> Result<BuildPlan, ConfigError> {
         BuildPlan::new(self)
     }
 
-    /// 为指定处理器生成共用加载器计划，处理器用完整 MPIDR affinity 指定。
+    /// Generate a shared loader plan for the specified processor, identified by
+    /// a complete MPIDR affinity.
     ///
-    /// 从执行组的能力交集推导编译策略，并纳入任一执行组选择的勘误和缓解。
+    /// Derive compilation strategies from the intersection of capabilities across execution groups,
+    /// and incorporate any errata and mitigations selected by an execution group.
     ///
     /// # Errors
-    /// 处理器归属无效，或所需能力、编译策略及规避无法满足时返回错误。
+    ///
+    /// Returns an error if the processor is not eligible, or if the required capability,
+    /// compilation strategy, or workarounds cannot be satisfied.
     pub fn loader_plan(self, cpu_affinities: &[u64]) -> Result<LoaderPlan, ConfigError> {
         if cpu_affinities.is_empty() {
             return Err(ConfigError::NoLoaderCpus);
@@ -478,7 +495,8 @@ fn core_constants(target: &TargetSpec, core: CoreGroup, scope: Scope) -> Vec<Con
     if scope == Scope::Kernel {
         return boot_constants(target, core.parameters, |cap| target.has(core, cap));
     }
-    // 多项能力可共用一个常量，任一项被选择即为 true；按名称排序输出。
+    // Multiple capabilities may share a constant. If any one is selected, the value is true. Output
+    // in name-sorted order.
     let mut flags: BTreeMap<&'static str, bool> = BTreeMap::new();
     for &capability in Capability::ALL {
         let def = capability_definition(capability);
@@ -636,7 +654,7 @@ mod tests {
             let mut target = TargetId::QemuVirtCortexA72.spec();
             target.parameters.page_size = page_size;
             target.parameters.va_bits = va_bits;
-            // 草案结构仍合法，但不能据此生成构建参数。
+            // The draft structure is still valid, but build parameters cannot be generated from it.
             target.validate().unwrap();
             assert_eq!(
                 BuildPlan::new(&target).unwrap_err(),
@@ -738,7 +756,7 @@ mod tests {
         assert!(first_cap.has_sha1 && !second_cap.has_sha1);
         assert!(!first_cap.has_sha2 && second_cap.has_sha2);
         assert!(!first_cap.has_tlb_range && second_cap.has_tlb_range);
-        // ASID 位宽按组生成。
+        // ASID bit width is generated per group.
         assert_eq!(value(first, "ASID_BITS"), ConstValue::U8(16));
         assert_eq!(value(second, "ASID_BITS"), ConstValue::U8(8));
         assert_eq!(value(first, "DCACHE_LINE_BYTES"), ConstValue::U32(u32::SZ_64));
@@ -774,7 +792,7 @@ mod tests {
             .map(|item| item.value)
     }
 
-    /// 按声明顺序取出配置 trait 中的关联常量名与类型。
+    /// Extract the associated constant names and types from the config trait in declaration order.
     fn trait_constants(source: &str, name: &str) -> Vec<(String, String)> {
         let start = source.find(&format!("pub trait {name}")).unwrap();
         let body = &source[start..source[start..].find("\n}").unwrap() + start];
@@ -807,7 +825,8 @@ mod tests {
             trait_constants(include_str!("../../../crates/moa_boot/src/config.rs"), "BootConfig");
         for target in TargetId::ALL.iter().map(|id| id.spec()) {
             for &core in target.core_groups {
-                // 核对构建计划所提供常量的名称、类型与声明顺序。
+                // Verify the names, types, and declaration order of the constants
+                // provided in the build plan.
                 let generated: Vec<(String, String)> = core_constants(&target, core, Scope::Kernel)
                     .into_iter()
                     .map(|item| (item.name.to_owned(), item.value.ty().to_owned()))
@@ -831,7 +850,8 @@ mod tests {
                     "{}",
                     target.name
                 );
-                // moana_std 尚未声明配置 trait，用户侧不得生成常量。
+                // moana_std has not declared a configuration trait. Thus, user-side constant
+                // generation is not permitted.
                 assert!(core_constants(&target, core, Scope::User).is_empty(), "{}", target.name);
             }
         }

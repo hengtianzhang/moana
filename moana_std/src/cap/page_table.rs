@@ -1,4 +1,4 @@
-//! 非根级页表的挂接与摘除。
+//! Attach and detach non-root page tables.
 
 pub use moa_uapi::PageTable;
 use moa_uapi::{Cap, IpcBuffer, MessageInfo, PageTableOp, VSpace};
@@ -6,42 +6,43 @@ use moa_uapi::{Cap, IpcBuffer, MessageInfo, PageTableOp, VSpace};
 use super::error::{Result, decode_status};
 use crate::ipc::{self, call0_0, call1_4};
 
-/// 把页表挂到指定虚拟地址路径上的首个缺失层级。
+/// Attach the page table to the first missing level on the specified virtual address path.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`PageTableOp::Map`]。
+/// See [`PageTableOp::Map`].
 ///
 /// # Safety
 ///
-/// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
-/// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
-/// 页表操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
+/// Initialize the caller's TLS and IPC buffer. The TLS pointer and kernel binding must refer to the
+/// same buffer. Keep the buffer readable, writable and exclusively accessible throughout the call.
+/// Avoid conflicting references and aliasing mappings. Page table operations must not corrupt live
+/// Rust memory, references, or thread execution context.
 #[inline]
 pub unsafe fn page_table_map(pt: Cap<PageTable>, vspace: Cap<VSpace>, vaddr: u64) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, vspace) };
     let info = MessageInfo::with_caps(PageTableOp::Map.value(), 1, 1);
-    // SAFETY: 调用者保证页表操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees a valid mapping request and a bound IPC buffer.
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(pt.erase(), info, vaddr) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 摘下页表并清空其中的页表项。
+/// Detach the page table and clear its entries.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`PageTableOp::Unmap`]。
+/// See [`PageTableOp::Unmap`].
 ///
 /// # Safety
 ///
-/// `pt` 须指向有效的 `PageTable` 能力。
-/// 不得移除当前代码、栈、TLS、IPC buffer 或存活引用所依赖的映射。
+/// `pt` must point to a valid `PageTable` capability. Do not remove the mappings currently
+/// referenced by the existing code, stack, TLS, IPC buffer, or live references.
 #[inline]
 pub unsafe fn page_table_unmap(pt: Cap<PageTable>) -> Result<()> {
     let info = MessageInfo::new(PageTableOp::Unmap.value(), 0);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    // SAFETY: The caller guarantees that the target supports this ABI operation.
     let (_, info) = unsafe { call0_0(pt.erase(), info) };
     decode_status!(info)
 }

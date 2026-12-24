@@ -1,6 +1,7 @@
-//! 演示配置轮转、周期和 sporadic 调度预算。
+//! Compare round-robin, periodic and sporadic budgets.
 //!
-//! 每种配置运行一次工作线程，对照墙钟时间和调度上下文消耗时间。
+//! For each policy, run one worker and compare elapsed time with the CPU time charged to its
+//! scheduling context.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -29,13 +30,15 @@ struct Work {
 fn main() {
     qruntime::print_in_cpu_order(|| {
         qruntime::println!("CPU{}: Scheduling budgets", qruntime::cpuid());
-        // SAFETY: 本根线程独占配置的工作线程及其调度上下文。
+        // SAFETY: The root thread exclusively configures the worker thread
+        // and its scheduling context.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 每个工作线程只访问独占栈和运行期间有效的参数。
+    // SAFETY: Each worker thread accesses only the exclusive stack and
+    // parameters valid during runtime.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let rate = tick_rate();
@@ -82,7 +85,8 @@ unsafe fn run(
     params: &SchedParams,
     rate: &TickRate,
 ) -> (TimeNs, TimeNs) {
-    // SAFETY: 根线程保活参数至工作线程挂起，并独占调度能力和 IPC buffer。
+    // SAFETY: The root thread keeps alive parameters to worker thread suspension, and exclusively
+    // holds the scheduling capability and IPC buffer.
     unsafe {
         let work = Work {
             done: setup.object(ObjectType::Notification, 0),
@@ -105,7 +109,7 @@ unsafe fn run(
             .expect("configure budget and replenishment");
         cap::sched_context_bind(sc, thread.into()).expect("bind worker SC");
         cap::tcb_resume(thread).expect("run budget worker");
-        // 把直接让出的时间和之后另行读出的消耗量相加。
+        // Add the time yielded directly and the overhead measured later.
         let yielded = cap::sched_context_yield_to(sc).expect("yield to worker SC");
         cap::wait(work.done);
         cap::tcb_suspend(thread).expect("stop budget worker");
@@ -123,7 +127,8 @@ unsafe fn run(
 }
 
 fn work_for_window(arg: u64) -> ! {
-    // SAFETY: 参数和通知由根线程保活，elapsed 是两线程间唯一可写共享字段。
+    // SAFETY: Parameters and notifications are kept alive by the root thread. Elapsed is the only
+    // writable shared field between the two threads.
     unsafe {
         let work = &*(arg as *const Work);
         let start = counter();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 发布根任务启动信息，并为本核可用内存发放初始 Untyped 能力。
+//! Publish root task startup information, and allocate an initial untyped capability for the memory
+//! available to this core.
 
 use moa_boot::BootInfo;
 use moa_sizes::Sizes;
@@ -57,13 +58,15 @@ fn memory_regions(
     count
 }
 
-/// 从栈区上界向下紧排启动信息，保持初始 SP 对齐。
+/// Start information is tightly packed from the upper bound of the stack region, maintaining
+/// initial SP alignment.
 #[moa_sec_macros::init]
 fn bootinfo_offset(bytes: usize) -> Option<usize> {
     Some(moa_align::align_down(usize::SZ_4K.checked_sub(bytes)?, usize::SZ_16))
 }
 
-/// 保存根任务需要的启动信息，在栈顶固定位置复制 SPI 表。
+/// Save the startup information required by the root task, and copy the SPI table to a fixed
+/// location at the top of the stack.
 #[moa_sec_macros::init]
 pub(super) unsafe fn prepare_bootinfo<C: KernelConfig>(
     boot: &BootInfo,
@@ -73,7 +76,8 @@ pub(super) unsafe fn prepare_bootinfo<C: KernelConfig>(
     pmu_events: &[u64; 2],
 ) -> RootBootInfo {
     let stack = arch::phys_to_virt_ptr::<C, u16>(pages.stack_page);
-    // SAFETY: SPI 尾表有效，根任务栈顶页由本核独占且与尾表不重叠。
+    // SAFETY: SPI trailing table is valid, the root task stack top page is exclusively held by this
+    // core and does not overlap with the trailing table.
     unsafe {
         let spis = boot.spi_intids();
         let spi_index = usize::SZ_4K / size_of::<u16>() - spis.len();
@@ -100,7 +104,8 @@ pub(super) unsafe fn prepare_bootinfo<C: KernelConfig>(
     }
 }
 
-/// 按最后一次分配和回收后的内存布局，发布 Untyped 能力及对照表。
+/// Publish Untyped capabilities and their lookup table using the memory layout after the final
+/// allocation and reclamation.
 #[moa_sec_macros::init]
 pub(super) unsafe fn publish_regions<C: KernelConfig>(
     memblock: &Memblock,
@@ -116,7 +121,8 @@ pub(super) unsafe fn publish_regions<C: KernelConfig>(
     let offset = bootinfo_offset(bytes).unwrap();
     header.memory.count = (regions as u64).truncate();
     header.spi_intids.offset = ((spi_offset - offset) as u64).truncate();
-    // SAFETY: 已按最终表项数检查容量，根 CNode 和最高栈页仍由本核独占。
+    // SAFETY: Capacity has been verified against the final number of entries. The root CNode and
+    // topmost stack page remain exclusively owned by this core.
     unsafe {
         let info = (arch::phys_to_virt::<C>(stack_page) + offset as u64) as *mut RootBootInfo;
         let records = info.add(1).cast::<BootMemory>();

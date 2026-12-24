@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! IRQ 处理能力和 IPI 发送能力的配置调用。
+//! Configuration calls for IRQ handling capability and IPI sending capability.
 
 use moa_uapi::{ErrorCode, IrqControlOp};
 
@@ -14,7 +14,8 @@ impl KernelState {
         &mut self,
         request: &Invocation,
     ) -> Result<()> {
-        // SAFETY: 分发已验证目标槽，配置方法各自检查参数和附带能力。
+        // SAFETY: Distribute verified target slots, configuring methods to individually validate
+        // parameters and attached capability.
         unsafe {
             match IrqControlOp::try_from(request.label) {
                 Some(IrqControlOp::ConfigureHandler) => self.configure_irq_handler::<C>(request),

@@ -1,6 +1,7 @@
-//! 演示给两个线程分别绑定 FP 上下文，通过 IPC buffer 写入 Q16。
+//! Check that two threads retain independent FP contexts.
 //!
-//! 两个线程交替运行，分别修改两个 lane，解绑后从内核读回现场。
+//! Initialize Q16 through the IPC buffer. Alternate between threads as each updates a lane, then
+//! unbind and read back the saved contexts.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -25,13 +26,14 @@ struct WorkerArgs {
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根任务独占本示例建立的对象。
+        // SAFETY: The root task owns all objects used here exclusively.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 参数及栈在工作线程挂起前保活，按每条通知划分结果的读写阶段。
+    // SAFETY: Parameters and stacks are kept alive prior to worker thread suspension, with
+    // read-write phases organized per notification.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let done = setup.object(ObjectType::Notification, 0);
@@ -60,7 +62,8 @@ unsafe fn demonstrate() {
             setup.bind_timeslice(*worker);
             let low = (index as u64 + 1) * 0x100;
             let high = low + 32;
-            // 通过根线程的 IPC buffer 给每个线程写入不同的 Q16 初值。
+            // Write different Q16 initial values into the IPC buffer of each thread via the root
+            // thread's IPC buffer.
             let ipc = IpcBuffer::from_ptr(ipc::ipc_buffer());
             ipc.set_mr(Q16, low);
             ipc.set_mr(Q16 + 1, high);
@@ -72,7 +75,8 @@ unsafe fn demonstrate() {
             assert_eq!(lane(&args[index], 0), low);
             assert_eq!(lane(&args[index], 1), high);
         }
-        // 逐个放行等待中的线程，确认内核恢复了它之前修改的两个 lane。
+        // Grant one thread at a time from the waiting queue, verifying the kernel restored the two
+        // lanes it previously modified.
         for (index, (worker, fp)) in workers.iter().enumerate() {
             cap::signal(args[index].gate);
             cap::wait(args[index].done);
@@ -92,12 +96,13 @@ unsafe fn demonstrate() {
 }
 
 unsafe fn lane(args: &WorkerArgs, index: usize) -> u64 {
-    // SAFETY: 调用者在收到对应通知后读取已经写完的 lane。
+    // SAFETY: The caller reads the lane after receiving the corresponding notification, ensuring it
+    // has been fully written.
     unsafe { args.observed.get().cast::<u64>().add(index).read_volatile() }
 }
 
 unsafe fn assert_saved(fp: Cap<FpContext>, low: u64, high: u64) {
-    // SAFETY: FP 上下文已解绑，根线程独占 IPC buffer。
+    // SAFETY: FP context has been unbound, and the root thread exclusively owns the IPC buffer.
     unsafe {
         assert_eq!(cap::fp_context_read_registers(fp, Q16 as u64, 2).expect("read SIMD lanes"), 2);
         let ipc = IpcBuffer::from_ptr(ipc::ipc_buffer());
@@ -109,7 +114,8 @@ fn worker_address() -> u64 {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             unsafe fn run(arg: usize) -> ! {
-                // SAFETY: 参数持续有效，工作线程通过通知交接 Q16 输出的访问权。
+                // SAFETY: Parameters remain valid. The worker thread transfers access rights to Q16
+                // output via notification.
                 unsafe {
                     let args = &*ptr::with_exposed_provenance::<WorkerArgs>(arg);
                     let observed = args.observed.get();
@@ -128,7 +134,8 @@ fn worker_address() -> u64 {
                         options(nostack, preserves_flags),
                     );
 
-                    // 内联的通知操作只使用通用寄存器，Q16 保持为线程的现场。
+                    // Inline notification operations use only general-purpose registers, with Q16
+                    // retained for thread context.
                     cap::signal(args.done);
                     cap::wait(args.gate);
                     core::arch::asm!(

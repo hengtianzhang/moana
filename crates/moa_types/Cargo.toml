@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "newtype 包装类型与整数判别值枚举的声明宏"
+description = "Macros for newtypes and enums with integer discriminants"
 
 [lints]
 workspace = true

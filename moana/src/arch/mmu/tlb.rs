@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核的 TLB 失效操作。
+//! TLB miss handling for this core.
 
 use crate::config::KernelConfig;
 
-/// 撤销给定 ASID 在本核缓存的地址翻译。
+/// Invalidate the address translation in this core's cache for the given ASID.
 #[inline(always)]
 pub(crate) unsafe fn tlb_invalidate_asid(asid: u16) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 调用方已提交该 ASID 的页表修改，本核独占写入。
+            // SAFETY: The caller has submitted page table modifications for this ASID. This core
+            // performs exclusive writes.
             unsafe {
                 core::arch::asm!("dsb ishst", "tlbi aside1, {asid}", "dsb ish", "isb",
                     asid = in(reg) u64::from(asid) << 48, options(nostack));
@@ -21,7 +22,7 @@ pub(crate) unsafe fn tlb_invalidate_asid(asid: u16) {
     }
 }
 
-/// 失效一批本核 ASID，共用一次写入发布和失效完成屏障。
+/// Fail a batch of this core ASID, with a single write publish and invalidate completion barrier.
 #[inline]
 pub(crate) unsafe fn tlb_invalidate_asids(asids: &mut impl Iterator<Item = u16>) {
     cfg_select! {
@@ -31,12 +32,14 @@ pub(crate) unsafe fn tlb_invalidate_asids(asids: &mut impl Iterator<Item = u16>)
             let Some(mut asid) = asids.next() else { return };
             moa_barrier::inner_store_complete();
             loop {
-                // SAFETY: 所有标识均属于本核，重用前统一等待失效完成。
+                // SAFETY: All identifiers belong to this core. Prior reuse requires uniform waiting
+                // for invalidation completion.
                 unsafe { asm!("tlbi aside1, {}", in(reg) u64::from(asid) << 48, options(nostack)) };
                 let Some(next) = asids.next() else { break };
                 asid = next;
             }
-            // SAFETY: 等待所有本核失效完成，再同步执行上下文。
+            // SAFETY: Wait for all this core failure handling to complete, then proceed with
+            // context synchronization.
             unsafe { asm!("dsb ish", "isb", options(nostack)) };
         },
         _ => {
@@ -46,13 +49,15 @@ pub(crate) unsafe fn tlb_invalidate_asids(asids: &mut impl Iterator<Item = u16>)
     }
 }
 
-/// 撤销一个用户页或块在本核的翻译，VA 已按叶描述符覆盖的粒度对齐。
+/// Invalidate this core's translation for one user page or block. The VA is aligned to the
+/// granularity of the leaf descriptor.
 #[inline(always)]
 pub(crate) unsafe fn tlb_invalidate_leaf(asid: u16, address: u64) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             let operand = (u64::from(asid) << 48) | (address >> 12);
-            // SAFETY: VA 属于 48 位 TTBR0 空间，调用者已清除对应叶描述符。
+            // SAFETY: VA belongs to the 48-bit TTBR0 space, and the caller has cleared the
+            // corresponding leaf descriptor.
             unsafe {
                 core::arch::asm!("dsb ishst", "tlbi vale1, {operand}", "dsb ish", "isb",
                     operand = in(reg) operand, options(nostack));
@@ -65,7 +70,7 @@ pub(crate) unsafe fn tlb_invalidate_leaf(asid: u16, address: u64) {
     }
 }
 
-/// 失效已摘除子树的翻译及页表遍历缓存。
+/// Eviction of subtree and page table traversal caching.
 #[inline]
 pub(crate) unsafe fn tlb_invalidate_table<C: KernelConfig>(asid: u16, address: u64, bits: u32) {
     cfg_select! {
@@ -79,7 +84,7 @@ pub(crate) unsafe fn tlb_invalidate_table<C: KernelConfig>(asid: u16, address: u
             const RANGE_NUM_SHIFT: u32 = 39;
             if const { C::CPU_CAP.has_tlb_range } {
                 let fields = match bits {
-                    // 512 页 = 8 × 64，262144 页 = 4 × 65536。
+                    // 512 pages = 8 × 64, 262144 pages = 4 × 65536.
                     PMD_BITS => Some((1 << RANGE_SCALE_SHIFT) | (7 << RANGE_NUM_SHIFT)),
                     PUD_BITS => Some((3 << RANGE_SCALE_SHIFT) | (3 << RANGE_NUM_SHIFT)),
                     _ => None,
@@ -88,7 +93,8 @@ pub(crate) unsafe fn tlb_invalidate_table<C: KernelConfig>(asid: u16, address: u
                     let start = moa_align::align_down(address, 1 << bits);
                     let operand =
                         (u64::from(asid) << 48) | RANGE_TG_4K | fields | (start / PAGE_SIZE);
-                    // SAFETY: 启动已核验 RANGE。TTL 为零，失效覆盖整个子树及遍历缓存。
+                    // SAFETY: Boot validated RANGE. TTL is zero, expiration invalidates the entire
+                    // subtree and traversal cache.
                     unsafe {
                         core::arch::asm!(".arch_extension tlb-rmi", "dsb ishst", "tlbi rvae1, {}",
                             "dsb ish", "isb", in(reg) operand, options(nostack));
@@ -96,7 +102,8 @@ pub(crate) unsafe fn tlb_invalidate_table<C: KernelConfig>(asid: u16, address: u
                     return;
                 }
             }
-            // SAFETY: 调用方已断开子树，失效本核整个 ASID 涵盖该子树。
+            // SAFETY: The caller has disconnected the subtree, invalidating this core's entire ASID
+            // covering that subtree.
             unsafe { tlb_invalidate_asid(asid) };
         },
         _ => {

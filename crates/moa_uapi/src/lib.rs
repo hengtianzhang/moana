@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Moana 内核与用户态共用的 ABI 类型定义。
+//! ABI types shared by the Moana kernel and user space.
 //!
-//! [`Syscall`] 定义调用编号和寄存器约定。用户态调用桩位于 `moana_std`。
+//! [`Syscall`] defines syscall numbers and register conventions. User-space syscall
+//! stubs live in `moana_std`.
 //!
-//! 对象方法由能力的实际类型与请求 label 共同选择，各对象的 `Op` 枚举分别从 1 编号。
-//! 各枚举项规定语义参数、消息字和附带能力的位置。
-//! 使用 [`Syscall::Call`] 获取结果，回复 label 按 [`ErrorCode`] 解码。
-//! 成功回复的 `badge`、`extra_caps` 和 `caps_unwrapped` 均为零，
-//! `nr_mrs` 只计回复消息字。TCB 和 FP 的寄存器读写直接使用 IPC buffer，
-//! 成功时回复零个消息字。
-//! 失败时 MR 保存错误详情，不得解释为该方法的成功结果。
-//! [`Endpoint`]、[`Notification`]、[`Reply`] 和 [`IpiSignal`] 不定义方法编号，
-//! 直接使用现有 syscall，各自的发送、接收和权限契约附在标记类型上。
-//! 所有时间参数和结果统一使用纳秒单位的 `moa_time::TimeNs`。
+//! The actual capability type and request label select the object method. Each object's `Op` enum
+//! starts at 1.
+//! Each variant documents the parameters and where to pass message words and extra capabilities.
+//! Use [`Syscall::Call`] to obtain the result. Decode the reply label as an [`ErrorCode`].
+//! On success, `badge`, `extra_caps` and `caps_unwrapped` are zero. `nr_mrs` counts only reply
+//! words. TCB and FP register operations use the IPC buffer directly and return no message words on
+//! success.
+//! On failure, the MRs contain error details. Do not interpret them as a successful method result.
+//! [`Endpoint`], [`Notification`], [`Reply`] and [`IpiSignal`] use syscalls directly and have no
+//! method numbers. Their marker types document the send, receive and permission contracts.
+//! All time parameters and results use nanosecond units via `moa_time::TimeNs`.
 
 #![no_std]
 

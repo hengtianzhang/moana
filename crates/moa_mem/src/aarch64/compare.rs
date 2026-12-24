@@ -1,7 +1,6 @@
 // memcmp - compare memory
 //
-// Copyright (c) 2013-2020, Arm Limited.
-// SPDX-License-Identifier: MIT
+// Copyright (c) 2013-2020, Arm Limited. SPDX-License-Identifier: MIT
 //
 // Source: https://github.com/ARM-software/optimized-routines/blob/e823e3abf5f89ecb/string/aarch64/memcmp.S
 
@@ -14,7 +13,7 @@ core::arch::global_asm!(
 .type bcmp, %function
 memcmp:
 bcmp:
-    // x0 和 x1 是两个源地址，x2 是长度，w0 返回比较结果。
+    // x0 and x1 are two source addresses, x2 is the length, w0 returns the comparison result.
 
     subs x2, x2, 8
     b.lo .L_memcmp_less8
@@ -31,7 +30,7 @@ bcmp:
     ldr x5, [x1, x2]
     b .L_memcmp_return
 
-    // 先比较前 16 字节，再比较剩余部分。
+    // Compare the first 16 bytes, then compare the remaining portions.
 .L_memcmp_more16:
     ldr x3, [x0], 8
     ldr x5, [x1], 8
@@ -50,7 +49,8 @@ bcmp:
     sub x1, x1, x7
 
     .p2align 4
-    // 每轮比较 16 字节。遇到差异或剩余不超过 16 字节时退出。
+    // Compare 16 bytes per iteration. Exit on encountering differences or when
+    // remaining is 16 bytes or less.
 .L_memcmp_loop16:
     ldp x3, x4, [x0], 16
     ldp x5, x6, [x1], 16
@@ -76,7 +76,7 @@ bcmp:
     mov x3, x4
     mov x5, x6
 
-    // 按内存中的字节顺序比较两个字，小端机器先翻转字节顺序。
+    // On little-endian machines, flip byte order before comparing two words in memory byte order.
 .L_memcmp_return:
 .if {little_endian}
     rev x3, x3
@@ -90,7 +90,8 @@ bcmp:
 
     .p2align 4
 
-    // 不足 8 字节时先比较完整的 4 字节块，再逐字节处理余量。
+    // When less than 8 bytes are available, first compare the complete 4-byte block, then process
+    // the remaining bytes byte by byte.
 .L_memcmp_less8:
     adds x2, x2, 4
     b.lo .L_memcmp_less4

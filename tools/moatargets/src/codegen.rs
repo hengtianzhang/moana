@@ -1,29 +1,30 @@
-//! 编译器指令扩展策略；与硬件能力及配置常量分开。
+//! Compiler policy for instruction set extensions, separate from hardware capabilities and
+//! configuration constants.
 
 use crate::catalog::catalog;
 use crate::{Capability, ConfigError, Scope};
 
-/// `LLVM` 有效指令集引出的附加能力约束。
+/// Additional capabilities required by the effective `LLVM` instruction set.
 #[derive(Clone, Copy, Debug)]
 pub struct ConditionalRequirement {
-    /// 生效条件，不带正负号。
+    /// Triggering condition without the leading plus or minus sign.
     pub target_feature: &'static str,
-    /// 条件满足时必须已选的能力。
+    /// Capability that must already be selected when the condition holds.
     pub requires: &'static [Capability],
 }
 
-/// 一个编译策略的实际参数和前提。
+/// Compiler arguments and prerequisites for a policy.
 #[derive(Clone, Copy, Debug)]
 pub struct CodegenDef {
-    /// 目录标识。
+    /// Catalog identifier.
     pub id: &'static str,
-    /// 可用作用侧。
+    /// Build components to which this policy applies.
     pub scopes: &'static [Scope],
-    /// `rustc` 的 `target`-`feature` 参数。
+    /// The `rustc` `target-feature` argument.
     pub target_features: &'static [&'static str],
-    /// 硬件及实现前提。
+    /// Hardware and implementation prerequisites.
     pub requires: &'static [Capability],
-    /// 与其他指令集组合后的附加前提。
+    /// Additional prerequisites when combined with other instruction sets.
     pub requires_if: &'static [ConditionalRequirement],
 }
 
@@ -47,13 +48,14 @@ impl CodegenDef {
 }
 
 catalog! {
-    /// 编译器指令扩展策略目录。
+    /// Catalog of compiler policies for instruction set extensions.
     pub enum Codegen;
 
-    /// 条目的完整约束。
+    /// All constraints for this entry.
     fn definition -> CodegenDef;
 
-    /// 用户目标的基础指令集。全局构建使用用户 ABI 默认的 `NEON`。
+    /// Baseline instruction set for user programs. The build uses NEON by default as
+    /// required by the user ABI.
 Neon => CodegenDef {
                 id: "codegen.neon",
                 scopes: &[Scope::User],
@@ -61,7 +63,7 @@ Neon => CodegenDef {
                 requires: &[Capability::Asimd],
                 requires_if: &[],
             },
-    /// 全局允许 `AES` 与 `PMULL`，两项能力均须具备。
+    /// Enable `AES` and `PMULL` globally. Both capabilities are required.
 Aes => CodegenDef {
                 id: "codegen.aes",
                 scopes: &[Scope::User],
@@ -69,7 +71,8 @@ Aes => CodegenDef {
                 requires: &[Capability::Aes, Capability::Pmull],
                 requires_if: &[],
             },
-    /// 共用开关同时允许 `SHA`-1 与 `SHA`-256；单项能力可通过受控实现使用。
+    /// Shared switch enables both `SHA`-1 and `SHA`-256. Individual capability can be used under
+    /// controlled access.
 Sha2 => CodegenDef {
                 id: "codegen.sha2",
                 scopes: &[Scope::User],
@@ -77,7 +80,8 @@ Sha2 => CodegenDef {
                 requires: &[Capability::Sha1, Capability::Sha2],
                 requires_if: &[],
             },
-    /// 允许通用寄存器 `CRC32`/`CRC32C` 指令，与内核 `softfloat` 不冲突，无新增任务状态。
+    /// Allow generic register `CRC32`/`CRC32C` instructions, compatible with kernel `softfloat`, no
+    /// additional task state.
 Crc => CodegenDef {
                 id: "codegen.crc",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -85,7 +89,7 @@ Crc => CodegenDef {
                 requires: &[Capability::Crc32],
                 requires_if: &[],
             },
-    /// 允许使用通用寄存器执行 `LSE` 原子指令。
+    /// Allow execution of `LSE` atomic instructions using general-purpose registers.
 Lse => CodegenDef {
                 id: "codegen.lse",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -93,7 +97,8 @@ Lse => CodegenDef {
                 requires: &[Capability::Atomics],
                 requires_if: &[],
             },
-    /// 全局允许标量及 `SIMD` `FP16`，两类能力均须具备；仅保存 `FPSIMD` 状态不足以放行。
+    /// Global allow scalar and SIMD `FP16`. Both capability types must be present. Mere
+    /// preservation of `FPSIMD` state is insufficient.
 Fp16 => CodegenDef {
                 id: "codegen.fp16",
                 scopes: &[Scope::User],
@@ -101,7 +106,7 @@ Fp16 => CodegenDef {
                 requires: &[Capability::Fphp, Capability::Asimdhp],
                 requires_if: &[],
             },
-    /// 允许使用 `SIMD` 舍入倍增乘加与乘减指令。
+    /// Allow usage of SIMD rounding, scale, multiply-accumulate and multiply-subtract instructions.
 Rdm => CodegenDef {
                 id: "codegen.rdm",
                 scopes: &[Scope::User],
@@ -109,7 +114,7 @@ Rdm => CodegenDef {
                 requires: &[Capability::Asimdrdm],
                 requires_if: &[],
             },
-    /// 允许使用 JavaScript 数值转换指令。
+    /// Allow usage of JavaScript numeric conversion instructions.
 Jsconv => CodegenDef {
                 id: "codegen.jsconv",
                 scopes: &[Scope::User],
@@ -117,7 +122,7 @@ Jsconv => CodegenDef {
                 requires: &[Capability::Jscvt],
                 requires_if: &[],
             },
-    /// 允许使用复数乘加及加法指令。
+    /// Supports complex multiply-accumulate and add instructions.
 Fcma => CodegenDef {
                 id: "codegen.fcma",
                 scopes: &[Scope::User],
@@ -125,7 +130,7 @@ Fcma => CodegenDef {
                 requires: &[Capability::Fcma],
                 requires_if: &[],
             },
-    /// 允许使用 `RCpc` 获取语义的加载指令。
+    /// Allow use of `RCpc` for semantic load instructions.
 Rcpc => CodegenDef {
                 id: "codegen.rcpc",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -133,7 +138,7 @@ Rcpc => CodegenDef {
                 requires: &[Capability::Lrcpc],
                 requires_if: &[],
             },
-    /// 允许使用 `DC CVAP` 清理缓存到持久化点。
+    /// Allows using `DC CVAP` to clean the cache to a persistence point.
 Dpb => CodegenDef {
                 id: "codegen.dpb",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -141,8 +146,8 @@ Dpb => CodegenDef {
                 requires: &[Capability::Dcpop],
                 requires_if: &[],
             },
-    /// 允许普通 `SHA`-3 辅助操作与 `SHA`-512，且隐含 `SHA`-1/`SHA`-256；
-    /// 不改变各 `HWCAP` 的独立含义。
+    /// Allows regular `SHA`-3 auxiliary operations alongside `SHA`-512, and implicitly includes
+    /// `SHA`-1/`SHA`-256. Does not alter the individual meanings of any `HWCAP`.
 Sha3 => CodegenDef {
                 id: "codegen.sha3",
                 scopes: &[Scope::User],
@@ -155,7 +160,7 @@ Sha3 => CodegenDef {
                 ],
                 requires_if: &[],
             },
-    /// 共用开关覆盖 `SM3` 与 `SM4`；两项能力均须具备。
+    /// Shared switch covers `SM3` and `SM4`. Both capabilities must be present.
 Sm4 => CodegenDef {
                 id: "codegen.sm4",
                 scopes: &[Scope::User],
@@ -163,7 +168,7 @@ Sm4 => CodegenDef {
                 requires: &[Capability::Sm3, Capability::Sm4],
                 requires_if: &[],
             },
-    /// 允许使用整数向量点积指令。
+    /// Enable usage of integer vector dot product instructions.
 Dotprod => CodegenDef {
                 id: "codegen.dotprod",
                 scopes: &[Scope::User],
@@ -171,7 +176,8 @@ Dotprod => CodegenDef {
                 requires: &[Capability::Asimddp],
                 requires_if: &[],
             },
-    /// `LLVM` 隐含完整 `FP16`；显式输出 +`fp16` 并要求两类 `FP16` 能力。
+    /// `LLVM` implicitly includes full `FP16`. Explicit output with +`fp16` requires both types of
+    /// `FP16` capability.
 Sve => CodegenDef {
                 id: "codegen.sve",
                 scopes: &[Scope::User],
@@ -179,7 +185,8 @@ Sve => CodegenDef {
                 requires: &[Capability::Sve, Capability::Fphp, Capability::Asimdhp],
                 requires_if: &[],
             },
-    /// `FHM` 编译开关还允许完整 `FP16`，故显式声明 +`fp16` 与相应能力。
+    /// The `FHM` build switch also enables full `FP16`, so explicit declaration of +`fp16` along
+    /// with the corresponding capability is required.
 Fhm => CodegenDef {
                 id: "codegen.fhm",
                 scopes: &[Scope::User],
@@ -187,7 +194,7 @@ Fhm => CodegenDef {
                 requires: &[Capability::Asimdfhm, Capability::Fphp, Capability::Asimdhp],
                 requires_if: &[],
             },
-    /// 允许使用数据无关时序控制指令。
+    /// Allow usage of data-independent timing control instructions.
 Dit => CodegenDef {
                 id: "codegen.dit",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -195,7 +202,7 @@ Dit => CodegenDef {
                 requires: &[Capability::Dit],
                 requires_if: &[],
             },
-    /// 允许使用带立即数偏移的 `RCpc` 加载和存储指令。
+    /// Allow use of `RCpc` load and store instructions with immediate offset.
 Rcpc2 => CodegenDef {
                 id: "codegen.rcpc2",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -203,7 +210,7 @@ Rcpc2 => CodegenDef {
                 requires: &[Capability::Ilrcpc],
                 requires_if: &[],
             },
-    /// 允许使用条件标志操作指令。
+    /// Conditional flag operation instructions are allowed.
 Flagm => CodegenDef {
                 id: "codegen.flagm",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -211,7 +218,7 @@ Flagm => CodegenDef {
                 requires: &[Capability::Flagm],
                 requires_if: &[],
             },
-    /// 允许使用推测存储旁路控制指令。
+    /// Allow use of speculative store bypass control instructions.
 Ssbs => CodegenDef {
                 id: "codegen.ssbs",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -219,7 +226,7 @@ Ssbs => CodegenDef {
                 requires: &[Capability::Ssbs],
                 requires_if: &[],
             },
-    /// 允许使用推测屏障指令。
+    /// Allow the use of speculative barrier instructions.
 Sb => CodegenDef {
                 id: "codegen.sb",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -227,7 +234,8 @@ Sb => CodegenDef {
                 requires: &[Capability::Sb],
                 requires_if: &[],
             },
-    /// 全局允许地址和通用指针认证指令，两类密钥支持均须落实；本策略不自动启用返回地址插桩。
+    /// Allow address and generic pointer authentication instructions globally. Both key types
+    /// require support. This policy does not automatically enable return address instrumentation.
 Pauth => CodegenDef {
                 id: "codegen.pauth",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -235,7 +243,7 @@ Pauth => CodegenDef {
                 requires: &[Capability::Paca, Capability::Pacg],
                 requires_if: &[],
             },
-    /// 允许使用 `DC CVADP` 清理缓存到更深持久化点。
+    /// Allow `DC CVADP` to clean caches to the point of deep persistence.
 Dpb2 => CodegenDef {
                 id: "codegen.dpb2",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -243,7 +251,8 @@ Dpb2 => CodegenDef {
                 requires: &[Capability::Dcpodp],
                 requires_if: &[],
             },
-    /// `SVE2` 隐含 `SVE` 与完整 `FP16`，显式列出以便合并策略和验证；各可选 `SVE` 子扩展仍独立核验。
+    /// `SVE2` implies `SVE` and full `FP16`. Explicitly listed for merge policy and validation.
+    /// Individual optional `SVE` subextensions are independently verified.
 Sve2 => CodegenDef {
                 id: "codegen.sve2",
                 scopes: &[Scope::User],
@@ -256,7 +265,7 @@ Sve2 => CodegenDef {
                 ],
                 requires_if: &[],
             },
-    /// 允许使用向指定整数宽度舍入的浮点指令。
+    /// Allow use of floating-point instructions that round to a specified integer width.
 Frintts => CodegenDef {
                 id: "codegen.frintts",
                 scopes: &[Scope::User],
@@ -264,7 +273,8 @@ Frintts => CodegenDef {
                 requires: &[Capability::Frint],
                 requires_if: &[],
             },
-    /// 普通 `SIMD` `I8MM`；若同侧有效 `ISA` 含 `SVE`，还会允许 `SVE` `I8MM`，须额外核验相应子能力。
+    /// Enable SIMD `I8MM`. If the effective `ISA` for the same component includes `SVE`, this also
+    /// permits `SVE` `I8MM` and requires a separate check for that feature.
 I8mm => CodegenDef {
                 id: "codegen.i8mm",
                 scopes: &[Scope::User],
@@ -275,7 +285,8 @@ I8mm => CodegenDef {
                     requires: &[Capability::Svei8mm],
                 }],
             },
-    /// `SVE` `FP32` 矩阵运算，并包含 `SVE`/完整 `FP16` 的代码生成前提。
+    /// `SVE` `FP32` matrix operations, with code generation prerequisites
+    /// for `SVE`/complete `FP16`.
 F32mm => CodegenDef {
                 id: "codegen.f32mm",
                 scopes: &[Scope::User],
@@ -288,7 +299,7 @@ F32mm => CodegenDef {
                 ],
                 requires_if: &[],
             },
-    /// `SVE` `FP64` 矩阵运算，并包含 `SVE`/完整 `FP16` 的代码生成前提。
+    /// `SVE` `FP64` matrix operations, including code generation for `SVE`/complete `FP16`.
 F64mm => CodegenDef {
                 id: "codegen.f64mm",
                 scopes: &[Scope::User],
@@ -301,7 +312,8 @@ F64mm => CodegenDef {
                 ],
                 requires_if: &[],
             },
-    /// 普通 `BF16`；若同侧有效 `ISA` 含 `SVE`，还会允许 `SVE` `BF16`，须额外核验相应子能力。
+    /// Normal `BF16`. If the same-side effective `ISA` includes `SVE`, `SVE` `BF16` is also
+    /// allowed, subject to additional verification of the corresponding sub-capability.
 Bf16 => CodegenDef {
                 id: "codegen.bf16",
                 scopes: &[Scope::User],
@@ -312,7 +324,7 @@ Bf16 => CodegenDef {
                     requires: &[Capability::Svebf16],
                 }],
             },
-    /// 允许访问架构随机数寄存器。
+    /// Allow access to architecture random number registers.
 Rand => CodegenDef {
                 id: "codegen.rand",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -320,7 +332,8 @@ Rand => CodegenDef {
                 requires: &[Capability::Rng],
                 requires_if: &[],
             },
-    /// 允许 `BTI` 指令；`landing` `pad` 插桩、`ELF` 属性及 `guarded` 页映射另行配套。
+    /// Enable `BTI` instruction; landing pad instrumentation, ELF attributes, and `guarded` page
+    /// mappings to be added separately.
 Bti => CodegenDef {
                 id: "codegen.bti",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -328,7 +341,8 @@ Bti => CodegenDef {
                 requires: &[Capability::Bti],
                 requires_if: &[],
             },
-    /// 允许 `MTE` 指令，不选择 `tag` 分配策略或 `MTE3`/仅写检查等子模式。
+    /// Allow `MTE` instructions, without selecting a `tag` allocation policy or `MTE3`/write-only
+    /// checking submodes.
 Mte => CodegenDef {
                 id: "codegen.mte",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -336,7 +350,7 @@ Mte => CodegenDef {
                 requires: &[Capability::Mte],
                 requires_if: &[],
             },
-    /// 允许使用特权访问禁止指令。
+    /// Allows privileged access to disallowed instructions.
 Pan => CodegenDef {
                 id: "codegen.pan",
                 scopes: &[Scope::Kernel],
@@ -344,7 +358,7 @@ Pan => CodegenDef {
                 requires: &[Capability::Pan],
                 requires_if: &[],
             },
-    /// 允许访问 `PMUv3` 性能监控寄存器。
+    /// Allow access to `PMUv3` performance monitoring registers.
 Pmuv3 => CodegenDef {
                 id: "codegen.pmuv3",
                 scopes: &[Scope::Kernel],
@@ -352,7 +366,7 @@ Pmuv3 => CodegenDef {
                 requires: &[Capability::Pmuv3],
                 requires_if: &[],
             },
-    /// 允许访问 `RAS` 错误记录寄存器。
+    /// Allow access to the `RAS` error record registers.
 Ras => CodegenDef {
                 id: "codegen.ras",
                 scopes: &[Scope::Kernel],
@@ -372,7 +386,7 @@ impl Codegen {
             .copied()
             .filter(|&choice| {
                 let definition = choice.definition();
-                // 用户 ABI 已启用 NEON。
+                // User ABI has enabled NEON.
                 choice != Self::Neon
                     && definition.scopes.contains(&scope)
                     && definition.requires.iter().copied().all(&has)

@@ -1,4 +1,4 @@
-//! 线程硬件调试上下文的绑定及寄存器配置。
+//! Binding of thread hardware debug context and register configuration.
 
 pub use moa_uapi::{
     BreakpointAccess, BreakpointId, BreakpointSize, BreakpointSpec, BreakpointState,
@@ -9,48 +9,53 @@ use moa_uapi::{Cap, DebugContextOp, IpcBuffer, MessageInfo, Tcb};
 use super::error::{Error, Result, decode_status};
 use crate::ipc::{call0_0, call0_1, call1_1, call1_4, call2_1, call4_1, ipc_buffer};
 
-/// 将调试上下文绑定到目标线程。
+/// Bind the debug context to the target thread.
 ///
 /// # Errors
-/// 任一方已有绑定时返回对象操作错误。
+///
+/// Return an object operation error if either side already has a binding.
 ///
 /// # Safety
-/// 调用线程的 IPC buffer 须有效、已初始化且独占，调用前须结束对它的 Rust 借用。
+///
+/// The IPC buffer for the calling thread must be valid, initialized, and exclusive. A Rust borrow
+/// must be dropped prior to the call.
 #[inline]
 pub unsafe fn debug_bind(debug: Cap<DebugContext>, tcb: Cap<Tcb>) -> Result<()> {
-    // SAFETY: 调用者独占 IPC buffer，Cap0 携带目标 TCB。
+    // SAFETY: Caller owns the IPC buffer exclusively. Cap0 carries the target TCB.
     unsafe { IpcBuffer::from_ptr(ipc_buffer()).set_cap(0, tcb) };
     let info = MessageInfo::with_caps(DebugContextOp::Bind.value(), 1, 0);
-    // SAFETY: 调用者保证目标线程和调试上下文的绑定有效。
+    // SAFETY: The caller guarantees that the target thread and debugging context binding is valid.
     let (_, info, mr0) = unsafe { call0_1(debug.erase(), info) };
     decode_status!(info, mr0)
 }
 
-/// 解除调试上下文与线程的绑定。
+/// Unbind debug context from thread.
 ///
 /// # Errors
-/// 上下文未绑定时返回对象操作错误。
+///
+/// Returns an object operation error when context is not bound.
 ///
 /// # Safety
-/// 调用者须维护目标线程的调试状态。
+///
+/// The caller must maintain the debugging state of the target thread.
 #[inline]
 pub unsafe fn debug_unbind(debug: Cap<DebugContext>) -> Result<()> {
     let info = MessageInfo::new(DebugContextOp::Unbind.value(), 0);
-    // SAFETY: 调用者负责目标线程的调试状态。
+    // SAFETY: The caller is responsible for the debugging state of the target thread.
     let (_, info) = unsafe { call0_0(debug.erase(), info) };
     decode_status!(info)
 }
 
-/// 设置断点、观察点或单步，返回其 ID。
+/// Set a breakpoint, watchpoint, or step, and return its ID.
 ///
 /// # Errors
 ///
-/// 请求约束及内核错误见 [`DebugContextOp::SetBreakpoint`]。
-/// 回复缺少有效 ID 时返回 [`Error::InvalidReply`]。
+/// See [`DebugContextOp::SetBreakpoint`]. Returns [`Error::InvalidReply`]
+/// when a valid ID is missing.
 ///
 /// # Safety
 ///
-/// 同 [`debug_bind`]。
+/// Same as [`debug_bind`].
 #[inline]
 pub unsafe fn debug_set_breakpoint(
     debug: Cap<DebugContext>,
@@ -61,12 +66,12 @@ pub unsafe fn debug_set_breakpoint(
     let (_, info, mr0) = match *spec {
         BreakpointSpec::Instruction { addr } => {
             let info = MessageInfo::new(label, 2);
-            // SAFETY: 调用者保证断点操作及缓冲区绑定，参数位置遵循 UAPI。
+            // SAFETY: The caller guarantees a valid breakpoint request and a bound IPC buffer.
             unsafe { call2_1(debug, info, BreakpointType::Instruction.value(), addr) }
         },
         BreakpointSpec::Data { addr, size, access } => {
             let info = MessageInfo::new(label, 4);
-            // SAFETY: 调用者保证断点操作及缓冲区绑定，参数位置遵循 UAPI。
+            // SAFETY: The caller guarantees a valid breakpoint request and a bound IPC buffer.
             unsafe {
                 call4_1(
                     debug,
@@ -80,7 +85,8 @@ pub unsafe fn debug_set_breakpoint(
         },
         BreakpointSpec::SingleStep { count } => {
             let info = MessageInfo::new(label, 2);
-            // SAFETY: 调用者保证目标线程的调试状态，参数位置遵循 UAPI。
+            // SAFETY: The caller guarantees the target thread's debugging state, and parameter
+            // ordering follows UAPI.
             unsafe { call2_1(debug, info, BreakpointType::SingleStep.value(), count) }
         },
     };
@@ -94,44 +100,45 @@ pub unsafe fn debug_set_breakpoint(
     })
 }
 
-/// 按 ID 查询断点、观察点或单步的当前设置。
+/// Query current breakpoint, watchpoint, or step settings by ID.
 ///
 /// # Errors
 ///
-/// 返回内核错误、短回复或字段编码错误。
+/// Return kernel error, short reply, or field encoding error.
 ///
 /// # Safety
 ///
-/// 同 [`debug_bind`]。
+/// Same as [`debug_bind`].
 #[inline]
 pub unsafe fn debug_get_breakpoint(
     debug: Cap<DebugContext>,
     id: BreakpointId,
 ) -> Result<BreakpointState> {
     let info = MessageInfo::new(DebugContextOp::GetBreakpoint.value(), 1);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call1_4(debug.erase(), info, id.value()) };
     decode_status!(info, mr0 => {
         breakpoint_result(info.nr_mrs(), &[mr0, mr1, mr2, mr3], || {
-            // SAFETY: 已确认成功回复的 MR4 有效，调用者保证缓冲区可读。
+            // SAFETY: MR4 is confirmed to be valid with successful reply. The caller guarantees the
+            // buffer is readable.
             unsafe { (*ipc_buffer()).mr(4) }
         })
     })
 }
 
-/// 停用并清除指定的断点、观察点或单步。
+/// Disable and clear a specified breakpoint, watchpoint, or step.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`DebugContextOp::UnsetBreakpoint`]。
+/// See [`DebugContextOp::UnsetBreakpoint`].
 ///
 /// # Safety
 ///
-/// 同 [`debug_set_breakpoint`]。
+/// Same as [`debug_set_breakpoint`].
 #[inline]
 pub unsafe fn debug_unset_breakpoint(debug: Cap<DebugContext>, id: BreakpointId) -> Result<()> {
     let info = MessageInfo::new(DebugContextOp::UnsetBreakpoint.value(), 1);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    // SAFETY: The caller guarantees that the target supports this ABI operation.
     let (_, info, mr0) = unsafe { call1_1(debug.erase(), info, id.value()) };
     decode_status!(info, mr0)
 }

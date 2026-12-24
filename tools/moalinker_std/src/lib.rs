@@ -1,8 +1,9 @@
-//! 用户程序的静态 ELF 链接支持。
+//! Static ELF linking support for user programs.
 //!
-//! 在用户程序的 `build.rs` 中调用 [`genlinker`]，编译参数由构建命令提供。
-//! 加载者按 `PT_LOAD` 装载并清零 `p_filesz` 到 `p_memsz` 的尾部，
-//! 按 `PT_GNU_STACK` 提供初始栈。内核启动根任务时，初始 SP 和 `x0` 指向启动信息。
+//! Call [`genlinker`] in the user program's `build.rs`, with build arguments provided by the build
+//! command. Load each `PT_LOAD` segment and zero the tail from `p_filesz` to `p_memsz`. The initial
+//! stack follows `PT_GNU_STACK`. When the kernel starts the root task, SP and `x0` both point to
+//! the boot information.
 
 use std::io::{self, Error};
 use std::path::PathBuf;
@@ -11,16 +12,19 @@ use std::{env, fs};
 use moa_boot::{ROOT_TASK_STACK_SIZE, USER_LINK_BASE, USER_STACK_TOP};
 use moa_sizes::Sizes;
 
-/// 生成用户链接脚本并传入脚本路径。
+/// Generate the user program's linker script and pass its path to the linker.
 ///
-/// 仅为 `aarch64-unknown-none` 生成脚本。
-/// 从 [`USER_LINK_BASE`] 链接，按 4 KiB 分隔读写执行权限。
-/// TLS 模板只读映射，线程实例由运行库或线程创建者提供存储。
-/// 构造与析构表保留在只读段，按数字优先级排序，无后缀的条目排在最后。
+/// Generate the script only for `aarch64-unknown-none`.
+/// Link at [`USER_LINK_BASE`] and separate regions with different access permissions on 4 KiB
+/// boundaries.
+/// Map the TLS template read-only. The runtime or thread creator supplies storage for each thread's
+/// instance.
+/// Keep constructor and destructor tables in the read-only segment. Sort entries by numeric
+/// priority, placing entries without a suffix last.
 ///
 /// # Errors
 ///
-/// 缺少 `OUT_DIR` 或写入链接脚本失败时返回错误。
+/// Returns an error if `OUT_DIR` is missing or if writing the linker script fails.
 pub fn genlinker() -> io::Result<()> {
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
@@ -326,8 +330,9 @@ mod tests {
                 let instructions = bytes_at(elf, find(symbols, &format!("{name}_offset")), 8, 5);
                 let high = u32::from_le_bytes(instructions[..4].try_into().unwrap());
                 let low = u32::from_le_bytes(instructions[4..].try_into().unwrap());
-                // 解码链接后指令中的 TPREL 偏移，核对 ABI 头部与模板内偏移。
-                // 链接器可将高位立即数为零的 ADD 松弛为 NOP。
+                // Decode TPREL offset in linked instruction, verify ABI header against offset in
+                // template.
+                // The linker can relax an ADD instruction with a zero high immediate to a NOP.
                 let high_offset = if high == 0xd503_201f {
                     0
                 } else {

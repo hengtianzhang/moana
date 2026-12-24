@@ -1,4 +1,4 @@
-//! ITS 表内存分配和基址寄存器。
+//! ITS table memory allocation and base register.
 
 use core::ptr;
 
@@ -40,7 +40,8 @@ impl<'a> TableRam<'a> {
             "out of ITS table RAM ({bytes:#x} bytes, alignment {align:#x})"
         );
         self.next = end;
-        // SAFETY: 新分配的专用内存由加载器独占，且保持恒等映射。
+        // SAFETY: The newly allocated dedicated memory is exclusively owned by the loader and
+        // maintained with identity mapping.
         unsafe { ptr::write_bytes(start as *mut u8, 0, usize::try_from(bytes).unwrap()) };
         start
     }
@@ -56,7 +57,7 @@ pub(super) struct Baser {
 
 impl Baser {
     pub(super) unsafe fn probe(register: usize) -> Self {
-        // SAFETY: ITS 已静止，BASER 可写。
+        // SAFETY: ITS is frozen, BASER is writable.
         let value = unsafe {
             let descriptor = readq_relaxed(register) & BASER_READ_ONLY;
             writeq_relaxed(register, descriptor | 2 << 8);
@@ -87,7 +88,7 @@ impl Baser {
     ) {
         let per_page = self.page_bytes / self.entry_bytes;
         let direct_pages = entries.div_ceil(per_page);
-        // SAFETY: ITS 已静止，保留的表页仅由加载器写入。
+        // SAFETY: ITS is idle. The retained page tables are written only by the loader.
         unsafe {
             let indirect = device_table
                 && direct_pages > 1
@@ -117,7 +118,7 @@ impl Baser {
     }
 
     unsafe fn has_indirect(&self) -> bool {
-        // SAFETY: BASER 未生效，可探测 Indirect 位。
+        // SAFETY: BASER not taking effect. Indirect bit can be detected.
         unsafe {
             writeq_relaxed(self.register, self.descriptor | INDIRECT | self.page_field << 8);
             readq_relaxed(self.register) & INDIRECT != 0
@@ -134,7 +135,8 @@ impl Baser {
         for id in ids {
             let page = u64::from(id) / per_page;
             let entry = (base + page * L1_ENTRY_BYTES) as *mut u64;
-            // SAFETY: 该设备编号已计入一级表长度。硬件尚未访问这些页。
+            // SAFETY: The device number has been accounted for in the primary table length. The
+            // hardware has not yet accessed these pages.
             unsafe {
                 if entry.read() == 0 {
                     let leaf = ram.allocate(self.page_bytes, self.page_bytes, 1 << 52);
@@ -146,9 +148,10 @@ impl Baser {
     }
 }
 
-/// 写表基址并核对读回的布局和内存属性。
+/// Write table base address and verify the layout and memory attributes read back.
 pub(super) unsafe fn program_base(register: usize, value: u64, attributes: u64, inner_shift: u32) {
-    // SAFETY: 调用者保证表寄存器可写且对应的硬件表已经发布。
+    // SAFETY: The caller guarantees that the table register is writable and the corresponding
+    // hardware table has been published.
     unsafe {
         let inner = 1 << inner_shift;
         writeq_relaxed(register, value | inner);

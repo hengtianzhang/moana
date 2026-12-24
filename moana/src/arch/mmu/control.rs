@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核的地址翻译控制。
+//! Address translation control for this core.
 
 use moa_boot::TCR_EPD0;
 use moa_uapi::PhysAddr;
@@ -9,32 +9,37 @@ use crate::config::KernelConfig;
 
 const TCR_AS: u64 = 1 << 36;
 
-/// 返回用户态时沿用当前地址空间。实际 `TTBR0` 值的 `CnP` 位为零，最低位可用作标记。
+/// When returning to user space, retain the current address space. The actual `TTBR0` value has the
+/// `CnP` bit set to zero, with the least significant bit available for marking.
 pub(crate) const KEEP_VSPACE: u64 = 1;
 
-/// 组合根表物理地址与本核的地址空间标识。
+/// Combine the physical address of the root table with this core's address space identifier.
 pub(crate) const fn mmu_value(root: PhysAddr, asid: u16) -> u64 {
     root.value() | ((asid as u64) << 48)
 }
 
-/// 根据本核当前的翻译配置生成启用低地址遍历后的 `TCR_EL1` 值。
+/// Generate the `TCR_EL1` value after enabling low-address traversal based on the current
+/// translation configuration of this core.
 #[inline(always)]
 pub(crate) fn root_tcr<C: KernelConfig>() -> u64 {
     let asid = const { if C::ASID_BITS == 16 { TCR_AS } else { 0 } };
     (regs::tcr_el1() & !(TCR_EPD0 | TCR_AS)) | asid
 }
 
-/// 启用首个用户空间的低地址翻译，使用本核首个用户 ASID。
+/// Enable the first user-space low-address translation using this core's first user ASID.
 ///
 /// # Safety
-/// 调用方须保证当前处于 EL1h，异常屏蔽，低地址翻译已停用并完成失效，
-/// pgd 指向已完整构建、在任务运行期间有效的页表。
+///
+/// The caller must ensure that the current state is `EL1h`, exceptions are masked, low-address
+/// translation is disabled and has completed invalidation, and the pgd points to a complete, fully
+/// constructed page table that is valid during task execution.
 #[moa_sec_macros::init]
 pub(crate) unsafe fn install_root_mmu<C: KernelConfig>(pgd: PhysAddr) {
     let tcr = root_tcr::<C>();
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: ASID 1 尚未使用，高地址栈和异常向量由 TTBR1 映射。
+            // SAFETY: ASID 1 is not in use. The high-address stack and exception
+            // vectors are mapped by TTBR1.
             unsafe {
                 core::arch::asm!(
                     "dsb ishst",
@@ -55,18 +60,23 @@ pub(crate) unsafe fn install_root_mmu<C: KernelConfig>(pgd: PhysAddr) {
     }
 }
 
-/// 经 TTBR0 恒等映射切换本核的 TTBR1，回到高地址后停用并清空 TTBR0。
+/// Switch this core's TTBR1 via TTBR0 identity mapping, then disable and clear TTBR0 upon
+/// returning to high address.
 ///
 /// # Safety
-/// 须在屏蔽异常的 EL1 调用。offset 是内核镜像的 VA 减 PA，TTBR0 允许执行本函数。
-/// pgd 是已填充的 4 KiB 对齐根表，在高地址覆盖当前代码、栈与异常向量。
+///
+/// Must make EL1 calls with exception masking. offset is the VA minus PA of the kernel image, and
+/// TTBR0 permits execution of this function.
+/// Pgd is a filled 4 KiB-aligned root table that covers high addresses, overriding the current
+/// code, stack, and exception vectors.
 #[moa_sec_macros::init]
 pub(crate) unsafe fn install_kernel_mmu(pgd: PhysAddr, offset: u64) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use moa_boot::TCR_EPD1;
 
-            // SAFETY: 暂停高地址遍历期间仅在恒等映射中取指，不使用栈或高地址数据。
+            // SAFETY: During pausing of high-address traversal, fetch only from identity mapping,
+            // without using stack or high-address data.
             unsafe {
                 core::arch::asm!(
                     "adr {addr}, 2f",
@@ -90,7 +100,8 @@ pub(crate) unsafe fn install_kernel_mmu(pgd: PhysAddr, offset: u64) {
                     "add {addr}, {addr}, {offset}",
                     "br {addr}",
                     "3:",
-                    // 已在新 TTBR1 中取指。先禁止低地址遍历，再清除本核缓存的恒等映射。
+                    // Taking a instruction from new TTBR1. First disable low-address traversal,
+                    // then invalidate this core's cache of identity mapping.
                     "orr {tcr}, {tcr}, #{EPD0}",
                     "msr tcr_el1, {tcr}",
                     "isb",
@@ -115,11 +126,13 @@ pub(crate) unsafe fn install_kernel_mmu(pgd: PhysAddr, offset: u64) {
     }
 }
 
-/// 切换到已登记的 ASID 和根表，随后通过该地址空间翻译用户 VA。
+/// Switch to the registered ASID and root table, then translate the user VA
+/// within that address space.
 pub(crate) unsafe fn switch_mmu(mmu: u64) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 调用方屏蔽异常并保活页表，内核代码和栈始终位于 TTBR1。
+            // SAFETY: The caller masks exceptions and keeps the page tables alive. Kernel code and
+            // the stack stay mapped through TTBR1.
             unsafe { core::arch::asm!("msr ttbr0_el1, {}", "isb", in(reg) mmu, options(nostack)) };
         },
         _ => {
@@ -129,7 +142,8 @@ pub(crate) unsafe fn switch_mmu(mmu: u64) {
     }
 }
 
-/// 将本核刚写入的用户页表项发布给遍历器，执行上下文由返回 EL0 同步。
+/// Publish the user page table entry just written by this core to the traverser. Execution context
+/// is returned to EL0 synchronization.
 pub(crate) fn pte_sync() {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
@@ -139,7 +153,7 @@ pub(crate) fn pte_sync() {
     }
 }
 
-/// 清零一张由本核独占的 4 KiB 对齐普通内存页。
+/// Zero out a 4 KiB-aligned regular memory page exclusively owned by this core.
 pub(crate) unsafe fn clear_page(page: *mut u8) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
@@ -152,13 +166,15 @@ pub(crate) unsafe fn clear_page(page: *mut u8) {
             const DCZID_BS_MASK: u64 = 0xf;
 
             let dczid: u64;
-            // SAFETY: DCZID 报告本核允许的清零块大小，DZP 为一时改用普通写入。
+            // SAFETY: DCZID reports the clear-zero block size allowed for this core. DZP switches
+            // to regular write.
             unsafe {
                 asm!("mrs {}, dczid_el0", out(reg) dczid, options(nomem, nostack, preserves_flags));
             }
             let step = 4usize << (dczid & DCZID_BS_MASK);
             if dczid & DCZID_DZP == 0 && step <= usize::SZ_4K {
-                // SAFETY: 页首按 4 KiB 对齐。步长整除页大小，每轮清两块，整页块只清一次。
+                // SAFETY: Page header is aligned to 4 KiB. Step size divides evenly by page size.
+                // Two blocks are cleared per iteration, and each full-page block is cleared once.
                 unsafe {
                     asm!(
                         "cmp {step}, #{PAGE_BYTES}",
@@ -179,7 +195,7 @@ pub(crate) unsafe fn clear_page(page: *mut u8) {
                     );
                 }
             } else {
-                // SAFETY: 调用方保证整页均可写。
+                // SAFETY: The caller guarantees that the entire page is writable.
                 unsafe { ptr::write_bytes(page, 0, usize::SZ_4K) };
             }
         },

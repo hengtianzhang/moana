@@ -1,40 +1,38 @@
-//! 2 的幂对齐与取整原语
+//! Power-of-two alignment and integer logarithms.
 //!
-//! 集中提供全仓使用的 [`align_up`]、[`align_down`]、[`is_aligned`]、
-//! [`ceil_log2`] 与 [`floor_log2`]。
-//! 所有函数对实现了 [`Uint`] 的无符号整数泛型，且均为 `const fn`。
-//! 对齐函数用位掩码实现，`align` 为运行时值时也不引入除法。
+//! All operations are constant functions over unsigned integers implementing [`Uint`]. Alignment
+//! uses bit masks even when the alignment is known only at runtime.
 //!
-//! # 前置条件
+//! # Preconditions
 //!
-//! 对齐函数的 `align` 必须是非零的 2 的幂，且与 `value` 同类型。
-//! 此处不检查该条件，违反条件时结果没有意义。
-//! 来自外部输入的 `align` 须由调用方先校验。
+//! Pass a nonzero power of two for `align`, of the same type as `value`. The functions assume this
+//! property. Check external inputs before use and allow for overflow when rounding up.
 
 #![no_std]
 #![feature(const_trait_impl)]
 
-/// 可用于本 crate 原语的无符号整数类型。
+/// An unsigned integer type supported by this crate.
 ///
-/// 已为全部无符号原生整数实现；该 trait 已封闭，外部不能实现，也不能调用其内部方法。
+/// All primitive unsigned integers implement this sealed trait. Other crates can neither implement
+/// it nor call its internal methods.
 pub const trait Uint: [const] sealed::Sealed {}
 
 mod sealed {
-    /// 各原语的按类型实现；位于私有模块，外部无法命名与调用。
+    /// Per-type implementations in a private module. External code cannot name or call them.
     pub const trait Sealed: Copy {
-        /// 见 [`crate::align_up`]。
+        /// See [`crate::align_up`].
         fn align_up(self, align: Self) -> Self;
 
-        /// 见 [`crate::align_down`]。
+        /// See [`crate::align_down`].
         fn align_down(self, align: Self) -> Self;
 
-        /// 见 [`crate::is_aligned`]。
+        /// See [`crate::is_aligned`].
         fn is_aligned(self, align: Self) -> bool;
 
-        /// 见 [`crate::ceil_log2`]。
+        /// See [`crate::ceil_log2`].
         fn ceil_log2(self) -> u32;
 
-        /// 见 [`crate::floor_log2`]。
+        /// See [`crate::floor_log2`].
         fn floor_log2(self) -> u32;
     }
 }
@@ -59,13 +57,15 @@ macro_rules! impl_uint {
 
             #[inline(always)]
             fn ceil_log2(self) -> u32 {
-                // `n - 1` 的有效位数即 `⌈log₂ n⌉`；饱和减法让 0 与 1 同归 0，无需分支。
+                // The bit length of `n - 1` is `⌈log₂ n⌉`. Saturating subtraction handles 0 and 1
+                // without branching.
                 self.saturating_sub(1).bit_width()
             }
 
             #[inline(always)]
             fn floor_log2(self) -> u32 {
-                // 有效位数减一即 `⌊log₂ n⌋`；饱和减法让 0 与 1 同归 0。
+                // The bit length minus one gives `⌊log₂ n⌋`. Saturating
+                // subtraction maps both 0 and 1 to 0.
                 self.bit_width().saturating_sub(1)
             }
         }
@@ -76,49 +76,55 @@ macro_rules! impl_uint {
 
 impl_uint!(u8, u16, u32, u64, u128, usize);
 
-/// 把 `value` 向上对齐到 `align` 的倍数。
+/// Round `value` up to a multiple of `align`.
 ///
-/// `align` 须为非零的 2 的幂，且 `value + (align - 1)` 不得超出 `T` 的范围。
-/// 超出时，启用溢出检查的构建会 panic，未启用时回绕成错误的小值；
-/// 来自外部输入的值须由调用方先校验范围。
+/// `align` must be a non-zero power of two, and `value + (align - 1)` must not exceed the range of
+/// `T`.
+/// On overflow, builds with overflow checking will panic. Those without will wrap to a smaller
+/// erroneous value. Values from external input must be validated for range by the caller.
 #[must_use]
 #[inline(always)]
 pub const fn align_up<T: [const] Uint>(value: T, align: T) -> T {
     T::align_up(value, align)
 }
 
-/// 把 `value` 向下对齐到 `align` 的倍数。结果不大于 `value`，总能表示，因此没有 checked 版本。
+/// Align `value` down to a multiple of `align`. The result is less than or equal to `value`, and is
+/// always representable, so a checked version is not needed.
 ///
-/// `align` 须为非零的 2 的幂。
+/// `align` must be a non-zero power of 2.
 #[must_use]
 #[inline(always)]
 pub const fn align_down<T: [const] Uint>(value: T, align: T) -> T {
     T::align_down(value, align)
 }
 
-/// `value` 是否为 `align` 的倍数。
+/// Is `value` a multiple of `align`?
 ///
-/// `align` 须为非零的 2 的幂。计数整除或除数不是 2 的幂时，应使用 `is_multiple_of`。
+/// `align` must be a nonzero power of two. Use `is_multiple_of` for general divisibility tests or
+/// divisors that are not powers of two.
 #[must_use]
 #[inline(always)]
 pub const fn is_aligned<T: [const] Uint>(value: T, align: T) -> bool {
     T::is_aligned(value, align)
 }
 
-/// 向上取整的以 2 为底对数：返回满足 `(1 << k) >= n` 的最小 `k`，即 `⌈log₂ n⌉`。
+/// Ceiling of the base-2 logarithm: returns the smallest `k` such that
+/// `(1 << k) >= n`, i.e., `⌈log₂ n⌉`.
 ///
-/// 约定 `n == 0` 与 `n == 1` 均返回 `0`。`n` 大于 `T` 最高位的值时返回 `T::BITS`，
-/// 此时 `1 << k` 会溢出，调用方须先与自身上限比较再移位。buddy 分配以页数为 `n` 求块阶。
+/// Both `n == 0` and `n == 1` return `0`. If `n` exceeds the highest power of two in `T`, the
+/// result is `T::BITS` and `1 << k` would overflow. Check the upper bound before shifting. A buddy
+/// allocator can use the page count as `n` to compute the block order.
 #[must_use]
 #[inline(always)]
 pub const fn ceil_log2<T: [const] Uint>(n: T) -> u32 {
     T::ceil_log2(n)
 }
 
-/// 向下取整的以 2 为底对数，即 `⌊log₂ n⌋`。
+/// Floor of the base-2 logarithm, i.e. `⌊log₂ n⌋`.
 ///
-/// `n > 0` 时返回满足 `(1 << k) <= n` 的最大 `k`；约定 `n == 0` 时返回 `0`。
-/// 结果始终小于 `T::BITS`。
+/// Return the largest `k` such that `(1 << k) <= n` when `n > 0`. By convention, return `0` when
+/// `n == 0`.
+/// The result is always less than `T::BITS`.
 #[must_use]
 #[inline(always)]
 pub const fn floor_log2<T: [const] Uint>(n: T) -> u32 {

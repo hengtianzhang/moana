@@ -1,6 +1,6 @@
-//! 演示未注册自定义回调时的默认 panic 行为。
+//! Trigger a worker panic with the default handler.
 //!
-//! 工作线程触发 panic，根线程从故障端点收到取指故障。
+//! The root thread receives an instruction fetch fault at the fault injection site.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -27,7 +27,8 @@ fn main() {
 }
 
 fn demonstrate() {
-    // SAFETY: 根任务的启动参数指向有效的 RootBootInfo 及其内存尾表。
+    // SAFETY: The startup parameters for the root task point to a valid RootBootInfo and
+    // its memory trailing table.
     let memory = unsafe { boot_info().memory() };
     let ram = memory
         .iter()
@@ -39,7 +40,7 @@ fn demonstrate() {
     let mut retype = |kind, size| {
         let slot = next_slot;
         next_slot += 1;
-        // SAFETY: 根线程独占源 Untyped 和运行时分配之后的空槽。
+        // SAFETY: Root thread exclusively owns the untyped and runtime-allocated empty slot.
         unsafe { cap::untyped_retype(Cap::from(ram.slot), kind, size, &cnode, slot, 1, 0) }
             .unwrap_or_else(|error| panic!("allocate {kind:?}: {error}"));
         slot
@@ -51,8 +52,10 @@ fn demonstrate() {
     let fp = Cap::from(retype(ObjectType::FpContext, 0));
     let timeslice = millis(1);
 
-    // SAFETY: 工作线程独占静态栈、调度上下文和浮点上下文。
-    // 根线程持有配置所需的能力，并使用运行时已经设置的 IPC buffer 接收故障。
+    // SAFETY: Worker thread exclusively owns the static stack, scheduling context, and
+    // floating-point context.
+    // The root thread holds the capability required for configuration and uses the IPC buffer
+    // already set up by the runtime to receive faults.
     let (_, fault) = unsafe {
         let stack_top = (&raw mut WORKER_STACK.0).addr() + usize::SZ_4K;
         cap::tcb_configure(worker, &TcbConfig {
@@ -66,7 +69,8 @@ fn demonstrate() {
             arg0: 0,
         })
         .expect("configure panic worker");
-        // 先安装故障端点，默认 panic 的取指故障由根线程接收。
+        // Install fault endpoints by default. Fetch faults causing panic are
+        // received by the root thread.
         cap::tcb_set_fault_endpoint(worker, endpoint).expect("set worker fault endpoint");
         cap::sched_control_configure(
             Cap::from(InitialCap::SchedControl.value()),
@@ -93,7 +97,8 @@ fn demonstrate() {
         panic!("expected an instruction fault, received {fault:?}");
     };
     assert_eq!((*pc, *address), (DEFAULT_PANIC_ADDRESS, DEFAULT_PANIC_ADDRESS));
-    // SAFETY: 根线程收到工作线程的故障，挂起该线程并结束回复关系。
+    // SAFETY: The root thread receives a failure from a worker thread, suspends the thread, and
+    // terminates the reply relationship.
     unsafe { cap::tcb_suspend(worker) }.expect("stop faulted worker");
     qruntime::println!(
         "  Root caught an instruction fetch at unmapped {address:#x} and stopped the worker"

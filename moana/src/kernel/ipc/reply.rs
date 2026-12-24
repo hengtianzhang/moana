@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 建立、完成和取消 Reply 关系，并管理当前调用链的 SC 交接。
+//! Establish, complete, and cancel Reply relationships, and manage SC handoff
+//! within the current call chain.
 
 use core::ptr;
 
@@ -20,7 +21,8 @@ impl KernelState {
         donate: bool,
         rights: CapRights,
     ) {
-        // SAFETY: 双方线程和可选 Reply 均有效，发送方已离开等待队列。
+        // SAFETY: Both sender and optional Reply are valid, and the sender
+        // has left the waiting queue.
         unsafe {
             let needs_reply = call || (*sender).fault.is_pending();
             let can_reply = needs_reply && !reply.is_null() && rights.allows_reply_chain();
@@ -55,7 +57,8 @@ impl KernelState {
         rights: CapRights,
         extra: Option<&ResolvedExtraCaps>,
     ) {
-        // SAFETY: cap 已被检查为有效 Reply 能力，其调用链由本核独占维护。
+        // SAFETY: The cap has been verified as a valid reply capability. Its call chain is
+        // exclusively maintained by this core.
         unsafe {
             let receiver = (*reply).thread;
             if receiver.is_null() || (*receiver).state != ThreadState::WaitReply {
@@ -78,7 +81,8 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn cancel_reply(&mut self, reply: *mut Reply, return_sc: bool) {
-        // SAFETY: Reply、关联线程及双向 SC 链链接均为内核维护的有效对象。
+        // SAFETY: Reply, associated threads, and bidirectional SC chain links are all
+        // kernel-managed valid objects.
         unsafe {
             let thread = (*reply).thread;
             if thread.is_null() {
@@ -92,9 +96,10 @@ impl KernelState {
         }
     }
 
-    /// 解除 Reply 绑定和 SC 链链接，由调用方决定线程的最终状态。
+    /// Unbind the Reply and SC link, and let the caller determine the final state of the thread.
     unsafe fn detach_reply(&mut self, reply: *mut Reply, thread: *mut Tcb, return_sc: bool) {
-        // SAFETY: reply 正与 thread 互相绑定，全链由本核独占。
+        // SAFETY: Reply is mutually bound with thread, and the entire chain is
+        // exclusively owned by this core.
         unsafe {
             let sc = Reply::unlink(reply, return_sc);
             if return_sc && !sc.is_null() && (*thread).sc.is_null() {
@@ -132,7 +137,8 @@ mod tests {
         let mut server = Tcb::new();
         let mut endpoint = Endpoint::new();
         let mut reply = Reply::new();
-        // SAFETY: 测试独占两条线程、端点和回复对象，对象地址保持稳定。
+        // SAFETY: Test exclusive two threads, endpoints, and reply objects
+        // with stable object addresses.
         unsafe {
             kernel.receive_ipc::<TestBoard>(
                 &raw mut server,
@@ -189,7 +195,8 @@ mod tests {
         let mut inner = Reply::new();
         let mut refills = [Refill::EMPTY; 2];
         let mut kernel = KernelState::test_storage();
-        // SAFETY: 所有线程、Reply、SC 和数组在整个测试期间独占且地址稳定。
+        // SAFETY: All threads, Reply, SC, and arrays are exclusively held and address-stable
+        // throughout the test period.
         unsafe {
             let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
             let sc_ptr = ptr::from_mut(&mut sc);

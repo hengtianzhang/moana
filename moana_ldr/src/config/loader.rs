@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 加载器板型配置及其通用校验。
+//! Board configuration and validation for the loader.
 
 use moa_boot::{BootConfig, validate_boot_config};
 use moa_uapi::PhysRange;
@@ -10,62 +10,71 @@ use super::its::{self, ItsConfig};
 use super::memory::{BootResourceRam, LoaderLayout};
 use super::serial::SerialConfig;
 
-/// 由加载器二进制程序实现的静态配置。
+/// Static configuration implemented by the loader binary program.
 ///
-/// 加载器从 [`Self::SERIAL`] 和 [`BootConfig::IRQCHIP`] 推导设备寄存器区间，
-/// 这些区间须与 [`Self::LOADER_RAM`] 互不重叠。设备窗口使用 [`BootConfig::PHYS_BASE`]，
-/// 以 Device 属性映射到 RAM 恒等映射之后。1 GiB 块可能覆盖区间边缘的空洞，
-/// 设备须经 Device 虚拟地址访问。
+/// The loader derives device register ranges from [`Self::SERIAL`] and [`BootConfig::IRQCHIP`].
+/// These ranges must not overlap [`Self::LOADER_RAM`]. The device window uses
+/// [`BootConfig::PHYS_BASE`] and maps registers with Device attributes after the identity mapping
+/// of RAM. A 1 GiB block may cover gaps at range boundaries. Access devices through their Device
+/// virtual addresses.
 pub trait LoaderConfig: BootConfig {
-    /// 启动日志使用的板型名称，由加载器二进制程序指定。
+    /// Board type name used for boot logs, specified by the loader binary.
     const BOARDNAME: &'static str;
 
-    /// 每个启动核一条，须包含启动主核。表项下标是逻辑 CPU 编号。
-    /// 使用 `GICv3` 时，表项下标须与 [`BootConfig::IRQCHIP`] 的重分发器一致。
-    /// 每条配置同时指定该核的调度域数量和分配给它的 SPI。
-    /// 各核的私有 RAM 区间不得重叠。
-    /// 每个 SPI `INTID` 在整个表中最多出现一次。
-    /// 加载器的完整运行区间须位于启动主核的私有 RAM 内，交接时序见 [`moa_boot`]。
+    /// One entry per booted core, including the primary core. Each index is a logical CPU ID.
+    /// On `GICv3`, indices must match the redistributors in [`BootConfig::IRQCHIP`].
+    /// Each configuration specifies the number of scheduling domains for the core and the SPI
+    /// assigned to it.
+    /// The private RAM region for each core must not overlap.
+    /// Each SPI `INTID` appears at most once throughout the table.
+    /// The loader's entire runtime range must lie in the primary core's private RAM. See
+    /// [`moa_boot`] for handoff ordering.
     const CPU_MAP: &'static [CpuMapEntry];
 
-    /// 所有启动核的内核共同使用的物理 RAM，可包含多个不连续区间。
-    /// 各区间须由 [`Self::LOADER_RAM`] 完整覆盖，且与私有 RAM 互不重叠。
+    /// Physical RAM shared by the kernels on all boot cores. The regions can be disjoint. Each
+    /// region must be completely covered by [`Self::LOADER_RAM`], and must not
+    /// overlap with private RAM.
     const SHARED_RAM: &'static [PhysRange];
 
-    /// 板型提供的全部物理 RAM，可包含多个不连续区间。
-    /// 须覆盖各核的私有 RAM、[`Self::SHARED_RAM`] 和 [`BootResourceRam::ram`]。
-    /// 加载器按 Normal 内存属性建立恒等映射。
+    /// All physical RAM provided by the board, possibly in disjoint regions.
+    /// Must cover the private RAM of each core, [`Self::SHARED_RAM`], and [`BootResourceRam::ram`].
+    /// The loader establishes an identity mapping with Normal memory attributes.
     const LOADER_RAM: &'static [PhysRange];
 
-    /// 加载器分配页表的物理 RAM，宜选在启动主核私有 RAM 的低地址处。
-    /// 区间须位于启动主核的私有 RAM 内，按页对齐，并与加载器映像分开。
+    /// Physical RAM for loader page tables. Prefer low addresses in the primary core's private RAM.
+    /// The range must be page-aligned, within the primary core's private RAM and
+    /// disjoint from the loader image.
     const LOADER_ALLOC_RAM: PhysRange;
 
-    /// 常驻启动资源区。
+    /// Resident startup resource area.
     const BOOT_RESOURCES: BootResourceRam = BootResourceRam::NONE;
 
-    /// 早期串口的硬件配置。
-    /// 主核在 [`Self::early_init`] 返回后初始化串口，届时电源、时钟和引脚须已就绪。
+    /// Early UART hardware configuration.
+    /// The primary core initializes the serial port after [`Self::early_init`] returns. Power,
+    /// clocks and pins must be ready by then.
     const SERIAL: SerialConfig;
 
-    /// ITS 拓扑和静态 MSI 路由。
-    /// 硬件表从 [`Self::BOOT_RESOURCES`] 分配。
+    /// ITS topology and static MSI routing.
+    /// Hardware tables are allocated from [`Self::BOOT_RESOURCES`].
     const ITS: ItsConfig = ItsConfig::NONE;
 
-    /// 主核在串口和中断控制器的 MMIO 映射建立后、设备初始化前执行一次。
-    /// 调用时本地 IRQ 已屏蔽，钩子执行期间须保持屏蔽。
+    /// Runs once on the primary core after mapping the serial port and interrupt controller MMIO
+    /// but before initializing those devices.
+    /// On entry, the local IRQ is masked. The hook must maintain this mask during execution.
     fn early_init() {}
 
-    /// 主核在所有从核上线、配置 SPI 路由并解除本核异常屏蔽后执行一次。
-    /// 此钩子可与从核的 [`Self::secondary_init`] 并行执行。
+    /// Runs once on the primary core after all secondary cores come online, SPI routes are
+    /// configured and local exceptions are unmasked.
+    /// This hook may run concurrently with [`Self::secondary_init`] on secondary cores.
     fn late_init() {}
 
-    /// 各从核在本地中断接口初始化、解除异常屏蔽并发布上线状态后执行一次。
-    /// 多个从核可并发执行此钩子，主核可以同时配置 SPI 路由。
+    /// Runs once on each secondary core after it initializes its local interrupt interface, unmasks
+    /// exceptions and publishes its online status. Multiple secondary cores can run this hook
+    /// concurrently while the primary core configures SPI routing.
     fn secondary_init() {}
 }
 
-/// 由 `runtime_ldr` 在绑定板型时校验静态配置。
+/// Verified static configuration by `runtime_ldr` during board type binding.
 #[doc(hidden)]
 pub const fn __validate<C: LoaderConfig>() {
     validate_boot_config::<C>();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 加载器与内核镜像共用的配置契约。
+//! Configuration contract shared by the loader and kernel image.
 
 use moa_cpucap::CpuCap;
 use moa_sizes::Sizes;
@@ -7,68 +7,77 @@ use moa_uapi::PhysAddr;
 
 use crate::{IrqchipConfig, KernelBootStatus, PUD_SIZE, PsciConduit, Result};
 
-/// `moatargets` 为启动镜像提供的编译期配置。
+/// `moatargets` is a compile-time configuration provided to the startup image.
 ///
-/// 内核按核心组取值。跨核心组执行的加载器按执行核取地址位宽、缓存行和步长的最小值，
-/// I-cache 的 PIPT 属性和 CPU 能力取执行核的交集。
+/// The kernel takes values per core group. For loaders across core groups, the address bit width,
+/// cache line size, and stride are taken as the minimum over the executing core. The I-cache's PIPT
+/// attribute and CPU capability are taken as the intersection with the executing core's values.
 pub trait BootConfig {
-    /// 板型 RAM 和 MMIO 共用的物理基址，须按 1 GiB 对齐且不高于任何使用区间的起点。
+    /// The board RAM and MMIO share a physical base address, which must be aligned to 1 GiB and not
+    /// exceed the start of any used region.
     const PHYS_BASE: PhysAddr;
 
-    /// 输出物理地址位宽。
+    /// Output the width of physical address bits.
     const PA_BITS: u8;
 
-    /// `TTBR0` 和 `TTBR1` 的虚拟地址位宽。
+    /// The virtual address width for `TTBR0` and `TTBR1`.
     const VA_BITS: u8;
 
-    /// 系统计数器频率，单位为 Hz，须与本核 `CNTFRQ_EL0` 的非零 32 位值一致。
+    /// The system counter frequency in Hz must match the non-zero 32-bit value of the current
+    /// core's `CNTFRQ_EL0`.
     const COUNTER_FREQUENCY_HZ: u32;
 
-    /// 平台指定的 PSCI 调用通道，固件版本须至少为 0.2。
+    /// The platform-specified PSCI call channel. Firmware version must be at least 0.2.
     const PSCI_CONDUIT: PsciConduit;
 
-    /// 额外的 `DMA` 缓存隔离对齐，单位为字节；`0` 表示无需额外对齐。
-    /// 非零值须为 4 至 4096 字节的 2 的幂，并覆盖设备路径上的缓存行及写回粒度。
+    /// Additional DMA cache isolation alignment, in bytes; `0` indicates no additional alignment.
+    /// Non-zero values must be 2's powers between 4 and 4096 bytes, and must cover cache line and
+    /// write-back granularity on the device path.
     const DMA_CACHE_ALIGNMENT: usize;
 
-    /// `ASID` 的配置位宽，取 8 或 16，且不得超过组内任一核心支持的位宽。
+    /// The `ASID` configuration bit width is set to 8 or 16, and must not exceed the width
+    /// supported by any core within the group.
     const ASID_BITS: u8;
 
-    /// 执行核 `CTR_EL0.IminLine` 表示的最小指令缓存行字节数。
+    /// The execution core's `CTR_EL0.IminLine` represents the minimum instruction
+    /// cache line size in bytes.
     const ICACHE_LINE_BYTES: u32;
 
-    /// 执行核 `CTR_EL0.DminLine` 表示的最小数据缓存行字节数。
+    /// Execute the minimum data cache line size specified by the core's `CTR_EL0.DminLine`.
     const DCACHE_LINE_BYTES: u32;
 
-    /// 执行核的 L1 指令缓存均采用物理索引和物理标记。
+    /// The L1 instruction cache of this core uses physical indexing and physical tagging.
     const ICACHE_PIPT: bool;
 
-    /// 按虚拟地址维护指令缓存的步长，单位为字节，须不超过执行核的最小指令缓存行。
+    /// Maintains the instruction cache line size at virtual address, in bytes, must not exceed the
+    /// minimum instruction cache line size of the execution core.
     const ICACHE_MAINTENANCE_STEP_BYTES: u32;
 
-    /// 按虚拟地址维护数据缓存的步长，单位为字节，须不超过执行核的最小数据缓存行。
+    /// Maintains a cache stride in terms of virtual address, measured in bytes, must not exceed the
+    /// minimum data cache line size of the executing core.
     const DCACHE_MAINTENANCE_STEP_BYTES: u32;
 
-    /// 该镜像启用的 CPU 能力。
+    /// CPU capabilities enabled for this image.
     const CPU_CAP: CpuCap;
 
-    /// 板型共用的中断控制器类型和物理寄存器布局。
-    /// `GICv3` 须启用 `CPU_CAP.has_gicv3`，重分发器区间按逻辑 CPU 编号排列。
-    /// 从 `EL2` 启动时，`ID_AA64PFR0_EL1.GIC` 须非零。
+    /// Interrupt controller type and physical register layout shared across the board. `GICv3` must
+    /// enable `CPU_CAP.has_gicv3`. The redistributor range is ordered by logical CPU number. When
+    /// booting from EL2, `ID_AA64PFR0_EL1.GIC` must be non-zero.
     const IRQCHIP: IrqchipConfig;
 }
 
-/// 缓存维护步长须为 4 字节至 128 KiB 之间的 2 的幂。
+/// Cache maintenance stride must be a power of 2 between 4 bytes and 128 KiB.
 const fn valid_cache_step(bytes: u32) -> bool {
     bytes.is_power_of_two() && bytes >= u32::SZ_4 && bytes <= u32::SZ_128K
 }
 
-/// 校验镜像的公共配置。
+/// Validate the image's public configuration.
 ///
 /// # Panics
 ///
-/// 地址翻译、频率、DMA 对齐、缓存行或维护步长超出支持范围，
-/// 或配置的 CPU 能力无法使用所选中断控制器时触发。
+/// Triggers when address translation, frequency, DMA alignment, cache line, or maintenance stride
+/// exceeds supported ranges, or when the configured CPU capability is incompatible with the
+/// selected interrupt controller.
 pub const fn validate_boot_config<C: BootConfig>() {
     let _ = pa_range(C::PA_BITS);
     assert!(C::VA_BITS == 48, "boot page tables require 48-bit VA");
@@ -105,10 +114,12 @@ pub const fn validate_boot_config<C: BootConfig>() {
     );
 }
 
-/// 核对读到的硬件频率与板型配置是否一致。
+/// Verify that the read hardware frequency matches the board type configuration.
 ///
 /// # Errors
-/// 硬件频率与配置不符时返回 [`KernelBootStatus::COUNTER_FREQUENCY_MISMATCH`]。
+///
+/// Returns [`KernelBootStatus::COUNTER_FREQUENCY_MISMATCH`] if hardware frequency and
+/// configuration do not match.
 #[inline]
 pub const fn validate_counter_frequency<C: BootConfig>(actual: u32) -> Result<()> {
     if actual == C::COUNTER_FREQUENCY_HZ {
@@ -118,11 +129,12 @@ pub const fn validate_counter_frequency<C: BootConfig>(actual: u32) -> Result<()
     }
 }
 
-/// 将物理地址位宽编码为 `TCR_EL1.IPS`，启动页表最多使用 48 位。
+/// Encode the physical address bit width into `TCR_EL1.IPS`, with the start page
+/// table using at most 48 bits.
 ///
 /// # Panics
 ///
-/// 位宽没有对应的架构编码时触发。
+/// Triggered when bit width has no corresponding architecture encoding.
 pub const fn pa_range(pa_bits: u8) -> u64 {
     match pa_bits {
         32 => 0,

@@ -1,4 +1,4 @@
-//! 用户程序启动与退出处理。
+//! User program startup and shutdown handling.
 
 mod startup;
 mod termination;

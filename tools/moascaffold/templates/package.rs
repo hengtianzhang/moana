@@ -1,4 +1,4 @@
-//! 生成加载器读取的 CPIO newc 启动包。
+//! Build the CPIO newc boot image for the loader.
 
 use std::io::{self, Error, ErrorKind, Write};
 use std::path::Path;

@@ -1,4 +1,4 @@
-//! 从仓库源码和目标配置创建独立 workspace。
+//! Create an independent workspace from repository source code and target configuration.
 
 use std::env;
 use std::fmt::Write as _;
@@ -28,12 +28,12 @@ const PROJECT_XTASK: &str = include_str!("../templates/verify.rs");
 const CARGO_CONFIG: &str = include_str!("../templates/cargo.config.toml");
 const CARGO_SUPPORT: &str = include_str!("../templates/cargo.rs");
 
-/// 生成的 workspace 类型及其默认目标。
+/// The generated workspace type and its default target.
 #[derive(Clone, Copy, Debug)]
 pub enum Kind {
-    /// 支持切换 QEMU 目标的示例工程。
+    /// Example project that can switch between QEMU targets.
     Examples(TargetId),
-    /// 绑定到指定目标的普通工程。
+    /// A regular project bound to a specified target.
     Project(TargetId),
 }
 
@@ -45,12 +45,15 @@ impl Kind {
     }
 }
 
-/// 生成独立的 Moana workspace。
+/// Generate a standalone Moana workspace.
 ///
-/// `example_assets` 以生成的工作区为根目录，仅写入示例工程。
+/// Only example projects include `example_assets`. Paths are relative to the
+/// generated workspace root.
 ///
 /// # Errors
-/// 目标或本地仓库无效、输出目录非空、写入、格式化或 Git 初始化失败时返回错误。
+///
+/// Returns an error for an invalid target or local checkout, a nonempty output directory, or a
+/// failure to write files, format code, or initialize Git.
 pub fn create(
     path: &Path,
     kind: Kind,
@@ -101,7 +104,8 @@ pub(crate) fn refresh_examples(
     for id in buildable_example_targets() {
         id.name().hash(&mut layout);
     }
-    // 文件改名或删除时使用新的工作区路径。文件内容更新时继续复用原路径和 Cargo 缓存。
+    // Use the new workspace path when renaming or deleting files. Reuse the original path and Cargo
+    // cache when updating file content.
     let root = target_dir.join("moana/examples").join(format!("{:016x}", layout.finish()));
     let kind = Kind::Examples(default);
     let manifest = workspace(kind, &board.spec.build, Some(repo), assets)?;
@@ -157,8 +161,9 @@ fn write_workspace(
 }
 
 fn format_workspace(path: &Path) -> io::Result<()> {
-    // 虚拟工作区默认格式化全部成员。加 --all 还会改写工程外的本地路径依赖。
-    // 让 rustup 按新工程的 rust-toolchain.toml 选择工具链。
+    // The virtual workspace formats all members by default. Adding --all also modifies local path
+    // dependencies outside the project.
+    // Let rustup select a toolchain based on the rust-toolchain.toml file of a new project.
     let status = Command::new("cargo")
         .current_dir(path)
         .env_remove("RUSTUP_TOOLCHAIN")
@@ -360,7 +365,8 @@ fn image_target(
         triple.to_owned()
     } else {
         let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-        // 外层 Cargo 的工具链环境优先于生成工程的 rust-toolchain.toml。
+        // The parent Cargo process's toolchain environment takes precedence over the generated
+        // project's rust-toolchain.toml.
         let result = Command::new(rustc)
             .current_dir(output.root)
             .env_remove("RUSTUP_TOOLCHAIN")
@@ -420,10 +426,8 @@ fn project(output: &Output<'_>, board: &Board, assets: &Assets<'_>) -> io::Resul
             &format!("user/{name}/Cargo.toml"),
             &member(name, "moana_std.workspace = true", "moalinker_std.workspace = true"),
         )?;
-        let build = assets
-            .get("examples/qexample/build.rs")?
-            .replace("生成示例根任务的链接脚本", "生成用户程序的链接脚本");
-        output.write(&format!("user/{name}/build.rs"), &build)?;
+        output
+            .write(&format!("user/{name}/build.rs"), assets.get("examples/qexample/build.rs")?)?;
     }
     for entry in ["user/root/src/main.rs", "user/apps/src/bin/app1.rs", "user/apps/src/bin/app2.rs"]
     {
@@ -453,7 +457,7 @@ fn target_source(
     user: &BuildTarget,
 ) -> String {
     let mut source = String::from(
-        "//! 板型构建计划。\n\npub(crate) struct KernelTarget {\n    pub(crate) bin: &'static str,\n    pub(crate) target: &'static str,\n    pub(crate) flags: &'static [&'static str],\n}\n\npub(crate) const KERNELS: &[KernelTarget] = &[\n",
+        "//! Build plan for this board.\n\npub(crate) struct KernelTarget {\n    pub(crate) bin: &'static str,\n    pub(crate) target: &'static str,\n    pub(crate) flags: &'static [&'static str],\n}\n\npub(crate) const KERNELS: &[KernelTarget] = &[\n",
     );
     for (bin, BuildTarget { target, flags }) in kernels {
         writeln!(
@@ -551,7 +555,9 @@ fn dependencies(result: &mut String, kind: Kind, local: Option<&Path>) -> io::Re
         Kind::Project(_) => &[("moaterm", "tools/moaterm")],
     };
     write_dependencies(result, local, xtask.iter().copied())?;
-    result.push_str("\n# 第三方依赖（std）\nclap = { version = \"4\", features = [\"derive\"] }\n");
+    result.push_str(
+        "\n# Third-party dependencies (std)\nclap = { version = \"4\", features = [\"derive\"] }\n",
+    );
     if matches!(kind, Kind::Examples(_)) {
         result.push_str("serde = { version = \"1.0\", features = [\"derive\"] }\n");
     }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核报告的硬件能力，用于验证内核启动配置。
+//! This core reports the hardware capability for kernel boot configuration validation.
 
 use moa_boot::{KernelBootStatus, Result};
 use moa_types::newtype;
@@ -8,7 +8,7 @@ use crate::arch::regs;
 use crate::config::KernelConfig;
 
 newtype! {
-    /// `ID_AA64PFR0_EL1` 报告的处理器能力。
+    /// The processor capability reported in `ID_AA64PFR0_EL1`.
     pub(crate) struct Pfr0(u64);
 }
 
@@ -56,7 +56,7 @@ impl Pfr0 {
 }
 
 newtype! {
-    /// `ID_AA64ISAR0_EL1` 的指令集扩展字段。
+    /// Instruction set extension fields in the `ID_AA64ISAR0_EL1` register.
     pub(crate) struct Isar0(u64);
 }
 
@@ -123,7 +123,7 @@ impl Isar0 {
 }
 
 newtype! {
-    /// `ID_AA64ISAR1_EL1` 的指令集扩展字段。
+    /// Instruction set extension fields in the `ID_AA64ISAR1_EL1` register.
     pub(crate) struct Isar1(u64);
 }
 
@@ -144,7 +144,7 @@ impl Isar1 {
     }
 }
 
-/// 核验并开启本核的特权访问保护。
+/// Validate and enable privilege access protection for this core.
 #[moa_sec_macros::init]
 pub(crate) fn check_pan<C: KernelConfig>() -> Result<()> {
     const PAN_SHIFT: u32 = 20;
@@ -157,7 +157,8 @@ pub(crate) fn check_pan<C: KernelConfig>() -> Result<()> {
     }
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 本核已确认支持 PAN，启动期间在 EL1 屏蔽异常。
+            // SAFETY: This core has been confirmed to support PAN. Exceptions are
+            // masked during startup in EL1.
             unsafe {
                 core::arch::asm!(
                     ".arch_extension pan",
@@ -174,7 +175,8 @@ pub(crate) fn check_pan<C: KernelConfig>() -> Result<()> {
     }
 }
 
-/// 读取本核 `ID_AA64MMFR0_EL1.ASIDBits` 支持的位宽，保留编码返回 `None`。
+/// Read the ASID width from this core's `ID_AA64MMFR0_EL1.ASIDBits`.
+/// Reserved encodings return `None`.
 #[inline]
 pub(crate) fn asid_bits() -> Option<u8> {
     match (regs::id_aa64mmfr0_el1() >> 4) & 0xf {
@@ -184,11 +186,11 @@ pub(crate) fn asid_bits() -> Option<u8> {
     }
 }
 
-/// `CTR_EL0` 报告的缓存维护粒度和一致性能力。
+/// The cache maintenance granularity and coherence capability reported by `CTR_EL0`.
 pub(crate) struct Ctr {
     pub(crate) iline_bytes: u32,
     pub(crate) dline_bytes: u32,
-    /// CWG 为零表示硬件未提供写回粒度。
+    /// CWG zero indicates the hardware does not provide write-back granularity.
     pub(crate) writeback_granule_bytes: Option<usize>,
     raw: u64,
 }
@@ -197,7 +199,7 @@ impl Ctr {
     #[inline]
     pub(crate) fn read() -> Self {
         let ctr = regs::ctr_el0();
-        // IminLine、DminLine 和 CWG 以 4 字节为单位编码为以 2 为底的对数。
+        // IMinLine, DminLine, and CWG are encoded in 4-byte units as base-2 logarithms.
         let cwg = (ctr >> 24) & 0xf;
         Self {
             iline_bytes: 4 << (ctr & 0xf),
@@ -207,7 +209,7 @@ impl Ctr {
         }
     }
 
-    /// 本核是否可以省略将数据缓存清理到 `PoU` 的操作。
+    /// Can the core omit the operation of clearing data cache to `PoU`?
     #[inline]
     pub(crate) fn effective_idc(&self) -> bool {
         if self.raw & (1 << 28) != 0 {
@@ -220,7 +222,7 @@ impl Ctr {
         loc == 0 || (louis == 0 && louu == 0)
     }
 
-    /// 核验本核 DIC，排除报告 DIC 的 Neoverse-N1（勘误 1542419）。
+    /// Verify this core DIC, excluding the Neoverse-N1 (errata 1542419) in the report.
     #[inline]
     pub(crate) fn supports_dic(&self) -> bool {
         const MIDR_MODEL_MASK: u64 = 0xff0f_fff0;
@@ -228,7 +230,7 @@ impl Ctr {
         self.raw & (1 << 29) != 0 && regs::midr_el1() & MIDR_MODEL_MASK != MIDR_NEOVERSE_N1
     }
 
-    /// L1 指令缓存是否按物理地址索引和标记。
+    /// Does the L1 instruction cache index and tag based on physical addresses?
     pub(crate) const fn icache_pipt(&self) -> bool {
         (self.raw >> 14) & 3 == 3
     }

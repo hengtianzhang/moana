@@ -6,11 +6,11 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Moana 的 QEMU 用户态示例"
+description = "Moana user-space examples for QEMU"
 publish = false
 autobins = false
 
-# 启动与运行时
+# Startup and runtime
 [[bin]]
 name = "hello"
 path = "src/main.rs"
@@ -51,7 +51,7 @@ path = "src/bin/startup/panic.rs"
 name = "panic_default"
 path = "src/bin/startup/panic_default.rs"
 
-# CPU 能力
+# CPU capabilities
 [[bin]]
 name = "aes"
 path = "src/bin/cpu/aes.rs"
@@ -108,7 +108,7 @@ path = "src/bin/cpu/sha1.rs"
 name = "sha2"
 path = "src/bin/cpu/sha2.rs"
 
-# 能力空间与虚拟内存
+# Capability spaces and virtual memory
 [[bin]]
 name = "cache"
 path = "src/bin/memory/cache.rs"
@@ -137,7 +137,7 @@ path = "src/bin/memory/vm_asid.rs"
 name = "vm_mapping"
 path = "src/bin/memory/vm_mapping.rs"
 
-# 线程与调度
+# Threads and scheduling
 [[bin]]
 name = "sched_budget"
 path = "src/bin/threads/sched_budget.rs"
@@ -170,7 +170,7 @@ path = "src/bin/threads/thread_registers.rs"
 name = "thread_tls"
 path = "src/bin/threads/thread_tls.rs"
 
-# IPC 与通知
+# IPC and notifications
 [[bin]]
 name = "ipc_buffer"
 path = "src/bin/ipc/ipc_buffer.rs"
@@ -199,7 +199,7 @@ path = "src/bin/ipc/ipc_send_recv.rs"
 name = "notification"
 path = "src/bin/ipc/notification.rs"
 
-# 故障、调试与中断
+# Faults, debugging and interrupts
 [[bin]]
 name = "debug"
 path = "src/bin/exceptions/debug.rs"
@@ -224,7 +224,7 @@ path = "src/bin/exceptions/irq_uart.rs"
 name = "pcie_msi"
 path = "src/bin/exceptions/pcie_msi.rs"
 
-# 电源管理
+# Power management
 [[bin]]
 name = "cpu_hotplug"
 path = "src/bin/power/cpu_hotplug.rs"

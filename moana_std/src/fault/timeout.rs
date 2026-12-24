@@ -1,4 +1,4 @@
-//! 预算超时故障的用户态解码。
+//! Decode budget timeout faults in user space.
 
 use moa_time::TimeNs;
 use moa_uapi::{Badge, Cap, Endpoint, FaultLabel, MessageInfo, Reply};
@@ -6,12 +6,12 @@ use moa_uapi::{Badge, Cap, Endpoint, FaultLabel, MessageInfo, Reply};
 use super::{FaultDecodeError, message};
 use crate::ipc;
 
-/// 预算超时故障的详情。
+/// Details of budget timeout faults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimeoutFault {
-    /// 调度上下文配置的 badge。
+    /// Badge configured for scheduling context.
     pub badge: u64,
-    /// 已消耗的预算时间。
+    /// Time budget consumed.
     pub consumed_ns: TimeNs,
 }
 
@@ -25,21 +25,24 @@ pub(super) fn payload(
     Ok(TimeoutFault { badge: mr0, consumed_ns: TimeNs::from(mr1) })
 }
 
-/// 从超时端点接收一次，返回端点 badge 和预算超时详情。
-/// [`TimeoutFault::badge`] 是调度上下文配置的 badge。
+/// Receive once from the timeout endpoint, return the endpoint badge and timeout budget details.
+/// [`TimeoutFault::badge`] is the badge configured for the scheduling context.
 ///
 /// # Errors
 ///
-/// 消息不符合超时故障协议时返回解码错误。接收已完成，调用方仍须管理回复关系。
+/// Return a decode error when the message does not conform to the timeout fault protocol. Reception
+/// is complete. The caller must still manage the reply relationship.
 ///
 /// # Safety
 ///
-/// 端点、回复对象和 IPC buffer 须满足 [`ipc::recv_call2`] 的接收要求。
+/// Endpoints, reply objects, and IPC buffers must satisfy the reception requirements of
+/// [`ipc::recv_call2`].
 pub unsafe fn recv_fault_timeout(
     ep: Cap<Endpoint>,
     reply: Cap<Reply>,
 ) -> Result<(Badge, TimeoutFault), FaultDecodeError> {
-    // SAFETY: 调用方保证本次端点接收、回复对象和缓冲区满足接收要求。
+    // SAFETY: The caller guarantees that the endpoint receive, reply object, and buffer satisfy the
+    // receive requirements.
     let (badge, info, mr0, mr1) = unsafe { ipc::recv_call2(ep.into(), reply) };
     Ok((badge, payload(info, mr0, mr1)?))
 }

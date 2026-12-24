@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 内核能力的双字表示、类型与权限编码。
+//! Double-word representation, types, and permission encoding of kernel capabilities.
 
 use core::mem::{offset_of, size_of};
 use core::ptr;
@@ -14,15 +14,15 @@ use crate::config::KernelConfig;
 macro_rules! kernel_cap_kinds {
     ($($(#[$doc:meta])* $name:ident,)+) => {
         repr_enum! {
-            /// 内核能力种类，不作为用户 ABI 编号。
+            /// Kernel capability types, not used as user ABI numbers.
             #[derive(core::marker::ConstParamTy)]
             pub(crate) enum CapabilityKind: u64, start = 1, step = 1 {
                 $($name,)+
-                /// 等待渐进清理的内部对象。
+                /// Wait for internal objects being progressively cleaned up.
                 Zombie,
-                /// 被抢占的 Retype 所占用的物理区间。
+                /// Physical range occupied by the Retype being preempted.
                 RetypeReservation,
-                /// 等待分段取消 IPC 等待者的内部能力。
+                /// Wait for IPC waiter's internal capability upon segment cancellation.
                 IpcCleanup,
             }
         }
@@ -31,7 +31,7 @@ macro_rules! kernel_cap_kinds {
 
 moa_uapi::object_capabilities!(kernel_cap_kinds);
 
-/// 内核能力，固定为两个机器字。
+/// Kernel capability, fixed to two machine words.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RawCap {
@@ -43,7 +43,7 @@ pub(crate) struct RawCap {
     /// +--------------+--------------+--------------+----------------------+
     /// ```
     meta: u64,
-    /// 由能力类型解释的第二个机器字。
+    /// The second machine word explained by the capability type.
     data: u64,
 }
 
@@ -59,7 +59,7 @@ impl RawCap {
 
     const PHYS_MASK: u64 = (1 << Self::PRIVATE_SHIFT) - 1;
 
-    /// 用于初始化的全零空能力。
+    /// A zero-filled empty capability used for initialization.
     pub(crate) const EMPTY: Self = Self { meta: 0, data: 0 };
 
     #[inline(always)]
@@ -77,11 +77,13 @@ impl RawCap {
         ((private as u64) << Self::PRIVATE_SHIFT) & Self::PRIVATE_MASK
     }
 
-    /// 编码能力头部和由类型定义的私有字段。
+    /// Encoding capability header and privately defined fields by type.
     ///
     /// # Safety
-    /// 物理地址须能用 48 位表示。私有字段、数据与权限须满足类型不变量，
-    /// 后备对象须在能力存续期间有效。
+    ///
+    /// The physical address must fit in 48 bits. The private fields, data, and rights must satisfy
+    /// the type's invariants. The backing object must remain valid for the
+    /// lifetime of the capability.
     #[inline(always)]
     pub(crate) const unsafe fn new(
         kind: CapabilityKind,
@@ -99,48 +101,56 @@ impl RawCap {
         }
     }
 
-    /// 编码类型和权限，其余字段填零。
+    /// Encoding type and permissions. Other fields zeroed.
     ///
     /// # Safety
-    /// kind 须允许私有字段为零，rights 须符合对应类型的授权约束。
+    ///
+    /// Kind must allow private fields to be zero, and rights must satisfy the corresponding type's
+    /// authorization constraints.
     #[inline(always)]
     pub(crate) const unsafe fn new_with_rights(kind: CapabilityKind, rights: CapRights) -> Self {
         Self { meta: Self::encode_kind(kind) | Self::encode_rights(rights), data: 0 }
     }
 
-    /// 编码类型、权限和物理地址，私有字段和 `data` 填零。
+    /// Encode type, permissions, and physical address. Zero out private fields and `data`.
     ///
     /// # Safety
-    /// 地址和权限须符合该类型的不变量，且该类型须允许省略私有字段和 `data`。
+    ///
+    /// The address and permissions must satisfy the invariant of the type, and the type must allow
+    /// omission of private fields and `data`.
     #[inline(always)]
     pub(crate) const unsafe fn new_with_rights_phys(
         kind: CapabilityKind,
         rights: CapRights,
         physical: PhysAddr,
     ) -> Self {
-        // SAFETY: 调用方保证地址、权限和两个零字段均有效。
+        // SAFETY: The caller guarantees that the address, permissions, and
+        // both zero fields are valid.
         unsafe { Self::new_with_rights_phys_data(kind, rights, physical, 0) }
     }
 
-    /// 编码类型、物理地址和 `data`，权限和私有字段填零。
+    /// Encoding type, physical address, and `data`, permissions and private fields zeroed.
     ///
     /// # Safety
-    /// 地址和数据须符合该类型的不变量，且该类型须允许省略权限和私有字段。
+    ///
+    /// The address and data must satisfy the invariant of the type, and the type must allow
+    /// omission of permissions and private fields.
     #[inline(always)]
     pub(crate) const unsafe fn new_with_phys_data(
         kind: CapabilityKind,
         physical: PhysAddr,
         data: u64,
     ) -> Self {
-        // SAFETY: 调用方保证地址、数据和两个零字段均有效。
+        // SAFETY: The caller guarantees that the address, data, and two zero fields are valid.
         unsafe { Self::new_with_rights_phys_data(kind, CapRights::NONE, physical, data) }
     }
 
-    /// 编码类型、权限、物理地址和 `data`，私有字段填零。
+    /// Encoding type, permissions, physical address, and `data`. Private fields zeroed.
     ///
     /// # Safety
-    /// kind 须允许 7 位私有字段为零。物理地址须在 48 位以内，
-    /// 后备对象、数据和权限须符合该类型的不变量。
+    ///
+    /// The kind must allow a zero value in the 7-bit private field. The physical address must fit
+    /// in 48 bits. The backing object, data, and rights must satisfy the type's invariants.
     #[inline(always)]
     pub(crate) const unsafe fn new_with_rights_phys_data(
         kind: CapabilityKind,
@@ -148,25 +158,28 @@ impl RawCap {
         physical: PhysAddr,
         data: u64,
     ) -> Self {
-        // SAFETY: 调用方保证类型私有字段和对象生命周期有效。
+        // SAFETY: The caller guarantees that type-private fields and object lifetime are valid.
         unsafe { Self::new(kind, rights, 0, physical, data) }
     }
 
-    /// 更新类型专用的 `data` 字。
+    /// Update the type-specific `data` word.
     ///
     /// # Safety
     ///
-    /// 新数据必须满足该能力种类的不变量，并保持已有映射和派生关系有效。
+    /// New data must satisfy the invariants of the capability type and preserve the validity of
+    /// existing mappings and derived relationships.
     #[must_use]
     #[inline(always)]
     pub(crate) const unsafe fn with_data(&self, data: u64) -> Self {
         Self { meta: self.meta, data }
     }
 
-    /// 更新选中的私有位和 `data`。
+    /// Update the selected private bits and `data`.
     ///
     /// # Safety
-    /// 更新后的私有字段和数据须保持能力的不变量及派生关系。
+    ///
+    /// The updated private fields and data must preserve the capability's invariants and
+    /// derivation relationships.
     #[must_use]
     #[inline(always)]
     pub(crate) const unsafe fn with_private_data(&self, mask: u8, bits: u8, data: u64) -> Self {
@@ -174,19 +187,20 @@ impl RawCap {
         Self { meta, data }
     }
 
-    /// 将原权限与掩码取交集。
+    /// Take the intersection of original permissions and mask.
     #[inline(always)]
     pub(crate) const fn with_masked_rights(&self, mask: CapRights) -> Self {
         Self { meta: self.meta & (!Self::RIGHTS_MASK | Self::encode_rights(mask)), data: self.data }
     }
 
-    /// 读取类型位的编码，供快速路径匹配固定编号。
+    /// Decode type bits for fast-path matching of fixed indices.
     #[inline(always)]
     pub(crate) const fn kind_bits(&self) -> u64 {
         self.meta >> Self::KIND_SHIFT
     }
 
-    /// 返回已登记的能力种类。空槽和保留编号返回 `None`。
+    /// Returns the capability type registered for a given slot. Empty slots and
+    /// reserved numbers return `None`.
     #[inline(always)]
     pub(crate) const fn kind(&self) -> Option<CapabilityKind> {
         CapabilityKind::try_from(self.kind_bits())
@@ -203,68 +217,69 @@ impl RawCap {
         self.meta & (Self::KIND_MASK | flag) == Self::encode_kind(kind) | flag
     }
 
-    /// 按类型和物理地址比较，忽略权限和私有位。
+    /// Compare by type and physical address, ignoring permissions and private bits.
     #[inline(always)]
     pub(crate) const fn same_object(&self, other: &Self) -> bool {
         (self.meta ^ other.meta) & (Self::KIND_MASK | Self::PHYS_MASK) == 0
     }
 
-    /// 比较两份能力写入槽中的类型位。
+    /// Compare the type bit fields in the write slots of two capabilities.
     #[inline(always)]
     pub(crate) const fn same_kind(&self, other: &Self) -> bool {
         (self.meta ^ other.meta) & Self::KIND_MASK == 0
     }
 
-    /// 读取该种类解释的权限位。
+    /// Read the permission bits for this type of interpretation.
     #[inline(always)]
     pub(crate) const fn rights(&self) -> CapRights {
         CapRights::from_truncated(self.meta >> Self::RIGHTS_SHIFT)
     }
 
-    /// 读取 `meta` 的 7 位类型私有字段。
+    /// Read the 7-bit type-private field from `meta`.
     #[inline(always)]
     pub(crate) const fn meta_private(&self) -> u8 {
         ((self.meta & Self::PRIVATE_MASK) >> Self::PRIVATE_SHIFT) as u8
     }
 
-    /// 读取 `meta[47:0]` 中的物理地址。
+    /// Read the physical address from `meta[47:0]`.
     #[inline(always)]
     pub(crate) const fn physical_address(&self) -> PhysAddr {
         PhysAddr::from(self.meta & Self::PHYS_MASK)
     }
 
-    /// 还原内核对象指针。解引用前须确认能力对应的对象类型和生命周期。
+    /// Restore kernel object pointer. Dereference only after verifying the capability's associated
+    /// object type and lifetime.
     #[inline(always)]
     pub(crate) const fn pointer<C: KernelConfig, T>(&self) -> *mut T {
         arch::phys_to_virt_ptr::<C, _>(self.physical_address())
     }
 
-    /// 读取完整的 badge 或其他类型专用数据。
+    /// Read the complete badge or other type-specific data.
     #[inline(always)]
     pub(crate) const fn data(&self) -> u64 {
         self.data
     }
 
-    /// 清零能力头部，保留 `data` 的原值。
+    /// Zero out capability header, preserving the original value of `data`.
     #[inline(always)]
     pub(crate) const fn clear(&mut self) {
         self.meta = 0;
     }
 
-    /// 空槽的 `meta` 为零。
+    /// An empty slot has a zero `meta` field.
     #[inline(always)]
     pub(crate) const fn is_empty(&self) -> bool {
         self.meta == 0
     }
 
-    /// 同时匹配能力类型的编码和所需的全部权限位。
+    /// Simultaneously match capability type encoding and all required permission bits.
     #[inline(always)]
     pub(crate) const fn permits(&self, kind: CapabilityKind, rights: CapRights) -> bool {
         let required = Self::encode_rights(rights);
         self.meta & (Self::KIND_MASK | required) == Self::encode_kind(kind) | required
     }
 
-    /// 端点允许发送消息并建立 Reply 调用链。
+    /// Endpoints allow sending messages and establishing a Reply call chain.
     #[inline(always)]
     pub(crate) const fn can_call_endpoint(&self) -> bool {
         self.permits(CapabilityKind::Endpoint, CapRights::WRITE)
@@ -272,26 +287,32 @@ impl RawCap {
     }
 }
 
-/// 由编译期种类限定的内核能力，与槽中的原始值使用相同布局。
+/// Kernel capability with compile-time type restriction uses the same layout as
+/// the raw value in the slot.
 #[repr(transparent)]
 #[derive(Debug)]
 pub(crate) struct Cap<const KIND: CapabilityKind>(RawCap);
 
 impl<const KIND: CapabilityKind> Cap<KIND> {
-    /// 编码类型和权限，其余字段填零。
+    /// Encoding type and permissions. Other fields zeroed.
     ///
     /// # Safety
-    /// 此类型须允许省略私有字段，权限须满足该类型的授权约束。
+    ///
+    /// The type must allow omission of private fields, and permissions must satisfy the
+    /// authorization constraints of the type.
     #[inline(always)]
     pub(crate) const unsafe fn new_with_rights(rights: CapRights) -> Self {
-        // SAFETY: 调用方保证此类型允许零字段，并提供有效权限。
+        // SAFETY: The caller guarantees that this type allows zero fields and
+        // provides valid permissions.
         Self(unsafe { RawCap::new_with_rights(KIND, rights) })
     }
 
-    /// 编码已按该类型校验的私有字段和公共权限。
+    /// Encoding already verifies private fields with type checks and public permissions.
     ///
     /// # Safety
-    /// 地址须能用 48 位表示，私有字段、数据和权限须符合该类型的不变量。
+    ///
+    /// The address must be representable with 48 bits, and private fields, data, and permissions
+    /// must satisfy the invariants of this type.
     #[inline(always)]
     pub(crate) const unsafe fn new(
         rights: CapRights,
@@ -299,38 +320,45 @@ impl<const KIND: CapabilityKind> Cap<KIND> {
         physical: PhysAddr,
         data: u64,
     ) -> Self {
-        // SAFETY: 调用方保证这些字段满足具体能力种类的约束。
+        // SAFETY: The caller guarantees that these fields satisfy the constraints of the
+        // specific capability type.
         Self(unsafe { RawCap::new(KIND, rights, private, physical, data) })
     }
 
-    /// 编码权限和物理地址，私有字段和 `data` 填零。
+    /// Encode permissions and physical address, zero out private fields and `data`.
     ///
     /// # Safety
-    /// 地址和权限须符合该类型的不变量，且该类型须允许省略私有字段和 `data`。
+    ///
+    /// The address and permissions must satisfy the invariant of the type, and the type must allow
+    /// omission of private fields and `data`.
     #[inline(always)]
     pub(crate) const unsafe fn new_with_rights_phys(rights: CapRights, physical: PhysAddr) -> Self {
-        // SAFETY: 调用方保证地址、权限和两个零字段均有效。
+        // SAFETY: The caller guarantees that the address, permissions, and
+        // both zero fields are valid.
         Self(unsafe { RawCap::new_with_rights_phys(KIND, rights, physical) })
     }
 
-    /// 类型匹配时借用槽内能力。
+    /// Borrow a capability within a slot during type matching.
     #[inline(always)]
     pub(crate) const fn checked_from(raw: &RawCap) -> Option<&Self> {
         if raw.is_kind(KIND) {
-            // SAFETY: 位比较已确认类型，借用沿用原始能力的生命周期。
+            // SAFETY: Bit comparison confirms the type. The borrow inherits the lifetime from the
+            // original capability.
             Some(unsafe { Self::unchecked_from(raw) })
         } else {
             None
         }
     }
 
-    /// 借用已经确认类型的槽内能力。
+    /// Borrow a capability within a slot of a confirmed type.
     ///
     /// # Safety
-    /// 原始能力的类型编号须等于 `KIND`。
+    ///
+    /// The type number of the original capability must equal `KIND`.
     #[inline(always)]
     pub(crate) const unsafe fn unchecked_from(raw: &RawCap) -> &Self {
-        // SAFETY: 透明表示与 RawCap 的大小、对齐和字段有效值一致。
+        // SAFETY: Transparent representation matches the size, alignment, and
+        // valid field values of RawCap.
         unsafe { &*ptr::from_ref(raw).cast::<Self>() }
     }
 
@@ -392,7 +420,8 @@ mod tests {
     #[test]
     fn configuration_preserves_kind_address_data_and_rights() {
         let physical = PhysAddr::from(u64::SZ_4K);
-        // SAFETY: 本测试只检查位编码，不发布能力或解引用模拟地址。
+        // SAFETY: This test only verifies bit encoding and does not publish capabilities or
+        // simulate dereferencing addresses.
         let (unconfigured, configured) = unsafe {
             (
                 IpiSignalCap::new_unconfigured(physical),
@@ -420,7 +449,8 @@ mod tests {
         type Frame = Cap<{ CapabilityKind::Frame }>;
 
         let reserved = CapRights::from(!CapRights::ALL.value());
-        // SAFETY: ASID 控制能力只使用公共字段，测试期间不发布能力。
+        // SAFETY: ASID control capability uses only the common field and does not publish the
+        // capability during testing.
         let raw = unsafe { Control::new(reserved, 0x80, PhysAddr::from(0), 0) }.into_raw();
         assert_eq!(raw, RawCap { meta: RawCap::encode_kind(CapabilityKind::AsidControl), data: 0 });
         assert_eq!(raw.kind(), Some(CapabilityKind::AsidControl));
@@ -431,7 +461,7 @@ mod tests {
         assert_eq!(ptr::from_ref(control).cast::<RawCap>(), ptr::from_ref(&raw));
 
         let requested = reserved.union(CapRights::WRITE);
-        // SAFETY: 只检查编码，测试期间不发布能力。
+        // SAFETY: Check only for encoding. Do not publish capability during testing.
         let cap = unsafe { RawCap::new_with_rights(CapabilityKind::AsidControl, requested) };
         assert!(cap.permits(CapabilityKind::AsidControl, requested));
         assert_eq!(cap.rights(), CapRights::WRITE);

@@ -1,9 +1,9 @@
-//! 接收内核投递到故障端点的消息。
+//! Receive messages delivered by the kernel to a fault injection endpoint.
 //!
-//! [`recv_fault`] 接收任意一种故障。
-//! 专用调试和超时端点分别使用 [`recv_fault_debug`] 和 [`recv_fault_timeout`]。
-//! 与业务共用端点时，先用 [`recv_call4`](crate::ipc::recv_call4) 接收，
-//! 按 badge 确认是故障后，将已收到的消息交给 [`decode_fault`]。
+//! [`recv_fault`] Receive any kind of fault.
+//! Dedicated debug and timeout endpoints use [`recv_fault_debug`] and [`recv_fault_timeout`].
+//! When sharing endpoints with business logic, first use [`recv_call4`](crate::ipc::recv_call4) to
+//! receive, verify it's a fault via badge, then pass the received message to [`decode_fault`].
 
 mod debug;
 mod message;

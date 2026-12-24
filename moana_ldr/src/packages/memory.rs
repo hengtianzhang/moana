@@ -1,4 +1,4 @@
-//! 启动包的物理区间分配。
+//! Physical region allocation for the boot package.
 
 use moa_uapi::PhysRange;
 

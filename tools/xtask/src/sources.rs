@@ -1,4 +1,4 @@
-//! 收集仓库中的全部 Rust 源文件，供 `fmt --all-files` 使用。
+//! Gather all Rust source files from the repository for use with `fmt --all-files`.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -6,11 +6,11 @@ use std::{fs, io};
 
 use crate::workspace::Workspace;
 
-/// 仓库内全部 `.rs` 文件，相对 workspace 根目录，按路径排序。
+/// All `.rs` files within the repository, sorted by path relative to the workspace root directory.
 ///
-/// 跳过 Cargo 的 target 目录，以及所有以 `.` 开头的目录；
-/// 前者除当前使用的以外，还包括切换 target 目录配置后遗留的旧目录，
-/// 其中有构建脚本生成的源码；后者包括 `.git` 和其中可能存在的工作树副本。
+/// Skip the active Cargo target directory and any older ones left by configuration changes. They
+/// may contain generated sources. Also skip directories starting with `.`, including `.git` and any
+/// worktree copies inside it.
 pub(crate) fn rust_files(ws: &Workspace) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     collect(&ws.root, ws, &mut files)?;
@@ -18,7 +18,7 @@ pub(crate) fn rust_files(ws: &Workspace) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// 递归收集 `dir` 下的 `.rs` 文件。
+/// Recursively collect `.rs` files under `dir`.
 fn collect(dir: &Path, ws: &Workspace, files: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -36,12 +36,13 @@ fn collect(dir: &Path, ws: &Workspace, files: &mut Vec<PathBuf>) -> io::Result<(
     Ok(())
 }
 
-/// 是否为 Cargo 的 target 目录：当前使用的那个，或根目录带有 Cargo 所写 `CACHEDIR.TAG` 的。
+/// Detect the active Cargo target directory and any directory with a Cargo-generated
+/// `CACHEDIR.TAG` at its root.
 fn cargo_target(dir: &Path, ws: &Workspace) -> bool {
     dir == ws.target_dir || dir.join("CACHEDIR.TAG").is_file()
 }
 
-/// 隐藏目录不进入。
+/// Do not descend into hidden directories.
 fn hidden(name: &OsStr) -> bool {
     name.as_encoded_bytes().starts_with(b".")
 }

@@ -1,4 +1,4 @@
-//! 初始化 `GICv3` 的物理 LPI 和 ITS。
+//! Initialize the physical LPI and ITS for `GICv3`.
 
 use core::{iter, ptr};
 
@@ -43,7 +43,8 @@ impl Its {
         ram: &mut TableRam<'_>,
         instance: usize,
     ) -> Self {
-        // SAFETY: 主核独占 ITS 寄存器及分配的硬件表。
+        // SAFETY: The primary core exclusively owns the ITS registers and
+        // allocated hardware tables.
         unsafe {
             writel_relaxed(registers + GITS_CTLR, 0);
             wait::<C>("ITS quiescence", || {
@@ -85,7 +86,7 @@ impl Its {
         let hardware_collections = its_hardware_collections(typer) as u64;
         let mut devices = false;
         let mut interrupts = false;
-        // SAFETY: ITS 已进入静止状态，主核独占寄存器。
+        // SAFETY: The ITS is quiescent. The primary core has exclusive register access.
         unsafe {
             for index in 0..GITS_BASER_COUNT {
                 let register = registers + GITS_BASER + index * size_of::<u64>();
@@ -115,11 +116,12 @@ impl Its {
 
     unsafe fn submit<C: LoaderConfig>(&mut self, command: &ItsCommand) {
         let address = self.queue + self.offset;
-        // SAFETY: 前一条命令已消费，加载器独占队列写位置。
+        // SAFETY: The previous command has been consumed, and the loader holds exclusive access to
+        // the queue write pointer.
         unsafe { ptr::copy_nonoverlapping(command, address as *mut ItsCommand, 1) };
         clean_device_tables::<C>(&PhysRange::new(address, address + ItsCommand::BYTES));
         self.offset = (self.offset + ItsCommand::BYTES) % self.queue_bytes;
-        // SAFETY: 本条命令已写回到一致点。
+        // SAFETY: This command has been written back to a consistent point.
         unsafe {
             writeq_relaxed(self.registers + GITS_CWRITER, self.offset);
             wait::<C>("ITS command", || {
@@ -139,7 +141,8 @@ impl Its {
                 .next_power_of_two();
             assert!(events <= 1 << event_bits, "EventID exceeds ITS width");
             let bytes = events * entry_bytes;
-            // SAFETY: 事件表由加载器独占，写回后交给 ITS。
+            // SAFETY: The event table is exclusively owned by the loader and is handed over to ITS
+            // after being written back.
             unsafe {
                 let address = ram.allocate(bytes, u64::SZ_256, 1 << 52);
                 clean_device_tables::<C>(&PhysRange::new(address, address + bytes));
@@ -161,7 +164,8 @@ impl Its {
                 continue;
             }
             let collection = cpu as u64;
-            // SAFETY: 重分发器已启用 LPI，加载器独占 ITS 命令队列。
+            // SAFETY: The redistributor has LPIs enabled. The loader exclusively
+            // owns the ITS command queue.
             unsafe {
                 let target = collection_target(self.typer, redist.start);
                 self.submit::<C>(&ItsCommand::map_collection(collection, target));
@@ -183,7 +187,7 @@ impl Its {
     unsafe fn prepare_restore<C: LoaderConfig>(&self, gic: &GicV3Config, instance: usize) {
         let mut offset = 0;
         for cpu in internal_targets::<C>(self.typer, instance) {
-            // SAFETY: 命令队列已空。恢复命令在唤醒后发布。
+            // SAFETY: Command queue is empty. Commands are posted after wakeup.
             unsafe {
                 let target = collection_target(self.typer, gic.redistributors()[cpu].start);
                 let address = (self.queue + offset) as *mut ItsCommand;
@@ -210,10 +214,11 @@ pub(crate) fn boot_its_count<C: LoaderConfig>() -> usize {
 }
 
 /// # Safety
-/// ITS 已初始化，迭代期间加载器持有有效的独占寄存器映射。
+///
+/// ITS has been initialized. During iteration, the loader holds a valid exclusive register mapping.
 pub(crate) unsafe fn boot_its<C: LoaderConfig>() -> impl Iterator<Item = BootIts> {
     active_instances::<C>().map(|(index, instance)| {
-        // SAFETY: 加载器保留 ITS 寄存器映射。
+        // SAFETY: The loader retains the ITS register mapping.
         let typer = unsafe { readq_relaxed(phys_to_device_virt(instance.base) + GITS_TYPER) };
         BootIts { base: instance.base, restore_bytes: restore_bytes::<C>(typer, index) }
     })
@@ -236,7 +241,7 @@ unsafe fn collection_target(typer: u64, redist: PhysAddr) -> u64 {
     let target = if typer & (1 << 19) != 0 {
         redist.value()
     } else {
-        // SAFETY: 调用方保证重分发器寄存器窗口有效。
+        // SAFETY: The caller guarantees a valid redistributor register window.
         let typer = unsafe { readq_relaxed(phys_to_device_virt(redist) + GICR_TYPER) };
         ((typer >> 8) & 0xffff) << 16
     };
@@ -255,11 +260,13 @@ fn wait<C: LoaderConfig>(name: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// 初始化物理 LPI 和 ITS 路由。
+/// Initialize physical LPI and ITS routing.
 ///
 /// # Safety
-/// 各核 GIC 须已就绪。调用方须独占 ITS，设备须保持静止。
-/// `space` 须为独占的恒等映射 RAM。返回区间须为硬件保留。
+///
+/// Each core GIC must be ready. The caller must have exclusive access to ITS, and the device must
+/// remain inactive. `space` must be a exclusive identity mapping of RAM. The returned range must be
+/// hardware reserved.
 pub(crate) unsafe fn init_its<C: LoaderConfig>(space: &PhysRange) -> PhysRange {
     let config = &C::ITS;
     if config.instances.is_empty() {
@@ -268,7 +275,8 @@ pub(crate) unsafe fn init_its<C: LoaderConfig>(space: &PhysRange) -> PhysRange {
     let IrqchipConfig::GicV3(gic) = &C::IRQCHIP else { unreachable!() };
     let end = lpi_range(config, C::CPU_MAP.len()).end;
     let mut ram = TableRam::new(space);
-    // SAFETY: 主核独占重分发器的 LPI 配置及所有专用表内存。
+    // SAFETY: The primary core exclusively owns the redistributor's LPI configuration and all
+    // dedicated table memory.
     unsafe {
         init_lpis::<C>(&mut ram, gic, end);
         for (index, instance) in active_instances::<C>() {
@@ -287,7 +295,7 @@ unsafe fn init_lpis<C: LoaderConfig>(ram: &mut TableRam<'_>, gic: &GicV3Config, 
     let bits = ceil_log2(end);
     let count = end - FIRST_LPI;
     let size = 1u64 << bits;
-    // SAFETY: 重分发器已就绪，LPI 处于禁用状态。
+    // SAFETY: The redistributor is ready with LPIs disabled.
     unsafe {
         let distributor = phys_to_device_virt(gic.distributor());
         let typer = readl_relaxed(distributor + GICD_TYPER);
@@ -302,7 +310,7 @@ unsafe fn init_lpis<C: LoaderConfig>(ram: &mut TableRam<'_>, gic: &GicV3Config, 
         );
         let bytes = size - u64::from(FIRST_LPI);
         let properties = ram.allocate(bytes, PAGE_SIZE, 1 << 52);
-        // 属性位 1 写一，仅启用已分配的 LPI。
+        // Bit 1 write-one: enables only the allocated LPI.
         ptr::write_bytes(properties as *mut u8, 0xa2, usize::try_from(bytes).unwrap());
         ptr::write_bytes(properties as *mut u8, 0xa3, count as usize);
         clean_device_tables::<C>(&PhysRange::new(properties, properties + bytes));
@@ -319,7 +327,8 @@ unsafe fn init_lpis<C: LoaderConfig>(ram: &mut TableRam<'_>, gic: &GicV3Config, 
 }
 
 unsafe fn configure_redist<C: LoaderConfig>(base: usize, properties: u64, pending: u64) {
-    // SAFETY: 主核独占重分发器的 LPI 配置，两张表已写回。
+    // SAFETY: The primary core exclusively owns the redistributor's LPI configuration. Both tables
+    // have been written back.
     unsafe {
         assert_ne!(readq_relaxed(base + GICR_TYPER) & 1, 0, "GICR has no physical LPIs");
         let control = readl_relaxed(base + GICR_CTLR);

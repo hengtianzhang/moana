@@ -1,4 +1,4 @@
-//! 调试故障的用户态解码。
+//! Decode debug faults in user space.
 
 use moa_uapi::{
     Badge, BreakpointId, BreakpointType, Cap, Endpoint, FaultLabel, MessageInfo, Reply,
@@ -7,16 +7,17 @@ use moa_uapi::{
 use super::{FaultDecodeError, message};
 use crate::ipc;
 
-/// 调试故障的详情。
+/// Details of the debugging fault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DebugFault {
-    /// 故障指令地址。
+    /// Faulting instruction address.
     pub pc: u64,
-    /// 触发调试故障的类型。
+    /// Types that trigger debug faults.
     pub kind: BreakpointType,
-    /// 触发地址。
+    /// Trigger address.
     pub address: u64,
-    /// 命中的断点 ID，无对应配置时为 [`BreakpointId::NONE`]。
+    /// The breakpoint ID assigned by the target; [`BreakpointId::NONE`] if no corresponding
+    /// configuration exists.
     pub id: BreakpointId,
 }
 
@@ -33,20 +34,23 @@ pub(super) fn payload(
     Ok(DebugFault { pc: mr0, kind, address: mr2, id: BreakpointId::from(mr3) })
 }
 
-/// 从调试端点接收一次，返回端点 badge 和调试详情。
+/// Receive once from the debug endpoint, return the endpoint badge and debug details.
 ///
 /// # Errors
 ///
-/// 消息不符合调试故障协议时返回解码错误。接收已完成，调用方仍须管理回复关系。
+/// Return a decode error when the message does not conform to the debug fault protocol. Reception
+/// is complete. The caller must still manage the reply relationship.
 ///
 /// # Safety
 ///
-/// 端点、回复对象和 IPC buffer 须满足 [`ipc::recv_call4`] 的接收要求。
+/// Endpoints, reply objects, and IPC buffers must satisfy the reception requirements of
+/// [`ipc::recv_call4`].
 pub unsafe fn recv_fault_debug(
     ep: Cap<Endpoint>,
     reply: Cap<Reply>,
 ) -> Result<(Badge, DebugFault), FaultDecodeError> {
-    // SAFETY: 调用方保证本次端点接收、回复对象和缓冲区满足接收要求。
+    // SAFETY: The caller guarantees that the endpoint receive, reply object, and buffer satisfy the
+    // receive requirements.
     let (badge, info, mr0, mr1, mr2, mr3) = unsafe { ipc::recv_call4(ep.into(), reply) };
     Ok((badge, payload(info, mr0, mr1, mr2, mr3)?))
 }

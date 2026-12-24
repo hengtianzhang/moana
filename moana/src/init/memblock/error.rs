@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! memblock 操作的错误和结果类型。
+//! Error and result types for memblock operations.
 
 use core::result;
 
 use moa_boot::KernelBootStatus;
 
-/// 启动期物理内存登记和分配错误。
+/// Error in physical memory registration and allocation during boot phase.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MemBlockError {
-    /// 区间为空、内存类别冲突，或分配大小、对齐无效。
+    /// Empty range, memory category conflict, or invalid allocation size, alignment.
     InvalidRange,
-    /// 登记或拆分区间所需的表项超过容量。
+    /// The table entries required for registration or splitting an interval exceed capacity.
     RegionsFull,
-    /// 可分配 RAM 中没有满足大小和对齐要求的连续空闲区间。
+    /// No contiguous free region in allocable RAM satisfies the required size and alignment.
     NoMemory,
 }
 
@@ -22,5 +22,5 @@ impl From<MemBlockError> for KernelBootStatus {
     }
 }
 
-/// memblock 操作的结果。
+/// Result of memblock operations.
 pub(crate) type Result<T> = result::Result<T, MemBlockError>;

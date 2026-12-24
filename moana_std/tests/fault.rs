@@ -1,4 +1,4 @@
-//! 从已接收的消息字解析故障。
+//! Decode a fault from the received message words.
 
 use moa_uapi::LookupError;
 use moana_std::fault::{self, Fault, FaultDecodeError, FaultLabel};

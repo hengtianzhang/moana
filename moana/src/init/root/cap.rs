@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 建立根 CNode，安装固定能力和各段映射的能力。
+//! Create the root `CNode` and install the fixed capabilities and capabilities
+//! for each segment mapping.
 
 use moa_boot::PAGE_SIZE;
 use moa_sizes::Sizes;
@@ -38,7 +39,8 @@ impl MappingSlots {
         let mut image_end = FIRST_DYNAMIC_SLOT;
         let mut stack_pages = 0;
         let mut table_pages = 0;
-        // SAFETY: 内核 RAM 窗口已安装，根任务页表尚未启用。
+        // SAFETY: The kernel RAM window is installed. The root task page table
+        // has not yet been enabled.
         unsafe {
             pages.visit_mappings::<C>(|_, address, bits| {
                 if bits > PAGE_SIZE.ilog2() {
@@ -68,7 +70,8 @@ impl MappingSlots {
         let mut image = self.image_frames.start;
         let mut stack = self.stack_frames.start;
         let mut tables = self.page_tables.start;
-        // SAFETY: 根任务页表未改变，各目标槽均由同一次遍历计数预留。
+        // SAFETY: The root task page table remains unchanged, and each target slot is pre-reserved
+        // by the same traversal count during this pass.
         unsafe {
             pages.visit_mappings::<C>(|physical, address, bits| {
                 let (slot, cap) = if bits > PAGE_SIZE.ilog2() {
@@ -76,7 +79,7 @@ impl MappingSlots {
                     let cap = PageTableCap::new_page_table(physical, mapping).into_raw();
                     (&mut tables, cap)
                 } else if address == pages.ipc_address {
-                    // IPC buffer 页已经占用固定能力槽。
+                    // IPC buffer pages occupy a fixed capability slot.
                     return;
                 } else {
                     let slot = if address >= stack_base { &mut stack } else { &mut image };
@@ -103,10 +106,12 @@ pub(super) unsafe fn root_cnode<C: KernelConfig>(
     sc: *mut SchedContext,
     pool: *mut AsidPool,
 ) -> Result<(*mut CapabilitySlot, u8)> {
-    // SAFETY: 传入的对象来自本核独占启动分配，目标槽刚刚清零。
+    // SAFETY: The object is from exclusive boot allocation of this core, and the target slot has
+    // just been zeroed.
     unsafe {
         let first_slot = mappings.page_tables.end;
-        // 根 CNode 分配也可能分割区间，按启动信息页能容纳的表项数预留槽。
+        // Root CNode allocation may also split intervals, reserving slots according to the number
+        // of entries the boot information page can hold.
         let grants = (usize::SZ_4K - size_of::<RootBootInfo>()) / size_of::<BootMemory>();
         let slots = (arch::word_to_usize(first_slot) + grants + 256).next_power_of_two();
         let bytes = (slots * size_of::<CapabilitySlot>()) as u64;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 能力编码、CSpace 寻址及能力生命周期。
+//! Capability encoding, `CSpace` addressing, and capability lifecycle.
 
 mod cspace;
 mod encoding;

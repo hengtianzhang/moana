@@ -1,4 +1,4 @@
-//! 通过 PSCI 逐个启动从核，并同步各核的初始化状态。
+//! Start secondary cores one at a time via PSCI and synchronize their initialization status.
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
@@ -9,13 +9,16 @@ use crate::arch::__secondary_entry;
 use crate::config::LoaderConfig;
 use crate::tick::tick;
 
-// 零表示还没有从核上线。非零值是最后上线的从核逻辑编号加一。
+// Zero means no secondary core is online yet. Otherwise this holds the logical ID of the last
+// secondary core to come online plus one.
 static ONLINE: AtomicUsize = AtomicUsize::new(0);
 
-/// 拉起板型配置中的从核，等待它们完成本地中断接口初始化。
+/// Start the secondary cores specified by the board and wait for their local interrupt
+/// interfaces to initialize.
 ///
-/// 主核在页表、串口和全局中断控制器就绪后调用一次。
-/// `primary` 是主核在 `C::CPU_MAP` 中的下标。
+/// The primary core calls this once after preparing the page tables, serial port and global
+/// interrupt controller.
+/// `primary` is the index of the primary core in `C::CPU_MAP`.
 pub(crate) fn bringup<C: LoaderConfig>(primary: usize) {
     let entry = __secondary_entry::<C> as *const () as usize;
 
@@ -25,7 +28,8 @@ pub(crate) fn bringup<C: LoaderConfig>(primary: usize) {
     let secondaries = C::CPU_MAP.iter().enumerate().filter(|(cpuid, _)| *cpuid != primary);
     for (cpuid, cpu) in secondaries {
         let affinity = cpu.mpidr_affinity();
-        // SAFETY: 主核已完成共享初始化，入口使用恒等映射，目标核关闭且有独占栈槽。
+        // SAFETY: The primary core completed shared initialization. The entry uses an identity
+        // mapping. The target core is off and has an exclusive stack slot.
         let status = unsafe { psci::cpu_on(C::PSCI_CONDUIT, affinity, entry, cpuid) };
         assert_eq!(status, 0, "PSCI CPU_ON failed for affinity {affinity:#010x}");
 
@@ -43,7 +47,8 @@ pub(crate) fn bringup<C: LoaderConfig>(primary: usize) {
     println!("CPUS: Total of {} processors activated.", C::CPU_MAP.len());
 }
 
-/// 在本地中断接口初始化后发布上线状态，供主核接着配置 SPI 路由。
+/// Publish online status after local interrupt interface initialization so the primary core can
+/// proceed with SPI routing.
 pub(crate) fn publish_secondary_online(cpuid: usize) {
     ONLINE.store(cpuid + 1, Ordering::Release);
 }

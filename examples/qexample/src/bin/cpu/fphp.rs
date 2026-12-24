@@ -1,6 +1,6 @@
-//! 演示 `AArch64` 的标量半精度加法。
+//! Add two half-precision scalars and check the result.
 //!
-//! 从启动信息查询 `HwCap::Fphp`，再用 `FADD H` 计算并校验结果。
+//! Check `HwCap::Fphp` before executing `FADD H`.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -12,7 +12,8 @@ use qsupport::boot_info;
 fn main() {
     qruntime::print_in_cpu_order(|| {
         let cpu = qruntime::cpuid();
-        // SAFETY: 本示例的根任务入口接收内核交付的启动块。
+        // SAFETY: The root task entry in this example receives the boot
+        // block delivered by the kernel.
         if !unsafe { boot_info() }.has_hwcap(HwCap::Fphp) {
             qruntime::println!("CPU{cpu}: scalar FP16 is unavailable");
             return;
@@ -20,19 +21,20 @@ fn main() {
 
         let left = 0x3e00; // 1.5
         let right = 0x4080; // 2.25
-        // SAFETY: 本核已通告 FPHP，根任务已绑定 FP 上下文。
+        // SAFETY: This core advertises FPHP and the root task has a bound FP context.
         let sum = unsafe { add_half(left, right) };
         assert_eq!(sum, 0x4380);
         qruntime::println!("CPU{cpu}: scalar FP16 1.5 + 2.25 = 3.75 ({sum:#06x})");
     });
 }
 
-/// 两个操作数及结果均使用 IEEE 754 binary16 的位表示。
+/// Both operands and the result use the bit representation of IEEE 754 binary16.
 unsafe fn add_half(left: u32, right: u32) -> u32 {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             let sum: u32;
-            // SAFETY: 调用者已确认标量 FP16 可用，指令只使用声明的寄存器。
+            // SAFETY: Caller has confirmed scalar FP16 is available. The instruction uses only the
+            // declared registers.
             unsafe {
                 core::arch::asm!(
                     ".arch_extension fp16",

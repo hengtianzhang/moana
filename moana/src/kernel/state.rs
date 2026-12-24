@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核启动和运行期间唯一的全局存储。
+//! This core's global storage during boot and runtime.
 
 use core::ops::Deref;
 
@@ -14,7 +14,7 @@ use crate::arch::{
 };
 use crate::syscall::SyscallState;
 
-/// 切换用户线程时要核对的硬件状态。
+/// Hardware state to verify when switching user threads.
 #[derive(Debug)]
 #[repr(C)]
 pub(crate) struct CpuContext {
@@ -39,7 +39,7 @@ impl CpuContext {
 
 #[derive(Debug)]
 pub(crate) struct CpuTopology {
-    /// 按逻辑核号索引的常驻 CPU 启动记录。
+    /// Permanent CPU start records indexed by logical core ID.
     pub(crate) cpus: &'static [BootCpu],
 }
 
@@ -49,7 +49,8 @@ impl CpuTopology {
     }
 }
 
-/// 一个处理器核心的内核状态。对象链接只能在本实例独占访问期间修改。
+/// Kernel state for a processor core. Object linkage can only be modified during exclusive access
+/// of this instance.
 #[derive(Debug)]
 #[repr(C, align(64))]
 pub(crate) struct KernelState {
@@ -85,7 +86,7 @@ impl KernelState {
     }
 }
 
-/// 每核私有的内核状态存储。
+/// Per-core private kernel state storage.
 #[repr(transparent)]
 pub(crate) struct KernelGlobal(FakeLock<KernelState>);
 
@@ -97,10 +98,11 @@ impl Deref for KernelGlobal {
     }
 }
 
-// SAFETY: 每份镜像只由所属核访问，入口屏蔽异常。访问内部状态须遵守 FakeLock 的借用约束。
+// SAFETY: Each image is accessible only by its associated core, with entry-point exception masking.
+// Access to internal state must comply with FakeLock borrowing constraints.
 unsafe impl Sync for KernelGlobal {}
 
-/// 本核的全局存储。物理恢复入口通过此符号定位内嵌的恢复现场。
+/// The physical resume entry uses this symbol to find the core's saved context.
 pub(crate) static KERNEL: KernelGlobal = KernelGlobal(FakeLock::new(KernelState::new()));
 
 #[cfg(test)]
@@ -117,13 +119,15 @@ mod tests {
         pub(crate) fn test_storage() -> Self {
             const DOMAINS: usize = 2;
             const EMPTY_READY: ReadyDomain = {
-                // SAFETY: 就绪域里的空位图和空指针均以零表示。
+                // SAFETY: The bitmap and empty pointers in the ready domain are
+                // both represented as zero.
                 unsafe { mem::zeroed() }
             };
             let storage = Box::leak(Box::new([const { EMPTY_READY }; DOMAINS]));
             let entries = Box::leak(Box::new([DomainEntry::EMPTY; DOMAINS]));
             let mut kernel = Self::new();
-            // SAFETY: 本测试独占常驻的就绪域，数组已清零且对齐。
+            // SAFETY: This test exclusively occupies the resident ready domain, the
+            // array is zeroed and aligned.
             kernel.sched.ready =
                 unsafe { ReadyQueues::from_storage(storage.as_mut_ptr(), DOMAINS) };
             kernel.sched.domains.init_entries(entries);

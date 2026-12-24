@@ -1,7 +1,8 @@
-//! 函数与静态变量的段标记宏。
+//! Macros for segment tags of functions and static variables.
 //!
-//! 段属性仅在 `AArch64` 裸机 `softfloat` 目标生效。链接脚本须收集对应输入段，
-//! 并遵守启动段的生命周期要求。
+//! Section attributes are only valid for the `AArch64` bare metal `softfloat` target. The linker
+//! script must collect the corresponding input sections and adhere to the lifetime requirements of
+//! the startup section.
 
 mod section;
 
@@ -12,49 +13,51 @@ fn finish(result: syn::Result<proc_macro2::TokenStream>) -> TokenStream {
     result.unwrap_or_else(Error::into_compile_error).into()
 }
 
-/// 在 `AArch64` 裸机 `softfloat` 目标上将函数标记为裸函数。
-/// 该目标上的函数体必须只含一次 `naked_asm!` 调用。
+/// Mark functions as naked functions on the `AArch64` bare metal `softfloat` target. The function
+/// body on this target must contain exactly one `naked_asm!` call.
 #[proc_macro_attribute]
 pub fn naked(attr: TokenStream, item: TokenStream) -> TokenStream {
     finish(section::expand_naked(attr.into(), item.into()))
 }
 
-/// 将函数放入 `.head.text`，供 MMU 开启前的代码调用。
-/// 公开函数必须声明为 `unsafe`。调用方须确保 MMU 关闭时可访问该段。
+/// Place the function in `.head.text` for invocation by code executed before the MMU is enabled.
+/// Public functions must be declared as `unsafe`. The caller must ensure that the MMU is disabled
+/// when accessing this segment.
 #[proc_macro_attribute]
 pub fn head(attr: TokenStream, item: TokenStream) -> TokenStream {
     finish(section::expand_fn(attr.into(), item.into(), &section::HEAD))
 }
 
-/// 将内核异常向量表放入 `.trap.head`，位于常驻代码的起点。
-/// 只允许私有或受限可见性的函数。
+/// Place the kernel exception vector table into `.trap.head`, at the start of the resident code.
+/// Functions are allowed only with private or restricted visibility.
 #[proc_macro_attribute]
 pub fn trap_head(attr: TokenStream, item: TokenStream) -> TokenStream {
     finish(section::expand_fn(attr.into(), item.into(), &section::TRAP_HEAD))
 }
 
-/// 将异常处理函数放入 `.trap.text`，可与 `#[moa_sec_macros::naked]` 配合使用。
-/// 只允许私有或受限可见性的函数。
+/// Place the exception handler in `.trap.text`. Compatible with `#[moa_sec_macros::naked]`.
+/// Functions are allowed only with private or restricted visibility.
 #[proc_macro_attribute]
 pub fn trap(attr: TokenStream, item: TokenStream) -> TokenStream {
     finish(section::expand_fn(attr.into(), item.into(), &section::TRAP))
 }
 
-/// 将启动函数放入 `.init.text`，并添加 `#[inline(never)]`。
-/// 禁止内联可避免将启动代码复制到常驻段。函数不得另行指定 `inline`。
+/// Put the startup function into `.init.text` and add `#[inline(never)]`. Disallowing inlining
+/// avoids copying startup code into the resident segment. Functions must not be
+/// explicitly marked `inline`.
 #[proc_macro_attribute]
 pub fn init(attr: TokenStream, item: TokenStream) -> TokenStream {
     finish(section::expand_fn(attr.into(), item.into(), &section::INIT))
 }
 
-/// 将启动期静态变量放入可写的 `.init.data` 段。
+/// Place startup period static variables into the writable `.init.data` section.
 #[proc_macro_attribute]
 pub fn init_data(attr: TokenStream, item: TokenStream) -> TokenStream {
     finish(section::expand_static(attr.into(), item.into(), &section::INIT_DATA))
 }
 
-/// 将启动期静态变量放入只读的 `.init.rodata` 段。
-/// 静态变量必须只读。含内部可变性的值应使用 [`macro@init_data`]。
+/// Place startup period static variables into the read-only `.init.rodata` section. Static
+/// variables must be read-only. Values with internal mutability should use [`macro@init_data`].
 #[proc_macro_attribute]
 pub fn init_rodata(attr: TokenStream, item: TokenStream) -> TokenStream {
     finish(section::expand_static(attr.into(), item.into(), &section::INIT_RODATA))

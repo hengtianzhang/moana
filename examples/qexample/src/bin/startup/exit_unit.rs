@@ -1,6 +1,6 @@
-//! 演示 `main` 返回 `()` 时的默认退出状态。
+//! Check the exit status when `main` returns `()`.
 //!
-//! 根任务先执行析构，随后退出回调收到 0。
+//! The destructor runs before the exit callback receives status 0.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]

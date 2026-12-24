@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 从本核私有 RAM 中分配启动内存。
+//! Allocate boot memory from this core's private RAM.
 
 use moa_uapi::{PhysAddr, PhysRange};
 
 use super::error::{MemBlockError, Result};
 use super::region::MemBlockType;
 
-/// 本核的启动内存分配器。空闲内存为私有 RAM 扣除保留区。
+/// This core's startup memory allocator. Free memory is private RAM minus reserved regions.
 #[derive(Debug)]
 pub(crate) struct Memblock {
     memory: MemBlockType,
@@ -17,7 +17,7 @@ pub(crate) struct Memblock {
 }
 
 impl Memblock {
-    /// 创建空分配器，默认从低地址开始分配。
+    /// Create an empty allocator, defaulting to allocation from low address.
     pub(crate) const fn new() -> Self {
         Self {
             memory: MemBlockType::new(),
@@ -28,25 +28,27 @@ impl Memblock {
         }
     }
 
-    /// 本核可用于分配的私有 RAM。
+    /// This core can be used for allocating private RAM.
     pub(crate) const fn memory(&self) -> &MemBlockType {
         &self.memory
     }
 
-    /// 设备 MMIO 区间。
+    /// Device MMIO range.
     pub(crate) const fn device(&self) -> &MemBlockType {
         &self.device
     }
 
-    /// 共享 RAM 区间。
+    /// Shared RAM region.
     pub(crate) const fn share(&self) -> &MemBlockType {
         &self.share
     }
 
-    /// 登记可分配的私有 RAM。
+    /// Register allocatable private RAM.
     ///
     /// # Errors
-    /// 区间为空、与设备或共享 RAM 重叠，或区间表容量不足时返回错误。
+    ///
+    /// Returns an error if the interval is empty, overlaps with a device or shared RAM, or the
+    /// interval table has insufficient capacity.
     #[moa_sec_macros::init]
     pub(crate) fn add_memory(&mut self, range: &PhysRange) -> Result<()> {
         if self.device.overlaps(range) || self.share.overlaps(range) {
@@ -55,10 +57,12 @@ impl Memblock {
         self.memory.add_range(range)
     }
 
-    /// 登记设备 MMIO。
+    /// Register device MMIO.
     ///
     /// # Errors
-    /// 区间为空、与私有或共享 RAM 重叠，或区间表容量不足时返回错误。
+    ///
+    /// Returns an error if the interval is empty, overlaps with private or shared RAM, or the
+    /// interval table capacity is insufficient.
     #[moa_sec_macros::init]
     pub(crate) fn add_device(&mut self, range: &PhysRange) -> Result<()> {
         if self.memory.overlaps(range) || self.share.overlaps(range) {
@@ -67,10 +71,12 @@ impl Memblock {
         self.device.add_range(range)
     }
 
-    /// 登记共享 RAM。
+    /// Register shared RAM.
     ///
     /// # Errors
-    /// 区间为空、与私有 RAM 或设备重叠，或区间表容量不足时返回错误。
+    ///
+    /// Returns an error if the interval is empty, overlaps with private RAM or devices, or the
+    /// interval table capacity is insufficient.
     #[moa_sec_macros::init]
     pub(crate) fn add_share(&mut self, range: &PhysRange) -> Result<()> {
         if self.memory.overlaps(range) || self.device.overlaps(range) {
@@ -79,35 +85,44 @@ impl Memblock {
         self.share.add_range(range)
     }
 
-    /// 保留已占用的物理区间，使后续分配跳过它。
+    /// Retain the physically occupied region to skip it during subsequent allocation.
     ///
     /// # Errors
-    /// 区间为空或保留表容量不足时返回错误。
+    ///
+    /// Returns an error if the interval is empty or if the reserved table capacity is insufficient.
     #[moa_sec_macros::init]
     pub(crate) fn reserve(&mut self, range: &PhysRange) -> Result<()> {
         self.reserved.add_range(range)
     }
 
-    /// 撤销与给定物理区间重叠的保留记录，可以只释放原保留区间的一部分。
+    /// Undo retained records overlapping a given physical range may release only a portion of the
+    /// original retained range.
     ///
     /// # Errors
-    /// 区间为空，或保留表已满且需要把一段拆成两段时返回错误。
+    ///
+    /// Return an error if the interval is empty, or if the retention table is full and a segment
+    /// needs to be split into two.
     #[moa_sec_macros::init]
     pub(crate) fn free(&mut self, range: &PhysRange) -> Result<()> {
         self.reserved.remove_range(range)
     }
 
-    /// 按物理地址升序遍历私有 RAM 中可交付的全部字节区间。
+    /// Iterate over all byte ranges deliverable in private RAM in ascending
+    /// order of physical address.
     #[moa_sec_macros::init]
     pub(crate) fn free_ranges(&self) -> impl DoubleEndedIterator<Item = PhysRange> {
         self.gaps().map(|(gap, _)| gap)
     }
 
-    /// 从私有 RAM 分配并保留 `size` 字节，返回按 `align` 对齐的物理起始地址。
-    /// 保留表已满时，按分配方向选择能与已有保留段合并的地址。
+    /// Allocate and retain `size` bytes from private RAM, returning the physically aligned starting
+    /// address according to `align`.
+    /// When the retention table is full, select an address in the allocation direction that can
+    /// merge with an existing retained segment.
     ///
     /// # Errors
-    /// 大小为零、对齐不是非零的 2 的幂、连续空闲空间不足或保留表容量不足时返回错误。
+    ///
+    /// Returns an error if the size is zero, alignment is not a non-zero power of two, contiguous
+    /// free space is insufficient, or reserved table capacity is insufficient.
     #[moa_sec_macros::init]
     pub(crate) fn alloc(&mut self, size: u64, align: u64) -> Result<PhysAddr> {
         if size == 0 || !align.is_power_of_two() {
@@ -136,7 +151,8 @@ impl Memblock {
                 return Ok(PhysAddr::from(preferred));
             }
 
-            // 表已满时，只有紧接左侧保留段或恰好止于右侧保留段的分配能够登记。
+            // When the table is full, only allocations that immediately follow a left-aligned
+            // reserved segment or exactly end at a right-aligned reserved segment can be recorded.
             let joins_left = reserved[..i].last().is_some_and(|r| r.end.value() == first);
             let joins_right = reserved.get(i).is_some_and(|r| r.start.value() == last + size);
             let start = match (joins_left, joins_right) {
@@ -153,7 +169,8 @@ impl Memblock {
         Err(error)
     }
 
-    /// 返回每个空隙及其右侧保留段的下标。右侧没有保留段时，下标等于保留段总数。
+    /// Return the index of each gap and the index of the rightmost retained segment. When there is
+    /// no retained segment to the right, the index equals the total number of retained segments.
     #[moa_sec_macros::init]
     fn gaps(&self) -> impl DoubleEndedIterator<Item = (PhysRange, usize)> {
         let reserved = self.reserved.regions();

@@ -1,5 +1,5 @@
-# 统一文本文件的行尾，并避免对二进制文件做文本转换
+# Normalize line endings in text files and leave binary files untouched.
 * text=auto eol=lf
 
-# 使用 Rust 专用 diff 规则显示函数和类型上下文
+# Show function and type context in Rust diffs.
 *.rs diff=rust

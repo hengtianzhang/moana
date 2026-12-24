@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 将 EL0 同步异常和 `SError` 转为内核故障或恢复执行。
+//! Convert EL0 synchronous exceptions and `SError` to kernel faults or recovery execution.
 
 use moa_boot::USER_STACK_TOP;
 use moa_uapi::FaultLabel;
@@ -14,7 +14,8 @@ use crate::object::{Tcb, ThreadState};
 
 #[moa_sec_macros::trap]
 pub(super) extern "C" fn handle_user_exception<C: KernelConfig>(class: u64, esr: u64) -> ! {
-    // SAFETY: 异常入口已保存当前线程的现场，FAR 和 ESR 来自同一次中止。
+    // SAFETY: Exception entry has saved the current thread's context, FAR and ESR from
+    // the same exception abort.
     unsafe {
         let current = Tcb::current();
         if matches!(class, status::ESR_EC_LEL_DABT | status::ESR_EC_LEL_IABT) {
@@ -29,10 +30,12 @@ pub(super) extern "C" fn handle_user_exception<C: KernelConfig>(class: u64, esr:
     }
 }
 
-// 浮点和调试异常需要额外的现场处理，避免在 VM 故障路径上为其保存寄存器。
+// Floating-point and debug exceptions require additional context handling. Avoid saving registers
+// for them on the VM failure path.
 #[inline(never)]
 unsafe fn handle_non_vm_exception<C: KernelConfig>(current: *mut Tcb, class: u64, esr: u64) -> ! {
-    // SAFETY: 用户异常入口已保存整数现场，当前 TCB 始终由本核独占。
+    // SAFETY: User exception entry has saved integer context. The current TCB is always exclusively
+    // owned by this core.
     unsafe {
         if class == status::ESR_EC_FP_ASIMD && cpu::fp_exception(current) {
             exit::return_to_current(current);
@@ -63,7 +66,7 @@ pub(super) extern "C" fn handle_user_serror() -> ! {
     if !status::serror_can_resume() {
         arch::__halt();
     }
-    // SAFETY: EL0 异常入口已屏蔽异常并保存当前线程的现场。
+    // SAFETY: EL0 exception entry has disabled exceptions and saved the current thread's context.
     unsafe { exit::return_to_current(Tcb::current()) }
 }
 

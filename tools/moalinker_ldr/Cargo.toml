@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Moana 裸机加载器 ELF 链接支持"
+description = "ELF linking support for the bare-metal Moana loader"
 
 [dependencies]
 moa_align.workspace = true

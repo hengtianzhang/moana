@@ -53,7 +53,7 @@ moascaffold = { path = "tools/moascaffold", version = "1.1.0", default-features 
 moatargets = { path = "tools/moatargets", version = "1.1.0", default-features = false }
 moaterm = { path = "tools/moaterm", version = "1.1.0", default-features = false }
 
-# 第三方依赖（std）
+# Third-party dependencies (std)
 clap = { version = "4", features = ["derive"] }
 console = "0.16"
 httpdate = "1"
@@ -63,7 +63,7 @@ serde_json = "1.0"
 tempfile = "3"
 toml = { version = "1.2", default-features = false, features = ["parse", "serde"] }
 
-# 第三方依赖（macro）
+# Third-party dependencies (macro)
 proc-macro-crate = "3.5"
 proc-macro2 = "1.0"
 quote = "1.0"
@@ -71,83 +71,83 @@ syn = { version = "2.0", features = ["full"] }
 
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(moa_harden_sls)", "cfg(moa_harden_v1)"] }
-# 警告缺少文档
+# Warn about missing documentation.
 missing_docs = "warn"
-# unsafe fn 内部也必须显式 unsafe {} 块
+# Require explicit unsafe blocks even in unsafe functions.
 unsafe_op_in_unsafe_fn = "deny"
-# 禁止单个 item 使用 {}
+# Reject braces around a single import.
 unused_import_braces = "deny"
-# 禁止未被使用的 lifetime
+# Reject unused lifetimes.
 unused_lifetimes = "deny"
-# 禁止未被使用的 macro_rules 分支
+# Reject unused macro_rules arms.
 unused_macro_rules = "deny"
-# 禁止多余路径限定
+# Reject redundant path qualifiers.
 unused_qualifications = "deny"
-# 禁止对 static mut 取 &/&mut 引用
+# Reject shared and mutable references to static mut.
 static_mut_refs = "deny"
-# 警告未使用的 extern crate 声明
+# Warn about unused extern crate declarations.
 unused_extern_crates = "warn"
-# 私有 mod 里的 pub 提示改 pub(crate)
+# Suggest pub(crate) for unreachable public items in private modules.
 unreachable_pub = "warn"
-# extern fn 必须显式 ABI
+# Require an explicit ABI on extern functions.
 missing_abi = "warn"
-# 公共类型必须实现 Debug
+# Require Debug for public types.
 missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
-# 启用 Clippy 默认推荐 lint 组
+# Enable the default Clippy lint group.
 all = { level = "warn", priority = -1 }
-# pedantic 组（默认 allow）：开启捕获更多代码质量提示
+# Enable additional pedantic checks.
 pedantic = { level = "warn", priority = -1 }
 
-# restriction 组
-# 抓未实现的占位 todo!() 宏调用
+# Restriction lints
+# Flag todo!() placeholders.
 todo = "warn"
-# 抓未实现的占位 unimplemented!() 宏调用
+# Flag unimplemented!() placeholders.
 unimplemented = "warn"
-# 禁用 dbg!() 宏，避免提交调试代码
+# Keep dbg!() calls out of committed code.
 dbg_macro = "warn"
-# 禁用 std::process::exit()，应该走正常错误返回
+# Return errors normally instead of calling std::process::exit().
 exit = "warn"
-# 禁用 mem::forget()，对裸机/Drop 敏感场景容易引入资源泄漏
+# Avoid mem::forget() leaks in bare-metal code and types with Drop.
 mem_forget = "warn"
-# 禁用 read_to_end / read_to_string 等冗长的文件读取写法
+# Avoid verbose file reads using read_to_end or read_to_string.
 verbose_file_reads = "warn"
-# 禁用 String + 操作（推荐 push_str），分配语义不清
+# Prefer push_str to String addition to make allocation behavior clear.
 string_add = "warn"
-# 禁用 "abc".as_bytes()（推荐 b"abc"），编译期常量更优
+# Prefer byte string literals to calling as_bytes() on string literals.
 string_lit_as_bytes = "warn"
-# 禁用空 impl Drop（无 Drop 行为还实现 trait 是噪音）
+# Avoid empty Drop implementations.
 empty_drop = "warn"
-# 禁用 struct Foo {} 这种空大括号写法（推荐 struct Foo;）
+# Use unit structs for empty structs.
 empty_structs_with_brackets = "warn"
-# 可在编译期求值的纯函数必须声明为 const fn，避免遗漏短访问器与位运算辅助函数。
+# Mark eligible pure functions const, including small accessors and bit operations.
 missing_const_for_fn = "warn"
-# unsafe 块前的 SAFETY 注释要有意义，不要空注释
+# Require meaningful SAFETY comments on unsafe blocks.
 unnecessary_safety_comment = "warn"
-# unsafe fn 文档块的 # Safety 段不该出现在非 unsafe fn 上
+# Reserve Safety sections for unsafe functions.
 unnecessary_safety_doc = "warn"
-# 模式匹配中 struct 已经全部绑定时不该再出现 ..
+# Omit .. when the pattern binds every field.
 rest_pat_in_fully_bound_structs = "warn"
-# 模式匹配中字段不该被 _ 占位（直接省略即可）
+# Omit fields bound to a wildcard.
 unneeded_field_pattern = "warn"
-# 模块入口统一使用 foo/mod.rs，禁止 foo.rs + foo/ 的并列布局。
+# Use foo/mod.rs for modules with children. Avoid sibling foo.rs and foo/ paths.
 self_named_module_files = "warn"
-# 与上述规则相反：不启用「禁止 mod.rs」检查。
+# Allow mod.rs files to match the rule above.
 mod_module_files = "allow"
-# 模块套同名子模块 mod foo { mod foo {} }（默认已在 all 组，显式写出以便对照）
+# Keep the default check for nested modules with the same name.
 module_inception = "warn"
 
-# pedantic 里高噪音项降级
-# 内核代码大量 #[inline(always)] 是性能必要，不再警告
+# Relax noisy pedantic checks.
+# The kernel relies on #[inline(always)] for performance.
 inline_always = "allow"
-# 寄存器位掩码常量 0xffff_ffff 强制分隔符反而难读
+# Mandatory digit separators can obscure register bit masks.
 unreadable_literal = "allow"
-# println!("{x}") 强制 inline 命名捕获太挑剔
+# Allow both positional and inline format arguments.
 uninlined_format_args = "allow"
-# "建议加 #[must_use]" 对内核 lib 几乎所有 fn 都建议，噪音大
+# Requiring #[must_use] on almost every kernel function creates noise.
 must_use_candidate = "allow"
-# 不强制有 new() 就配套 impl Default：本项目以 const fn new() 为唯一规范构造器，
-# 多数类型默认值带语义哨兵（如 IdGen=1、CpuSet=全核、PFN_NULL）或含裸指针/函数指针，
-# 无法/不应机械 derive；不再为消此 lint 写 `impl Default { Self::new() }` 转发样板。
+# Use const fn new() as the canonical constructor. Many types use semantic sentinels
+# (IdGen starts at 1, CpuSet includes all cores, PFN_NULL), raw pointers or function pointers.
+# Avoid deriving Default mechanically or adding forwarding implementations just for this lint.
 new_without_default = "allow"

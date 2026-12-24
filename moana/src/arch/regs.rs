@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 内核使用的 `AArch64` 系统寄存器读取操作。
+//! Kernel's `AArch64` system register read operations.
 
-/// 定义内核在 EL1 读取本核系统寄存器的函数。
+/// Function to define the kernel reading this core's system registers at EL1.
 macro_rules! read_register {
     ($reg:ident $(, $vis:vis)?) => {
         #[inline(always)]
@@ -9,7 +9,7 @@ macro_rules! read_register {
             cfg_select! {
                 all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                     let value: u64;
-                    // SAFETY: 内核在 EL1 读取本核的系统寄存器。
+                    // SAFETY: The kernel reads system registers of this core at EL1.
                     unsafe {
                         core::arch::asm!(
                             concat!("mrs {}, ", stringify!($reg)),

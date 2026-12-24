@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 系统调用慢路径；只在需要时读取消息字。
+//! System call slow path. Reads message words only when needed.
 
 use core::ptr::NonNull;
 use core::{hint, ptr};
@@ -29,7 +29,7 @@ enum ReplyLength {
     Five,
 }
 
-/// 当前系统调用的抢占、返回方式和对象调用回复。
+/// Current preemption, return mechanism, and object call reply behavior for the system call.
 #[derive(Debug)]
 #[repr(C, align(16))]
 pub(crate) struct SyscallState {
@@ -63,18 +63,21 @@ impl SyscallState {
 }
 
 impl KernelState {
-    /// 处理已经保存现场并解码的系统调用，未知调用由 `None` 表示。
+    /// Handle system calls after context preservation and decoding. Unknown calls
+    /// are represented by `None`.
     ///
     /// # Safety
     ///
-    /// 当前线程、能力图和调度链接必须有效且由本核独占；now 为单调硬件时间。
+    /// The current thread, capability graph, and scheduling link must be valid and exclusively
+    /// owned by this core. Now is monotonic hardware time.
     pub(crate) unsafe fn handle_syscall<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
         now: Tick,
         syscall: Option<Syscall>,
     ) {
-        // SAFETY: 入口保证完整现场和全部内核对象有效，参数在各操作提交前验证。
+        // SAFETY: Entry guarantees a complete context and valid access to all kernel objects.
+        // Parameters are validated prior to each operation submission.
         unsafe {
             if !self.begin_syscall::<C>(current, now) {
                 return;
@@ -106,7 +109,8 @@ impl KernelState {
                     ) && let Some(cap) = ReplyCap::checked_from(&(*slot).cap)
                     {
                         let target = cap.reply::<C>();
-                        // 附带能力可能写入共享 CSpace，接收时须按最新布局查找。
+                        // With capability, it may write to a shared CSpace. Upon reception, the
+                        // latest layout must be consulted.
                         if MessageInfo::from((*thread).frame.user.x[1]).extra_caps() == 0 {
                             reply = target;
                         }
@@ -141,7 +145,8 @@ impl KernelState {
         }
     }
 
-    /// 入口已解析发送或调用的目标槽。记账和超时投递仍先于对象操作。
+    /// Entry has been parsed for the target slot to be sent or invoked. Accounting and timeout
+    /// delivery still precede object operations.
     #[inline(always)]
     pub(crate) unsafe fn handle_invocation<C: KernelConfig>(
         &mut self,
@@ -150,7 +155,8 @@ impl KernelState {
         op: Syscall,
         now: Tick,
     ) {
-        // SAFETY: 本核独占当前线程，未超时时原 CSpace 的槽保持有效。
+        // SAFETY: This core exclusively holds the current thread. Until timeout, the slot in the
+        // original CSpace remains valid.
         unsafe {
             if self.begin_syscall::<C>(current, now) {
                 let thread = current;
@@ -169,7 +175,8 @@ impl KernelState {
         }
     }
 
-    /// 使用入口解析的对象继续接收。查找失败时生成完整的能力故障。
+    /// Continue receiving for objects using entry parsing. Generate a complete
+    /// capability fault on lookup failure.
     pub(crate) unsafe fn handle_receive<C: KernelConfig>(
         &mut self,
         thread: *mut Tcb,
@@ -177,13 +184,15 @@ impl KernelState {
         syscall: Syscall,
         now: Tick,
     ) {
-        // SAFETY: 入口保活线程和接收对象，记账允许继续时这些对象仍然有效。
+        // SAFETY: The entry path keeps the thread and receiver object alive. Both remain valid if
+        // accounting permits execution to continue.
         unsafe {
             if self.begin_syscall::<C>(thread, now) {
                 let blocking = matches!(syscall, Syscall::Recv | Syscall::RecvCall);
                 match *target {
                     ReceiveTarget::LookupFailed(address) => {
-                        // 本次记账未改变 CSpace，只重查失败地址以取得故障详情。
+                        // This accounting entry did not modify the CSpace. It only rechecked failed
+                        // addresses to obtain fault details.
                         self.receive_slot::<C>(thread, address);
                     },
                     ReceiveTarget::Invalid(address) => self.receive_invalid::<C>(thread, address),
@@ -199,14 +208,16 @@ impl KernelState {
         }
     }
 
-    /// 继续无附带能力的回复和接收，沿用入口已验证的对象。
+    /// Continue without attaching any capability in the reply and reception, reusing the
+    /// entry-validated object.
     pub(crate) unsafe fn handle_reply_receive<C: KernelConfig>(
         &mut self,
         thread: *mut Tcb,
         target: &ReplyReceiveTarget,
         now: Tick,
     ) {
-        // SAFETY: 记账允许继续时已解析的对象仍有效。无附带能力的回复不改变 CSpace。
+        // SAFETY: Accounting allows previously parsed objects to remain valid when continuation is
+        // permitted. Replies without attached capability do not modify CSpace.
         unsafe {
             if self.begin_syscall::<C>(thread, now) {
                 self.send_reply::<C>(thread, target.reply, target.rights, None);
@@ -220,7 +231,8 @@ impl KernelState {
     unsafe fn begin_syscall<C: KernelConfig>(&mut self, current: *mut Tcb, now: Tick) -> bool {
         unsafe {
             self.syscall.restore_registers = false;
-            // EL0 入口的当前线程可运行，只有用尽预算才会在此处改变它的运行状态。
+            // The current thread running in EL0 can proceed, and its execution state will only be
+            // changed if the budget is exhausted.
             if self.account::<C>(current, now) {
                 if (*current).state != ThreadState::Runnable {
                     if (*current).fault.label() == Some(FaultLabel::Timeout) {
@@ -258,7 +270,8 @@ impl KernelState {
         address: u64,
         syscall: Syscall,
     ) {
-        // SAFETY: thread 为入口当前线程，CSpace 和消息缓冲区由已安装能力保活。
+        // SAFETY: The thread is current on entry. Installed capabilities keep the CSpace and
+        // message buffer alive.
         unsafe {
             let cspace = CSpaceLookup::<C>::new((*thread).cap(TcbSlot::CSpace));
             let slot = match cspace.resolve_cptr(address, false) {
@@ -281,7 +294,8 @@ impl KernelState {
         slot: *mut CapabilitySlot,
         syscall: Syscall,
     ) {
-        // SAFETY: 调用方已定位服务槽，槽及目标对象在分发期间有效。
+        // SAFETY: The caller has located the service slot. The slot and target object
+        // are valid during dispatch.
         unsafe {
             let cap = &(*slot).cap;
             let kind = cap.kind();
@@ -326,7 +340,8 @@ impl KernelState {
         }
     }
 
-    // 对象调用单独分配请求和错误详情，IPC 分发可以直接交给对应处理函数。
+    // Object invokes separate allocation of requests and error details. IPC dispatch can directly
+    // pass them to the corresponding handler function.
     #[inline(never)]
     unsafe fn invoke_object<C: KernelConfig>(
         &mut self,
@@ -338,7 +353,7 @@ impl KernelState {
         let call = syscall == Syscall::Call;
         let blocking = matches!(syscall, Syscall::Send | Syscall::Call);
         let combined = matches!(syscall, Syscall::TrySendRecv | Syscall::TrySendRecvCall);
-        // SAFETY: 调用方保活服务槽和已匹配类型的对象。
+        // SAFETY: The caller keeps the service slot and type-checked object alive.
         unsafe {
             if combined
                 && matches!(
@@ -413,7 +428,8 @@ impl KernelState {
         syscall: Syscall,
         reply: bool,
     ) {
-        // SAFETY: 分发器已确认能力类型，消息头来自当前线程。
+        // SAFETY: Distributor has verified capability type. Message header
+        // originates from the current thread.
         unsafe {
             let count =
                 arch::word_to_usize(MessageInfo::from((*thread).frame.user.x[1]).extra_caps());
@@ -434,7 +450,7 @@ impl KernelState {
         reply: bool,
         count: usize,
     ) {
-        // SAFETY: 所有目标均已验证，count 取自消息头。
+        // SAFETY: All targets have been verified. Count is derived from the message header.
         unsafe {
             let Some(source) = NonNull::new((*thread).ipc_buffer(false)) else {
                 self.dispatch_ipc::<C>(thread, cap, syscall, reply, None);
@@ -462,7 +478,8 @@ impl KernelState {
         reply: bool,
         extra: Option<&ResolvedExtraCaps>,
     ) {
-        // SAFETY: cap 是已验证的 Reply 或可发送 Endpoint，附带槽只供即时交付使用。
+        // SAFETY: Cap is a validated Reply or sendable Endpoint. The slot is intended solely for
+        // immediate delivery.
         unsafe {
             if reply {
                 let reply = ReplyCap::unchecked_from(cap);
@@ -479,7 +496,8 @@ impl KernelState {
 
     #[inline]
     unsafe fn invocation_reply(&self, thread: *mut Tcb, result: &Result<()>) {
-        // SAFETY: 调用者与回复值均由本核持有。只覆盖实际交付的寄存器。
+        // SAFETY: Both the caller and the reply value are owned by this core. Only the registers
+        // actually delivered are overwritten.
         unsafe {
             if let Err(error) = result {
                 Self::write_error_reply(thread, error);
@@ -503,7 +521,8 @@ impl KernelState {
 
     #[inline(never)]
     unsafe fn write_error_reply(thread: *mut Tcb, error: &InvocationError) {
-        // SAFETY: 调用方保活线程及其后备能力。错误最多含五个消息字。
+        // SAFETY: The caller keeps the thread and its backing capabilities alive. An error contains
+        // at most five message words.
         unsafe {
             let mut count = 0;
             error.encode(|word| {
@@ -522,7 +541,8 @@ impl KernelState {
     }
 
     unsafe fn write_five_word_reply(thread: *mut Tcb, words: &[u64; 5]) {
-        // SAFETY: 调用者的现场和缓冲区由本核独占。没有缓冲区时只交付寄存器消息字。
+        // SAFETY: The caller's context and buffer are exclusive to this core. When no buffer is
+        // present, only the register message word is delivered.
         unsafe {
             let buffer = (*thread).ipc_buffer(true);
             let length = if buffer.is_null() {
@@ -546,7 +566,8 @@ impl KernelState {
         with_reply: bool,
         mut reply: *mut Reply,
     ) {
-        // SAFETY: thread 和 CSpace 有效；失败在修改接收队列前转为能力故障。
+        // SAFETY: Thread and CSpace are valid. Failure occurs when converting to capability before
+        // modifying the receive queue.
         unsafe {
             let slot = self.receive_slot::<C>(thread, address);
             if slot.is_null() {
@@ -596,7 +617,8 @@ impl KernelState {
         thread: *mut Tcb,
         address: u64,
     ) -> *mut CapabilitySlot {
-        // SAFETY: thread 持有有效 CSpace，失败通过自身故障能力处理。
+        // SAFETY: The thread holds a valid CSpace. Failure is handled via
+        // its own faulting capability.
         unsafe {
             let cspace = CSpaceLookup::<C>::new((*thread).cap(TcbSlot::CSpace));
             match cspace.resolve_cptr(address, false) {
@@ -612,7 +634,8 @@ impl KernelState {
     #[cold]
     #[inline(never)]
     unsafe fn receive_invalid<C: KernelConfig>(&mut self, thread: *mut Tcb, address: u64) {
-        // SAFETY: 同 receive_slot；类型和权限错误采用缺失能力故障布局。
+        // SAFETY: Same as receive_slot. Type and permission errors use
+        // missing capability fault layout.
         unsafe {
             self.capability_fault::<C>(thread, address, true, LookupError::MissingCapability {
                 bits_left: 0,
@@ -620,7 +643,8 @@ impl KernelState {
         }
     }
 
-    /// 每 100 个工作单元检查一次真正的抢占条件，避免无事件重启长操作。
+    /// Check true preemption conditions every 100 work units to avoid restarting long-running
+    /// operations without events.
     pub(crate) fn preemption_point<C: KernelConfig>(&mut self, current: *mut Tcb) -> Result<()> {
         self.preemption_point_with(|kernel| kernel.check_preemption::<C>(current))
     }
@@ -637,7 +661,8 @@ impl KernelState {
         check(self)
     }
 
-    /// 已完成一个可独立提交的工作段，检查硬件中断和预算是否需要立即交回调度器。
+    /// A self-contained work segment has been completed, checking if a hardware interrupt or budget
+    /// requires immediate return to the scheduler.
     pub(crate) fn check_preemption<C: KernelConfig>(&mut self, current: *mut Tcb) -> Result<()> {
         if !self.sched.reschedule && !arch::preemption_pending::<C>(self, current) {
             return Ok(());
@@ -671,7 +696,8 @@ mod tests {
         thread.state = ThreadState::Runnable;
         thread.frame.user.x[1] = MessageInfo::new(PowerControlOp::CpuState.value(), 1).value();
         let saved = thread.frame;
-        // SAFETY: 电源能力没有后备对象，能力槽和线程在分发期间由本测试独占。
+        // SAFETY: Power capabilities have no backing object. This test has exclusive access to the
+        // capability slot and thread during dispatch.
         unsafe {
             let mut slot = CapabilitySlot::new(RawCap::new_with_rights(
                 CapabilityKind::PowerControl,
@@ -695,7 +721,8 @@ mod tests {
         thread.frame.user.x[6] = u64::MAX;
         let words = [11, 22, 33, 44, 55];
 
-        // SAFETY: 测试独占线程现场，空 IPC buffer 槽只能交付寄存器消息字。
+        // SAFETY: Test exclusive thread context. Empty IPC buffer slot can only
+        // deliver register message words.
         unsafe { KernelState::write_five_word_reply(&raw mut thread, &words) };
 
         assert_eq!(thread.frame.user.x[0], 0);

@@ -1,28 +1,31 @@
-//! 子进程输出的流式摘要：只保留最新一行和最能说明失败原因的一段诊断，不保存完整输出。
+//! Streamed summary from child process: retain only the latest line and a diagnostic snippet that
+//! best explains the failure reason, without preserving full output.
 
 use console::strip_ansi_codes;
 
-/// 单行保留的最大字符数。
+/// Maximum number of characters retained per line.
 const MAX_CHARS: usize = 300;
-/// 诊断块保留的最大行数。
+/// Maximum number of lines retained by the diagnostic block.
 const MAX_BLOCK: usize = 12;
 
-/// 失败原因的优先级，越小越优先；同级取最早出现的一行。
+/// Priority of failure reasons: smaller values indicate higher priority. For the same level, the
+/// first encountered line is selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Rank {
-    /// 编译器或工具的具体错误，例如 `error[E0425]: …`、`error: cannot find …`。
+    /// Specific compiler or tool errors, such as `error[E0425]: …`, `error: cannot find …`.
     Error,
-    /// 测试失败，即 `panicked at` 所在行，其后紧跟断言信息。
+    /// Test failed, i.e. the line containing `panicked at`, followed immediately
+    /// by assertion information.
     Failure,
-    /// 警告；在 `build.warnings = "deny"` 下警告本身就是失败原因。
+    /// Warning: Under `build.warnings = "deny"`, warnings themselves become reasons for failure.
     Warning,
-    /// Cargo 和测试框架的汇总行，例如 `error: could not compile …`、`test x ... FAILED`，
-    /// 只在没有更具体的行时使用。
+    /// Aggregate lines for Cargo and test frameworks, such as `error: could not compile …` or
+    /// `test x ... FAILED`, are used only when no more specific lines are present.
     Summary,
 }
 
 impl Rank {
-    /// 同类诊断的单数与复数名称；汇总行不计数。
+    /// Singular and plural names for peer diagnosis. Summary rows are not counted.
     const fn noun(self) -> Option<(&'static str, &'static str)> {
         match self {
             Self::Error => Some(("error", "errors")),
@@ -33,36 +36,38 @@ impl Rank {
     }
 }
 
-/// 失败原因：若干行文本，以及首行的优先级。
+/// Failure reason: Several lines of text, plus the priority on the first line.
 #[derive(Debug, Default)]
 pub(crate) struct Reason {
-    /// 首行的优先级；没有可识别的诊断、只能取最后一行输出时为 `None`。
+    /// Priority of the first line; `None` if no diagnosable content is present and only the last
+    /// line output is taken.
     pub(crate) rank: Option<Rank>,
-    /// 原因文本，逐行。
+    /// Reason text, line by line.
     pub(crate) lines: Vec<String>,
 }
 
-/// 一路输出（stdout 或 stderr）的摘要。
+/// Summary of a continuous output (stdout or stderr).
 #[derive(Debug, Default)]
 pub(crate) struct Summary {
-    /// 最近一行非空输出。
+    /// Recent non-empty output line.
     latest: String,
-    /// 目前最能说明失败原因的诊断块，首行即原因行。
+    /// The diagnostic block most indicative of a failure, with the first line being the root cause.
     block: Vec<String>,
-    /// 诊断块首行的优先级。
+    /// Priority of the first row of the diagnostic block.
     rank: Option<Rank>,
-    /// 是否仍在向诊断块追加后续行。
+    /// Whether appending further lines to the diagnostic block continues.
     recording: bool,
-    /// 诊断块之后出现的同级诊断数。
+    /// Number of peer diagnostics appearing after the diagnostic block.
     more: usize,
 }
 
 impl Summary {
-    /// 送入一行输出（不含换行符）；返回清洗后的文本，空行返回 `None`。
+    /// Input a line of output (without newline). Return the cleaned text,
+    /// return `None` for empty lines.
     pub(crate) fn line(&mut self, raw: &str) -> Option<&str> {
         let text = clean(raw);
         if text.trim().is_empty() {
-            // 空行结束当前诊断块
+            // Empty line ends the current diagnostic block
             self.recording = false;
             return None;
         }
@@ -77,9 +82,11 @@ impl Summary {
                 self.more += 1;
                 self.recording = false;
             },
-            // 较低优先级的诊断行同样结束当前诊断块，不混入其中。
+            // Diagnostic lines with lower priority also terminate the current diagnostic block,
+            // without being mixed in.
             Some(_) => self.recording = false,
-            // 回溯提示对定位问题没有帮助，不放进诊断块。
+            // Backtrace hints are not helpful for problem localization and are not included in the
+            // diagnostic block.
             _ if text.starts_with("note: run with `RUST_BACKTRACE") => self.recording = false,
             _ if self.recording && self.block.len() < MAX_BLOCK => self.block.push(text.clone()),
             _ => self.recording = false,
@@ -88,8 +95,9 @@ impl Summary {
         Some(&self.latest)
     }
 
-    /// 失败原因：优先级最高的最早一段诊断，其后注明同级诊断还有几条；
-    /// 都没有时取最后一行输出。
+    /// Failure reason: The earliest entry of the highest priority is diagnosed first, followed by
+    /// the count of other entries at the same priority level. If no entries
+    /// exist, the last line is output.
     pub(crate) fn reason(self) -> Reason {
         if self.block.is_empty() {
             let lines = if self.latest.is_empty() { Vec::new() } else { vec![self.latest] };
@@ -105,7 +113,7 @@ impl Summary {
         Reason { rank: self.rank, lines }
     }
 
-    /// 在两路输出中选出更能说明失败原因的一路。
+    /// Select the output that better explains the failure cause among two output paths.
     pub(crate) fn preferred(self, other: Self) -> Self {
         match (self.rank, other.rank) {
             (Some(a), Some(b)) if b < a => other,
@@ -116,7 +124,7 @@ impl Summary {
     }
 }
 
-/// 去掉 ANSI 转义和其他控制字符，并限制长度。
+/// Remove ANSI escape codes and other control characters, and limit length.
 fn clean(raw: &str) -> String {
     strip_ansi_codes(raw.trim_end_matches('\r'))
         .chars()
@@ -126,7 +134,7 @@ fn clean(raw: &str) -> String {
         .collect()
 }
 
-/// 判断一行能否说明失败原因，以及它的优先级。
+/// Determine whether a line can explain a failure and its priority.
 fn rank(line: &str) -> Option<Rank> {
     let summary = line.starts_with("error: could not compile")
         || line.starts_with("error: warnings are denied")
@@ -151,8 +159,8 @@ fn rank(line: &str) -> Option<Rank> {
     }
 }
 
-/// Cargo 的单 crate 汇总，例如 `` `moaterm` (lib) generated 1 warning ``；
-/// 以反引号开头的编译器诊断（如 `` `#[panic_handler]` function required ``）不属于此类。
+/// A per-crate Cargo summary such as `` `moaterm` (lib) generated 1 warning ``. Exclude compiler
+/// diagnostics that start with backticks, such as `` `#[panic_handler]` function required ``.
 fn cargo_generated(message: &str) -> bool {
     message.starts_with('`') && message.contains(") generated ")
 }
@@ -257,7 +265,8 @@ mod tests {
 
     #[test]
     fn preferred_picks_the_stream_with_the_better_reason() {
-        // 测试失败时 stdout 的 panic 信息比 stderr 的 Cargo 汇总行更具体。
+        // When a test fails, the panic information in stdout is more specific than the Cargo
+        // summary line in stderr.
         const PANIC: &str = "thread 'x' panicked at src/lib.rs:1:1";
         let first = |a: Summary, b: Summary| a.preferred(b).reason().lines[0].clone();
         let stderr = feed(&["error: test failed, to rerun pass `--lib`"]);

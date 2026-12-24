@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Moana 静态 AArch64 ELF64 可执行映像读取器"
+description = "Reader for statically linked AArch64 ELF64 executables"
 
 [dependencies]
 moa_align.workspace = true

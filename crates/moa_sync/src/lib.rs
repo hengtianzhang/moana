@@ -1,7 +1,8 @@
-//! 供内核和用户态共用的同步基础类型。
+//! Basic synchronization primitive types shared by the kernel and user space.
 //!
-//! [`FakeLock`] 和 [`InitOnce`] 由调用者保证初始化和访问约束。
-//! [`SeqCount`] 用于校验读取快照，写端同步由调用者提供。
+//! [`FakeLock`] and [`InitOnce`] are guaranteed to be initialized and accessed under the caller's
+//! control. The [`SeqCount`] is used to verify snapshot reads, and the write end is
+//! synchronized by the caller.
 
 #![no_std]
 

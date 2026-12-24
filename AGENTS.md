@@ -1,140 +1,153 @@
-# 项目规则
+# Project rules
 
-本文件适用于整个仓库。
+These rules apply throughout the repository. Use English for repository documentation, comments,
+diagnostics, examples, generated text and commit messages. Maintain a single English README.
 
-## 工程目标
+## Engineering goals
 
-Moana 承诺硬实时保证，以高性能、低延迟和可预测的执行时间为核心工程目标，同时重视代码清晰性、
-架构可维护性和长期演进能力。设计、实现、修改或评审时，应据此评估影响；发现潜在性能回退、
-不必要的分配或复制、执行时间波动、重复实现或架构劣化时，应主动指出，并说明其影响与取舍。
+Moana is committed to providing hard real-time guarantees. Prioritize high performance, low latency
+and predictable execution times. Keep the code clear and the architecture maintainable over time.
+Apply these criteria to design, implementation, changes and reviews. Flag potential regressions,
+unnecessary allocations or copies, timing variability, duplication and architectural deterioration.
+Explain their impact and the trade-offs involved.
 
-## 构建 profile
+## Build profile
 
-所有编译类命令（`build`、`check`、`clippy`、`test`、`doc`、`run` 等）只使用 release profile，
-命令一律带 `--release`。不使用 dev profile，也不在 `Cargo.toml`、生成工程、板型目录或工具中
-提供 dev/debug 构建路径。`cargo xtask` 的各子命令已固定使用 release，不提供 profile 选项；
-单独运行的 Cargo 命令，包括局部测试和临时检查，同样适用本规则。
+Use the Release profile for every compilation command, including `build`, `check`, `clippy`, `test`,
+`doc` and `run`. Pass `--release` explicitly. Do not use the dev profile or provide dev/debug build
+paths in manifests, generated projects, board directories or tools. All `cargo xtask` subcommands
+already select Release and take no profile option. The same rule applies to standalone Cargo
+commands, including targeted tests and temporary checks.
 
-## 验证要求
+## Verification
 
-交付代码、构建配置或生成器改动前，运行 `cargo xtask verify`。修改了模块树之外的
-Rust 源码时，运行 `cargo xtask verify --all-files`。仅修改不参与构建的文档时，
-检查内容与引用，并运行 `git diff --check`。
+Run `cargo xtask verify` before delivering changes to code, build configuration or generators.
+Use `cargo xtask verify --all-files` when changing Rust files outside the module tree.
+For changes limited to documentation outside the build, check content and references and run
+`git diff --check`.
 
-涉及启动、系统调用、中断、调度或其他目标侧运行行为时，使用 Release 镜像在 QEMU 上运行受影响的路径，
-覆盖相关目标和配置。从仓库根目录用 `cargo xtask example --list` 查找相关示例。
-例如，核间通知可用 `cargo xtask example --target a53 --example ipi` 验证。
-目标选择和运行方式见 README 的[在 QEMU 上运行](README.zh-CN.md#在-qemu-上运行)。
+For changes to boot, system calls, interrupts, scheduling or other target behavior, run the affected
+paths in QEMU with Release images. Cover the relevant targets and configurations.
+Run `cargo xtask example --list` from the repository root to find examples. For instance, use
+`cargo xtask example --target a53 --example ipi` for interprocessor notifications.
+See [Run in QEMU](README.md#run-in-qemu) for target selection and usage.
 
-涉及板级硬件行为或真实时序的结论，应按任务授权在对应实板上验证。
-交付时记录实际命令、目标、配置和结果。
+Validate claims about board behavior or physical timing on the relevant hardware within the
+authorization for the task. Report the actual commands, targets, configurations and results.
 
-涉及关键路径的性能改动时，使用相同目标、配置和负载对比改动前后的结果，
-记录与改动相关的延迟、吞吐量或资源开销。涉及硬实时保证时，应说明执行时间
-上界的依据。实测最大值仅代表该次测量的结果。
+For performance changes on critical paths, compare before and after on the same target with the
+same configuration and workload. Record relevant latency, throughput or resource use. Explain the
+basis for any hard real-time execution bound. An observed maximum applies only to that measurement.
 
-### 验证失败与环境限制
+### Verification failures and environment limitations
 
-不得通过忽略退出码、关闭 lint、压制警告、缩减规定矩阵或放宽超时来绕过失败。失败后应先判断
-其是否由本次改动引入：由本次改动引入的问题必须修复；确认是既有问题或与本次改动无关时，不得
-擅自扩大修改范围，应保留失败证据并在交付说明中列出命令、失败项和判断依据。此时不得宣称相关
-验证已经通过。
+Never ignore exit codes, disable lints, suppress warnings, reduce required coverage or extend
+timeouts to bypass a failure. Determine whether the change introduced the failure and fix any
+regression it caused. For a confirmed pre-existing or unrelated problem, keep the work in scope.
+Retain the evidence and report the command, failed step and basis for the diagnosis. Do not claim
+the affected check passed.
 
-若受环境、工具链或硬件限制无法执行要求的验证，必须说明未验证的命令、配置和具体原因，不得
-宣称已经完成验证。验证命令若改动了本次任务范围外的文件，应先区分工具生成结果与用户已有改动，
-不得覆盖或提交无关改动。
+If the environment, toolchain or hardware prevents verification, identify the unverified commands
+and configurations and give the specific reason. Do not claim completion. If verification changes
+unrelated files, distinguish generated changes from existing user edits before proceeding. Never
+overwrite or commit unrelated changes.
 
-## 编码规范
+## Coding standards
 
-### 优先复用仓库 crates
+### Reuse workspace crates first
 
-新增、修改或评审代码时，必须先检查 `crates/` 是否已有可复用的类型、常量、宏或函数。
-检查范围包括本次涉及的生产代码、测试、宏和生成器模板。已有接口满足语义、平台和性能要求时，
-必须直接复用，不得另写等价实现或复制到本地维护。例如：
+Before writing, changing or reviewing code, check `crates/` for reusable types, constants, macros
+and functions. Include production code, tests, macros and generator templates in this check.
+Use existing interfaces directly whenever they meet the semantic, platform and performance
+requirements. Do not duplicate them locally.
 
-- 对齐、对齐判断和对数取整使用 `moa_align`；二进制大小常量使用 `moa_sizes::Sizes`。
-- 整数枚举和 newtype 声明复用 `moa_types`；位标志定义复用 `moa_bitflags`。
-- 能力、消息头和寄存器布局等 ABI 定义复用 `moa_uapi`。
-- `TimeNs`、时间单位常量、单位换算与计数器 tick 换算复用 `moa_time`。
+- Use `moa_align` for alignment, alignment checks and logarithmic rounding. Use
+  `moa_sizes::Sizes` for binary size constants.
+- Use `moa_types` for integer enums and newtypes, and `moa_bitflags` for bit flags.
+- Use `moa_uapi` for ABI definitions such as capabilities, message headers and register layouts.
+- Use `moa_time` for `TimeNs`, time unit constants, unit conversions and counter tick conversions.
 
-复用必须保持正确的依赖方向，不得为复用引入上层依赖或不必要的分配、复制。
-现有接口不足时，优先在职责所属的 crate 中补充通用能力，并同步调用点；
-确实不适合复用时，应说明具体的语义、平台或性能差异，不以方便为由重复实现。
-常量按语义复用，不得仅因数值相同就把索引、位号或操作码替换成大小常量。
+Preserve dependency direction. Avoid dependencies on higher layers and unnecessary allocations or
+copies. If an interface is insufficient, first consider extending the responsible crate with a
+general facility and updating call sites together. Explain any semantic, platform or performance
+reason that prevents reuse. Convenience alone does not justify duplication. Match constants by
+meaning. An index, bit number or opcode must not become a size constant just because the values match.
 
-### 超过一个通用寄存器的值按引用访问
+### Access values larger than one general-purpose register by reference
 
-除测试和宿主工具外，按 AArch64 目标布局计算，超过一个通用寄存器（8 字节）的值，
-读取用共享引用，原地修改用可变引用。该规则覆盖共享 crate、内核、加载器、用户态，
-以及宏和模板生成的目标代码。检查方法接收者、参数、返回已有字段、局部绑定和迭代。
-访问已有切片直接使用切片引用。
+Except in tests and host tools, access values larger than eight bytes under the AArch64 layout by
+shared reference for reads and mutable reference for in-place changes. This applies to shared
+crates, the kernel, loader, user space and target code generated by macros and templates.
+Check method receivers, arguments, returns of existing fields, local bindings and iteration.
+Use slice references directly when accessing existing slices.
 
-只有确实需要独立值时才按值传递或复制，例如构造并交付新对象、派生能力到另一个槽、
-保存原对象可能被覆盖的快照，或满足硬件、系统调用和 trait 的既定接口。
-大型对象优先直接初始化到最终存储，编码直接写入接收方。例外的用途应在调用点清楚可见，
-用途不明显时说明所有权、生命周期或 ABI 原因。实现了 `Copy` 或预期能够内联均不足以豁免。
+Pass or copy a value only when an independent value is necessary. Examples include delivering a new
+object, deriving a capability into another slot, saving a snapshot before the original can be
+overwritten, or meeting a hardware, system call or trait interface. Prefer initializing large
+objects in their final storage and encoding directly into the destination. The purpose of an
+exception should be clear at the call site. Explain ownership, lifetime or ABI constraints when
+needed. Neither `Copy` nor expected inlining is sufficient justification.
 
-### 目标条件边界
+### Target conditions
 
-只对依赖目标平台的实现使用条件编译，纯 Rust 通用代码和通用宏不添加无关的目标限制。
+Use conditional compilation only for platform-dependent implementations. Keep portable Rust code
+and generic macros free of unrelated target restrictions.
 
-| 范围 | 目标条件 |
+| Scope | Target condition |
 | --- | --- |
-| `crates/`（用户态与内核态共用） | `all(target_arch = "aarch64", target_os = "none")`，不限制 `target_abi` |
-| `moana/` 及内核专用宏生成的目标代码 | 上述条件，并要求 `target_abi = "softfloat"` |
-| `moana_ldr/`（启动加载器）及加载器专用宏生成的目标代码 | 上述条件，并要求 `target_abi = "softfloat"` |
-| `moana_std/`、`examples/` 下的用户态 crate（`qexample`、`qruntime`、`qsupport`）及用户态专用宏生成的目标代码 | 上述条件，并要求 `target_abi = ""` |
+| `crates/` shared by user space and the kernel | `all(target_arch = "aarch64", target_os = "none")` with no `target_abi` restriction |
+| `moana/` and target code from kernel-specific macros | The above architecture and OS, plus `target_abi = "softfloat"` |
+| `moana_ldr/` and target code from loader-specific macros | The same architecture and OS, plus `target_abi = "softfloat"` |
+| `moana_std/`, user crates in `examples/` (`qexample`, `qruntime`, `qsupport`) and target code from user-specific macros | The same architecture and OS, plus `target_abi = ""` |
 
-- 过程宏自身在宿主运行，目标条件应写在展开后的代码中。
-- `tools/` 按宿主编译，不用目标镜像的 cfg 限制工具自身。生成器和 linker 可以读取
-  Cargo 的 `CARGO_CFG_TARGET_*` 等目标信息，以选择输出内容。
+- Procedural macros run on the host. Put target conditions in the expanded code.
+- Build `tools/` for the host. Do not apply target image conditions to the tools themselves.
+  Generators and linkers may read Cargo's `CARGO_CFG_TARGET_*` variables to select output.
 
-调用真实架构实现的测试应遵守相同的平台边界，不能用测试专用空实现绕过边界。
-宿主无法执行的路径按[验证要求](#验证要求)进行目标侧验证。
+Apply the same boundaries to tests that invoke real architecture implementations. Do not bypass
+them with test-only stubs. Follow [Verification](#verification) for paths the host cannot execute.
 
-### 测试位置
+### Test placement
 
-可以按 crate 单独运行测试（如 `cargo test --release -p <crate>`），但局部测试不替代交付前验证。
+Individual crate tests such as `cargo test --release -p <crate>` supplement the required checks.
 
-源码内的测试及其导入、辅助类型和实现，只允许放在文件末尾的私有内联模块
-`#[cfg(test)] mod tests { ... }` 中。模块后不得再有其他声明。禁止在模块外用 `#[cfg(test)]`
-单独标记导入或其他项。
+Keep in-source tests and all their imports, helpers, types and implementations in a private inline
+`#[cfg(test)] mod tests { ... }` at the end of the file. Nothing may follow that module.
+Do not apply `#[cfg(test)]` to individual imports or other items outside it.
 
-`lib.rs` 包含具体实现时，可以在文件末尾按上述规则测试本文件的内部实现。仅负责声明模块
-和重导出的 `lib.rs` 是导出门面，禁止放置测试模块及测试辅助代码。
+A `lib.rs` containing implementation code may test its own internals in a final module as described
+above. A `lib.rs` limited to module declarations and re-exports must contain no tests or test helpers.
 
-独立测试文件只能放在对应 crate 的 `tests/` 目录下。`src/` 内禁止为测试单独建文件，
-包括 `test*.rs`、`tests.rs`、`testing.rs` 和测试辅助文件。
+Standalone tests belong only in the crate's `tests/` directory. Do not create dedicated test files
+under `src/`, including `test*.rs`, `tests.rs`, `testing.rs` or helper files.
 
-私有函数及其他内部实现的测试必须用 `#[cfg(test)]` 内嵌在被测实现所在的源码文件中。
+Test private functions and other internals in the implementation file's inline test module.
+Test public functions, types, methods, constants and statics through the crate's public API from
+`tests/`. Do not include private sources or introduce test-only exports to bypass this boundary.
+Documentation tests for public behavior or compilation constraints follow the same placement rule.
 
-对外公开的函数、类型、方法、常量和静态变量等接口，其测试必须放在对应 crate 的 `tests/`
-目录下，通过该 crate 的公开接口进行测试，不得通过引入私有源码或测试专用导出绕过边界。
-用于验证公开接口行为或编译约束的文档测试也属于公开接口测试，应按此规则组织。
+Determine visibility by whether the item is accessible outside the crate. Restricted items such as
+`pub(crate)` and `pub(super)` and items in private modules without public re-exports are internal.
+Using a public type to construct input does not change where a private test belongs.
 
-以 crate 外部能否访问被测项判断公开性：`pub(crate)`、`pub(super)` 等受限可见项，以及
-私有模块中未公开导出的项属于内部实现。测试私有实现时，使用公开类型构造输入不改变测试归属。
+Do not widen production visibility or add test-only exports for private tests. Required
+`#[cfg(not(test))]` adaptations for allocator or panic handler conflicts with the test toolchain
+are exempt.
 
-不得为了测试私有功能而扩大生产接口的可见性，或增加测试专用导出。为解决测试工具链与
-allocator、panic handler 冲突所必需的 `#[cfg(not(test))]` 编译适配不受此限制。
+### Visibility
 
-### 可见性
+Never use `pub(in path)` anywhere, including declarations, re-exports, tests, macros and generated code.
 
-全仓禁止使用 `pub(in path)`，包括项声明、重导出、测试、宏及生成代码。
+### Keep mod.rs limited to the module interface
 
-### `mod.rs` 只作为导出门面
+Keep module boundaries visible and implementations easy to find, review and refactor.
+Aside from module documentation and attributes, `mod.rs` may contain only child module declarations
+and re-exports. Use only `pub use`, `pub(crate) use` and `pub(super) use` for re-exports.
+Both kinds of item may have attributes such as `#[cfg(...)]`. Put implementations in separate files.
 
-该约束用于让模块入口稳定表达边界，避免实现散落在目录入口中，从而降低查找、评审和重构成本。
-
-除模块级文档和属性外，`mod.rs` 只允许包含子模块声明和重导出。重导出只允许 `pub use`、
-`pub(crate) use` 和 `pub(super) use`。子模块声明和重导出可以带 `#[cfg(...)]` 等属性。
-具体实现必须放在独立的 `.rs` 文件中。
-
-子模块使用私有声明 `mod xxx;`。`moana_ldr::drivers` 下的公开命名空间 `irqchip` 和
-`serial` 可用 `pub mod` 声明。
-
-`moana/src/lib.rs`、`moana_std/src/lib.rs` 和 `moana_ldr/src/lib.rs` 可以用 `pub mod`
-声明公开模块。
+Use private child module declarations such as `mod foo;`. The public namespaces `irqchip` and
+`serial` under `moana_ldr::drivers` may use `pub mod`. The files `moana/src/lib.rs`,
+`moana_std/src/lib.rs` and `moana_ldr/src/lib.rs` may declare public modules with `pub mod`.
 
 ```rust
 mod foo;
@@ -144,14 +157,12 @@ pub use foo::Foo;
 pub(crate) use bar::helper;
 ```
 
-### 调用点路径最多二段
+### Limit paths at use sites to two segments
 
-该约束用于缩短调用点噪声，并让模块依赖集中体现在文件顶部的 `use` 中，从而使依赖关系和重构
-影响更容易审查。
-
-在表达式、类型、模式和 trait bound 等代码位置调用或引用普通项时，路径最多包含两段，即最多
-包含一个 `::`。同模块的项直接使用 `item`；跨模块时，先通过完整的 `use` 路径导入目标所在模块，
-再使用 `module::item`：
+Keep module dependencies in imports at the top of the file so call sites stay short and changes
+are easy to review. In expressions, types, patterns and trait bounds, use at most two segments
+(one `::`) when referring to ordinary items. Refer to local items by name. For cross-module
+references, import the containing module by its full path and use `module::item`.
 
 ```rust
 use crate::aaaa::bbbb;
@@ -159,94 +170,90 @@ use crate::aaaa::bbbb;
 bbbb::cccc();
 ```
 
-禁止在调用点写 `aaaa::bbbb::cccc()`。该规则适用于函数、类型、trait、常量、静态变量、枚举
-变体和关联项等普通项，具体边界如下：
+Do not write `aaaa::bbbb::cccc()` at a call site. The rule covers functions, types, traits,
+constants, statics, enum variants and associated items.
 
-- `Enum::Variant`、`Type::associated_item`、`Self::item` 和 `T::Assoc` 均为两段路径，允许使用。
-- `module::Type::associated_item` 和 `module::Enum::Variant` 超过两段，必须先导入 `Type` 或
-  `Enum`，再使用 `Type::associated_item` 或 `Enum::Variant`。
-- 完全限定语法可写成 `<Type as Trait>::item`；其中 `Type` 和 `Trait` 自身若需要路径，仍应先
-  导入，使其各自不超过两段。
-- `use` 路径、宏调用路径、属性路径和文档内链接不受此限制。测试、示例和 benchmark 中的普通
-  Rust 代码仍适用本规则。
-- 本仓库生成器产出的代码同样适用本规则，按“生成文件”一节修改生成源。
-- 导入必须逐项写出，禁止任何 glob 导入（`use xxx::*`），包括 `pub use` 再导出和测试中的
-  `use super::*`。
+- `Enum::Variant`, `Type::associated_item`, `Self::item` and `T::Assoc` have two segments and are valid.
+- For `module::Type::associated_item` or `module::Enum::Variant`, import the type or enum first.
+  Then use `Type::associated_item` or `Enum::Variant`.
+- Fully qualified syntax such as `<Type as Trait>::item` is allowed. Import paths for `Type` and
+  `Trait` as needed so each has at most two segments.
+- The limit excludes import paths, macro invocation paths, attribute paths and documentation links.
+  Ordinary Rust in tests, examples and benchmarks follows the rule.
+- Generated code follows the rule. Edit the source as described in [Generated files](#generated-files).
+- Import each item explicitly. Glob imports are forbidden, including re-exports and `use super::*`
+  in tests.
 
-仅有以下例外，不得再增加：
+Only two exceptions apply.
 
-- `macro_rules!` 宏体中以 `$crate` 开头的路径允许使用普通项的完整路径。
-- 调用点已通过 `#[cfg(...)]` 或 `cfg_select!` 等机制受目标条件保护，且单独写 `use` 需要重复
-  同一目标条件时，允许在该调用点直接使用完整路径。例如，在 `cfg_select!` 的
-  `all(target_arch = "aarch64", target_os = "none")` 分支中可直接调用
-  `core::arch::aarch64::__yield()`。
+- Paths starting with `$crate` inside a `macro_rules!` body may use full paths to ordinary items.
+- A call site already guarded by `#[cfg(...)]`, `cfg_select!` or an equivalent target condition
+  may use a full path if a separate import would repeat the same condition. For example,
+  `core::arch::aarch64::__yield()` may appear directly in the
+  `all(target_arch = "aarch64", target_os = "none")` branch of `cfg_select!`.
 
-### 类型声明与实现顺序
+### Type and implementation order
 
-- 同一文件内的类型按依赖顺序组织：先放被依赖的底层类型和辅助类型，
-  再放使用它们的上层类型；依赖包括字段类型和实现中使用的辅助类型。
-  不按可见性把公开类型统一放在私有辅助类型之前。
-- 排序时以“类型声明与其实现”为一个整体移动，保持依赖顺序与实现紧邻同时成立。
-- 同一文件内，`struct`、`enum`、`union` 等类型声明之后应紧接该类型的 `impl`，
-  中间只保留规定的空行，不插入其他类型、常量、函数或宏等声明。
-- 同一类型的多个固有实现和 trait 实现集中连续放置，形成完整的“类型声明与实现”组，
-  然后再声明下一个类型；不采用先集中声明多个类型、再集中编写实现的布局。
-- 此规则适用于所有可见性，也适用于测试、示例、宏和生成模板中的类型与实现。
-  不要求为没有实现的类型添加空 `impl`。
+- Order types within a file by dependency. Define lower-level types and helpers before types that
+  use them, including helpers used only in implementations. Visibility does not determine order.
+- Move a type and its implementations as one group to preserve dependency order and adjacency.
+- Follow each `struct`, `enum`, `union` or other type declaration immediately with its
+  implementations, separated only by the required blank lines. Do not insert unrelated items.
+- Keep all inherent and trait implementations for one type together before the next type.
+- Apply this rule regardless of visibility, including tests, examples, macros and templates.
+  Do not add empty implementations to types that have none.
 
-### 声明间空行与分组
+### Blank lines and grouping
 
-- 相邻的 `struct`、`enum`、`trait`、`impl`、函数、类型别名等独立声明之间保留一个空行，
-  `impl` 和 `trait` 内相邻的方法，以及常量与方法之间同样适用。
-- 独立表达不同职责的常量和静态变量之间保留一个空行，
-  `trait` 中各自带有契约说明的关联常量声明也应逐项分隔。
-- 语义紧密、构成同一数据组的连续常量保持紧凑，例如同系列大小常量、单位常量、
-  显示符号，以及 `impl` 中连续的配置常量赋值；不同数据组之间保留一个空行。
-  不因常量带有简短文档注释就机械地逐项添加空行。
-- 文档注释、属性和它们修饰的声明视为一个整体，空行放在这个整体之前，
-  文档注释、属性与对应声明之间保持紧邻。
-- 连续的导入、模块声明、结构体字段和枚举变体保持正常分组，不逐项添加空行。
-  宏与生成模板中的声明同样遵守上述规则。
-- 修改 Rust 文件时应按语义检查空行与分组，再运行 `cargo fmt`，
-  格式化通过不代表已经满足本节要求。
+- Leave one blank line between independent declarations such as structs, enums, traits,
+  implementations, functions and type aliases. Do the same between adjacent methods and between
+  constants and methods in a trait or implementation.
+- Separate constants and statics with distinct responsibilities by a blank line. Separate trait
+  constants that each have their own documented contract.
+- Keep related constants compact, including size series, units, display symbols and consecutive
+  configuration assignments in an implementation. Separate groups by a blank line. Short documentation
+  alone does not require blank lines between constants.
+- Keep documentation and attributes adjacent to the item they describe. Put the blank line before
+  the group.
+- Group imports, module declarations, fields and variants normally without blank lines between items.
+- Apply the same rules in macros and generator templates.
+- Review spacing and grouping by meaning before running `cargo fmt`. Formatting alone cannot verify
+  these rules.
 
-### 注释换行
+### Comment wrapping
 
-rustfmt 不负责注释折行（它只能在空格处断行，会把中文句子断在中间），普通注释和文档注释的
-换行由编写者负责：
+Wrap ordinary and documentation comments manually. Rustfmt alone cannot enforce these rules.
 
-- 每行连同缩进和注释前缀（`//`、`///`、`//!`）不超过 100 列，中文字符和全角标点按 2 列计。
-- 同一段落或同一列表项跨行时，除最后一行外，每行都必须以中文标点 `，`、`。`、`；`、`：`、
-  `！`、`？` 或 `、` 结尾；不得在词语中间、中英文之间或行内代码前后断开。
-- 一句话在宽度内找不到可以断开的标点时，应拆分或改写句子，不得为满足宽度生硬断行。
-- 列表项的续行缩进与该项正文的起始位置对齐。
-- 文档注释中的代码块、表格行、链接和 URL 无法断开时允许超宽。
+- Limit each line to 100 columns including indentation and comment markers (`//`, `///`, `//!`).
+  Count wide characters as two columns.
+- Wrap English prose at natural word or punctuation boundaries. Do not split words, identifiers or
+  inline code. Rewrite long sentences when necessary.
+- Align list continuations with the first character of the item text.
+- Documentation code blocks, table rows, links and URLs may exceed the limit when they cannot wrap.
 
-### Cargo 依赖分组与排序
+### Cargo dependencies
 
-该约束用于让依赖来源一眼可辨，并使增删依赖时的 diff 位置唯一、易于评审。
+Declare dependency versions, paths and features in the root `[workspace.dependencies]` table.
+Members use `xxx.workspace = true`, adding `features = [...]` when needed.
+Set `default-features = false` for all internal workspace dependencies. Consumers enable features
+as needed. Members cannot disable defaults already enabled at workspace level. Configure external
+dependencies individually.
 
-所有依赖的版本、路径和 features 统一在根 `Cargo.toml` 的 `[workspace.dependencies]` 中声明；
-成员 crate 只写 `xxx.workspace = true`，需要额外 features 时在此基础上追加 `features = [...]`。
-仓库内 crate 在 `[workspace.dependencies]` 中一律声明 `default-features = false`，由使用方按需
-开启 feature；成员 crate 无法关闭 workspace 层已开启的默认 feature。第三方依赖按各自需要声明。
+Group dependencies by source in this order in root and member manifests.
 
-根清单和成员清单中的依赖均按来源分组，顺序如下：
+1. Internal crates in `crates/`.
+2. Internal crates in `examples/`.
+3. Internal crates in `macros/`.
+4. The `moana_std` user-space runtime.
+5. Internal crates in `tools/`.
+6. Third-party std dependencies.
+7. Third-party procedural macro support such as `proc-macro2`, `quote` and `syn`.
 
-1. 仓库内 `crates/` 下的 crate。
-2. 仓库内 `examples/` 下的 crate。
-3. 仓库内 `macros/` 下的 crate。
-4. 仓库内的用户态运行库 `moana_std`。
-5. 仓库内 `tools/` 下的 crate。
-6. 第三方 std 依赖。
-7. 第三方过程宏支撑依赖（如 `proc-macro2`、`quote`、`syn`）。
-
-- 每组内部按 crate 名的 ASCII 字典序排列。
-- `[workspace.dependencies]` 中每组以示例中的固定注释标题开头，组间空一行；暂无依赖的组保留
-  其标题，便于新增时定位。
-- 成员 crate 的 `[dependencies]`、`[dev-dependencies]`、`[build-dependencies]` 及带目标条件的
-  依赖表各自独立应用相同的分组与顺序；组间空一行，不写注释标题，没有依赖的组直接省略。
-- `features` 数组内的项同样按字母序排列。
+Sort each group by crate name in ASCII order. In `[workspace.dependencies]`, start each group with
+the exact heading shown below, separate groups by a blank line and keep headings even for empty
+groups. In members, apply the same grouping separately to `[dependencies]`, `[dev-dependencies]`,
+`[build-dependencies]` and target-specific tables. Use blank lines between groups, omit group
+headings and skip empty groups. Sort each `features` array alphabetically.
 
 ```toml
 [workspace.dependencies]
@@ -266,11 +273,11 @@ moana_std = { path = "moana_std", version = "0.9", default-features = false }
 # tools
 moalinker_std = { path = "tools/moalinker_std", version = "0.9", default-features = false }
 
-# 第三方依赖（std）
+# Third-party dependencies (std)
 clap = { version = "4", features = ["derive"] }
 serde_json = "1.0"
 
-# 第三方依赖（macro）
+# Third-party dependencies (macro)
 proc-macro2 = "1.0"
 quote = "1.0"
 ```
@@ -286,49 +293,53 @@ moana_std.workspace = true
 moalinker_std.workspace = true
 ```
 
-## 生成文件
+## Generated files
 
-修改文件前应确认其是否由构建脚本、代码生成器或模板生成。带有“generated”或“do not edit”等
-标记，或能够由仓库工具稳定重建的文件，不得直接作为修改源；应修改对应生成器、模板或输入，
-再通过生成流程更新输出。
+Before editing a file, determine whether a build script, generator or template produces it.
+For files marked "generated" or "do not edit" and files that repository tools can reliably
+recreate, change the generator, template or input and regenerate the output.
 
-仓库内受版本控制的生成结果必须与生成源保持同步，不得仅更新其中一方。修改生成器或模板后，
-除执行前述验证外，还应运行其所属工具提供的生成或生成项目检查；若仓库没有统一命令，应在交付
-说明中记录实际使用的生成命令。外部工具的生成物有问题时，在调用边界处理，不手工修补生成物。
+Keep tracked generated files in sync with their sources. After changing a generator or template,
+run its generation or generated-project checks in addition to the required verification.
+If there is no common command, report the generation commands used. Handle problems with external
+tool output at the integration boundary. Do not hand-edit generated artifacts.
 
-## 兼容性策略
+## Compatibility policy
 
-遵守 README 的[兼容性策略](README.zh-CN.md#兼容性)。维护 `moana_std` 的公开文档接口。
-架构演进阶段允许调整内核和加载器的板型配置接口，须同步更新生成模板并说明迁移方式。
+Follow the [README compatibility policy](README.md#compatibility). Maintain the documented public
+API of `moana_std`. Kernel and loader board configuration interfaces may change while the architecture
+evolves. Update generator templates together and explain migration.
 
-架构演进阶段允许必要的用户态 ABI 调整。尽量保持 `moa_uapi` 中已有字段偏移、编号、
-调用约定和语义，并用 ABI 测试核对布局和约定。优先保证架构合理和接口简洁，
-避免为了兼容增加运行期开销和维护负担。
+Necessary user-space ABI changes are permitted during this phase. Preserve existing `moa_uapi`
+field offsets, numbers, calling conventions and semantics wherever possible. Use ABI tests to check
+layout and conventions. Favor clear architectural boundaries and simple interfaces. Avoid runtime
+costs and maintenance burdens solely for compatibility.
 
-形成生产部署和存量应用后，严格冻结面向生产发布的用户态 ABI。
+Freeze the user-space ABI for production releases once production deployments and existing
+applications depend on it.
 
-加载器和内核按配套版本构建和部署。修改它们之间的交接协议时，
-同步更新两端实现、构建工具和生成模板。
+Build and deploy matching loader and kernel versions. Changes to their handoff protocol must update
+both implementations, build tools and generator templates together.
 
-## 提交格式
+## Commit format
 
-提交标题使用英文，正文使用中文。`type` 应选择与修改性质匹配的英文类别，例如 `feat`、`fix`、
-`refactor`、`perf`、`test`、`docs` 或 `chore`。格式模板如下：
+Write the subject and body in English. Choose a type that describes the change, such as `feat`,
+`fix`, `refactor`, `perf`, `test`, `docs` or `chore`.
 
 ```txt
 <type>(<scope>): <English summary>
 
-[可选：用一小段中文说明修改背景、原因或目标。]
+[Optional short paragraph about the context, motivation or goal.]
 
-- 具体修改条目一，过长时在合适的语义位置换行，
-  续行缩进两个空格。
-- 具体修改条目二。
+- Describe one main change and wrap at a natural boundary,
+  indenting continuation lines by two spaces.
+- Describe another change.
 ```
 
-`scope` 仅在修改能明确归属某个模块或子系统时填写；没有具体模块时，省略整个 `(<scope>)`
-（包括括号），标题写成 `<type>: <English summary>`。背景说明和修改条目也为可选内容；标题
-已经能够完整表达修改时，可以省略整个正文。
+Use a scope only when the change clearly belongs to one module or subsystem. Otherwise omit the
+parentheses and use `<type>: <English summary>`. Both the background paragraph and the list are
+optional. Omit the body when the subject fully describes the change.
 
-修改条目统一以连字符 `-` 和一个空格开头，每个条目只说明一项主要变化，并以中文句号结尾。
-正文每行应控制在 75 个字符以内；超过时在合适的语义位置换行，续行缩进两个空格，与上一行
-条目正文的起始位置对齐。相邻条目之间不留空行，也不要为了满足长度限制生硬断句。
+Start each bullet with a hyphen and one space. End it with a period. Keep body lines within
+75 characters. Wrap at natural boundaries and indent continuation lines by two spaces to align
+with the first word. Do not insert blank lines between bullets or split phrases awkwardly.

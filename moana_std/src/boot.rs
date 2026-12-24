@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 根任务启动信息、初始能力和物理内存描述。
+//! Root task startup information, initial capability, and physical memory description.
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
@@ -10,8 +10,9 @@ pub use moa_uapi::{
 
 static BOOTARG: AtomicUsize = AtomicUsize::new(0);
 
-/// 返回 `_start` 收到的原始启动参数，从构造函数开始可用。
-/// 根任务的参数是 [`RootBootInfo`] 的地址。
+/// Return the original startup parameters passed to `_start`, available from the constructor
+/// onward.
+/// The root task's parameters are the address of [`RootBootInfo`].
 pub fn bootarg() -> usize {
     BOOTARG.load(Ordering::Relaxed)
 }

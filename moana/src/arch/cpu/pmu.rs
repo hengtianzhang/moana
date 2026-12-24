@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核独占的 `PMUv3` 寄存器和运行中的计数上下文。
+//! This core exclusively owns the `PMUv3` registers and the running counter context.
 
 use core::ptr;
 
@@ -23,9 +23,9 @@ const PMCR_N_MASK: u64 = 0x1f;
 
 pub(crate) const PMU_CYCLE_COUNTER: u8 = 31;
 
-// P=1 排除 EL1 和 EL3，NSH=0 排除 EL2，U=0 允许 EL0。
+// P=1 excludes EL1 and EL3, NSH=0 excludes EL2, U=0 allows EL0.
 const EL0_FILTER: u64 = 1 << 31;
-// P=0 允许 EL1，M=1 排除 EL3，NSH=0 排除 EL2。
+// P=0 allows EL1, M=1 excludes EL3, NSH=0 excludes EL2.
 const CORE_FILTER: u64 = 1 << 26;
 
 macro_rules! write_register {
@@ -34,7 +34,7 @@ macro_rules! write_register {
         fn $write(value: u64) {
             cfg_select! {
                 all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                    // SAFETY: 调用方在已验证 PMUv3 的 EL1 独占本核硬件。
+                    // SAFETY: The caller verifies `PMUv3` in EL1 exclusive this core’s hardware.
                     unsafe {
                         core::arch::asm!(
                             concat!("msr ", stringify!($reg), ", {}"),
@@ -67,7 +67,7 @@ fn version() -> u8 {
     ((regs::id_aa64dfr0_el1() >> PMUVER_SHIFT) & 0xf).truncate()
 }
 
-/// 先检查 ID 寄存器，之后才访问 PMU 寄存器。
+/// First check the ID register, then access the PMU register.
 #[inline(always)]
 pub(crate) fn check_pmu<C: KernelConfig>() -> Result<()> {
     if C::CPU_CAP.has_pmuv3 && matches!(version(), 0 | 0xf) {
@@ -126,7 +126,7 @@ impl PmuRegisterState {
         event.bitmap_support(&self.events).unwrap_or(self.event_counters != 0)
     }
 
-    /// 重置本核 PMU 寄存器。活跃的计数必须先通过 `pause()` 保存。
+    /// Reset this core's PMU registers. First save active counts with `pause()`.
     pub(crate) fn reset(&mut self) {
         let flags = if self.long_event_counters { PMCR_LP } else { 0 };
         let mask = (1 << PMU_CYCLE_COUNTER) | ((1 << self.event_counters) - 1);
@@ -140,7 +140,8 @@ impl PmuRegisterState {
     }
 
     pub(crate) unsafe fn start(&mut self, context: *mut PmuContext) -> syscall::Result<()> {
-        // SAFETY: 调用方保活对象，本核独占上下文和硬件。
+        // SAFETY: The caller keeps the object alive. This core has exclusive access to
+        // the context and hardware.
         unsafe {
             let context = &mut *context;
             if !context.can_start() {
@@ -168,17 +169,19 @@ impl PmuRegisterState {
         Ok(())
     }
 
-    /// 进入调度器空闲循环时只卸下线程计数。
+    /// When entering the scheduler's idle loop, only decrement the thread count.
     pub(crate) unsafe fn idle(&mut self) {
         if self.core.is_null() {
-            // SAFETY: 调用方在本核独占状态，且屏蔽 IRQ。
+            // SAFETY: The caller is in exclusive core state and has disabled IRQs.
             unsafe { self.pause() };
         }
     }
 
-    /// 电源状态转换完成后，继续此前保留的整核测量。
+    /// After power state transition completion, continue the previous
+    /// core-level measurement retained.
     pub(crate) unsafe fn resume_core(&mut self) {
-        // SAFETY: 进入固件前已保存计数，整核上下文仍由本核保活。
+        // SAFETY: Count saved before firmware entry. The entire-core context
+        // remains alive for this core.
         if self.owner.is_null()
             && let Some(context) = unsafe { self.core.as_ref() }
         {
@@ -192,7 +195,8 @@ impl PmuRegisterState {
         if self.running_threads == 0 {
             return;
         }
-        // SAFETY: 调用方保活目标 TCB 及其 PMU 上下文，且本核独占两者。
+        // SAFETY: The caller keeps the target TCB and its PMU context alive. This core has
+        // exclusive access to both.
         let next = unsafe {
             let context = (*thread).pmu;
             if context.as_ref().is_some_and(|context| context.running) {
@@ -202,7 +206,7 @@ impl PmuRegisterState {
             }
         };
         if self.owner != next {
-            // SAFETY: 本核在异常屏蔽期间切换 PMU 的计数归属。
+            // SAFETY: This core switches the PMU counter ownership during exception masking.
             unsafe {
                 self.pause();
                 if let Some(context) = next.as_ref() {
@@ -214,7 +218,8 @@ impl PmuRegisterState {
     }
 
     pub(crate) unsafe fn pause(&mut self) {
-        // SAFETY: 活跃上下文由本核保活，停止硬件后才能移除归属。
+        // SAFETY: The active context is kept alive by this core and can only be detached after
+        // hardware shutdown.
         unsafe {
             if let Some(context) = self.owner.as_ref() {
                 let mask = u64::from(context.mask);
@@ -231,7 +236,8 @@ impl PmuRegisterState {
     }
 
     pub(crate) unsafe fn stop(&mut self, context: *mut PmuContext) {
-        // SAFETY: 调用方保活目标并独占本核 PMU 状态。
+        // SAFETY: The caller keeps the target alive and has exclusive access
+        // to this core's PMU state.
         unsafe {
             if !(*context).running {
                 return;
@@ -250,7 +256,8 @@ impl PmuRegisterState {
 
     pub(crate) unsafe fn write_counts(&mut self, context: *mut PmuContext, output: &mut [u64]) {
         let live = self.owner == context;
-        // SAFETY: 本核屏蔽 IRQ，整核计数在整个快照期间关闭。
+        // SAFETY: This core masks IRQ. The entire core counter is disabled
+        // throughout the snapshot period.
         unsafe {
             let freeze = live && (*context).core;
             let mask = u64::from((*context).mask);
@@ -281,7 +288,8 @@ impl PmuRegisterState {
         }
         write_pmovsclr(status);
         context_sync();
-        // SAFETY: 当前硬件归属和累计值均由本核在屏蔽 IRQ 时访问。
+        // SAFETY: Current hardware ownership and cumulative values are accessed by this
+        // core when IRQs are masked.
         if let Some(context) = unsafe { self.owner.as_mut() } {
             for counter in context.counters_mut() {
                 if status & (1 << counter.index) != 0 {

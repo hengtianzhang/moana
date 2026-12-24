@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 系统调用入口、快速路径及对象调用的请求和回复。
+//! System call entry point, fast path, and request/response for object calls.
 
 mod dispatch;
 mod error;

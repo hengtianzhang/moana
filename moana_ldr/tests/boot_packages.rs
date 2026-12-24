@@ -1,4 +1,4 @@
-//! 启动包嵌入宏的公开调用形式。
+//! Public invocation form of the startup package embedded macro.
 
 #[test]
 fn accepts_compile_time_path_expressions() {

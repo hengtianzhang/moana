@@ -1,31 +1,35 @@
-//! 从故障端点接收一条消息，并按标签解码。
+//! Receive a message from a fault endpoint and decode it by label.
 
 use moa_uapi::{Badge, Cap, Endpoint, Fault, FaultLabel, MessageInfo, Reply};
 
 use super::{DebugFault, FaultDecodeError, TimeoutFault, debug, message, timeout};
 use crate::{cap, ipc};
 
-/// 从端点接收一次，返回端点 badge 和对应种类的故障详情。
-/// 需要 MR4 及后续消息字的故障从当前线程的 IPC buffer 读取。
+/// Receive once from endpoint, return endpoint badge and corresponding fault details.
+/// Faults from MR4 and later message words are to be read from the current thread's IPC buffer.
 ///
 /// # Errors
 ///
-/// 标签未知、消息截断或字段无效时返回解码错误。
-/// 接收已完成，调用方仍须管理回复关系。
+/// Return decoding errors for unknown tags, truncated messages, or invalid fields.
+/// Received, the caller must still manage the reply relationship.
 ///
 /// # Safety
 ///
-/// 端点、回复对象和 IPC buffer 须满足 [`ipc::recv_call4`] 的接收要求。
-/// 长消息使用的 TLS 缓冲区指针须与当前线程的内核绑定一致，
-/// 缓冲区须已初始化，且在解码完成前可读并由当前线程独占。
+/// Endpoints, reply objects, and IPC buffers must satisfy the reception requirements of
+/// [`ipc::recv_call4`].
+/// The TLS buffer pointer used for long messages must be bound to the current thread's kernel
+/// context, the buffer must be initialized, and must be readable and exclusively accessible by the
+/// current thread prior to decoding completion.
 pub unsafe fn recv_fault(
     ep: Cap<Endpoint>,
     reply: Cap<Reply>,
 ) -> Result<(Badge, Fault), FaultDecodeError> {
-    // SAFETY: 调用方保证端点、回复对象及接收缓冲区满足本次接收要求。
+    // SAFETY: The caller guarantees that the endpoint, reply object, and receive buffer meet the
+    // requirements for this receive operation.
     let (badge, info, mr0, mr1, mr2, mr3) = unsafe { ipc::recv_call4(ep.into(), reply) };
     let tail = if info.nr_mrs() > 4 {
-        // SAFETY: 接收已完成，非空指针指向本线程已初始化且独占的接收缓冲区。
+        // SAFETY: Received, non-null pointer points to a receive buffer that is initialized and
+        // exclusively owned by the current thread.
         unsafe { ipc::ipc_buffer().as_ref() }.map_or(&[][..], |buffer| &buffer.msg[4..])
     } else {
         &[]
@@ -33,16 +37,18 @@ pub unsafe fn recv_fault(
     Ok((badge, decode_fault(info, mr0, mr1, mr2, mr3, tail)?))
 }
 
-/// 将已接收的一条故障消息解析为可独立保存的详情。
+/// Parse a received fault message into detailed information that can be independently saved.
 ///
-/// 共用端点时，先按约定的 badge 确认消息来自故障端点能力，
-/// 再传入本次接收的消息头和 MR0–MR3。
-/// `tail` 从 MR4 起算，短消息传 `&[]`，长消息可借用本次接收的 IPC buffer 的 `msg[4..]`。
-/// 在下次 IPC 覆盖这些消息字前完成解析，或传入已保存的消息字。
+/// When sharing endpoints, first verify the message originates from a fault endpoint capability
+/// using the agreed-upon badge, then pass the received message header and MR0–MR3. `tail` is
+/// calculated from MR4. For short messages, pass `&[]`. For long messages, use the `msg[4..]`
+/// portion of the current IPC buffer. Complete parsing before the next IPC covers these message
+/// words, or pass in pre-saved message words.
 ///
 /// # Errors
 ///
-/// 标签未知、消息字不足或字段不符合故障协议时返回错误。
+/// Return an error when tag is unknown, message length is insufficient, or
+/// field violates the protocol.
 pub fn decode_fault(
     info: MessageInfo,
     mr0: u64,

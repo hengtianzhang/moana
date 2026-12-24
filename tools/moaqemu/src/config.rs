@@ -1,11 +1,12 @@
-//! QEMU virt 的执行配置、固定内存布局和环境约束。
+//! Execution configuration, fixed memory layout, and environmental constraints of QEMU virt.
 
 use moa_sizes::Sizes;
 use moatargets::{Cpu, TargetId, TargetSpec};
 
 use crate::{QemuError, profiles};
 
-/// QEMU virt 按 GIC 目标列表宽度分配 MPIDR，与 `-smp` 的簇边界独立。
+/// QEMU virt allocates MPIDR based on GIC target list width, independently of the
+/// cluster boundary set by `-smp`.
 const fn cpu_mpidr(index: usize, gic_version: u8) -> u64 {
     let target_list_bits = if gic_version == 2 { 8 } else { 16 };
     let aff1 = index / target_list_bits;
@@ -13,21 +14,21 @@ const fn cpu_mpidr(index: usize, gic_version: u8) -> u64 {
     ((aff1 as u64) << 8) | aff0 as u64
 }
 
-/// 允许运行时选择的整数范围。
+/// Integer range selected at runtime.
 #[derive(Clone, Copy, Debug)]
 pub struct Range {
-    /// 未提供运行值时使用。
+    /// Used when run-time values are not provided.
     pub default: usize,
-    /// 闭区间下界。
+    /// Lower bound of a closed interval.
     pub min: usize,
-    /// 闭区间上界。
+    /// Upper bound of a closed interval.
     pub max: usize,
-    /// 合法值为 `min` + `n` * `step`。
+    /// Valid values are `min` + `n` * `step`.
     pub step: usize,
 }
 
 impl Range {
-    /// 检查运行值，步长为零的配置不接受任何值。
+    /// Check the run value. Configurations with a step size of zero accept no values.
     pub const fn contains(self, value: usize) -> bool {
         self.step != 0
             && value >= self.min
@@ -36,70 +37,72 @@ impl Range {
     }
 }
 
-/// `QEMU` 的 `-smp` 维度；每簇核心数由运行 `CPU` 数除以三者乘积得到。
+/// `QEMU` `-smp` topology. Divide the active CPU count by the product of these three dimensions to
+/// get the core count per cluster.
 #[derive(Clone, Copy, Debug)]
 pub struct QemuTopology {
-    /// 插槽数。
+    /// Number of sockets.
     pub sockets: usize,
-    /// 每插槽簇数。
+    /// Clusters per socket.
     pub clusters_per_socket: usize,
-    /// 每核心线程数。
+    /// Threads per core.
     pub threads_per_core: usize,
 }
 
-/// 显式的配置开关。
+/// Explicit configuration switch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Switch {
-    /// 开启。
+    /// Enabled.
     On,
-    /// 关闭。
+    /// Disabled.
     Off,
 }
 
-/// 具有单个核心组的部署目标的 `QEMU` `virt` 运行配置。
+/// QEMU `virt` deployment configuration for a target with a single core group.
 #[derive(Clone, Copy, Debug)]
 pub struct Qemu {
-    /// 运行配置对应的目标。
+    /// The run configuration corresponds to the target.
     pub target: TargetSpec,
-    /// 可执行文件名。
+    /// Executable filename.
     pub executable: &'static str,
-    /// 最低 `QEMU` 版本。
+    /// Minimum `QEMU` version.
     pub minimum_version: &'static str,
-    /// 固定机器版本。
+    /// Pinned machine version.
     pub machine: &'static str,
-    /// 加速器。
+    /// Accelerator.
     pub accelerator: &'static str,
-    /// `TCG` 线程模式。
+    /// `TCG` thread mode.
     pub tcg_thread: &'static str,
-    /// 暴露安全扩展。
+    /// Expose security extensions.
     pub secure: Switch,
-    /// 暴露虚拟化扩展；不单独决定入口 `EL`。
+    /// Expose virtualization extensions. This setting alone does not determine the entry `EL`.
     pub virtualization: Switch,
-    /// 允许高位 `MMIO`。
+    /// Allow high MMIO.
     pub highmem: Switch,
-    /// 是否启用 `ITS`。
+    /// Whether `ITS` is enabled.
     pub its: Switch,
-    /// `IOMMU` 模式。
+    /// `IOMMU` mode.
     pub iommu: &'static str,
-    /// `CPU` 数量范围，不得超过目标核心数。
+    /// Allowed CPU count range, bounded by the number of cores on the target.
     pub cpus: Range,
-    /// 内存范围，`MiB`。
+    /// Memory range, in MiB.
     pub memory_mib: Range,
-    /// 固定拓扑。
+    /// Fixed topology.
     pub topology: QemuTopology,
 }
 
 impl Qemu {
-    /// `virt` 的 RAM 起始物理地址。
+    /// The starting physical address of `virt`'s RAM.
     pub const RAM_BASE: u64 = 0x4000_0000;
 
-    /// Moana 生成的 `virt` 加载器的默认物理入口，位于 RAM 起点之后 512 KiB。
+    /// The default physical entry point for Moana's `virt` loader is 512
+    /// KiB above the start of RAM.
     pub const KERNEL_LOAD_ADDRESS: u64 = Self::RAM_BASE + u64::SZ_512K;
 
-    /// 查找指定目标的运行配置。
+    /// Find the running configuration for a specified target.
     #[expect(
         clippy::match_wildcard_for_single_variants,
-        reason = "未登记 QEMU 配置的目标统一返回 None"
+        reason = "targets without a QEMU configuration return None"
     )]
     pub const fn for_target(target: TargetId) -> Option<Self> {
         match target {
@@ -112,15 +115,17 @@ impl Qemu {
         }
     }
 
-    /// 校验目标及 `virt` 的核心组、拓扑和运行范围。
+    /// Validate the target and `virt` core group, topology, and runtime scope.
     ///
     /// # Errors
-    /// 目标参数无效，或核心组、拓扑与运行范围不符合 `virt` 的约束时返回错误。
+    ///
+    /// Returns an error when the target parameter is invalid, or when the core group, topology, and
+    /// runtime range do not conform to the constraints of `virt`.
     pub fn validate(self) -> Result<(), QemuError> {
         let target = self.target;
         target.validate().map_err(QemuError::Target)?;
         let gic_version = target.irqchip.version();
-        // QEMU virt 只能指定一种 -cpu。
+        // QEMU virt can specify only one -cpu.
         let [core] = target.core_groups else {
             return Err(QemuError::CoreGroups);
         };
@@ -169,12 +174,13 @@ impl Qemu {
         Ok(())
     }
 
-    /// 取得已校验的运行配置中每簇处理器数，含 SMT 线程。
+    /// Get the number of processors per cluster from the validated runtime
+    /// configuration, including SMT threads.
     const fn cpus_per_cluster(self, cpus: usize) -> usize {
         cpus / (self.topology.sockets * self.topology.clusters_per_socket)
     }
 
-    /// 只检查处理器数量，调用方须已完成目标校验。
+    /// Only checks the number of processors. The caller must have completed target validation.
     const fn check_cpu_count(self, cpus: usize) -> Result<(), QemuError> {
         if !self.cpus.contains(cpus) {
             return Err(QemuError::RuntimeCpus(cpus));
@@ -182,7 +188,8 @@ impl Qemu {
         Ok(())
     }
 
-    /// 只检查运行参数是否落在本配置范围内；调用方须已完成目标校验。
+    /// Only verify that the runtime parameters fall within the range of this configuration. The
+    /// caller must have completed target validation.
     const fn check_run(self, cpus: usize, memory_mib: usize) -> Result<(), QemuError> {
         if let Err(error) = self.check_cpu_count(cpus) {
             return Err(error);
@@ -193,22 +200,26 @@ impl Qemu {
         Ok(())
     }
 
-    /// 检查运行参数是否在配置范围内，并满足步长。
+    /// Check if the runtime parameters are within the configured range and satisfy the step size.
     ///
     /// # Errors
-    /// 配置无效，或 `CPU` 数、内存超出范围时返回错误。
+    ///
+    /// Returns an error if the configuration is invalid or if the CPU count and
+    /// memory exceed the valid range.
     pub fn validate_run(self, cpus: usize, memory_mib: usize) -> Result<(), QemuError> {
         self.validate()?;
         self.check_run(cpus, memory_mib)
     }
 
-    /// 取得所选 QEMU CPU 数对应的逐核拓扑。
+    /// Return the per-core topology for the selected QEMU CPU count.
     ///
-    /// 每项依次为插槽号、插槽内簇号和处理器，顺序与 QEMU 的 CPU 索引一致。
+    /// Each entry gives the socket, cluster within the socket, and
+    /// processor, in QEMU CPU index order.
     ///
     /// # Errors
     ///
-    /// 配置无效，或 CPU 数超出允许范围时返回错误。
+    /// Returns an error if the configuration is invalid or the number of CPUs
+    /// exceeds the allowed range.
     pub fn cpu_topology(
         self,
         cpus: usize,
@@ -223,12 +234,15 @@ impl Qemu {
         }))
     }
 
-    /// 校验运行参数并生成完整 QEMU 目标、拓扑与内存参数。
-    /// 内存接受整数及可选的 `K`/`M`/`G`/`T` 后缀（不区分大小写），使用二进制单位。
-    /// 无后缀时与 QEMU 一致，按 `MiB` 解释；输出统一为显式 `M` 后缀。
+    /// Validate runtime parameters and generate complete QEMU target, topology, and memory
+    /// configuration. Memory accepts integers along with optional `K`/`M`/`G`/`T` suffixes
+    /// (case-insensitive), using binary units. Without a suffix, aligns with QEMU. Interpreted as
+    /// MiB. Output consistently uses explicit `M` suffix.
     ///
     /// # Errors
-    /// 配置无效，或内存格式、容量、CPU 数不符合配置范围时返回错误。
+    ///
+    /// Returns an error if the configuration is invalid, or if the memory format, size, or CPU
+    /// count is out of the specified range.
     pub fn args(self, cpus: usize, memory: &str) -> Result<Vec<String>, QemuError> {
         self.validate()?;
         let (digits, unit) = match memory.as_bytes().last() {
@@ -238,7 +252,7 @@ impl Qemu {
             Some(b'T' | b't') => (&memory[..memory.len() - 1], u64::SZ_1T),
             _ => (memory, u64::SZ_1M),
         };
-        // `u64::from_str` 接受前导 `+`，这里只允许十进制数字。
+        // `u64::from_str` accepts a leading `+`, but here only decimal digits are allowed.
         if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
             return Err(QemuError::MemoryRange);
         }

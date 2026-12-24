@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 按补充时刻分组的预算等待队列。
+//! Budget wait queue grouped by refill time.
 
 use core::cmp::Ordering;
 use core::ptr;
@@ -11,13 +11,14 @@ use crate::kernel::KernelState;
 use crate::kernel::queue::{Ready, Ring};
 use crate::object::Tcb;
 
-/// 同域、同优先级、同截止点的线程共用一个树节点，组内按 FIFO 排成环。
-/// AVL 树限制插入和摘除的查找深度，缓存的组首用于定时器和调度出口。
+/// Each AVL node heads a FIFO ring of threads with the same domain, priority and release time. The
+/// tree bounds insertion and removal depth. Caching the earliest group lets the scheduler read the
+/// next deadline without walking the tree.
 #[derive(Debug)]
 pub(crate) struct ReleaseQueue {
     root: *mut Tcb,
     first: *mut Tcb,
-    /// 上一次批量释放处理到的计数器时刻。
+    /// Tick through which the scheduler has processed releases.
     pub(crate) released_through: Tick,
 }
 
@@ -28,18 +29,18 @@ impl ReleaseQueue {
 
     #[inline(always)]
     pub(crate) fn deadline(&self) -> Tick {
-        // SAFETY: 组首由本队列保活，空树的组首为空。
+        // SAFETY: This queue keeps the group head alive. An empty tree has a null group head.
         unsafe { self.first.as_ref().map_or(Tick::MAX, |group| group.release_at) }
     }
 
     #[inline(always)]
     pub(super) fn is_due(&self, now: Tick) -> bool {
-        // SAFETY: 非空组首由本队列保活。
+        // SAFETY: The leader of a non-empty group is kept alive by this queue.
         unsafe { self.first.as_ref().is_some_and(|group| group.release_at <= now) }
     }
 
     pub(super) unsafe fn insert(&mut self, thread: *mut Tcb, deadline: Tick) {
-        // SAFETY: thread 尚未排队。同组只有环首进入 AVL 树。
+        // SAFETY: Thread not yet queued. Only the head of the group enters the AVL tree.
         unsafe {
             (*thread).release_at = deadline;
             (*thread).queued = true;
@@ -62,7 +63,8 @@ impl ReleaseQueue {
     }
 
     pub(super) unsafe fn unlink(&mut self, thread: *mut Tcb) {
-        // SAFETY: 线程在预算等待队列中，组内和树内链接均由本核独占。
+        // SAFETY: The thread is in the budget wait queue, with both group and tree links
+        // exclusively held by this core.
         unsafe {
             let next = Ready::remove(thread);
             if (*thread).release_height != 0 {
@@ -82,10 +84,11 @@ impl ReleaseQueue {
         }
     }
 
-    /// 释放到期组，调用方须先确认首组已经到期。
+    /// Release the first group. The caller must check that its deadline has passed.
     #[inline]
     pub(super) unsafe fn release_due(&mut self, ready: &mut ReadyQueues, now: Tick) {
-        // SAFETY: 调度器独占两个队列，组内线程的域、优先级和截止点一致。
+        // SAFETY: The scheduler exclusively uses two queues. Threads within a group share the same
+        // domain, priority, and deadline.
         unsafe {
             let first = self.first;
             if first == self.root && (*first).release_height == 1 {
@@ -104,12 +107,12 @@ impl ReleaseQueue {
 
     #[inline(always)]
     unsafe fn height(node: *const Tcb) -> u8 {
-        // SAFETY: 树中非空指针均保活。
+        // SAFETY: All non-null pointers in the tree are kept alive.
         unsafe { node.as_ref().map_or(0, |node| node.release_height) }
     }
 
     unsafe fn first_group(mut root: *mut Tcb) -> *mut Tcb {
-        // SAFETY: 调用方保活整棵树。
+        // SAFETY: Caller keeps the tree alive.
         unsafe {
             while !root.is_null() {
                 let left = (*root).release_children[0];
@@ -124,7 +127,7 @@ impl ReleaseQueue {
 
     #[inline(always)]
     unsafe fn update_height(node: *mut Tcb) {
-        // SAFETY: 调用方提供非空节点及其两个有效的子树。
+        // SAFETY: The caller provides a non-empty node and two valid subtrees.
         unsafe {
             let left = Self::height((*node).release_children[0]);
             let right = Self::height((*node).release_children[1]);
@@ -133,7 +136,7 @@ impl ReleaseQueue {
     }
 
     unsafe fn rotate(root: *mut Tcb, side: usize) -> *mut Tcb {
-        // SAFETY: side 指向非空子树，将其根提升为新的根节点。
+        // SAFETY: Side points to a non-empty subtree. Promote its root to become the new root node.
         unsafe {
             let child = (*root).release_children[side];
             (*root).release_children[side] = (*child).release_children[1 - side];
@@ -145,7 +148,8 @@ impl ReleaseQueue {
     }
 
     unsafe fn rebalance(root: *mut Tcb) -> *mut Tcb {
-        // SAFETY: root 非空，两棵子树满足 AVL 性质且高度差至多为二。
+        // SAFETY: Root is non-empty, and the two subtrees satisfy AVL property with height
+        // difference at most two.
         unsafe {
             let left = Self::height((*root).release_children[0]);
             let right = Self::height((*root).release_children[1]);
@@ -166,7 +170,7 @@ impl ReleaseQueue {
 
     #[inline(always)]
     unsafe fn init_group(thread: *mut Tcb) {
-        // SAFETY: 调用方独占未入队的线程。
+        // SAFETY: Caller exclusively owns threads not enqueued.
         unsafe {
             Ready::singleton(thread);
             (*thread).release_children = [ptr::null_mut(); 2];
@@ -174,9 +178,10 @@ impl ReleaseQueue {
         }
     }
 
-    /// 插入到子树，返回该子树是否增高。
+    /// Insert into subtree, return whether the subtree height increases.
     unsafe fn insert_group(slot: *mut *mut Tcb, thread: *mut Tcb) -> bool {
-        // SAFETY: 调用方独占树和未入队的线程。每层最多进入一棵子树。
+        // SAFETY: Caller exclusively owns the tree and threads not enqueued. At most one subtree is
+        // entered per level.
         unsafe {
             let root = *slot;
             if root.is_null() {
@@ -203,7 +208,8 @@ impl ReleaseQueue {
     }
 
     unsafe fn remove_group(root: *mut Tcb, thread: *mut Tcb, replacement: *mut Tcb) -> *mut Tcb {
-        // SAFETY: thread 是树中的组首，replacement 若非空则与其属于同组。
+        // SAFETY: Thread is the head of a group in the tree. If replacement is non-empty, it
+        // belongs to the same group.
         unsafe {
             if root != thread {
                 let side = usize::from((*thread).release_key() > (*root).release_key());
@@ -237,9 +243,11 @@ impl ReleaseQueue {
         }
     }
 
-    /// 将左树、根和右树接回一棵 AVL 树，按高度差沿较高的一侧接入。
+    /// Reconnect the left subtree, root, and right subtree into an AVL tree, attaching along the
+    /// higher side based on height difference.
     unsafe fn join(left: *mut Tcb, root: *mut Tcb, right: *mut Tcb) -> *mut Tcb {
-        // SAFETY: 两棵子树均已平衡，且它们的键分别小于、大于 root 的键。
+        // SAFETY: Both subtrees are balanced. All keys in the left subtree are smaller than the
+        // root key and all keys in the right subtree are larger.
         unsafe {
             let lh = Self::height(left);
             let rh = Self::height(right);
@@ -259,9 +267,11 @@ impl ReleaseQueue {
         }
     }
 
-    /// 按键顺序释放到期前缀，只沿截止点的分界路径重新连接剩余子树。
+    /// Release key sequence timeout prefix. Reconnect remaining subtrees only along the boundary
+    /// path at the cutoff point.
     unsafe fn release_prefix(root: *mut Tcb, ready: &mut ReadyQueues, now: Tick) -> *mut Tcb {
-        // SAFETY: 调用方独占所有节点，到期组的整段环可一次接入就绪 FIFO。
+        // SAFETY: The caller exclusively owns all nodes. Upon expiration, the entire ring segment
+        // of the group becomes ready and can be batched into the ready FIFO.
         unsafe {
             if root.is_null() {
                 return root;
@@ -281,7 +291,8 @@ impl ReleaseQueue {
 
 impl KernelState {
     pub(crate) unsafe fn remove_release(&mut self, thread: *mut Tcb) {
-        // SAFETY: 调用方保活线程，比较确认后才摘除预算等待队列成员。
+        // SAFETY: The caller keeps the thread alive. Remove it from the budget wait queue only
+        // after verifying membership.
         unsafe {
             if (*thread).release_at <= self.sched.release.released_through {
                 return;
@@ -315,7 +326,7 @@ mod tests {
     #[test]
     fn release_tree_stays_balanced_after_middle_removals_and_partial_release() {
         fn check(root: *mut Tcb, lower: Tick, upper: Tick) -> u8 {
-            // SAFETY: 测试保持所有节点有效，只访问树中的节点。
+            // SAFETY: Test maintains validity of all nodes, accessing only nodes within the tree.
             unsafe {
                 let Some(node) = root.as_ref() else { return 0 };
                 assert!(lower < node.release_at && node.release_at < upper);
@@ -330,7 +341,8 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         let mut threads: [Tcb; 127] = array::from_fn(|_| Tcb::new());
         let queue = &mut kernel.sched.release;
-        // SAFETY: 所有节点的地址在两条队列排空前保持稳定，队列由测试独占。
+        // SAFETY: All node addresses remain stable until both queues are drained, and the queues
+        // are exclusively held by the test.
         unsafe {
             for (index, thread) in threads.iter_mut().enumerate().rev() {
                 queue.insert(thread, Tick::from(index as u64 + 1));
@@ -358,7 +370,8 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         let mut threads: [Tcb; 68] = array::from_fn(|_| Tcb::new());
         let mut refills = [[Refill::EMPTY; 2]; 68];
-        // SAFETY: 各线程独占自己的 SC，所有队列和预算数据在测试结束前地址稳定。
+        // SAFETY: Each thread owns its own SC. All queue and budget data remains address-stable
+        // until test completion.
         unsafe {
             let mut sc = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
             for i in 0..68 {
@@ -408,7 +421,7 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::new());
         let mut refills = [[Refill::EMPTY; 2]; 5];
-        // SAFETY: 线程、SC 与补充数组在队列排空前保持地址稳定。
+        // SAFETY: Threads, SCs and refill arrays have stable addresses until the queue drains.
         unsafe {
             let mut contexts = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
             for (i, deadline) in [30, 20, 10, 20, 30].into_iter().enumerate() {

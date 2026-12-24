@@ -1,52 +1,53 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `CNode` 能力的槽位操作。
+//! Slot operations for the `CNode` capability.
 
 use moa_types::repr_enum;
 
-/// 完整能力地址的位宽。
+/// The bit width of the complete capability address.
 pub const CAP_ADDRESS_BITS: u64 = u64::BITS as u64;
 
 repr_enum! {
-    /// [`CNode`](crate::CNode) 能力接受的方法编号。
+    /// Methods on a root [`CNode`](crate::CNode).
     ///
-    /// 用 [`Syscall::Call`](crate::Syscall::Call) 调用根 `CNode` 能力，
-    /// `x0` 为该能力地址，`x1` 的 label 为本枚举值。
-    /// 发送调用也可执行这些方法，但无法获得操作结果。
-    /// 各方法的原型只描述语义参数，实际按消息字和附带能力传递。
-    /// MR0–MR3 位于 `x2`–`x5`，MR4 起位于当前线程 IPC buffer 的同下标 `msg` 槽。
+    /// Pass the root capability address in `x0` and the method number in the label of `x1`. Use
+    /// [`Syscall::Call`](crate::Syscall::Call) for a reply. A send invokes the method without
+    /// returning its result. The signatures below describe logical arguments. Pass MR0–MR3 in
+    /// `x2`–`x5` and MR4 onward in the matching `msg` slots of the caller's IPC buffer.
     ///
-    /// # 槽位寻址
+    /// # Slot addressing
     ///
-    /// `(root, index, depth)` 描述一个能力槽。`root` 先在调用线程的 `CSpace` 中查找，
-    /// 再从该 `CNode` 开始解析 `index` 的低 `depth` 位。
-    /// 每级先检查 guard，再用槽索引位选择下一槽，直至恰好耗尽指定的位数。
-    /// `depth` 使用完整的消息字，允许范围为 1 到 [`CAP_ADDRESS_BITS`](crate::CAP_ADDRESS_BITS)。
-    /// 深度为零时返回 `RangeError`。
-    /// 不同地址或根能力可能定位到同一个物理槽，槽是否相同以解析结果为准。
+    /// The kernel looks up `root` in the caller's `CSpace`, then walks the low `depth` bits of
+    /// `index` from that root. Each level checks its guard and consumes the bits needed to select a
+    /// slot. Lookup must consume exactly `depth` bits. Different roots or indices can resolve to
+    /// the same physical slot.
     ///
-    /// `CNode` 能力本身不使用 [`CapRights`](crate::CapRights) 的四位权限掩码。
-    /// 复制时使用 `CapRights::NONE` 不会得到只读 CNode，也不会限制它可寻址的槽。
+    /// Pass `depth` as a full word in the range 1 through
+    /// [`CAP_ADDRESS_BITS`](crate::CAP_ADDRESS_BITS). A `CNode` ignores the four-bit
+    /// [`CapRights`](crate::CapRights) mask. Copying with `CapRights::NONE` leaves the copy
+    /// writable and able to address the same slots.
     ///
-    /// # 回复与错误
+    /// # Replies and errors
     ///
-    /// 所有方法都通过回复的 `x1` label 返回 [`ErrorCode`](crate::ErrorCode)，`x0` 为零。
-    /// 成功回复为 `NoError`，`nr_mrs`、`extra_caps` 和 `caps_unwrapped` 均为零；
-    /// 错误详情位于回复 MR 中，不通过回复返回新能力。
+    /// The reply sets `x0` to zero and carries an [`ErrorCode`](crate::ErrorCode) in the label of
+    /// `x1`. On success the label is `NoError` and `nr_mrs`, `extra_caps` and `caps_unwrapped` are
+    /// zero. On failure the MRs carry details. No reply transfers a capability.
     ///
-    /// 通用错误为：未知 label 返回 `IllegalOperation`，
-    /// 请求缺少消息字或附带能力返回 `TruncatedMessage`，
-    /// 深度越界返回 `RangeError`，相对根 `CNode` 的寻址失败返回 `FailedLookup`。
-    /// 调用目标或附带能力地址本身查找失败时，遵循系统调用的故障规则。
-    /// 多个条件同时无效时，不保证先报告哪一个错误。
+    /// - `IllegalOperation` indicates an unknown label.
+    /// - `TruncatedMessage` indicates missing words or capabilities.
+    /// - `RangeError` indicates a depth of zero or more than the address width.
+    /// - `FailedLookup` indicates a failed lookup relative to the root.
     ///
-    /// # 执行时间
+    /// Lookup of the target and attached capabilities follows the syscall fault rules. If several
+    /// checks fail, the order in which errors surface is unspecified.
     ///
-    /// 复制、移动和轮换只处理固定数量的槽，寻址耗时仍与 `CNode` 层数有关。
-    /// 删除和撤销的耗时随需要清理的能力和对象数量增长，长操作具有抢占检查点；
-    /// 取消发送需要遍历目标 Endpoint 的发送队列。
-    /// 这些调用都不承诺固定的完成时间。
+    /// # Execution time
+    ///
+    /// Copy, move and rotate touch a fixed number of slots. Lookup cost depends on the number of
+    /// levels traversed. Delete and revoke scale with the number of capabilities and objects to
+    /// clean up. Long operations include preemption points. Cancelling sends requires scanning the
+    /// endpoint's send queue. None of these operations guarantees a fixed latency.
     pub enum CNodeOp: u64, start = 1, step = 1 {
-        /// 派生一份能力到目标空槽，并按掩码限制权限。
+        /// Derive a capability to a target empty slot and restrict privileges by mask.
         ///
         /// ```text
         /// pub fn cnode_copy(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
@@ -54,24 +55,29 @@ repr_enum! {
         ///     rights: CapRights) -> ErrorCode;
         /// ```
         ///
-        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::with_caps(1, 1, 5)`。
+        /// `dest_root` is the target of the call, with request message header
+        /// `MessageInfo::with_caps(1, 1, 5)`.
         ///
-        /// | 参数 | 传递位置 |
-        /// | --- | --- |
-        /// | `dest_index`、`dest_depth` | MR0、MR1 |
-        /// | `src_index`、`src_depth` | MR2、MR3 |
-        /// | `rights` | MR4，`msg[4]` |
-        /// | `src_root` | `caps_or_badges[0]` |
+        /// | Parameters                 | Location            |
+        /// | -------------------------- | ------------------- |
+        /// | `dest_index`, `dest_depth` | MR0, MR1            |
+        /// | `src_index`, `src_depth`   | MR2, MR3            |
+        /// | `rights`                   | MR4, `msg[4]`       |
+        /// | `src_root`                 | `caps_or_badges[0]` |
         ///
-        /// 成功时源槽保持不变，目标槽得到派生能力；不复制底层内核对象。
-        /// badge 和 `CNode` guard 保持原值，权限只能按源能力类型的规则保留或降低。
-        /// 派生是否允许以及其他元数据如何处理，由源能力类型决定。
+        /// The source slot remains unchanged. The target slot acquires a derived capability. The
+        /// underlying kernel object is not copied. Badge and `CNode` guard remain unchanged.
+        /// Permissions can only be preserved or reduced according to the source capability type's
+        /// rules. Whether inheritance is allowed and how metadata is handled depends on
+        /// the source capability type.
         ///
-        /// 源槽必须非空，目标槽必须为空，二者因此不能是同一个槽。
-        /// 除通用错误外，源槽为空返回 `FailedLookup`，目标非空返回 `DeleteFirst`；
-        /// 能力不可派生返回 `IllegalOperation`，Untyped 仍有派生后代时返回 `RevokeFirst`。
+        /// The source slot must be non-empty, and the destination slot must be empty. Hence, they
+        /// cannot refer to the same slot.
+        /// For a generic error, if the source slot is empty, return `FailedLookup`. If the target
+        /// is non-empty, return `DeleteFirst`. If capability is not derivable, return
+        /// `IllegalOperation`. If Untyped still has derivable descendants, return `RevokeFirst`.
         Copy,
-        /// 派生并减权，同时设置新能力的附加数据。
+        /// Derive and downgrade, while setting the additional data of the new capability.
         ///
         /// ```text
         /// pub fn cnode_mint(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
@@ -79,67 +85,82 @@ repr_enum! {
         ///     data: CapData) -> ErrorCode;
         /// ```
         ///
-        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::with_caps(2, 1, 6)`。
+        /// `dest_root` is the target of the call, with request message header
+        /// `MessageInfo::with_caps(2, 1, 6)`.
         ///
-        /// | 参数 | 传递位置 |
-        /// | --- | --- |
-        /// | `dest_index`、`dest_depth` | MR0、MR1 |
-        /// | `src_index`、`src_depth` | MR2、MR3 |
-        /// | `rights`、`data` | MR4、MR5，`msg[4]`、`msg[5]` |
-        /// | `src_root` | `caps_or_badges[0]` |
+        /// | Parameters                 | Location                     |
+        /// | -------------------------- | ---------------------------- |
+        /// | `dest_index`, `dest_depth` | MR0, MR1                     |
+        /// | `src_index`, `src_depth`   | MR2, MR3                     |
+        /// | `rights`, `data`           | MR4, MR5, `msg[4]`, `msg[5]` |
+        /// | `src_root`                 | `caps_or_badges[0]`          |
         ///
-        /// 成功时保留源能力，目标槽得到按 `rights` 减权并应用 `data` 的派生能力。
-        /// Endpoint 和 Notification 要求源 badge 为零，新 badge 取 `data` 的完整值。
-        /// `CNode` 按 [`CapData::cnode`](crate::CapData::cnode) 的格式设置 guard，
-        /// `guard_size` 加槽索引位数不得超过 64。其他能力按自身规则解释或忽略附加数据。
+        /// On success, retain the source capability. The destination slot receives a derived
+        /// capability with rights reduced by `rights` and `data` applied.
+        /// Endpoints and Notifications require the source badge to be zero. The new badge takes the
+        /// full value from `data`.
+        /// `CNode` sets the guard according to the [`CapData::cnode`](crate::CapData::cnode)
+        /// format. The `guard_size` plus slot index bit count must not exceed 64. Other
+        /// capabilities interpret or ignore the appended data according to their own rules.
         ///
-        /// 槽位要求和派生错误同 [`Copy`](CNodeOp::Copy)。
-        /// 非零源 badge、无效 `CNode` guard 或该能力不支持的数据更新返回 `IllegalOperation`。
+        /// Slot requirements and derivation errors are similar to [`Copy`](CNodeOp::Copy).
+        /// Returns `IllegalOperation` for non-zero source badge, invalid `CNode` guard, or data
+        /// update when the capability does not support it.
         Mint,
-        /// 把源能力移入目标空槽。
+        /// Move the source capability into the target empty slot.
         ///
         /// ```text
         /// pub fn cnode_move(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
         ///     src_root: Cap<CNode>, src_index: u64, src_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::with_caps(3, 1, 4)`。
+        /// `dest_root` is the call target, with request message header
+        /// `MessageInfo::with_caps(3, 1, 4)`.
         ///
-        /// | 参数 | 传递位置 |
-        /// | --- | --- |
-        /// | `dest_index`、`dest_depth` | MR0、MR1 |
-        /// | `src_index`、`src_depth` | MR2、MR3 |
-        /// | `src_root` | `caps_or_badges[0]` |
+        /// | Parameters                 | Location            |
+        /// | -------------------------- | ------------------- |
+        /// | `dest_index`, `dest_depth` | MR0, MR1            |
+        /// | `src_index`, `src_depth`   | MR2, MR3            |
+        /// | `src_root`                 | `caps_or_badges[0]` |
         ///
-        /// 成功后源槽为空，目标槽保存原能力，权限、附加数据和派生关系保持不变。
-        /// 此操作不派生能力，因此不要求源能力满足复制条件。
+        /// On success, the source slot is empty, and the destination slot retains the original
+        /// capability, with permissions, additional data, and derived relationships unchanged. This
+        /// operation does not derive capability, so the source capability does not need
+        /// to satisfy copy conditions.
         ///
-        /// 除通用错误外，源槽为空返回 `FailedLookup`，目标非空返回 `DeleteFirst`。
-        /// 非空源槽与目标槽相同时也返回 `DeleteFirst`，不作为空操作成功。
+        /// Returns `FailedLookup` if source slot is empty, otherwise `DeleteFirst` if target is
+        /// non-empty.
+        /// Returns `DeleteFirst` when both source and target slots are non-empty and identical,
+        /// without performing an empty operation successfully.
         Move,
-        /// 移动能力，同时更新附加数据。
+        /// Move capability, while updating associated data.
         ///
         /// ```text
         /// pub fn cnode_mutate(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
         ///     src_root: Cap<CNode>, src_index: u64, src_depth: u64, data: CapData) -> ErrorCode;
         /// ```
         ///
-        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::with_caps(4, 1, 5)`。
+        /// `dest_root` is the call target, with request message header
+        /// `MessageInfo::with_caps(4, 1, 5)`.
         ///
-        /// | 参数 | 传递位置 |
-        /// | --- | --- |
-        /// | `dest_index`、`dest_depth` | MR0、MR1 |
-        /// | `src_index`、`src_depth` | MR2、MR3 |
-        /// | `data` | MR4，`msg[4]` |
-        /// | `src_root` | `caps_or_badges[0]` |
+        /// | Parameters                 | Location            |
+        /// | -------------------------- | ------------------- |
+        /// | `dest_index`, `dest_depth` | MR0, MR1            |
+        /// | `src_index`, `src_depth`   | MR2, MR3            |
+        /// | `data`                     | MR4, `msg[4]`       |
+        /// | `src_root`                 | `caps_or_badges[0]` |
         ///
-        /// 槽位要求和移动结果同 [`Move`](CNodeOp::Move)，不会改变权限或建立派生关系。
-        /// `CNode` 可以更新 guard。Endpoint、Notification 和 `PowerControl` 不允许此操作，
-        /// 即使新数据等于旧 badge 也不允许。其他能力按自身规则处理附加数据。
+        /// The slot requires and produces the same result as [`Move`](CNodeOp::Move), without
+        /// altering permissions or establishing derivation relationships.
+        /// A `CNode` may update a guard. Endpoints, notifications, and `PowerControl` do not allow
+        /// this operation, even if the new data equals the old badge. Other capabilities handle
+        /// additional data according to their own rules.
         ///
-        /// 除移动的错误外，数据更新不被该类型接受或 `CNode` guard 无效时返回 `IllegalOperation`。
+        /// Returns `IllegalOperation` if data updates are not accepted by the type or the `CNode`
+        /// guard is invalid, aside from mobility errors.
         Mutate,
-        /// 将中间槽移到目标槽，再将源槽移到中间槽。
+        /// Move the middle slot to the destination slot, then move the
+        /// source slot to the middle slot.
         ///
         /// ```text
         /// pub fn cnode_rotate(dest_root: Cap<CNode>, dest_index: u64, dest_depth: u64,
@@ -148,87 +169,114 @@ repr_enum! {
         ///     src_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// `dest_root` 为调用目标，请求消息头为 `MessageInfo::with_caps(5, 2, 8)`。
+        /// `dest_root` is the call target, with request message header
+        /// `MessageInfo::with_caps(5, 2, 8)`.
         ///
-        /// | 参数 | 传递位置 |
-        /// | --- | --- |
-        /// | `dest_index`、`dest_depth` | MR0、MR1 |
-        /// | `pivot_data`、`pivot_index` | MR2、MR3 |
-        /// | `pivot_depth` | MR4，`msg[4]` |
-        /// | `src_data` | MR5，`msg[5]` |
-        /// | `src_index`、`src_depth` | MR6、MR7，`msg[6]`、`msg[7]` |
-        /// | `pivot_root`、`src_root` | `caps_or_badges[0]`、`caps_or_badges[1]` |
+        /// | Parameters                  | Location                                 |
+        /// | --------------------------- | ---------------------------------------- |
+        /// | `dest_index`, `dest_depth`  | MR0, MR1                                 |
+        /// | `pivot_data`, `pivot_index` | MR2, MR3                                 |
+        /// | `pivot_depth`               | MR4, `msg[4]`                            |
+        /// | `src_data`                  | MR5, `msg[5]`                            |
+        /// | `src_index`, `src_depth`    | MR6, MR7, `msg[6]`, `msg[7]`             |
+        /// | `pivot_root`, `src_root`    | `caps_or_badges[0]`, `caps_or_badges[1]` |
         ///
-        /// 源槽和中间槽必须非空，中间槽必须与另两个槽不同。
-        /// 目标槽与源槽不同时，目标槽必须为空，成功后源槽被清空；
-        /// 目标槽与源槽相同时，交换源槽和中间槽的两份能力。
-        /// 所有校验通过后一次完成变更，不暴露只完成一半轮换的状态。
+        /// The source slot and intermediate slot must be non-empty, and the intermediate slot must
+        /// differ from the other two slots. When the destination slot and source slot are
+        /// different, the destination slot must be empty. After success, the source slot is
+        /// cleared. When the destination slot and source slot are the same, exchange the two
+        /// capabilities between the source slot and the intermediate slot. Apply all validations
+        /// before committing changes. Never expose a partial, half-completed round-robin state.
         ///
-        /// `pivot_data` 应用于原中间槽能力，随它进入目标槽；
-        /// `src_data` 应用于原源槽能力，随它进入中间槽。
-        /// 两次数据更新均遵循 [`Mutate`](CNodeOp::Mutate) 的规则，不改变权限和派生关系。
+        /// `pivot_data` is applied to the original intermediate slot capability, carried into the
+        /// target slot; `src_data` is applied to the original source slot capability, carried into
+        /// the intermediate slot. Both data updates follow [`Mutate`](CNodeOp::Mutate) and preserve
+        /// permissions and derivation relationships.
         ///
-        /// 除通用错误外，源槽或中间槽为空返回 `FailedLookup`，
-        /// 独立目标槽非空返回 `DeleteFirst`；中间槽与任一其他槽相同，
-        /// 或任一能力不接受数据更新时返回 `IllegalOperation`。
+        /// For general errors: if the source slot or intermediate slot is empty, return
+        /// `FailedLookup`. If the destination slot is non-empty and independent, return
+        /// `DeleteFirst`. If the intermediate slot matches any other slot, or any capability
+        /// refuses data update, return `IllegalOperation`.
         Rotate,
-        /// 删除一个能力并清空其槽。
+        /// Remove a capability and clear its slot.
         ///
         /// ```text
         /// pub fn cnode_delete(slot_root: Cap<CNode>, slot_index: u64,
         ///     slot_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// `slot_root` 为调用目标，请求消息头为 `MessageInfo::new(6, 2)`。
-        /// `slot_index`、`slot_depth` 分别位于 MR0、MR1，不传附带能力。
+        /// `slot_root` is the target of the call, with the request message header set to
+        /// `MessageInfo::new(6, 2)`. `slot_index` and `slot_depth` are located in MR0 and MR1
+        /// respectively, with no attached capability.
         ///
-        /// 可寻址的空槽也成功。删除的是这一份能力，不按派生关系撤销其他副本。
-        /// 能力关联状态按对象类型清理；删除最后一份对象能力时，还会触发对象的销毁处理。
-        /// 销毁 TCB 或 `CNode` 可能继续删除它持有的能力，形成较长的清理过程。
+        /// Addressable empty slots are also successfully handled. Deletion removes this capability,
+        /// without revoking other copies based on derivation relationships.
+        /// Capability association state is cleaned up by object type. When the last capability
+        /// reference to an object is removed, the object is also destroyed.
+        /// Destroying a TCB or `CNode` might lead to further deletion of the capability it holds,
+        /// resulting in a longer cleanup sequence.
         ///
-        /// 删除根 `CNode` 不保证递归回收整个 CSpace，可能留下不可达的子 `CNode`。
-        /// 完整回收应由用户从叶向根安排删除，或撤销覆盖这些对象的 Untyped。
-        /// 若清理过程销毁当前线程，调用不会返回。
+        /// Deleting the root `CNode` does not guarantee recursive reclaiming of the entire
+        /// `CSpace`, and may leave unreachable child `CNode`s behind.
+        /// To reclaim all objects, delete from leaves to root or revoke the Untyped that covers
+        /// them.
+        /// If the cleanup process destroys the current thread, the call will not return.
         ///
-        /// 仅产生通用错误；成功返回时目标槽已清空，清理过程可以被抢占。
+        /// Generates a general error. On success, the destination slot is cleared, and the clearing
+        /// process may be preempted.
         Delete,
-        /// 删除目标能力的可撤销派生后代。
+        /// Remove revocable derived descendants of the target capability.
         ///
         /// ```text
         /// pub fn cnode_revoke(slot_root: Cap<CNode>, slot_index: u64,
         ///     slot_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// `slot_root` 为调用目标，请求消息头为 `MessageInfo::new(7, 2)`。
-        /// `slot_index`、`slot_depth` 分别位于 MR0、MR1，不传附带能力。
+        /// `slot_root` is the target of the call, with the request message header set to
+        /// `MessageInfo::new(7, 2)`. `slot_index` and `slot_depth` are located in MR0 and MR1
+        /// respectively, with no attached capability.
         ///
-        /// 按内核记录的派生关系删除后代，保留目标能力本身；空槽或没有后代时也成功。
-        /// 撤销范围可以跨越多个 CSpace，但不等于所有指向同一对象的能力。
-        /// 例如从派生副本继续复制可能形成同级副本，不能据此假定它们都是该副本的后代。
-        /// 删除后代时触发的对象清理规则同 [`Delete`](CNodeOp::Delete)。
+        /// Delete descendants according to the kernel's derivation relationship, retaining the
+        /// target capability itself. Succeeds for empty slots or when no descendants exist.
+        /// Revocation scope may span multiple `CSpace`, but does not imply all capabilities
+        /// pointing to the same object. For example, continuing a copy from a derived copy may
+        /// result in peer copies, and it cannot be assumed that they are all descendants of that
+        /// copy. Object cleanup rules triggered upon deletion of descendants are the same as those
+        /// for [`Delete`](CNodeOp::Delete).
         ///
-        /// 仅产生通用错误，遍历和删除过程可以被抢占，不提供整批回滚。
-        /// 若操作中销毁当前线程，调用不会返回；若目标能力所在存储被一并销毁，
-        /// 撤销也可能提前结束。用户应保证执行线程和目标能力的存储不落入销毁范围。
+        /// Generates only generic errors. Traversal and deletion operations may be preempted, and
+        /// batch rollback is not provided.
+        /// If the current thread is destroyed during execution, the call will not return. If the
+        /// storage containing the target capability is also destroyed, the revocation may terminate
+        /// prematurely. The user must ensure that both the execution thread and the target
+        /// capability's storage are not included in any destruction scope.
         Revoke,
-        /// 取消指定 Endpoint 与 badge 上尚未交付的发送。
+        /// Cancel pending sends matching the specified endpoint and badge.
         ///
         /// ```text
         /// pub fn cnode_cancel_badged_sends(slot_root: Cap<CNode>, slot_index: u64,
         ///     slot_depth: u64) -> ErrorCode;
         /// ```
         ///
-        /// `slot_root` 为调用目标，请求消息头为 `MessageInfo::new(8, 2)`。
-        /// `slot_index`、`slot_depth` 分别位于 MR0、MR1，不传附带能力。
+        /// `slot_root` is the target of the call, with the request message header set to
+        /// `MessageInfo::new(8, 2)`. `slot_index` and `slot_depth` are located in MR0 and MR1
+        /// respectively, with no attached capability.
         ///
-        /// 指定槽必须持有 Endpoint 能力，且同时具备 Read、Write、Grant 和 `GrantReply`。
-        /// badge 从该能力读取，不作为参数另传。badge 为零时不做取消，仍成功返回。
-        /// badge 非零时，从该 Endpoint 的发送队列移除所有 badge 相等的等待者，
-        /// 包括尚未交付的 Call；不会取消已经交付后正在等待回复的调用。
-        /// 被取消的普通发送者恢复为可调度状态，故障发送者按故障状态处理。
-        /// 此操作保留能力和 badge，不返回取消数量，也不向发送者返回取消错误码。
+        /// The specified slot must hold an Endpoint capability and simultaneously have Read, Write,
+        /// Grant, and `GrantReply` permissions.
+        /// The badge is read from the capability and is not passed as a separate parameter. No
+        /// cancellation is performed when the badge is zero, and the operation still returns
+        /// successfully.
+        /// When badge is non-zero, remove all waiters with the same badge from the send queue of
+        /// this Endpoint, including those calls that have not yet been delivered. Does not cancel
+        /// calls that have already been delivered and are currently awaiting a response.
+        /// Cancelled regular senders are restored to a schedulable state. Fault senders are handled
+        /// according to fault state.
+        /// This operation retains capability and badge, does not return cancellation count, and
+        /// does not return cancellation error codes to the sender.
         ///
-        /// 除通用错误外，槽为空、不是 Endpoint 或缺少上述任一权限时返回 `IllegalOperation`。
+        /// Returns `IllegalOperation` if the slot is empty, not an Endpoint, or lacks any of the
+        /// above permissions.
         CancelBadgedSends,
     }
 }

@@ -1,42 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 非根级页表的挂接与摘除。
+//! Attach and detach non-root page tables.
 
 use moa_types::repr_enum;
 
 repr_enum! {
-    /// [`PageTable`](crate::PageTable) 能力接受的方法编号。
+    /// Methods on a [`PageTable`](crate::PageTable) capability.
     ///
-    /// 通过 [`Syscall::Call`](crate::Syscall::Call) 调用，目标能力位于 `x0`。
-    /// 原型描述语义参数。回复 label 为 [`ErrorCode`](crate::ErrorCode)，
-    /// 成功时 `x0` 为零，回复不含 MR 或能力。
-    /// 未知 label 返回 `IllegalOperation`，参数不足返回 `TruncatedMessage`。
-    /// 页表遍历、清零和 TLB 维护会影响执行时间。
+    /// Pass the target capability in `x0` to [`Syscall::Call`](crate::Syscall::Call). The reply
+    /// label carries an [`ErrorCode`](crate::ErrorCode). On success, `x0` is zero and the reply
+    /// contains no message words or capabilities. Unknown labels return `IllegalOperation`. Missing
+    /// arguments return `TruncatedMessage`. Iterating through, zeroing out, and maintaining the TLB
+    /// during page table traversal affects execution time.
     pub enum PageTableOp: u64, start = 1, step = 1 {
-        /// 把页表挂到指定虚拟地址路径上的首个缺失层级。
+        /// Attach the page table to the first missing level on the specified virtual address path.
         ///
         /// ```text
         /// pub fn page_table_map(pt: Cap<PageTable>, vspace: Cap<VSpace>, vaddr: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(1, 1, 1)`。
-        /// MR0 为 `vaddr`，附带能力 0 为 `vspace`。
-        /// `VSpace` 必须已分配 ASID，目标页表能力必须尚未映射。
-        /// 挂接层级由遍历结果决定，`vaddr` 的层内偏移被忽略，不要求覆盖范围对齐。
+        /// Use `MessageInfo::with_caps(1, 1, 1)`. Pass `vaddr` in MR0 and attach `vspace` at index
+        /// 0. The address space needs an ASID and the table capability must be unmapped. The walk
+        /// determines the attachment level and ignores the offset within that level's range. No
+        /// range alignment is required.
         ///
-        /// 目标能力已映射或 `VSpace` 无效返回 `InvalidCapability`；
-        /// 地址超出用户区域返回 `InvalidArgument`，ASID 查找失败返回 `FailedLookup`；
-        /// 遇到叶映射或已经到达末级页表返回 `DeleteFirst`。
+        /// An already mapped capability or invalid `VSpace` returns `InvalidCapability`. An address
+        /// outside user space returns `InvalidArgument`. ASID lookup failure returns
+        /// `FailedLookup`. A leaf mapping or a walk that reaches the last level returns
+        /// `DeleteFirst`.
         Map,
-        /// 摘下页表并清空其中的页表项。
+        /// Detach the page table and clear its page table entries.
         ///
         /// `pub fn page_table_unmap(pt: Cap<PageTable>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(2, 0)`。
-        /// 必须只剩该页表的最后一份能力，否则返回 `RevokeFirst`。
-        /// 未挂接时也成功。成功后清除本能力的映射记录，并执行必要的 TLB 维护。
-        /// 原子树下的 Frame 和 `PageTable` 能力不会递归删除，映射记录可能已经失效；
-        /// 重用这些能力前须逐个 Unmap，以清除旧记录。
-        /// 已挂接的页表能力可派生复制，未挂接的页表能力不能复制。
+        /// Use `MessageInfo::new(2, 0)`. Only the last capability to the table can detach it. Other
+        /// copies must be revoked first or the call returns `RevokeFirst`. Detaching an unattached
+        /// table succeeds. The kernel clears the capability's mapping record and performs the
+        /// required TLB maintenance.
+        ///
+        /// Frame and page table capabilities in the detached subtree survive. Their mapping records
+        /// may be stale. Unmap each one before reuse. A page table capability can be derived only
+        /// while the table is attached.
         Unmap,
     }
 }

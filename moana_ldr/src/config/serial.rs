@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 加载器串口配置。
+//! Loader serial port configuration.
 
 use super::{Pl011Config, Uart16550Config};
 
-/// 板型的串口类型和硬件参数。
+/// Serial port type and hardware parameters for the board.
 #[derive(Clone, Copy, Debug)]
 pub enum SerialConfig {
-    /// PL011 或固件预配的 SBSA 串口。
+    /// PL011 or firmware-prepared SBSA UART.
     Pl011(Pl011Config),
-    /// 16550 兼容串口。
+    /// 16550-compatible UART.
     Uart16550(Uart16550Config),
 }

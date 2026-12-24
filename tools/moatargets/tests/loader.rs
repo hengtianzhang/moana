@@ -1,4 +1,4 @@
-//! 加载器的共同编译基线和执行核心约束。
+//! Common compilation baseline and execution core constraints of the loader.
 
 use moatargets::{
     Capability, Codegen, ConfigError, ConstValue, CoreGroup, CoreParameters, Cpu, LoaderPlan,

@@ -1,5 +1,5 @@
-//! 调度域及循环调度表的配置。
-//! 所有时间参数和结果均以纳秒表示。
+//! Scheduling domain and cyclic scheduling table configuration.
+//! All time parameters and results are specified in nanoseconds.
 
 use moa_time::TimeNs;
 pub use moa_uapi::DomainControl;
@@ -8,37 +8,39 @@ use moa_uapi::{Cap, DomainControlOp, IpcBuffer, MessageInfo, Tcb};
 use super::error::{Result, decode_status};
 use crate::ipc::{self, call1_1, call1_2, call3_2};
 
-/// 将线程移入指定调度域。
+/// Move a thread into a specified scheduling domain.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`DomainControlOp::Set`]。
+/// See [`DomainControlOp::Set`].
 ///
 /// # Safety
 ///
-/// 调用期间，若 `ctl` 解析到非空槽，该槽须持有 `DomainControl` 能力。
-/// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
-/// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
-/// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
+/// During invocation, if `ctl` resolves to a non-empty slot, that slot must hold a `DomainControl`
+/// capability. Initialize the caller's TLS and IPC buffer. The TLS pointer and kernel binding must
+/// refer to the same buffer. Keep the buffer readable, writable and exclusively accessible
+/// throughout the call. Avoid conflicting references and aliasing mappings. Capability operations
+/// must not corrupt live Rust memory, references, or thread execution context.
 #[inline]
 pub unsafe fn domain_set(ctl: Cap<DomainControl>, tcb: Cap<Tcb>, domain: u64) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, tcb) };
     let info = MessageInfo::with_caps(DomainControlOp::Set.value(), 1, 1);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0) = unsafe { call1_1(ctl.erase(), info, domain) };
     decode_status!(info, mr0)
 }
 
-/// 修改循环调度表的一项。
+/// Modify an entry in the loop scheduling table.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`DomainControlOp::ScheduleConfigure`]。
+/// See [`DomainControlOp::ScheduleConfigure`].
 ///
 /// # Safety
 ///
-/// `ctl` 须指向有效的 `DomainControl` 能力。调度变更不得破坏线程执行上下文。
+/// `ctl` must point to a valid `DomainControl` capability. Context switching must not corrupt
+/// thread execution context.
 #[inline]
 pub unsafe fn domain_schedule_configure(
     ctl: Cap<DomainControl>,
@@ -47,25 +49,25 @@ pub unsafe fn domain_schedule_configure(
     duration: TimeNs,
 ) -> Result<()> {
     let info = MessageInfo::new(DomainControlOp::ScheduleConfigure.value(), 3);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    // SAFETY: The caller guarantees that the target supports this ABI operation.
     let (_, info, mr0, mr1) =
         unsafe { call3_2(ctl.erase(), info, index, domain, duration.value()) };
     decode_status!(info, mr0, mr1)
 }
 
-/// 选择起始项并立即结束当前域窗口。
+/// Select the starting item and immediately terminate the current domain window.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`DomainControlOp::ScheduleSetStart`]。
+/// See [`DomainControlOp::ScheduleSetStart`].
 ///
 /// # Safety
 ///
-/// 同 [`domain_schedule_configure`]。
+/// Same as [`domain_schedule_configure`].
 #[inline]
 pub unsafe fn domain_schedule_set_start(ctl: Cap<DomainControl>, index: u64) -> Result<()> {
     let info = MessageInfo::new(DomainControlOp::ScheduleSetStart.value(), 1);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    // SAFETY: The caller guarantees that the target supports this ABI operation.
     let (_, info, mr0, mr1) = unsafe { call1_2(ctl.erase(), info, index) };
     decode_status!(info, mr0, mr1)
 }

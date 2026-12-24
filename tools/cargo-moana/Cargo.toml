@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Moana 示例工程与项目脚手架"
+description = "Project and example generator for Moana"
 include = ["/assets/", "/build.rs", "/README.md", "/src/"]
 
 [dependencies]

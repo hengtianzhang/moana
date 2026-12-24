@@ -1,4 +1,4 @@
-//! 嵌入启动包并生成加载器链接脚本。
+//! Embed the boot package and generate the loader linker script.
 
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};

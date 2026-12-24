@@ -1,4 +1,4 @@
-//! IPC 传输与内核对象调用的寄存器接口。
+//! Register interface for IPC and kernel object invocations.
 
 use moa_uapi::{AnyObject, Cap, MessageInfo, Reply, Waitable};
 
@@ -6,136 +6,148 @@ use crate::sys::define_ipc;
 
 define_ipc! {
     send
-    /// 发送消息或单向调用内核对象的方法。
+    /// Send a message or invoke a kernel object method without waiting for a reply.
     ///
     /// # Safety
     ///
-    /// `info.nr_mrs().min(4)` 须小于或等于传入的 MR 参数数量。
-    /// MR4 起的消息字和附带能力须提前写入已绑定的 IPC buffer。
-    /// 内核访问的缓冲区须有效、已初始化且独占。
-    /// 调用前须结束对缓冲区的 Rust 借用。
-    /// 能力操作须维护存活的 Rust 内存、引用及线程上下文不变量。
+    /// `info.nr_mrs().min(4)` must not exceed the number of MR arguments supplied. Write message
+    /// words from MR4 onward and any attached capabilities to the bound IPC buffer first. The
+    /// kernel must have exclusive access to a valid, initialized buffer. End all Rust borrows of
+    /// the buffer before the call. Capability operations must preserve the invariants of live Rust
+    /// allocations, references, and thread contexts.
     send, Send;
     ["x0" => dest: Cap<AnyObject>, "x1" => info: MessageInfo]
 }
 
 define_ipc! {
     send
-    /// 非阻塞发送消息或单向调用内核对象的方法。
+    /// Send a message or invoke a kernel object method without blocking or waiting for a reply.
     ///
     /// # Safety
     ///
-    /// 同对应 MR 数量的发送函数，见 [`send0`]。
+    /// Follow the requirements of [`send0`] for the corresponding MR count.
     try_send, TrySend;
     ["x0" => dest: Cap<AnyObject>, "x1" => info: MessageInfo]
 }
 
 define_ipc! {
     send
-    /// 向回复对象中保存的调用者发送回复。
+    /// Send a reply to the caller stored in the reply object.
     ///
     /// # Safety
     ///
-    /// 发送要求见 [`send0`]，按本函数的 MR 参数数量检查消息头。
-    /// 调用者须维护回复关系及其调度上下文不变量。
+    /// Follow the requirements of [`send0`]. Check the header against this function's MR argument
+    /// count.
+    /// The caller must maintain the reply relationship and its scheduling context invariants.
     reply, Send;
     ["x0" => dest: Cap<Reply>, "x1" => info: MessageInfo]
 }
 
 define_ipc! {
     recv
-    /// 接收消息，返回 badge、消息头及函数名指定数量的寄存器 MR。
+    /// Receive a message and return the badge, header, and the number of MRs
+    /// specified in the function name.
     ///
-    /// 消息头记录本次实际交付的 MR 数量。收到通知时只有 badge 有效。
-    /// MR4 起的消息字和接收的能力由内核写入缓冲区。
-    /// 具体行为见 [`moa_uapi::Syscall::Recv`]。
+    /// The header records the number of MRs actually delivered. Only the badge is valid for
+    /// notifications.
+    /// The kernel writes MR4 onward and any received capabilities to the buffer.
+    /// See the specific behavior in [`moa_uapi::Syscall::Recv`].
     ///
     /// # Safety
     ///
-    /// 内核访问的缓冲区须有效、已初始化且独占，调用前须结束对它的 Rust 借用。
-    /// 接收路径须指向允许写入的能力槽。
-    /// 能力操作须维护存活的 Rust 内存、引用及线程上下文不变量。
+    /// The kernel must have exclusive access to a valid, initialized buffer. End all Rust borrows
+    /// of the buffer before the call. The receive path must identify a writable capability slot.
+    /// Capability operations must preserve the invariants of live Rust allocations,
+    /// references, and thread contexts.
     recv, Recv;
     ["x0" => src: Cap<Waitable>]
 }
 
 define_ipc! {
     recv
-    /// 非阻塞接收消息。没有消息或信号时只有零 badge 有效。
+    /// Receive a message without blocking. If no message or signal is available,
+    /// only the zero badge is valid.
     ///
-    /// 零 badge 的含义仍须由应用约定区分。
+    /// The application must define how to distinguish the possible meanings of a zero badge.
     ///
     /// # Safety
     ///
-    /// 同 [`recv0`]。
+    /// Same as [`recv0`].
     try_recv, TryRecv;
     ["x0" => src: Cap<Waitable>]
 }
 
 define_ipc! {
     recv
-    /// 接收请求，在回复对象中保存调用者。
+    /// Receive a request and store the caller in the reply object.
     ///
     /// # Safety
     ///
-    /// 同 [`recv0`]。调用者须维护回复关系及其调度上下文不变量。
+    /// Same as [`recv0`]. The caller must maintain the reply relationship and its scheduling
+    /// context invariants.
     recv_call, RecvCall;
     ["x0" => src: Cap<Waitable>, "x6" => reply: Cap<Reply>]
 }
 
 define_ipc! {
     recv
-    /// 非阻塞接收请求，在回复对象中保存调用者。结果的有效范围同 [`try_recv0`]。
+    /// Receive a request without blocking and store the caller in the reply object. The same parts
+    /// of the result are valid as for [`try_recv0`].
     ///
     /// # Safety
     ///
-    /// 同 [`recv_call0`]。
+    /// Same as [`recv_call0`].
     try_recv_call, TryRecvCall;
     ["x0" => src: Cap<Waitable>, "x6" => reply: Cap<Reply>]
 }
 
 define_ipc! {
     exchange
-    /// 调用 endpoint 或内核对象。带类型的能力可通过 [`Cap::erase`] 传入。
+    /// Call an endpoint or kernel object. A typed capability can be passed via [`Cap::erase`].
     ///
-    /// 函数名中的两个数字依次表示发送和保留的寄存器 MR 数量。
-    /// 收到回复时返回 badge、消息头及指定的 MR 前缀。
-    /// 内核对象的回复以 `info.label()` 表示执行结果。
-    /// 通知和回复对象使用发送语义，返回值无回复含义。
-    /// 具体行为见 [`moa_uapi::Syscall::Call`]。
+    /// The first number in the function name counts MRs sent in registers. The second counts reply
+    /// MRs retained.
+    /// On reply, return the badge, message header, and the requested prefix of the MRs.
+    /// For kernel objects, `info.label()` indicates the result of the operation.
+    /// Notifications and reply objects use send semantics. Their return values do not represent
+    /// replies.
+    /// See the specific behavior in [`moa_uapi::Syscall::Call`].
     ///
     /// # Safety
     ///
-    /// 请求按本函数的 MR 参数数量满足 [`send0`] 的发送要求。
-    /// 回复须满足 [`recv0`] 的接收要求。
+    /// The request must meet the requirements of [`send0`] for this function's MR argument count.
+    /// The reply must meet the receive requirements of [`recv0`].
     call _, Call;
     ["x0" => dest: Cap<AnyObject>, "x1" => info: MessageInfo]
 }
 
 define_ipc! {
     exchange
-    /// 在一次 SVC 中回复调用者并接收下一请求。
+    /// Reply to the caller and receive the next request in a single SVC.
     ///
-    /// 两个数字依次表示回复和接收的寄存器 MR 数量。
+    /// The two numbers count message registers used for the reply and the
+    /// receive operation, respectively.
     ///
     /// # Safety
     ///
-    /// 回复按本函数的 MR 参数数量满足 [`reply0`] 的发送要求。
-    /// 接收须满足 [`recv_call0`] 的安全条件。
+    /// The reply must meet the requirements of [`reply0`] for this function's MR argument count.
+    /// The receive operation must meet the safety requirements of [`recv_call0`].
     reply _recv_call, ReplyRecvCall;
     ["x0" => src: Cap<Waitable>, "x1" => info: MessageInfo, "x6" => reply: Cap<Reply>]
 }
 
 define_ipc! {
     exchange
-    /// 在一次 SVC 中尝试发送并接收消息。接收阶段可以阻塞。
+    /// Try to send a message and then receive one in a single SVC. The receive operation may block.
     ///
-    /// 两个数字依次表示发送和接收的寄存器 MR 数量。返回值描述接收结果。
+    /// The two numbers count message registers used for sending and receiving, respectively. The
+    /// return value describes the receive operation.
     ///
     /// # Safety
     ///
-    /// 发送按本函数的 MR 参数数量满足 [`send0`] 的发送要求。
-    /// 接收须满足 [`recv0`] 的安全条件。
+    /// The send operation must meet the requirements of [`send0`] for this function's MR argument
+    /// count.
+    /// The receive operation must meet the safety requirements of [`recv0`].
     try_send _recv, TrySendRecv;
     [
         "x0" => src: Cap<Waitable>,
@@ -146,14 +158,17 @@ define_ipc! {
 
 define_ipc! {
     exchange
-    /// 在一次 SVC 中尝试发送并接收请求，在回复对象中保存调用者。
+    /// Try to send a message and then receive a request in a single SVC, storing the
+    /// caller in the reply object.
     ///
-    /// 两个数字依次表示发送和接收的寄存器 MR 数量。接收阶段可以阻塞。
+    /// The two numbers count message registers used for sending and receiving, respectively. The
+    /// receive operation may block.
     ///
     /// # Safety
     ///
-    /// 发送按本函数的 MR 参数数量满足 [`send0`] 的发送要求。
-    /// 接收须满足 [`recv_call0`] 的安全条件。
+    /// The send operation must meet the requirements of [`send0`] for this function's MR argument
+    /// count.
+    /// The receive operation must meet the safety requirements of [`recv_call0`].
     try_send _recv_call, TrySendRecvCall;
     [
         "x0" => src: Cap<Waitable>,
@@ -162,6 +177,6 @@ define_ipc! {
         "x7" => dest: Cap<AnyObject>
     ];
     full_input [
-        #[expect(clippy::too_many_arguments, reason = "完整调用的参数分别对应 x0 到 x7")]
+        #[expect(clippy::too_many_arguments, reason = "the full call maps arguments to x0 through x7")]
     ]
 }

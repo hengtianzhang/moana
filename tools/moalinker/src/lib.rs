@@ -1,14 +1,15 @@
-//! Moana 内核的静态 ELF 链接支持。
+//! Static ELF linking for the Moana kernel.
 //!
-//! 内核二进制的 `build.rs` 调用 [`genlinker`]。
-//! 内核在 `.head.text.entry` 中定义入口 `_head`，加载器通过 `x0` 传入 `BootInfo` 的内核虚拟地址。
-//! 内核以 [`moa_boot::KERNEL_LINK_BASE`] 链接，加载器根据各核的私有 RAM 布局确定物理装载地址。
-//! 镜像头记录常驻入口 `__resume` 相对于 `__kernel_start` 的偏移。
+//! The kernel's `build.rs` calls [`genlinker`]. The loader enters `_head` in `.head.text.entry`
+//! with the virtual address of `BootInfo` in `x0`. All kernels link at
+//! [`moa_boot::KERNEL_LINK_BASE`]. Each core's private RAM layout determines the physical load
+//! address. The image header stores the offset of the resident `__resume` entry from
+//! `__kernel_start`.
 //!
-//! `__kernel_start..__kernel_end` 是按页对齐的内核映像区间，
-//! `__init_start..__init_end` 是可在启动结束后按页回收的子区间。
-//! 常驻的代码、只读数据、可写数据和 BSS 各自导出起止符号，末端均为开区间。
-//! `__stack_bottom..__stack_top` 是常驻内核栈的范围，入口用 `__stack_top` 设置 `SP`。
+//! The page-aligned image spans `__kernel_start..__kernel_end`. After boot, the kernel can reclaim
+//! the pages in `__init_start..__init_end`. The resident code, read-only data, writable data and
+//! BSS each export a start symbol and an exclusive end symbol. The stack spans
+//! `__stack_bottom..__stack_top`, with `SP` initially set to `__stack_top`.
 
 use std::io::{self, Error};
 use std::path::PathBuf;
@@ -17,13 +18,15 @@ use std::{env, fs};
 use moa_boot::{KERNEL_LINK_BASE, KERNEL_RESUME_FIELD, KERNEL_STACK_SIZE};
 use moa_sizes::Sizes;
 
-/// 生成内核链接脚本并向 Cargo 传入脚本路径。
+/// Generate the kernel linker script and pass its path to Cargo.
 ///
-/// 仅为 `aarch64-unknown-none-softfloat` 生成脚本。初始化区位于映像起点，
-/// 与常驻区按 4 KiB 分隔，以便按页回收。加载器按映像跨度建立入口映射。
+/// Script generates only for `aarch64-unknown-none-softfloat`. The initialized section is at the
+/// start of the image, separated from the resident section by 4 KiB, enabling page-level reclaim.
+/// The loader establishes entry mappings based on the image span.
 ///
 /// # Errors
-/// 缺少 `OUT_DIR` 或写入脚本失败时返回错误。
+///
+/// Returns an error if `OUT_DIR` is missing or the write script fails.
 pub fn genlinker() -> io::Result<()> {
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Moana 内核静态 ELF 链接支持"
+description = "Static ELF linking support for the Moana kernel"
 
 [dependencies]
 moa_boot.workspace = true

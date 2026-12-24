@@ -1,4 +1,4 @@
-//! 加载器的物理映像范围与启动期 `TTBR0` 页表。
+//! The loader's physical image range corresponds to the startup period `TTBR0` page table.
 
 use core::ptr;
 
@@ -9,7 +9,7 @@ use super::trap::__boot_panic;
 use crate::config::{LoaderConfig, LoaderLayout};
 use crate::mmap::{BOOT_MM_DEVICEFLAGS, BOOT_MM_NORMALFLAGS, contiguous_end, map_pud_blocks};
 
-/// 返回加载器从入口到 BSS 末尾的完整物理区间。
+/// Return the complete physical range from loader entry to the end of BSS.
 pub(crate) fn loader_range() -> PhysRange {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
@@ -23,7 +23,8 @@ pub(crate) fn loader_range() -> PhysRange {
     }
 }
 
-/// 按 `AArch64` C ABI 在 `x0` 和 `x1` 中返回给主核入口的建表结果。
+/// Page table setup result returned to the primary entry in `x0` and `x1`
+/// under the `AArch64` C ABI.
 #[derive(Debug)]
 #[repr(C)]
 pub(super) struct LoaderTables {
@@ -31,12 +32,14 @@ pub(super) struct LoaderTables {
     allocated_end: u64,
 }
 
-/// 建立包含 RAM 恒等映射与 Device 窗口的页表。
+/// Build a page table containing a RAM identity mapping and a Device window.
 ///
 /// # Safety
-/// 只能由启动主核在 MMU 和数据缓存关闭时调用。
-/// `pgd` 须指向链接器预留的可写页，配置的分配区须为主核独占的可写 RAM。
-/// `primary` 为当前核在 `C::CPU_MAP` 中的下标，未找到时为 `usize::MAX`。
+///
+/// Only the primary core may call this, with its MMU and data cache disabled.
+/// `pgd` must point to a writable page reserved by the linker. The configured allocation region
+/// must be writable RAM exclusive to the primary core.
+/// `primary` is the index of the current core in `C::CPU_MAP`. It is `usize::MAX` if not found.
 #[moa_sec_macros::head]
 pub(super) unsafe extern "C" fn create_loader_tables<C: LoaderConfig>(
     pgd: u64,
@@ -51,13 +54,15 @@ pub(super) unsafe extern "C" fn create_loader_tables<C: LoaderConfig>(
         || contiguous_end(owner_ram, image.start) < image.end
         || (area.start < image.end && image.start < area.end)
     {
-        // SAFETY: 主核仍处于 EL1，串口和 BSS 尚未初始化，直接停等。
+        // SAFETY: The primary core is still in EL1. The serial port and BSS are
+        // uninitialized, so halt here.
         unsafe { __boot_panic() }
     }
 
     let start = layout.allocation_start;
     let mut allocated_end = start;
-    // SAFETY: PGD 位于映像内，所有新 PUD 均来自已校验的独占分配区。
+    // SAFETY: PGD is located within the image, and all new PUDs originate from a validated
+    // exclusive allocation region.
     unsafe {
         clear_table(pgd);
         let clear_pud = |pud| clear_table(pud);
@@ -70,7 +75,8 @@ pub(super) unsafe extern "C" fn create_loader_tables<C: LoaderConfig>(
             &mut allocated_end,
             clear_pud,
         );
-        // 页表写入完成后，丢弃此期间可能进入缓存的旧行。
+        // After the page table write completes, discard the old entry that might have been cached
+        // during this period.
         invalidate_cache(pgd, PAGE_SIZE);
         invalidate_cache(start, allocated_end - start);
     }
@@ -78,7 +84,8 @@ pub(super) unsafe extern "C" fn create_loader_tables<C: LoaderConfig>(
 }
 
 unsafe fn clear_table(phys: u64) {
-    // SAFETY: 调用方提供对齐、独占的页。逐项写零，避免生成早期 memset 调用。
+    // SAFETY: Caller provides aligned, exclusive pages. Write zeros individually to avoid
+    // generating early memset calls.
     unsafe {
         invalidate_cache(phys, PAGE_SIZE);
         for index in 0..PT_ENTRIES {
@@ -87,7 +94,7 @@ unsafe fn clear_table(phys: u64) {
     }
 }
 
-/// 无效化对齐到页的物理区间，首尾均在独占页内。
+/// Invalidate alignment-to-page physical regions, with both ends within exclusive pages.
 #[moa_sec_macros::head]
 unsafe fn invalidate_cache(start: u64, len: u64) {
     cfg_select! {
@@ -95,7 +102,8 @@ unsafe fn invalidate_cache(start: u64, len: u64) {
             use moa_barrier::system_complete;
 
             system_complete();
-            // SAFETY: 调用方保证地址对应独占的物理页，当前在 EL1 且 MMU 关闭。
+            // SAFETY: The caller guarantees that the address corresponds to a physically exclusive
+            // page. Currently at EL1 with MMU disabled.
             unsafe {
                 core::arch::asm!(
                     "mrs {step}, ctr_el0",

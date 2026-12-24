@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Moana QEMU 示例的启动资源和线程配置辅助库"
+description = "Boot resource and thread setup helpers for Moana QEMU examples"
 publish = false
 
 [dependencies]

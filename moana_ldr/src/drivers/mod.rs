@@ -1,4 +1,4 @@
-//! 加载器使用的设备驱动。
+//! Device driver used by the loader.
 
 mod dispatch;
 mod irqchip;

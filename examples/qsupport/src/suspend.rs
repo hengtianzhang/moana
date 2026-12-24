@@ -1,4 +1,4 @@
-//! 用 QEMU PL031 的闹钟中断唤醒有相应 PSCI 状态的板型。
+//! Wake a suspended core with the QEMU PL031 timer interrupt.
 
 use core::fmt::Arguments;
 
@@ -12,21 +12,24 @@ use crate::{Pl031, Setup, counter, millis, tick_rate};
 const BASE: usize = usize::SZ_16M;
 const BADGE: u64 = 0x08;
 
-/// 请求指定深度。RTC 通知成功交付时返回 `true`。
+/// Request a specified depth. Return `true` when the RTC notifies successful delivery.
 ///
 /// # Panics
-/// 示例未获授 RTC 或唤醒检查失败时触发。
+///
+/// Triggered when RTC is not granted or wake-up check fails.
 ///
 /// # Safety
-/// 调用方须独占 RTC、其 SPI、启动资源和根线程 IPC buffer。
-/// 调用方须保留 RTC 映射使用的虚拟页，并保持其余设备空闲。
+///
+/// The caller must exclusively access RTC, its SPI, startup resources, and the root thread IPC
+/// buffer.
+/// The caller must retain the virtual page mapped to RTC and keep all other devices idle.
 pub unsafe fn suspend_with_rtc(
     mode: SuspendMode,
     setup: &mut Setup,
     log: impl Fn(&Arguments<'_>),
     flush: impl FnOnce(),
 ) -> bool {
-    // SAFETY: 调用者独占 RTC、SPI 和所需的根线程资源。
+    // SAFETY: Caller exclusively accesses RTC, SPI, and the required root thread resources.
     let outcome = unsafe {
         run(mode, setup, || {
             log(&format_args!("CPU0: Request {mode:?} suspend with a PL031 alarm set for 2 s"));
@@ -52,7 +55,8 @@ unsafe fn run(
     setup: &mut Setup,
     ready: impl FnOnce(),
 ) -> Result<(u64, &'static str), Error> {
-    // SAFETY: 根线程独占 RTC 和它的 IRQ，只有 RTC 闹钟被配置为唤醒源。
+    // SAFETY: The idle thread exclusively owns the RTC and its IRQ. The RTC alarm is the only
+    // configured wake-up source.
     unsafe {
         let mut rtc = Pl031::map(setup, BASE);
         let handler = setup.object(ObjectType::IrqHandler, 0);
@@ -66,7 +70,8 @@ unsafe fn run(
         )
         .expect("claim RTC SPI");
         cap::irq_handler_set_notification(handler, signal).expect("bind wake notification");
-        // 把 RTC 通知绑定到根线程，让闹钟唤醒 CPU 后可以交付通知。
+        // Bind RTC notifications to the root thread so that when the CPU is woken by an alarm, the
+        // notification can be delivered.
         cap::tcb_bind_notification(root, notification).expect("bind root wake notification");
         cap::irq_handler_ack(handler).expect("enable RTC IRQ");
         let power = Cap::from(InitialCap::PowerControl.value());

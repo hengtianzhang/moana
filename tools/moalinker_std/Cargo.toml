@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Moana 用户 ELF 链接支持"
+description = "ELF linking support for Moana user programs"
 
 [dependencies]
 moa_boot.workspace = true

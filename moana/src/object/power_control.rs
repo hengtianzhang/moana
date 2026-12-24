@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 运行期电源管理。跨核操作只接受逻辑核号，由本核私有的启动拓扑提供目标 affinity 和恢复地址。
+//! Runtime power management. Cross-core operations accept only logical core IDs, with target
+//! affinity and recovery address provided by this core's private startup topology.
 
 use moa_boot::PsciFunction;
 use moa_time::Tick;
@@ -38,7 +39,7 @@ const fn finish_cpu_on(status: i32) -> Result<()> {
 
 impl KernelState {
     fn remote_cpu_state<C: KernelConfig>(affinity: u64) -> Result<CpuState> {
-        // SAFETY: affinity 来自加载器的 CPU 表，层级零只查询该 PE。
+        // SAFETY: Affinity comes from the CPU table of the loader. Level Zero only queries this PE.
         let state = unsafe { C::PSCI_CONDUIT.invoke(PsciFunction::Affinity, affinity, 0, 0) };
         CpuState::try_from(u64::from(state.cast_unsigned())).ok_or_else(denied)
     }
@@ -48,7 +49,7 @@ impl KernelState {
         request: &Invocation,
     ) -> Result<()> {
         let op = PowerControlOp::try_from(request.label).ok_or_else(denied)?;
-        // SAFETY: 分发已匹配 PowerControl 类型。
+        // SAFETY: Distributes matched PowerControl types.
         let rights = unsafe { PowerControlCap::unchecked_from(&(*request.slot).cap) }.rights();
         if !rights.contains(op.required_right()) {
             return Err(denied());
@@ -67,7 +68,7 @@ impl KernelState {
                 }
                 let cpu =
                     arch::word_to_usize(arch::mask_index_for_speculation(cpu, cpus.len() as u64));
-                // SAFETY: 掩码保持已校验的下标不变。
+                // SAFETY: The mask preserves the valid index unchanged.
                 let target = unsafe { cpus.get_unchecked(cpu) };
                 if op == PowerControlOp::CpuState {
                     let state = if cpu == self.cpuid() {
@@ -80,7 +81,8 @@ impl KernelState {
                     if cpu == self.cpuid() {
                         return Err(InvocationError::new(ErrorCode::ResourceBusy));
                     }
-                    // SAFETY: 目标和常驻入口来自同一条启动记录，恢复现场由目标核自行取得。
+                    // SAFETY: The target and resident entry points come from the same boot record.
+                    // The target core restores its own context.
                     let status = unsafe {
                         C::PSCI_CONDUIT.invoke(
                             PsciFunction::On,
@@ -118,7 +120,8 @@ impl KernelState {
                 unsafe { arch::sleep::<C>(self, request.thread, state, SleepMode::Deep) }
             },
             PowerControlOp::Offline => {
-                // 管理应用负责协调下线顺序。固件中须还能看到另一颗在线的核。
+                // The application manager is responsible for coordinating the shutdown order.
+                // Firmware still shows another core online.
                 for (cpu, target) in self.topology.cpus.iter().enumerate() {
                     if cpu != self.cpuid()
                         && Self::remote_cpu_state::<C>(target.affinity)? == CpuState::Online

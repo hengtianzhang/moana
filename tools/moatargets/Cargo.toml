@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Moana 部署目标目录、配置校验与构建计划"
+description = "Moana deployment targets, configuration validation and build plans"
 
 [dependencies]
 moa_boot.workspace = true

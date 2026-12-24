@@ -1,7 +1,6 @@
 // __arm_sc_memset - fill memory with a constant byte
 //
-// Copyright (c) 2012-2026, Arm Limited.
-// SPDX-License-Identifier: MIT
+// Copyright (c) 2012-2026, Arm Limited. SPDX-License-Identifier: MIT
 //
 // Source: https://github.com/ARM-software/optimized-routines/blob/414526d7a12976a70f882082ed25d8c8752fea35/string/aarch64/memset-scalar.S
 
@@ -12,7 +11,8 @@ core::arch::global_asm!(
 .global memset
 .type memset, %function
 memset:
-    // x0 是目标地址，w1 是填充值，x2 是字节数。复制低八位到整个机器字。
+    // x0 is the destination address, w1 is the fill value, x2 is the byte count. Copy the low eight
+    // bits to the entire machine word.
 
     and w1, w1, 255
     orr w1, w1, w1, lsl 8
@@ -39,7 +39,7 @@ memset:
     ret
 
     .p2align 4
-    // 短块用范围内的重叠存储覆盖首尾。
+    // Cover both ends of a short range with overlapping stores that stay within bounds.
 .L_memset_set_lt16:
     add x4, x0, x2
     cmp x2, 4
@@ -63,7 +63,7 @@ memset:
     ret
 
     .p2align 4
-    // 65 至 128 字节用首尾各 64 字节覆盖。
+    // For 65 to 128 bytes, cover the first and last 64 bytes.
 .L_memset_set_gt64:
     bic x3, x0, 15
     cmp x2, 128
@@ -80,7 +80,7 @@ memset:
     ret
 
     .p2align 4
-    // 足够长的零填充可用 64 字节的 DC ZVA，首尾用普通存储。
+    // Long zero fills can use 64-byte DC ZVA operations with ordinary stores at both ends.
 .L_memset_set_gt128:
 
     stp x1, x1, [x0]
@@ -124,7 +124,7 @@ memset:
     ret
 
     .p2align 3
-    // 普通长路径每轮写入 64 字节，最后从末尾覆盖尾段。
+    // The ordinary long path writes 64 bytes per iteration and covers the tail from the end.
 .L_memset_no_zva:
 
     sub x2, x4, x3

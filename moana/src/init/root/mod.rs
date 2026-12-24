@@ -1,4 +1,4 @@
-//! 根任务的线程、初始能力与启动信息。
+//! Root task thread, initial capability, and boot-time information.
 
 mod bootinfo;
 mod cap;

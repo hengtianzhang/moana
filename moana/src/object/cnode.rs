@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `CNode` 能力编码、guard 和固定槽操作。
+//! `CNode` capability encoding, guard, and fixed slot operations.
 
 use moa_uapi::{CAP_ADDRESS_BITS, CNodeOp, CapData, CapRights, ErrorCode, LookupError, PhysAddr};
 
@@ -11,7 +11,7 @@ use crate::kernel::{
 };
 use crate::syscall::{Invocation, InvocationError, Result};
 
-/// 指向能力槽表的能力。
+/// A capability pointing to the capability slot table.
 pub(crate) type CNodeCap = Cap<{ CapabilityKind::CNode }>;
 
 impl CNodeCap {
@@ -29,8 +29,9 @@ impl CNodeCap {
     }
 
     /// # Safety
-    /// 地址须指向存活的槽表，radix 须与表大小一致。
-    /// `guard_size` 与 radix 之和须在能力地址位宽内。
+    ///
+    /// The address must point to a live slot table, and the radix must match the table size.
+    /// The sum of `guard_size` and radix must fit within the capability address bit width.
     pub(crate) const unsafe fn new_cnode(
         physical: PhysAddr,
         guard: CapData,
@@ -39,11 +40,12 @@ impl CNodeCap {
     ) -> Self {
         let radix = radix & Self::RADIX_MASK;
         let private = radix | Self::full_address_flag(radix as u64, guard.guard_size());
-        // SAFETY: 调用方保证槽表、位数及 guard 与权限有效。
+        // SAFETY: The caller guarantees the slot table, bit count, and guard along
+        // with permissions are valid.
         unsafe { Self::new(rights, private, physical, guard.value()) }
     }
 
-    /// 提取槽索引位数，供一级查找与类型一起判断。
+    /// Extract the slot index width to check alongside the type during single-level lookup.
     #[inline(always)]
     pub(crate) const fn decode_radix(raw: &RawCap) -> u64 {
         (raw.meta_private() & Self::RADIX_MASK) as u64
@@ -54,7 +56,7 @@ impl CNodeCap {
         CapData::from(raw.data())
     }
 
-    /// 读取 `CNode` 槽数的以 2 为底的对数。
+    /// Read the base-2 logarithm of the number of children in a `CNode`.
     #[inline(always)]
     pub(crate) const fn radix(&self) -> u64 {
         Self::decode_radix(self.as_raw())
@@ -70,7 +72,7 @@ impl CNodeCap {
         self.as_raw().pointer::<C, _>()
     }
 
-    /// 校验并设置该能力的 guard。
+    /// Verify and set the guard for this capability.
     pub(crate) const fn with_guard(&self, guard: CapData) -> Result<RawCap> {
         let guard_size = guard.guard_size();
         let radix = self.radix();
@@ -80,7 +82,8 @@ impl CNodeCap {
         let mask = if guard_size == 0 { 0 } else { u64::MAX >> (u64::BITS as u64 - guard_size) };
         let data = CapData::cnode(guard.guard() & mask, guard_size);
         let flag = Self::full_address_flag(radix, guard_size);
-        // SAFETY: guard 已按本槽表的 radix 校验，对象地址和权限保持有效。
+        // SAFETY: The guard has been verified against the radix of this slot table, and the object
+        // address and permissions remain valid.
         Ok(unsafe { self.as_raw().with_private_data(Self::FULL_ADDRESS, flag, data.value()) })
     }
 }
@@ -90,7 +93,8 @@ impl KernelState {
         &mut self,
         invocation: &Invocation,
     ) -> Result<()> {
-        // SAFETY: 所有槽均经精确深度查找；固定槽操作在全部检查完成后提交。
+        // SAFETY: All slots undergo precise depth lookup. Fixed-slot operations are submitted after
+        // all checks are completed.
         unsafe {
             let op = CNodeOp::try_from(invocation.label)
                 .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
@@ -168,7 +172,8 @@ impl KernelState {
         invocation: &Invocation,
         dest: *mut CapabilitySlot,
     ) -> Result<()> {
-        // SAFETY: dest 已验证，另外两个槽在更新数据和 MDB 之前完成查找及别名检查。
+        // SAFETY: Dest is validated. The other two slots complete lookup and alias checking before
+        // updating data and MDB.
         unsafe {
             invocation.require(8, 2)?;
             let pivot = resolve_slot_at_depth::<C>(

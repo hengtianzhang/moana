@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 按域和优先级索引的就绪队列。
+//! Ready queue indexed by domain and priority.
 
 use core::{ptr, slice};
 
@@ -11,13 +11,13 @@ use crate::object::Tcb;
 #[derive(Debug)]
 #[repr(C, align(16))]
 pub(super) struct ReadyBitmap {
-    /// 每一位代表同组中的一个优先级。
+    /// Each bit represents a priority within the group.
     pub(super) bits: [u64; 4],
-    /// 每一位代表一组是否有非空队列。
+    /// Each bit indicates whether a group has a non-empty queue.
     pub(super) groups: u8,
 }
 
-/// 一个调度域的优先级位图和 FIFO。
+/// Priority bitmap and FIFO for a scheduling domain.
 #[derive(Debug)]
 #[repr(C, align(32))]
 pub(crate) struct ReadyDomain {
@@ -36,9 +36,12 @@ impl ReadyQueues {
     }
 
     /// # Safety
-    /// `storage` 须对齐、已按域数分配并清零，且在内核运行期间保持有效和独占。
+    ///
+    /// `storage` must be aligned, allocated by domain count, zeroed, and remain valid and exclusive
+    /// during kernel execution.
     pub(crate) const unsafe fn from_storage(storage: *mut ReadyDomain, domains: usize) -> Self {
-        // SAFETY: 清零表示空队列和清除的位图，分配满足切片的范围及对齐要求。
+        // SAFETY: Clear indicates an empty queue and cleared bitmap, allocate range meeting slice
+        // requirements for range and alignment.
         Self { domains: unsafe { slice::from_raw_parts_mut(storage, domains) } }
     }
 
@@ -47,7 +50,7 @@ impl ReadyQueues {
         self.domains[usize::from(domain)].bitmap.groups == 0
     }
 
-    /// 指定域所有就绪线程的优先级是否不高于指定值。
+    /// Return true if no ready thread in `domain` outranks `priority`.
     #[inline(always)]
     pub(super) fn no_higher_priority(&self, domain: u8, priority: u8) -> bool {
         let ready = &self.domains[usize::from(domain)];
@@ -67,7 +70,8 @@ impl ReadyQueues {
         ready.bitmap.bits[group] & above == 0
     }
 
-    /// 取出指定域中优先级最高且最早入队的线程。
+    /// Retrieve the thread with the highest priority and earliest enqueue time
+    /// within a specified domain.
     #[inline]
     pub(super) unsafe fn take_highest(&mut self, domain: u8) -> *mut Tcb {
         let ready = &mut self.domains[usize::from(domain)];
@@ -79,7 +83,7 @@ impl ReadyQueues {
         let priority = group * 64 + moa_align::floor_log2(ready.bitmap.bits[group]) as usize;
         let queue = &mut ready.queues[priority];
         let thread = queue.head;
-        // SAFETY: 位图只标记非空队列，调用方独占链接。
+        // SAFETY: The bitmap marks only non-empty queues. The caller holds exclusive linkage.
         unsafe {
             queue.unlink(thread, ptr::null_mut());
             let empty = queue.head.is_null();
@@ -88,10 +92,10 @@ impl ReadyQueues {
         thread
     }
 
-    /// 将已在就绪队列中的线程移到同优先级队首。
+    /// Move threads from the ready queue to the head of the same-priority queue.
     #[inline]
     pub(super) unsafe fn move_to_front(&mut self, thread: *mut Tcb) {
-        // SAFETY: 线程及其所在就绪队列由调用方独占。
+        // SAFETY: The thread and its associated ready queue are exclusively owned by the caller.
         unsafe {
             let ready = &mut self.domains[usize::from((*thread).domain)];
             let priority = usize::from((*thread).priority);
@@ -106,7 +110,8 @@ impl ReadyQueues {
 
     #[inline]
     pub(super) unsafe fn insert(&mut self, head: *mut Tcb, tail: *mut Tcb, front: bool) {
-        // SAFETY: 调用者持有整段链，所有节点均已标记排队，段内的双向链接有效。
+        // SAFETY: Caller holds the entire chain, all nodes are marked for queuing, and the
+        // bidirectional links within the segment are valid.
         unsafe {
             let ready = &mut self.domains[usize::from((*head).domain)];
             let priority = usize::from((*head).priority);
@@ -123,7 +128,8 @@ impl ReadyQueues {
 
     #[inline(always)]
     pub(super) unsafe fn unlink(&mut self, thread: *mut Tcb) {
-        // SAFETY: 线程已在就绪队列中，双向链接有效且由本核独占。
+        // SAFETY: The thread is in the ready queue, with valid bidirectional links and exclusively
+        // owned by this core.
         unsafe {
             let ready = &mut self.domains[usize::from((*thread).domain)];
             let priority = usize::from((*thread).priority);
@@ -141,7 +147,8 @@ impl ReadyQueues {
         priority: usize,
         empty: bool,
     ) {
-        // SAFETY: 调用方刚从对应队列摘下该线程，仍独占线程和位图。
+        // SAFETY: The caller has just removed the thread from the corresponding queue and still
+        // holds exclusive access to the thread and bitmap.
         unsafe {
             (*thread).queued = false;
             (*thread).release_at = Tick::ZERO;
@@ -188,7 +195,8 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::new());
         let mut refills = [[Refill::EMPTY; 2]; 5];
-        // SAFETY: 所有线程、SC 和补充数组在两个域的队列排空之前保持有效。
+        // SAFETY: All threads, SCs and refill arrays remain valid until the
+        // queues in both domains drain.
         unsafe {
             let mut contexts = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
             for (i, thread) in threads.iter_mut().enumerate() {
@@ -205,7 +213,7 @@ mod tests {
                 thread.state = ThreadState::Runnable;
                 kernel.enqueue_front(thread);
             }
-            // 活动域初始次序为 2、1、0，非活动域为 3、4。
+            // Active domain initial order is 2, 1, 0. Inactive domains are 3, 4.
             kernel.enqueue_front(&raw mut threads[1]);
             kernel.enqueue_front(&raw mut threads[1]);
             kernel.enqueue_front(&raw mut threads[4]);

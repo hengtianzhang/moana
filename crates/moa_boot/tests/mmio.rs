@@ -1,4 +1,4 @@
-//! 验证共享 MMIO 区间表的构造。
+//! Verify the construction of the shared MMIO range table.
 
 use moa_boot::const_mmio_table;
 use moa_uapi::PhysRange;

@@ -1,4 +1,4 @@
-//! 校验大小关联常量的字节数、整数类型与常量上下文支持。
+//! Validate the byte size, integer type, and constant context compatibility.
 
 use moa_sizes::Sizes;
 

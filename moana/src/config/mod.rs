@@ -1,4 +1,4 @@
-//! 内核配置及启动时的逐核校验。
+//! Per-core validation during kernel configuration and boot.
 
 mod kernel;
 mod validate;

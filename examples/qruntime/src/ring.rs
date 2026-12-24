@@ -1,4 +1,4 @@
-//! 本核线程提交记录，CPU0 独占消费。
+//! This core thread submits records, consumed exclusively by CPU0.
 
 use core::cell::UnsafeCell;
 use core::fmt;
@@ -42,7 +42,7 @@ struct Record {
     bytes: [u8; PAYLOAD],
 }
 
-/// 每个缓冲区占四页，内存由 QEMU 从零开始提供。
+/// Each buffer occupies four pages, and memory is provided by QEMU starting from zero.
 #[repr(C, align(4096))]
 pub(super) struct Ring {
     head: AtomicU32,
@@ -66,7 +66,8 @@ impl Ring {
         let tail = self.tail.load(Ordering::Acquire);
         let available = head.wrapping_sub(tail) < RECORDS;
         if available {
-            // SAFETY: 本线程独占写端，消费者已通过 tail 放弃此槽。
+            // SAFETY: This thread holds exclusive write end. The consumer has already abandoned
+            // this slot via tail.
             unsafe {
                 let record = &mut *self.records[(head % RECORDS) as usize].get();
                 record.len = bytes.len();
@@ -96,7 +97,8 @@ impl Ring {
         self.dropped.load(Ordering::Relaxed)
     }
 
-    /// 唯一消费者调用，且环中须有记录。offset 保存当前记录已发送的字节数。
+    /// Single consumer call, and there must be a record in the ring. Offset stores the number of
+    /// bytes sent for the current record.
     pub(super) unsafe fn consume(
         &self,
         offset: &mut usize,
@@ -104,7 +106,8 @@ impl Ring {
         write: impl FnOnce(&[u8]) -> usize,
     ) -> usize {
         let tail = self.tail.load(Ordering::Relaxed);
-        // SAFETY: 此记录已发布，唯一消费者尚未推进 tail。
+        // SAFETY: This record has been published, and the sole consumer has
+        // not yet advanced the tail.
         let record = unsafe { &*self.records[(tail % RECORDS) as usize].get() };
         let bytes = &record.bytes[*offset..record.len];
         let written = write(&bytes[..bytes.len().min(limit)]);
@@ -117,7 +120,8 @@ impl Ring {
     }
 }
 
-// SAFETY: 写端由 writing 串行化，唯一消费者按 head 和 tail 同步记录的所有权。
+// SAFETY: The writing flag serializes producers. The sole consumer uses head and tail to
+// synchronize record ownership.
 unsafe impl Sync for Ring {}
 
 const _: () = assert!(size_of::<Ring>() == usize::SZ_16K);
@@ -147,7 +151,7 @@ mod tests {
         assert_eq!(ring.dropped(), 1);
 
         let mut offset = 0;
-        // SAFETY: 测试线程是唯一消费者，环已填满。
+        // SAFETY: Test thread is the only consumer. The ring is full.
         unsafe {
             ring.consume(&mut offset, 2, |bytes| {
                 assert_eq!(bytes, b"re");

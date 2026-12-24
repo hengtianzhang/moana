@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 共享 ITS 的深睡保存与恢复。
+//! Deep-sleep save and restore for shared ITS.
 
 use moa_boot::{
     BootIts, GITS_BASER, GITS_BASER_COUNT, GITS_CBASER, GITS_CREADR, GITS_CTLR, GITS_CWRITER,
@@ -28,7 +28,7 @@ impl ItsState {
 
     unsafe fn save_disable<C: KernelConfig>(&mut self, timeout: Tick) -> bool {
         let base = arch::phys_to_device::<C>(self.boot.base);
-        // SAFETY: 最后一个在线核独占 ITS。
+        // SAFETY: Last online ARM kernel exclusive ITS.
         unsafe {
             self.ctlr = readl_relaxed(base + GITS_CTLR);
             if !disable(base, self.ctlr, timeout) {
@@ -45,14 +45,14 @@ impl ItsState {
 
     unsafe fn restore<C: KernelConfig>(&self, timeout: Tick) {
         let base = arch::phys_to_device::<C>(self.boot.base);
-        // SAFETY: 当前核独占 ITS，硬件表和队列仍有效。
+        // SAFETY: Current core exclusively owns ITS. Hardware tables and queues remain valid.
         unsafe {
             let cbaser = readq_relaxed(base + GITS_CBASER);
             if cbaser & GITS_TABLE_VALID == 0 {
                 if !disable(base, readl_relaxed(base + GITS_CTLR), timeout) {
                     arch::__halt();
                 }
-                // 写 CBASER 将 CREADR 清零。
+                // Write CBASER to clear CREADR.
                 writeq_relaxed(base + GITS_CBASER, self.cbaser);
                 writeq_relaxed(base + GITS_CWRITER, 0);
                 for (i, &value) in self.baser.iter().enumerate() {
@@ -73,7 +73,8 @@ impl ItsState {
     }
 
     unsafe fn restore_collections(&self, base: usize, timeout: Tick) {
-        // SAFETY: 队列从零开始，队列头部的恢复命令已写回。
+        // SAFETY: The queue starts from zero, and the recovery command at the head of the queue has
+        // been written back.
         unsafe {
             let bytes = self.boot.restore_bytes;
             let queue_bytes = ((self.cbaser & 0xff) + 1) * PAGE_SIZE;
@@ -97,7 +98,7 @@ impl ItsState {
                 }
                 moa_barrier::cpu_relax();
             }
-            // 等待 ITS 静止，确保 Collection 更新生效。
+            // Wait for ITS to stall, ensuring Collection updates take effect.
             if !disable(base, control, timeout) {
                 arch::__halt();
             }
@@ -106,7 +107,8 @@ impl ItsState {
 }
 
 unsafe fn disable(base: usize, control: u32, timeout: Tick) -> bool {
-    // SAFETY: 调用方独占该 ITS，寄存器在整个转换期间可访问。
+    // SAFETY: The caller exclusively owns the ITS. The register remains accessible
+    // throughout the transition.
     unsafe {
         let enabled = GITS_ENABLE | GITS_IMMEDIATE_DISABLE;
         writel_relaxed(base + GITS_CTLR, control & !enabled);
@@ -115,15 +117,16 @@ unsafe fn disable(base: usize, control: u32, timeout: Tick) -> bool {
 }
 
 /// # Safety
-/// 仅最后一个在线核可暂停共享 ITS。
+///
+/// Only the last online ARM core can suspend the shared ITS.
 pub(super) unsafe fn save_disable<C: KernelConfig>(
     instances: &mut [ItsState],
     timeout: Tick,
 ) -> bool {
     for (i, instance) in instances.iter_mut().enumerate() {
-        // SAFETY: 调用方保证独占共享 ITS。
+        // SAFETY: The caller guarantees exclusive access to the shared ITS.
         if !unsafe { instance.save_disable::<C>(timeout) } {
-            // SAFETY: 前序 ITS 已静止并保存现场。
+            // SAFETY: Pre-order: ITS is already halted and context is saved.
             unsafe { restore::<C>(&instances[..i], timeout) };
             return false;
         }
@@ -132,10 +135,12 @@ pub(super) unsafe fn save_disable<C: KernelConfig>(
 }
 
 /// # Safety
-/// 实例均已静止，当前核独占控制器和保留的表页。
+///
+/// All instances are halted. The current core exclusively holds the controller
+/// and retains the table pages.
 pub(super) unsafe fn restore<C: KernelConfig>(instances: &[ItsState], timeout: Tick) {
     for instance in instances {
-        // SAFETY: 调用方保证独占并已保存现场。
+        // SAFETY: The caller guarantees exclusive access and has already saved the context.
         unsafe { instance.restore::<C>(timeout) };
     }
 }

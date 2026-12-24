@@ -49,7 +49,7 @@ SECTIONS
         *(.head.text .head.text.*)
         *(.init.text .init.text.*)
     } :init_text
-    /* 启动时以 2 MiB 块映射整个内核映像，各 .init.* 节按输入节的要求对齐。 */
+    /* Map the kernel in 2 MiB blocks at boot. Preserve input alignment for .init.* sections. */
     .init.rodata : {
         *(.init.rodata .init.rodata.*)
     } :init_rodata
@@ -62,7 +62,7 @@ SECTIONS
     . = ALIGN(@PAGE_SIZE@);
     __init_end = .;
 
-    /* 异常向量表位于常驻代码首个 4 KiB 页的起点。 */
+    /* Start the vector table at the first 4 KiB page of resident code. */
     .text : {
         __text_start = .;
         KEEP(*(.trap.head))
@@ -101,7 +101,7 @@ SECTIONS
     ASSERT(__kernel_end >= __kernel_start, "kernel image wraps the virtual address space")
 }
 
-/* 常驻段不得引用交付给根任务后可复用的启动区。 */
+/* Resident sections must not reference boot memory reclaimed by the root task. */
 NOCROSSREFS_TO(.init.text.entry .text .rodata .data .stack .bss)
 NOCROSSREFS_TO(.init.text .text .rodata .data .stack .bss)
 NOCROSSREFS_TO(.init.rodata .text .rodata .data .stack .bss)

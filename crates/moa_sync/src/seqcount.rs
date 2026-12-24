@@ -1,18 +1,21 @@
-//! 序列计数器 [`SeqCount`]。
+//! Sequence counter [`SeqCount`].
 //!
-//! 读者以获取语义观察序号，写者以释放语义发布序号。
-//! 并发读写的数据必须使用原子操作或其他同步。写者须串行化，
-//! 并在相邻写入之间建立 happens-before 关系，例如通过同一把锁交接。
-//! 一次读取期间计数不得完整回绕，指针目标须另行保活。
-//! 写者被抢占时，[`SeqCount::read_begin`] 可能一直等待。
-//! 同一线程的中断处理程序也不得等待被它打断的写入。
+//! Readers obtain semantic observation sequence numbers, writers release semantic publication
+//! sequence numbers.
+//! Concurrent read-write data must use atomic operations or other synchronization. Writers must be
+//! serialized, and a happens-before relationship must be established between adjacent writes, for
+//! example, through the same lock handshake.
+//! Count must not fully wrap during a single read. Pointer target must be kept alive separately.
+//! When a writer is preempted, [`SeqCount::read_begin`] might wait indefinitely.
+//! The interrupt handler in the same thread must not wait for a write that it itself interrupts.
 
 use core::ptr;
 use core::sync::atomic::{AtomicU32, Ordering, fence};
 
-/// 与 [`AtomicU32`] 布局相同的序列计数器。
+/// A sequence counter with the same layout as [`AtomicU32`].
 ///
-/// 可通过 [`Self::from_atomic`] 借用 ABI 记录中已有的原子序号。
+/// The atomic number can be borrowed from the existing atomic number in the ABI record via
+/// [`Self::from_atomic`].
 #[repr(transparent)]
 #[derive(Debug)]
 pub struct SeqCount {
@@ -20,30 +23,35 @@ pub struct SeqCount {
 }
 
 impl SeqCount {
-    // 写者已由外部同步串行化，无需 RMW；读者仍通过原子 load 观察序号。
+    // Writer is externally synchronized and serialized, no RMW required. Reader still observes the
+    // sequence number via atomic load.
     #[inline(always)]
     fn advance(&self, order: Ordering) {
         let next = self.sequence.load(Ordering::Relaxed).wrapping_add(1);
         self.sequence.store(next, order);
     }
 
-    /// 创建序列计数
+    /// Create sequence counter
     pub const fn new() -> Self {
         Self { sequence: AtomicU32::new(0) }
     }
 
-    /// 把已有的原子序列字段视为序列计数，用于 ABI 记录中声明为 [`AtomicU32`] 的字段。
+    /// Treat existing atomic sequence fields as sequence counters, used for ABI records
+    /// declared as [`AtomicU32`].
     #[inline(always)]
     pub const fn from_atomic(sequence: &AtomicU32) -> &Self {
-        // SAFETY: SeqCount 是 AtomicU32 的 repr(transparent) 包装，布局与有效性完全一致；
-        // 返回引用沿用输入引用的生命周期。
+        // SAFETY: SeqCount is a transparent repr wrapping of AtomicU32 with identical layout and
+        // validity. The returned reference reuses the lifetime of the input reference.
         unsafe { &*ptr::from_ref(sequence).cast::<Self>() }
     }
 
-    /// 等待偶数序号，返回供 [`Self::read_retry`] 检查的起始值。
+    /// Wait for even-numbered sequence, return the starting value for
+    /// [`Self::read_retry`] to verify.
     ///
     /// # Panics
-    /// 在非 `AArch64` 裸机目标上，读到正在写入的奇数序号时 panic。
+    ///
+    /// On targets other than bare-metal `AArch64`, panic when reading a write-in-progress
+    /// odd-numbered sequence.
     #[inline(always)]
     pub fn read_begin(&self) -> u32 {
         loop {
@@ -55,42 +63,46 @@ impl SeqCount {
         }
     }
 
-    /// 读端结束后检查是否需要重试
+    /// After the read end is completed, check if a retry is needed.
     #[inline(always)]
     pub fn read_retry(&self, start: u32) -> bool {
-        // 获取屏障使此前对受保护字段的读取先于下面的序号读取完成。
+        // Acquire barrier ensures that prior reads of protected fields complete before
+        // subsequent numbered reads.
         fence(Ordering::Acquire);
         self.sequence.load(Ordering::Relaxed) != start
     }
 
-    /// 读取当前序号，不等待写者结束（latch 读者按奇偶选择副本）。
+    /// Read the current sequence number without waiting for writers to complete (latch readers
+    /// select a replica based on odd/even).
     #[inline(always)]
     pub fn read(&self) -> u32 {
         self.sequence.load(Ordering::Acquire)
     }
 
-    /// 开始写入，先发布奇数序号。调用者须串行化写端。
+    /// Begin writing by publishing odd-numbered sequence numbers. The caller
+    /// must serialise the write end.
     #[inline(always)]
     pub fn write_begin(&self) {
         self.advance(Ordering::Relaxed);
-        // 释放屏障使奇数序号先于随后对受保护字段的写入可见。
+        // Release barriers make odd-numbered operations visible before subsequent writes to
+        // protected fields.
         fence(Ordering::Release);
     }
 
-    /// 完成写入，以释放语义发布偶数序号。
+    /// Complete the write, to release the semantic publish of even-numbered sequence.
     #[inline(always)]
     pub fn write_end(&self) {
         self.advance(Ordering::Release);
     }
 
-    /// latch 写屏障（双缓冲切换用）
+    /// latch write barrier (for double-buffering switch)
     #[inline(always)]
     pub fn write_latch(&self) {
         self.advance(Ordering::Release);
         fence(Ordering::Release);
     }
 
-    /// 写屏障（begin + end，不保护数据，只推进序号）
+    /// Write barrier (begin + end, does not protect data, only advances sequence number)
     #[inline(always)]
     pub fn write_barrier(&self) {
         self.write_begin();

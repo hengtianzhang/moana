@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "MMIO 寄存器访问原语（relaxed / 带 I/O 屏障）"
+description = "Relaxed and ordered MMIO register access"
 
 [dependencies]
 moa_barrier.workspace = true

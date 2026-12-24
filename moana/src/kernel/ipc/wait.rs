@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 按线程优先级管理 IPC 等待队列及取消等待。
+//! Manage priority-ordered IPC wait queues and cancel waits.
 
 use core::ptr;
 
@@ -9,7 +9,8 @@ use crate::object::{Endpoint, Tcb, ThreadState};
 use crate::syscall::Result;
 
 impl KernelState {
-    /// 分段取消等待。暂停时，剩余等待队列及端点发送索引仍可正常摘除节点。
+    /// Cancel waits in batches. While paused, nodes can still be removed from the remaining wait
+    /// queue and endpoint sender index.
     pub(crate) unsafe fn cancel_waiters<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
@@ -17,7 +18,8 @@ impl KernelState {
     ) -> Result<()> {
         const WAITERS_PER_BATCH: usize = 8;
 
-        // SAFETY: 内部清理能力独占并保活对象，排队线程仍可由本核管理。
+        // SAFETY: The internal cleanup capability keeps the object alive and exclusively
+        // accessible. This core can still manage queued threads.
         unsafe {
             loop {
                 for _ in 0..WAITERS_PER_BATCH {
@@ -42,7 +44,7 @@ impl KernelState {
 
     #[inline(always)]
     pub(super) unsafe fn unlink_waiter_head(queue: *mut WaitQueue, thread: *mut Tcb) {
-        // SAFETY: thread 是本核独占队列的队首，前驱为空。
+        // SAFETY: Thread is at the head of this core's exclusive queue, with a null predecessor.
         unsafe {
             (*queue).unlink(thread, ptr::null_mut());
             (*thread).wait_queue = ptr::null_mut();
@@ -50,7 +52,8 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn cancel_ipc(&mut self, thread: *mut Tcb) {
-        // SAFETY: thread 及其队列、Reply 链由本核维护，取消不解引用已经释放的对象。
+        // SAFETY: Threads, their queues, and Reply chains are maintained by this core. Upon
+        // cancellation, dereferencing of already freed objects is avoided.
         unsafe {
             self.dequeue_scheduled(thread);
             Self::cancel_yield(thread);
@@ -66,9 +69,10 @@ impl KernelState {
         }
     }
 
-    /// 按优先级入队，同优先级按到达顺序排列。
+    /// Enqueue according to priority, with same-priority tasks ordered by arrival time.
     pub(crate) unsafe fn append_waiter(&mut self, queue: *mut WaitQueue, thread: *mut Tcb) {
-        // SAFETY: 线程尚未排队，queue 和所有既有节点均为有效的本核对象。
+        // SAFETY: The thread is not queued yet. The queue and all its existing nodes are valid
+        // objects on this core.
         unsafe {
             self.dequeue_ready(thread);
             let sending = (*thread).state == ThreadState::WaitSend;
@@ -83,7 +87,8 @@ impl KernelState {
                     previous = ptr::null_mut();
                     next = head;
                 } else {
-                    // 顺便记录同 badge 的后继，供端点更新发送者索引。
+                    // Also record the successor of the same badge for
+                    // endpoint update senders to index.
                     while (*previous).priority < priority {
                         if badge != 0 && (*previous).pending_send.badge == badge {
                             before_badge = previous;
@@ -102,7 +107,8 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn remove_waiter(thread: *mut Tcb) {
-        // SAFETY: 可选等待队列及双向链接由本核维护，thread 始终有效。
+        // SAFETY: Optional wait queue and bidirectional links are maintained by this core. The
+        // thread remains always valid.
         unsafe {
             let queue = (*thread).wait_queue;
             if queue.is_null() {
@@ -115,9 +121,11 @@ impl KernelState {
         }
     }
 
-    /// 解除主队列链接，批量取消发送者时由端点在批次结束后更新 badge 索引。
+    /// Break the main queue link. When batch canceling senders, the endpoint updates the badge
+    /// index after the batch completes.
     pub(crate) unsafe fn unlink_waiter(queue: *mut WaitQueue, thread: *mut Tcb) {
-        // SAFETY: thread 在此双向等待队列中。本核独占所有链接。
+        // SAFETY: The thread is waiting in this bidirectional wait queue. This core
+        // exclusively owns all links.
         unsafe {
             (*queue).unlink(thread, (*thread).wait_links.previous);
             (*thread).wait_queue = ptr::null_mut();
@@ -145,7 +153,8 @@ mod tests {
         let mut endpoint = Endpoint::new();
         let mut waiters: [Tcb; 11] = array::from_fn(|_| Tcb::new());
         let queue = Endpoint::wait_queue(&raw mut endpoint);
-        // SAFETY: 测试独占端点和各线程，在队列排空前保持它们的地址有效。
+        // SAFETY: Test exclusive endpoints and threads, keeping their addresses
+        // valid during queue underflow.
         unsafe {
             for (index, waiter) in waiters.iter_mut().enumerate() {
                 waiter.state = ThreadState::WaitSend;

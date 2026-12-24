@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核启动时的 CPU 能力校验与用户计数器初始化。
+//! CPU capability validation and user counter initialization at core startup.
 
 use moa_boot::{KernelBootStatus, Result};
 
@@ -15,7 +15,8 @@ pub(super) fn check<C: KernelConfig>() -> Result<()> {
     let pfr0 = Pfr0::read();
     check_fp_asimd_and_gicv3_interface::<C>(pfr0)?;
     check_ras::<C>(pfr0)?;
-    // SAFETY: 调用方保证启动期间本核独占勘误状态。
+    // SAFETY: The caller guarantees that this core exclusively holds the
+    // errata state during startup.
     unsafe { KERNEL.fake_lock() }.errata.check_branch_mitigation::<C>(pfr0)?;
 
     check_instruction_set_extensions::<C>()?;
@@ -35,7 +36,7 @@ pub(super) fn check<C: KernelConfig>() -> Result<()> {
 
 #[inline(always)]
 fn check_fp_asimd_and_gicv3_interface<C: KernelConfig>(pfr0: Pfr0) -> Result<()> {
-    // 用户 ABI 要求基础 FP 和 ASIMD。
+    // User ABI requires basic FP and ASIMD.
     let valid = pfr0.has_fp()
         && pfr0.has_asimd()
         && (!C::CPU_CAP.has_fphp || pfr0.has_fphp())

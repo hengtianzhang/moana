@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Moana 共享启动类型与交接协议"
+description = "Shared boot types and handoff protocol for Moana"
 
 [dependencies]
 moa_align.workspace = true

@@ -1,4 +1,4 @@
-//! PL011 和固定波特率 SBSA 串口。
+//! PL011 and fixed baud rate SBSA UART.
 
 use moa_align::is_aligned;
 use moa_boot::{MmioRanges, const_mmio_table};
@@ -36,7 +36,7 @@ struct BaudDivisors {
     fraction: u8,
 }
 
-/// 通过 32 位 MMIO 访问的 PL011 或 SBSA 串口配置。
+/// PL011 or SBSA UART configuration accessed via 32-bit MMIO.
 #[derive(Clone, Copy, Debug)]
 pub struct Pl011Config {
     phys: PhysAddr,
@@ -44,14 +44,16 @@ pub struct Pl011Config {
 }
 
 impl Pl011Config {
-    /// 以物理 MMIO 基址、输入时钟（Hz）和波特率创建 8N1 PL011。
+    /// Create an 8N1 PL011 using a physical MMIO base address, input clock (Hz), and baud rate.
     ///
     /// # Panics
-    /// 波特率为零或分频超出寄存器范围时触发。
+    ///
+    /// Triggered when the baud rate is zero or the divider exceeds the register range.
     pub const fn new(phys: PhysAddr, clock_hz: u32, baudrate: SerialBaudrate) -> Self {
         let baudrate = baudrate.hz() as u64;
         assert!(baudrate != 0, "PL011 baudrate must be nonzero");
-        // 将分频乘以 64 后就近取整，小数进位自然计入整数分频。
+        // Multiply the division factor by 64, then round to the nearest integer. Fractional parts
+        // are naturally carried over to the integer division factor.
         let scaled = (4 * clock_hz as u64 + baudrate / 2) / baudrate;
         let integer = scaled / FRACTION_SCALE;
         assert!(integer != 0 && integer <= u16::MAX as u64, "invalid PL011 clock/baudrate divisor");
@@ -61,7 +63,7 @@ impl Pl011Config {
         Self { phys, divisors: Some(divisors) }
     }
 
-    /// 创建已由平台配置线路和波特率的固定配置 SBSA 串口。
+    /// Create a fixed-configuration SBSA UART configured with platform-defined lines and baud rate.
     pub const fn new_sbsa(phys: PhysAddr) -> Self {
         Self { phys, divisors: None }
     }
@@ -75,14 +77,19 @@ const impl MmioRanges<Self> for Pl011Config {
 }
 
 impl Serial for Pl011Config {
-    /// 屏蔽串口中断，配置 PL011 分频、8N1 和 FIFO。SBSA 模式沿用平台配置。
+    /// Mask UART interrupts, configure PL011 divider, 8N1, and FIFO. SBSA mode
+    /// retains platform configuration.
     ///
     /// # Safety
-    /// 须在加载器主核进入 Rust 后调用，基址须按 4 字节对齐。
-    /// 加载器的 Device 映射须覆盖该串口用到的寄存器。
-    /// 调用方须保证设备已上电、解除复位，时钟及引脚已配置，并独占寄存器访问。
+    ///
+    /// Call only after the loader's primary core has entered Rust. The base must be four-byte
+    /// aligned.
+    /// The loader's Device mapping must cover the registers used by this UART.
+    /// The caller must ensure the device is powered, reset is released, clocks and pins are
+    /// configured, and register access is exclusive.
     unsafe fn init(&self) {
-        // SAFETY: 调用方保证加载器已完成 Device 映射，所访问寄存器均支持 32 位访问。
+        // SAFETY: The caller guarantees that the loader has completed Device mapping, and all
+        // accessed registers support 32-bit access.
         unsafe {
             let base = phys_to_device_virt(self.phys);
             BASE.set(base);
@@ -94,18 +101,22 @@ impl Serial for Pl011Config {
             writel(base + UART_CR, 0);
             writel(base + UART_IBRD, u32::from(divisors.integer));
             writel(base + UART_FBRD, u32::from(divisors.fraction));
-            // LCRH 写入同时锁存 IBRD 和 FBRD。
+            // On LCRH write, both IBRD and FBRD are latched.
             writel(base + UART_LCRH, LCRH_WLEN_8 | LCRH_FEN);
             writel(base + UART_CR, CR_UARTEN | CR_TXE | CR_RXE | CR_RTS);
         }
     }
 
-    /// 原样提交字节。等待 FIFO 空间超时时跳过当前字节，继续处理后续字节。
+    /// Submit bytes verbatim. Skip the current byte when FIFO space timeout occurs, and continue
+    /// processing subsequent bytes.
     ///
     /// # Safety
-    /// 须先成功初始化设备。调用期间映射须持续有效，且调用方独占寄存器访问。
+    ///
+    /// Device must be successfully initialized beforehand. During the call, the mapping must remain
+    /// valid, and the caller must have exclusive access to the registers.
     unsafe fn write_bytes(&self, bytes: &[u8]) {
-        // SAFETY: 调用方保证初始化已完成且 Device 映射有效，FR 和 DR 支持 32 位访问。
+        // SAFETY: The caller guarantees that initialization is complete and the Device mapping is
+        // valid. FR and DR support 32-bit access.
         unsafe {
             let base = *BASE.get_ref();
             for &byte in bytes {

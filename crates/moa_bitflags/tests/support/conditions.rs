@@ -1,4 +1,5 @@
-//! 条件属性和调用方命名空间的公开接口场景，可在宿主及目标侧复用。
+//! In scenarios where public interfaces for conditional attributes and caller namespaces are
+//! exposed, reuse is possible across both host and target sides.
 
 moa_bitflags::bitflags! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +85,8 @@ pub(super) fn empty_conditions() {
 }
 
 pub(super) fn caller_names() {
-    // 同一调用中多个类型，以及与标准库类型/模块同名的局部类型。
+    // Multiple types within the same call, and local types with names matching
+    // standard library types/modules.
     moa_bitflags::bitflags! {
         #[derive(Clone, Copy, Debug)]
         struct Option: u8 { const VALUE = 1; }

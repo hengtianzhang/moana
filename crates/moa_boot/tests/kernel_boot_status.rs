@@ -1,4 +1,4 @@
-//! 校验内核启动状态的协议编码和显示格式。
+//! Check the wire encoding and display format of kernel boot status.
 
 use moa_boot::KernelBootStatus;
 

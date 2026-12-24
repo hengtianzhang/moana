@@ -1,4 +1,5 @@
-//! 通过公开接口验证普通文件、目录、符号链接和异常归档。
+//! Verify ordinary files, directories, symbolic links, and exceptional
+//! archives via public interfaces.
 
 use moa_align::align_up;
 use moa_cpio::{CpioArchive, CpioError};

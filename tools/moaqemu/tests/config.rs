@@ -1,4 +1,4 @@
-//! 目标运行配置、拓扑和参数校验。
+//! Target runtime configuration, topology, and parameter validation.
 
 use moaqemu::{Qemu, QemuError, Range, Switch};
 use moatargets::{ConfigError, TargetId};

@@ -1,4 +1,4 @@
-//! 构建并在 QEMU 中运行导出的示例。
+//! Build and run the exported example in QEMU.
 
 mod cargo;
 mod example;

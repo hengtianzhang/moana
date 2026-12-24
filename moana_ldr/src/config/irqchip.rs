@@ -1,29 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 中断控制器配置与板级 SPI 路由。
+//! Interrupt controller configuration and board-level SPI routing.
 
 use moa_boot::{FIRST_SPI, GicV2Config, IrqchipConfig, MAX_GIC_IRQS};
 
 use super::loader::LoaderConfig;
 
-/// GIC 的 SPI 输入触发方式。
+/// SPI input trigger mode of the GIC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IrqTrigger {
-    /// 高电平有效。
+    /// Active-high.
     Level,
-    /// 上升沿触发。
+    /// Rising-edge triggered.
     Edge,
 }
 
-/// 分配给一个核心的共享外设中断（SPI）。
+/// Shared peripheral interrupt (SPI) assigned to a core.
 #[derive(Clone, Copy, Debug)]
 pub struct SpiConfig {
-    /// GIC 的常规 SPI INTID，范围为 32 至 1019。
+    /// GIC's regular SPI INTID, ranging from 32 to 1019.
     pub intid: u16,
-    /// GIC 输入的触发方式。
+    /// Triggering modes of GIC inputs.
     pub trigger: IrqTrigger,
 }
 
-/// 按 CPU 表及核内配置顺序遍历 SPI，附带目标逻辑核号。
+/// Iterate over SPI in order of CPU table and core internal configuration, carrying
+/// the target logical core ID.
 pub(crate) fn spi_routes<C: LoaderConfig>() -> impl Iterator<Item = (usize, &'static SpiConfig)> {
     C::CPU_MAP
         .iter()
@@ -31,7 +32,7 @@ pub(crate) fn spi_routes<C: LoaderConfig>() -> impl Iterator<Item = (usize, &'st
         .flat_map(|(cpuid, cpu)| cpu.spis().iter().map(move |spi| (cpuid, spi)))
 }
 
-/// 校验中断控制器配置和整个 CPU 表中的 SPI 编号。
+/// Validate interrupt controller configuration and SPI numbers across the entire CPU table.
 pub(super) const fn validate<C: LoaderConfig>() {
     match &C::IRQCHIP {
         IrqchipConfig::GicV2(_) => {

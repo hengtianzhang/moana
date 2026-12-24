@@ -1,7 +1,7 @@
-//! 演示通过 `Frame` 和 `VSpace` 清理、失效数据缓存，并同步新写入的指令。
+//! Maintain caches through both `Frame` and `VSpace`.
 //!
-//! 分别通过两种接口校验数据范围两端的内容，以及改写代码后的返回值。
-//! 提供 `fw_cfg` 设备页时，还演示 DMA 传输前后的缓存维护。
+//! Check both ends of a data range, then rewrite code and verify its new return value. With the
+//! `fw_cfg` device page mapped, also perform cache maintenance around DMA transfers.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -16,7 +16,8 @@ use qsupport::{Setup, boot_info, counter, millis, tick_rate};
 
 const BASE: usize = usize::SZ_32M;
 
-// AArch64 指令编码。返回后放置屏障以阻断顺序推测执行。
+// `AArch64` instruction encoding. Returns a memory barrier to prevent
+// speculative execution ordering.
 const MOVZ_W0: u32 = 0x5280_0000;
 const RET: u32 = 0xd65f_03c0;
 const DSB_SY: u32 = 0xd503_3f9f;
@@ -46,7 +47,7 @@ struct Descriptor {
 fn main() {
     qruntime::print_in_cpu_order(|| {
         if qruntime::cpuid() == 0 {
-            // SAFETY: 核心独占代码测试页、设备和 DMA 缓冲区。
+            // SAFETY: Core exclusive code test page, device, and DMA buffer.
             unsafe {
                 let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
                 qruntime::println!("CPU0  Cache maintenance");
@@ -59,7 +60,8 @@ fn main() {
 }
 
 unsafe fn demonstrate(setup: &mut Setup) {
-    // SAFETY: 只在同步之后执行完整指令，重映射发生在两次调用之间。
+    // SAFETY: Execute the full instruction only after synchronization. Remapping
+    // occurs between the two calls.
     unsafe {
         let base = BASE as u64;
         let space = Setup::vspace();
@@ -101,7 +103,7 @@ unsafe fn demonstrate(setup: &mut Setup) {
             &format_args!("{bytes} bytes via Frame and VSpace, both ends checked"),
         );
 
-        // 写入第一版指令并同步，再把 Frame 改为可执行。
+        // Write the first version of the instruction and sync, then make the Frame executable.
         let code = data.cast::<u32>();
         code.write_volatile(MOVZ_W0 | (7 << IMMEDIATE_SHIFT));
         code.add(1).write_volatile(RET);
@@ -115,7 +117,8 @@ unsafe fn demonstrate(setup: &mut Setup) {
 
         cap::page_map(frame, space, base, CapRights::READ | CapRights::WRITE, VmAttributes::UXN)
             .expect("make code writable");
-        // 改写返回值，与上一轮使用的 Frame 接口对照，这次按 VSpace 同步。
+        // Rewrite the return value, contrasting with the previous Frame interface usage. This round
+        // synchronizes according to VSpace.
         code.write_volatile(MOVZ_W0 | (19 << IMMEDIATE_SHIFT));
         cap::vspace_unify_instruction(space, base, end).expect("VSpace instruction unify");
         cap::page_map(frame, space, base, CapRights::READ, VmAttributes::DEFAULT)
@@ -133,7 +136,8 @@ unsafe fn demonstrate(setup: &mut Setup) {
 unsafe fn execute() -> u32 {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
-            // SAFETY: 调用者已安装并同步符合无参返回 u32 调用约定的指令。
+            // SAFETY: The caller has installed and synchronized instructions conforming to the
+            // zero-argument, return-u32 calling convention.
             let function = unsafe { core::mem::transmute::<usize, fn() -> u32>(BASE) };
             function()
         },
@@ -150,7 +154,8 @@ unsafe fn demonstrate_dma(setup: &mut Setup) {
         print_row("DMA", "Read fw_cfg into RAM", &format_args!("Skipped: no fw_cfg device page"));
         return;
     };
-    // SAFETY: CPU0 的启动配置独占 fw_cfg MMIO 页，DMA 仅写入示例分配的页。
+    // SAFETY: CPU0's boot configuration exclusively occupies the fw_cfg MMIO page, with DMA writing
+    // only to the example-allocated page.
     unsafe {
         let slot = setup.slots(1);
         cap::untyped_retype(Cap::from(region.slot), ObjectType::Page4K, 0, &setup.root, slot, 1, 0)
@@ -175,7 +180,8 @@ unsafe fn demonstrate_dma(setup: &mut Setup) {
             address: (physical + data_offset as u64).to_be(),
         });
         let end = (data_offset + PAYLOAD.len()) as u64;
-        // 启动 DMA 前清理缓存，设备写回后再失效缓存并检查内容。
+        // Clear the cache before initiating DMA, write back data to device, invalidate the cache,
+        // and verify its contents.
         cap::page_clean_invalidate_data(frame, 0, end).expect("prepare DMA buffer");
         writeq(FW_CFG_VA + DMA_ADDRESS, physical.to_be());
 
@@ -207,7 +213,7 @@ fn print_row(check: &str, operation: &str, observed: &fmt::Arguments<'_>) {
 }
 
 unsafe fn file_selector() -> u16 {
-    // SAFETY: 调用者已独占和映射 QEMU fw_cfg 寄存器页。
+    // SAFETY: Caller has exclusively and mapped QEMU fw_cfg register page.
     unsafe {
         writew_relaxed(FW_CFG_VA + SELECT, FILE_DIRECTORY.to_be());
         let read = |_| readb_relaxed(FW_CFG_VA);

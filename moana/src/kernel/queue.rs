@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! TCB 内嵌的双向链接。队列类型在编译期选定所使用的链接字段。
+//! Bidirectional linking embedded in the TCB. The queue type determines the linking
+//! field used at compile time.
 
 use core::marker::PhantomData;
 use core::ptr;
@@ -29,7 +30,7 @@ macro_rules! thread_link {
         impl Link for $name {
             #[inline(always)]
             unsafe fn links(thread: *mut Tcb) -> *mut ThreadLinks {
-                // SAFETY: 调用方保证 thread 指向存活的 TCB。
+                // SAFETY: The caller guarantees that thread points to a valid TCB.
                 unsafe { &raw mut (*thread).$field }
             }
         }
@@ -40,7 +41,8 @@ thread_link!(Wait, wait_links);
 thread_link!(Ready, ready_links);
 thread_link!(Badge, badge_links);
 
-/// 调用方独占环中节点，并在成员被摘除前保持其地址稳定。
+/// Caller exclusively owns a node in the ring and maintains address stability
+/// until the member is removed.
 pub(crate) trait Ring: Link {
     #[inline(always)]
     unsafe fn singleton(thread: *mut Tcb) {
@@ -57,7 +59,8 @@ pub(crate) trait Ring: Link {
         }
     }
 
-    /// 摘下节点并返回原后继。单节点环的原后继就是该节点。
+    /// Remove the node and return the original successor. For a single-node cycle, the original
+    /// successor is the node itself.
     #[inline(always)]
     unsafe fn remove(thread: *mut Tcb) -> *mut Tcb {
         unsafe {
@@ -90,7 +93,8 @@ impl<L: Link> ThreadQueue<L> {
     pub(crate) const EMPTY: Self =
         Self { head: ptr::null_mut(), tail: ptr::null_mut(), link: PhantomData };
 
-    /// 把一段链接到指定前驱和后继之间。单节点时 first 和 last 相等。
+    /// Insert a link between a specified predecessor and successor. When there is a single node,
+    /// first and last are equal.
     #[inline(always)]
     pub(crate) unsafe fn insert_between(
         &mut self,
@@ -99,7 +103,7 @@ impl<L: Link> ThreadQueue<L> {
         first: *mut Tcb,
         last: *mut Tcb,
     ) {
-        // SAFETY: 调用方独占所有节点，段内链接有效。
+        // SAFETY: Caller exclusively owns all nodes, segment-level links are valid.
         unsafe {
             (*L::links(first)).previous = previous;
             (*L::links(last)).next = next;
@@ -116,10 +120,11 @@ impl<L: Link> ThreadQueue<L> {
         }
     }
 
-    /// 摘除节点。已知是队首时，调用方直接传入空前驱。
+    /// Remove a node. When it is known to be the head, the caller directly
+    /// passes an empty predecessor.
     #[inline(always)]
     pub(crate) unsafe fn unlink(&mut self, thread: *mut Tcb, previous: *mut Tcb) {
-        // SAFETY: thread 在队列中，previous 是其当前前驱。
+        // SAFETY: The thread is in the queue, and `previous` is its current predecessor.
         unsafe {
             let links = L::links(thread);
             let next = (*links).next;

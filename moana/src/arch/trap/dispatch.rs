@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核中断交付、定时器重装与线程调度出口。
+//! Interrupt delivery, timer reload, and thread scheduling exit in the ARM core.
 
 use core::ptr;
 
@@ -16,10 +16,12 @@ use crate::object::{Tcb, TcbSlot};
 pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(current: *mut Tcb) -> ! {
     const TTBR_SELECT_BIT: u64 = 1 << 55;
 
-    // SAFETY: IRQ 入口已屏蔽异常，本核独占中断控制器和调度状态。
+    // SAFETY: The IRQ entry code has masked exceptions. This core has exclusive access to the
+    // interrupt controller and scheduler state.
     unsafe {
         let mut kernel = KERNEL.fake_lock();
-        // EL0 IRQ 检查入口保存的 ELR_EL1。用户跳转的目标地址可能位于 TTBR1 一侧。
+        // EL0 IRQ entry checks the saved ELR_EL1. The target address after user jump
+        // may lie on the TTBR1 side.
         if C::CPU_CAP.has_mitigation_v2
             && !current.is_null()
             && (*current).frame.user.pc & TTBR_SELECT_BIT != 0
@@ -27,7 +29,7 @@ pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(current: *mut Tcb) ->
             kernel.errata.harden_branch_predictor::<C>();
         }
         let next = interrupt::<C>(&mut kernel, current);
-        // EL0 向量传入被打断的线程，EL1 空闲入口传入空指针。
+        // EL0 vector passes the interrupted thread, EL1 idle entry passes a null pointer.
         if !next.is_null() && current == next {
             exit::return_to_current(next)
         }
@@ -35,7 +37,7 @@ pub(super) extern "C" fn handle_interrupt<C: KernelConfig>(current: *mut Tcb) ->
     }
 }
 
-/// 初始化调度定时器，开始运行首个线程。
+/// Initialize the scheduler timer and start the first thread.
 #[moa_sec_macros::init]
 pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
     let mut kernel = unsafe { KERNEL.fake_lock() };
@@ -56,7 +58,8 @@ pub(crate) unsafe fn begin<C: KernelConfig>(thread: *mut Tcb) -> ! {
 }
 
 pub(crate) fn preemption_pending<C: KernelConfig>(kernel: &KernelState, current: *mut Tcb) -> bool {
-    // SAFETY: 启动已初始化中断接口，当前线程和 IRQ 表由本核独占。
+    // SAFETY: Initialize the interrupt interface, with the current thread and IRQ table exclusively
+    // owned by this core.
     unsafe {
         irq::irqchip_pending::<C>(kernel.irq.lines) || {
             let deadline = kernel.next_deadline(current);
@@ -67,7 +70,7 @@ pub(crate) fn preemption_pending<C: KernelConfig>(kernel: &KernelState, current:
 
 #[inline(always)]
 unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb) -> *mut Tcb {
-    // SAFETY: 异常入口和空闲轮询均已屏蔽 IRQ。
+    // SAFETY: Exception entry and idle polling have both disabled IRQ.
     unsafe {
         let ack = irq::irqchip_acknowledge::<C>();
         if (MAX_GIC_IRQS..FIRST_LPI).contains(&ack.intid) {
@@ -106,10 +109,12 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
         } else {
             kernel.schedule_accounted::<C>(current, now)
         };
-        // 定时器中断是电平触发。去激活前移走已到期的比较值或关闭定时器。
+        // The timer interrupt is level-triggered. Before deactivation, clear expired compare values
+        // or disable the timer.
         kernel.context.timer.update(deadline);
         if end_interrupt {
-            // CNTV 更新已完成指令同步，GICv3 通过系统寄存器去激活。
+            // CNTV update completed with instruction synchronization. GICv3
+            // deactivated via system registers.
             if !timer_irq || matches!(C::IRQCHIP, IrqchipConfig::GicV2(_)) {
                 moa_barrier::system_complete();
             }
@@ -119,12 +124,14 @@ unsafe fn interrupt<C: KernelConfig>(kernel: &mut KernelState, current: *mut Tcb
     }
 }
 
-/// 短调用后仍由原线程运行时，其绝对截止点继续由本核定时器保证。
+/// When a short call is completed and the original thread continues execution, its absolute
+/// deadline is still guaranteed by this core timer.
 pub(super) unsafe fn finish_syscall<C: KernelConfig>(
     kernel: &mut KernelState,
     thread: *mut Tcb,
 ) -> ! {
-    // SAFETY: 入口已经按当前时间结算预算并保存现场；本核独占所有队列。
+    // SAFETY: Entry has settled the budget according to current time and saved the context. This
+    // core exclusively owns all queues.
     unsafe {
         if let Some(deadline) = kernel.continuation_deadline(&*thread) {
             kernel.context.timer.update(deadline);
@@ -145,13 +152,15 @@ pub(super) unsafe fn finish<C: KernelConfig>(kernel: &mut KernelState, current: 
     }
 }
 
-/// 无可运行线程时等待中断，然后安装所选线程及其地址空间。
+/// Wait for interrupt when no runnable threads are present, then install the selected thread and
+/// its address space.
 unsafe fn dispatch<C: KernelConfig>(
     kernel: &mut KernelState,
     mut current: *mut Tcb,
     mut next: *mut Tcb,
 ) -> ! {
-    // SAFETY: current 是调用方在入口取得的线程，进入空闲后本核不再持有当前线程。
+    // SAFETY: Current is the thread obtained by the caller at entry. After entering idle, this core
+    // no longer holds the current thread.
     unsafe {
         if next.is_null() {
             if C::CPU_CAP.has_pmuv3 {
@@ -180,7 +189,8 @@ fn wait_irq() {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             moa_barrier::system_complete();
-            // SAFETY: idle 保持 DAIF 屏蔽，从 WFI 唤醒后显式确认 pending IRQ。
+            // SAFETY: Idle keeps DAIF masked, and explicitly acknowledges pending
+            // IRQ after waking from WFI.
             unsafe { core::arch::asm!("wfi", options(nostack, preserves_flags)) }
         },
         _ => unreachable!(),

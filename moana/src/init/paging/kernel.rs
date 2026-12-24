@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 建立内核内存窗口和掉电恢复使用的恒等映射。
+//! Kernel memory windows and the identity mapping used on resume.
 
 use moa_boot::{BootInfo, IrqchipConfig, KernelBootStatus, PMD_SIZE, Result};
 use moa_uapi::PhysAddr;
@@ -13,10 +13,12 @@ use crate::init::layout;
 use crate::init::memblock::Memblock;
 use crate::kernel::KERNEL;
 
-/// 多核启动或配置深度休眠时，建立恢复恒等映射并记录本核的恢复配置。
+/// Build the identity mapping and save this core's resume state for multicore boot or deep sleep.
 ///
 /// # Safety
-/// 内核页表和 RAM 窗口须已安装，当前核独占内核状态和 memblock。
+///
+/// The kernel page table and RAM window must be installed, and the current core must exclusively
+/// hold kernel state and memblock.
 #[moa_sec_macros::init]
 pub(crate) unsafe fn init_resume_idmap<C: KernelConfig>(
     memblock: &mut Memblock,
@@ -27,21 +29,26 @@ pub(crate) unsafe fn init_resume_idmap<C: KernelConfig>(
     }
 
     let text = layout::kernel_text(bootinfo);
-    // SAFETY: RAM 窗口覆盖分配页，页表由本核独占。
+    // SAFETY: RAM window covers page allocation, and the page table is
+    // exclusively owned by this core.
     let pgd = unsafe { alloc_table::<C>(memblock)? };
     let mut tables = PageTables::<C>::new(pgd, memblock);
-    // 恢复入口打开 MMU 后只在恒等地址取指，随即跳到常驻 TTBR1。
+    // After enabling the MMU, the resume stub fetches instructions through the identity mapping
+    // until it branches into the resident TTBR1 mapping.
     tables.map_blocks::<PMD_SIZE>(&text, 0, Descriptor::KERNEL_BLOCK)?;
-    // SAFETY: 本核独占内核状态，恢复配置以已安装的内核页表为基础。
+    // SAFETY: This core exclusively holds kernel state, restoring configuration based on the
+    // already-installed kernel page table.
     unsafe { KERNEL.fake_lock().power.resume.init::<C>(pgd) };
     Ok(())
 }
 
-/// 从 memblock 分配本核页表，三个窗口建好后安装一次 PGD。
+/// Allocate this core's page table from memblock. Install the PGD once after the
+/// three windows are established.
 ///
 /// # Safety
-/// 私有 RAM 已恒等映射，所有在用物理页已预留。
-/// `bootinfo` 须位于当前镜像窗口，调用期间须屏蔽异常。
+///
+/// Private RAM is identity-mapped, all in-use physical pages are reserved. `bootinfo` must be
+/// located within the current image window and exceptions must be disabled during invocation.
 #[moa_sec_macros::init]
 pub(crate) unsafe fn init_paging<C: KernelConfig>(
     memblock: &mut Memblock,
@@ -52,7 +59,8 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
     if image.end.value() + offset > DEVICE_VIRT_BASE {
         return Err(KernelBootStatus::MEMBLOCK_FAILED);
     }
-    // SAFETY: 启动入口保证新分配的私有页可以通过 TTBR0 独占写入。
+    // SAFETY: The startup entry ensures that newly allocated private pages can be exclusively
+    // written via TTBR0.
     let pgd = unsafe { alloc_table::<IdentityMapping>(memblock)? };
     let mut tables = PageTables::<IdentityMapping>::new(pgd, memblock);
     let boot = layout::bootinfo_range(bootinfo);
@@ -62,7 +70,8 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
     let base = C::PHYS_BASE.value();
     let ram_offset = RAM_VIRT_BASE - base;
     let ram_end = PhysAddr::from(base + RAM_WINDOW_SIZE);
-    // 建表会再次可变借用 memblock 分配页表页，先保存本次窗口的两个边界。
+    // Table creation will re-acquire mutable borrow of memblock for page table page allocation,
+    // saving the two boundary values of the current window first.
     for i in 0..tables.memblock.memory().cnt() {
         let range = tables.memblock.memory().regions()[i];
         tables.map_window(&range, ram_offset, ram_end, Descriptor::RAM_BLOCK)?;
@@ -82,13 +91,15 @@ pub(crate) unsafe fn init_paging<C: KernelConfig>(
     }
 
     if C::SUSPEND.deep.is_some() && matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)) {
-        // SAFETY: 启动配置已校验 ITS 尾表及专用区间。
+        // SAFETY: Boot configuration has been verified for ITS trailing
+        // table and dedicated regions.
         for its in unsafe { bootinfo.its() } {
             tables.map_window(&its.mmio(), device_offset, device_end, Descriptor::DEVICE_BLOCK)?;
         }
     }
 
-    // SAFETY: 新表保持镜像内所有在用地址的翻译，且本核仍可通过 TTBR0 执行切换代码。
+    // SAFETY: The new table maintains translations for all active addresses within the mirror, and
+    // this core can still perform context switch code via TTBR0.
     unsafe { arch::install_kernel_mmu(pgd, offset) };
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! 地址空间标识符的分配。
+//! Allocation of address space identifiers.
 
 pub use moa_uapi::AsidPool;
 use moa_uapi::{AsidPoolOp, Cap, IpcBuffer, MessageInfo, VSpace};
@@ -6,24 +6,25 @@ use moa_uapi::{AsidPoolOp, Cap, IpcBuffer, MessageInfo, VSpace};
 use super::error::{Result, decode_status};
 use crate::ipc::{self, call0_4};
 
-/// 给尚未登记的 `VSpace` 分配一个非零 ASID。
+/// Allocate a non-zero ASID to an unregistered `VSpace`.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`AsidPoolOp::Assign`]。
+/// See [`AsidPoolOp::Assign`].
 ///
 /// # Safety
 ///
-/// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
-/// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
-/// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
+/// Initialize the caller's TLS and IPC buffer. The TLS pointer and kernel binding must refer to the
+/// same buffer. Keep the buffer readable, writable and exclusively accessible throughout the call.
+/// Avoid conflicting references and aliasing mappings. Capability operations must not corrupt live
+/// Rust memory, references, or thread execution context.
 #[inline]
 pub unsafe fn asid_pool_assign(pool: Cap<AsidPool>, vspace: Cap<VSpace>) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, vspace) };
     let info = MessageInfo::with_caps(AsidPoolOp::Assign.value(), 1, 0);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call0_4(pool.erase(), info) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }

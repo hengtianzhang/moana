@@ -1,6 +1,6 @@
-//! 演示按 badge 取消端点队列中的部分发送。
+//! Cancel queued sends by badge.
 //!
-//! 三个发送者排队后取消其中两个，接收者仍能收到另一个发送者的数据。
+//! Queue three senders, cancel two and verify that the receiver gets the remaining message.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -24,13 +24,14 @@ struct Sender {
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根任务独占本示例建立的对象。
+        // SAFETY: The root task owns all objects used here exclusively.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 参数保持有效直到三条线程均已从发送返回并挂起。
+    // SAFETY: The parameter remains valid until all three threads have returned from
+    // the send and are suspended.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let endpoint = setup.object(ObjectType::Endpoint, 0);
@@ -41,7 +42,7 @@ unsafe fn demonstrate() {
             done: setup.object(ObjectType::Notification, 0),
             value: index as u64 + 1,
         });
-        // 先让三个发送者都阻塞在同一端点，再按 badge 取消。
+        // First, block all three senders at the same endpoint, then cancel them by badge.
         let workers: [Worker; 3] = array::from_fn(|index| {
             let mut worker = Worker::new(&mut setup, u64::SZ_16M + index as u64 * u64::SZ_4K, send);
             worker.start(ptr::from_ref(&args[index]) as u64);
@@ -69,7 +70,8 @@ unsafe fn demonstrate() {
 }
 
 fn send(arg: u64) -> ! {
-    // SAFETY: 根线程保活发送能力、参数和完成通知。
+    // SAFETY: The root thread keeps the send capability, arguments, and
+    // completion notification alive.
     unsafe {
         let args = &*(arg as *const Sender);
         ipc::send1(args.endpoint.erase(), MessageInfo::new(1, 1), args.value);

@@ -1,8 +1,8 @@
-//! 加载器每核独占的启动栈。
+//! Private boot stack for each loader core.
 
 use moa_boot::LOADER_STACK_SIZE;
 
-/// 启动栈数组的一个栈槽。
+/// One stack slot of the startup stack array.
 #[doc(hidden)]
 #[derive(Debug)]
 #[repr(C, align(16))]
@@ -11,6 +11,6 @@ pub struct __BootStack {
 }
 
 impl __BootStack {
-    /// 零初始化的栈槽。
+    /// Stack slot zero-initialized.
     pub const ZERO: Self = Self { _bytes: [0; LOADER_STACK_SIZE] };
 }

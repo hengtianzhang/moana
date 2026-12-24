@@ -1,4 +1,4 @@
-//! 生成内核链接脚本。
+//! Generate the kernel linker script.
 
 fn main() {
     moalinker::genlinker().unwrap();

@@ -1,41 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 板型工具、加载器和内核共用的启动类型与交接协议。
+//! Boot types shared by the board tools, loader and kernel.
 //!
-//! # 加载器与内核的交接契约
+//! # Loader-to-kernel handoff
 //!
-//! ## 内存归属
+//! ## Memory ownership
 //!
-//! 加载器映像 `[_head, _end)` 须位于实际启动主核的私有 RAM 中。
-//! 该区间包括加载器代码、数据、嵌入包、启动栈、PGD 和 BSS。
-//! 加载器为自身页表分配的物理页也须位于启动主核的私有 RAM 中。
-//! 内核映像、首个用户任务、`BootInfo` 和交接后仍需访问的数据，
-//! 均须与加载器映像及其分配的页表页分开。
-//! 共享 RAM 由所有启动核的内核共用，与各核私有 RAM 分开。
-//! 加载器原样传递板型配置中的本核私有 RAM、共享 RAM 和本核设备 MMIO 区间。
-//! 各核的 [`BootInfo::cpus`] 尾表各自保存在私有 RAM 中，按逻辑核号索引。
+//! The boot core's private RAM holds the loader image `[_head, _end)` and its page tables. The
+//! image includes code, data, embedded packages, boot stacks, the PGD and BSS. Keep the kernel,
+//! root task, `BootInfo` and all data needed after handoff clear of both the
+//! image and the page tables.
 //!
-//! ## 中断交接
+//! Shared RAM is separate from every core's private RAM. The loader passes the board's private RAM,
+//! shared RAM and device MMIO ranges through unchanged. Each core keeps its own copy of the
+//! trailing [CPU table](BootInfo::cpus) in private RAM, indexed by logical CPU ID.
 //!
-//! 加载器配置 SPI 的路由和触发方式，交接时各条 SPI 保持禁用。
-//! [`BootInfo::irq_count`] 记录硬件实现的常规 INTID 数量，
-//! [`BootInfo::spi_intids`] 记录分配给本核的 SPI 硬件 INTID。
-//! 内核须以该表限制 `IrqControl` 的 SPI 领取范围。
+//! ## Interrupts
 //!
-//! [`GicV3Config`] 描述重分发器区间。加载器为每核分配全板唯一的 LPI INTID，
-//! 将范围写入 [`BootInfo::lpi_intids`]。ITS 硬件表占用常驻专用 RAM。
-//! [`BootInfo::irqchip_data`] 的格式由 [`IrqchipConfig`] 定义。
+//! The loader sets SPI routes and trigger modes and leaves all SPIs disabled.
+//! [`BootInfo::irq_count`] gives the hardware count of regular INTIDs. The kernel must restrict
+//! `IrqControl` to the SPIs assigned to this core in [`BootInfo::spi_intids`].
 //!
-//! ## 私有 RAM 布局
+//! [`GicV3Config`] describes the redistributor range. The loader assigns each core a range of LPI
+//! INTIDs unique across the board and records it in [`BootInfo::lpi_intids`]. ITS tables occupy
+//! dedicated RAM for the lifetime of the system. [`IrqchipConfig`] defines the layout of
+//! [`BootInfo::irqchip_data`].
 //!
-//! 在内核映像前的 32 MiB 前缀高端，依次放置 `BootInfo`、其尾随表和临时页表。
-//! 内核的 `.init.*` 段放在内核映像起点，常驻段随后放置。
-//! 首个用户任务紧贴本核私有 RAM 的高地址端，末端向下对齐到 4 KiB。
-//! 从首个用户任务起点减去按页对齐的内核映像大小，再向下对齐到 2 MiB，
-//! 得到内核装载基址。内核映像末尾到首个用户任务起点的间隔小于 2 MiB。
-//! 其中可分配的完整物理页最多占 2 MiB 减 4 KiB。
-//! [`BootInfo::byte_len`] 从 `BootInfo` 起点计到内核物理装载基址。
+//! ## Private RAM layout
 //!
-//! 下图以连续的私有 RAM 为例，左侧为物理地址，右侧为临时 `TTBR1` 虚拟地址。
+//! Place the root task at the top of private RAM, rounding its end down to 4 KiB. Subtract the
+//! page-aligned kernel image size from the root task's base, then round down to 2 MiB to get the
+//! kernel load address. The gap between the images is less than 2 MiB, so at most 2 MiB minus 4 KiB
+//! is available as whole pages.
+//!
+//! The kernel starts with `.init.*`, followed by the resident segments. The upper end of the
+//! preceding 32 MiB holds `BootInfo`, its trailing tables and the temporary page tables, in that
+//! order. [`BootInfo::byte_len`] spans the interval from the start of `BootInfo`
+//! to the kernel load address.
+//!
+//! For contiguous private RAM, the diagram pairs physical addresses on the left with temporary
+//! `TTBR1` virtual addresses on the right.
 //!
 //! ```text
 //! Low addresses
@@ -71,61 +74,82 @@
 //! High addresses
 //! ```
 //!
-//! `BootInfo` 从 `TTBR0` 根表起点向低地址倒排，按类型对齐。
-//! SPI 表与中断控制器启动数据各自的末尾填充到 8 字节对齐。
+//! Work backwards from the start of the `TTBR0` tables to place `BootInfo`. Respect each type's
+//! alignment and pad the ends of the SPI table and interrupt controller data to 8 bytes.
 //!
-//! ## 内核入口映射
+//! ## Kernel entry mapping
 //!
-//! 各核的 `TTBR1` 入口映射均从 [`KERNEL_WINDOW_BASE`] 开始，
-//! 对应各自私有 RAM 内按 2 MiB 对齐的物理映射起点。
-//! 窗口内的虚拟地址和物理地址相对于各自映射起点的偏移相同。
-//! 所有内核的链接虚拟基址固定为 [`KERNEL_LINK_BASE`]，
-//! 物理装载基址为本核的物理映射起点加 [`KERNEL_OFFSET`]。
-//! 入口寄存器 `x0` 携带 `BootInfo` 的内核虚拟地址，
-//! 等于 [`KERNEL_LINK_BASE`] 减去 [`BootInfo::byte_len`]。
+//! Each core maps its 2 MiB-aligned physical window at [`KERNEL_WINDOW_BASE`] in `TTBR1`. Physical
+//! and virtual offsets within the window match. The kernel loads at the physical window base plus
+//! [`KERNEL_OFFSET`] and links at [`KERNEL_LINK_BASE`] on every core.
 //!
-//! 从映射起点按 2 MiB 块连续映射，覆盖所有内核 `PT_LOAD` 段（含 `.init.*`）和整个 `BootInfo`。
-//! 高地址窗口内的每个块须完全位于本核私有 RAM 内，覆盖 `BootInfo` 的块须可写。
-//! 末尾的 2 MiB 映射块可能顺带覆盖首个用户任务的部分或全部物理页。
-//! 首个用户任务的用户态映射由内核根据 [`BootInfo::root_task`] 建立。
-//! [`RootTaskImage::stack`] 描述用户栈的虚拟区间和权限，内核为该区间分配物理页。
+//! On entry, `x0` holds the virtual address of `BootInfo`, equal to [`KERNEL_LINK_BASE`] minus
+//! [`BootInfo::byte_len`].
 //!
-//! `TTBR1` 页表紧接内核装载基址之前，依次为一页 PGD、P 页 PUD 和 M 页 PMD。
-//! P 为入口映射字节数除以 512 GiB 向上取整，M 为同一字节数除以 1 GiB 向上取整。
-//! 两套页表及 `BootInfo` 的总大小须能放入 32 MiB 前缀。
-//! `TTBR0` 页表从 [`BootInfo::idmap_pgd`] 到 `TTBR1` 的 PGD 起点，
-//! 包含一页 PGD，以及本核私有 RAM 每命中一个 512 GiB 窗口所需的一页 PUD。
-//! 低地址恒等映射只使用 1 GiB PUD 块，每段私有 RAM 的两端向外取整。
-//! 同块内可能还有其他核的 RAM、共享 RAM、设备或空洞。
-//! 内核通过此映射访问和分配私有 RAM 时，须遵守 [`BootInfo::private_ram`] 的精确边界。
+//! Map continuously in 2 MiB chunks from the mapping start, covering all kernel `PT_LOAD` segments
+//! (including `.init.*`) and the entire `BootInfo`.
+//! Each block within the high-address window must be entirely contained within this core's private
+//! RAM, and the block covering `BootInfo` must be writable.
+//! The last 2 MiB block may also map some or all of the initial user task's physical pages.
+//! The user-mode mapping for the first user task is established by the kernel based on
+//! [`BootInfo::root_task`].
+//! [`RootTaskImage::stack`] describes the virtual address range and permissions of the user stack.
+//! The kernel allocates physical pages for this range.
 //!
-//! 进入内核时，`TTBR0_EL1` 仍指向加载器的页表。内核接管高地址栈和异常向量后，
-//! 将 [`BootInfo::idmap_pgd`] 安装到本核 `TTBR0_EL1` 并完成本地 TLB 同步。
-//! 内核安装自己的 `TTBR1` 并回到高地址后，停用低地址页表遍历，清空 `TTBR0_EL1`。
-//! 完成地址翻译切换和本地 TLB 同步后，两套交接页表可回收。
-//! 电源恢复使用各核保留的恒等页表与恢复现场。
+//! The `TTBR1` tables immediately precede the kernel load base. In order, they occupy one PGD page,
+//! P PUD pages and M PMD pages.
+//! Divide the entry mapping size in bytes by 512 GiB for P and by 1 GiB for M, rounding each result
+//! up.
+//! Both sets of page tables and `BootInfo` together must fit in the 32 MiB prefix.
+//! The `TTBR0` tables extend from [`BootInfo::idmap_pgd`] to the start of the `TTBR1` PGD. They
+//! occupy one PGD page plus one PUD page for each 512 GiB window intersecting this core's private
+//! RAM.
+//! The low identity mapping uses only 1 GiB PUD blocks. Round both ends of each private RAM region
+//! outwards.
+//! A block may also contain another core's RAM, shared RAM, devices or holes.
+//! When accessing or allocating private RAM through this mapping, the kernel must respect the exact
+//! bounds in [`BootInfo::private_ram`].
 //!
-//! ## 逐核交接与回收
+//! On kernel entry, `TTBR0_EL1` still points to the loader's page tables. After taking over the
+//! high-address stack and exception vectors, the kernel installs [`BootInfo::idmap_pgd`] in this
+//! core's `TTBR0_EL1` and synchronizes the local TLB.
+//! After installing its own `TTBR1` and returning to a high address, the kernel disables
+//! low-address table walks and clears `TTBR0_EL1`.
+//! Both sets of handoff tables can be reclaimed after the translation switch and local TLB
+//! synchronization.
+//! Power management uses the identity tables and resume context retained by each core.
 //!
-//! 1. 主核在放行目标从核前准备好该核的内核映像、首个用户任务、`BootInfo`，
-//!    以及交接后仍需使用的页表。共享应用包须在第一个从核放行前准备完毕。
-//! 2. 加载器将从核的状态初始化为 [`KernelBootStatus::PENDING`]。
-//!    从核完成内核页表、运行状态、根任务和所需恢复页表的初始化后，
-//!    通过 [`BootInfo::report_kernel_status`] 发布 [`KernelBootStatus::ACK`]。
-//!    从核通过同一字段上报配置校验、内存登记和内核建表错误。
-//! 3. 主核以 `Acquire` 读到 ACK 后，以 `Release` 写入 [`KernelBootStatus::RELEASED`]，
-//!    结束对该从核启动块的访问，再放行下一个从核。
-//!    从核以 `Acquire` 确认该状态后，加载器不再持有其启动块。
-//!    双方须以一致的 Normal 内存和共享属性访问状态字段。
-//!    收到错误码或等待超时都会终止交接。主核在从核全部确认后进入内核，
-//!    本核的状态初始化为 `RELEASED`。
-//! 4. 启动分配须跳过内核映像、`BootInfo`、两套交接页表和根任务映像。
-//!    启动块的物理起点等于 [`BootInfo::kernel_phys_base`] 减去 [`BootInfo::byte_len`]，
-//!    头部和尾随表止于 [`BootInfo::idmap_pgd`]。
-//!    内核完成启动分配并读完启动信息后，解除启动块、交接页表和初始化段的物理保留，
-//!    再为根任务发放 Untyped。根任务进入用户态后可使用这些能力分配内存。
-//!    [`BootInfo::app_package`] 占用的完整页须保留。
-//!    主核完成本核的栈、异常向量和页表切换后，可以回收加载器映像及其页表页。
+//! ## Per-core handoff and reclamation
+//!
+//! 1. Before releasing a secondary core, the primary core prepares its kernel image, initial user
+//!    task, `BootInfo` and any page tables needed after handoff. The shared application package
+//!    must be ready before the first secondary core starts.
+//! 2. The loader initializes the secondary core's state to [`KernelBootStatus::PENDING`].
+//!    Once the secondary core initializes its kernel page tables, runtime state, root task and
+//!    required resume tables, it publishes [`KernelBootStatus::ACK`] via
+//!    [`BootInfo::report_kernel_status`].
+//!    The secondary core reports configuration, memory registration and page table setup errors
+//!    through the same field.
+//! 3. After reading ACK with `Acquire`, the primary core stores [`KernelBootStatus::RELEASED`] with
+//!    `Release`, stops accessing the secondary core's boot block and releases the next secondary
+//!    core.
+//!    Once the secondary core observes this state with `Acquire`, the loader no longer holds its
+//!    boot block.
+//!    Both sides must access the status field with matching Normal memory and shareability
+//!    attributes.
+//!    An error code or timeout aborts the handoff. After all secondary cores acknowledge, the
+//!    primary core enters the kernel with its own state initialized to `RELEASED`.
+//! 4. The boot allocator must skip the kernel image, `BootInfo`, two handoff page tables, and the
+//!    root task image.
+//!    The physical starting point of the startup block equals [`BootInfo::kernel_phys_base`] minus
+//!    [`BootInfo::byte_len`], with the header and tail tables terminating at
+//!    [`BootInfo::idmap_pgd`].
+//!    After boot allocation and the last read of boot information, the kernel releases the physical
+//!    reservations for the boot block, handoff tables and initialization sections. It then grants
+//!    Untyped capabilities to the root task, which can use them to allocate memory in user space.
+//!    The complete page occupied by [`BootInfo::app_package`] must be retained.
+//!    After the primary core completes stack, exception vector, and page table switching, it may
+//!    reclaim the loader image and its page table pages.
 
 #![no_std]
 #![allow(internal_features)]

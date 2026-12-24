@@ -1,12 +1,14 @@
-//! IPC 对端标识与通知位集合。
+//! IPC peer identifier and notification bitset.
 
 use moa_types::newtype;
 
 newtype! {
-    /// 接收时由内核写入的 64 位标识。
+    /// 64-bit identifier written by the kernel upon reception.
     ///
-    /// endpoint 消息返回发送方所用能力的 badge；notification 返回累积的 badge 按位或。
-    /// 能力上的 badge 由能力操作设置，构造本值不会创建或改变内核能力的 badge。
-    /// 零也是合法值，不能普遍用作非阻塞接收失败的唯一判据。
+    /// An endpoint delivers the sender's capability badge. A notification delivers the bitwise
+    /// OR of all pending badges. Constructing a `Badge` leaves kernel capabilities unchanged.
+    ///
+    /// Zero is valid. A nonblocking receiver needs an application convention to distinguish
+    /// a zero badge from an empty receive.
     pub struct Badge(u64);
 }

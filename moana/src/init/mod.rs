@@ -1,4 +1,4 @@
-//! 内核启动。
+//! Kernel boot.
 
 mod boot;
 mod layout;

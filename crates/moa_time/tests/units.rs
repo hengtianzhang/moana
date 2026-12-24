@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 时间单位换算的常量求值、舍入和饱和边界。
+//! Constant evaluation, rounding, and saturation boundaries for time unit conversion.
 
 #![feature(const_trait_impl)]
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 调度控制能力及调度上下文配置。
+//! Scheduling control capability and scheduling context configuration.
 
 use moa_time::{NSEC_PER_SEC, Tick, TimeNs};
 use moa_uapi::{ErrorCode, SchedContextFlags, SchedControlOp};
@@ -21,7 +21,7 @@ impl KernelState {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
         request.require(5, 1)?;
-        // SAFETY: 消息长度和附带能力数已检查。
+        // SAFETY: Message length and attached capability count have been verified.
         unsafe {
             let cap: &SchedContextCap = request.typed_cap(0)?;
             let budget_ns = TimeNs::from(request.word(0));

@@ -1,4 +1,4 @@
-//! 建立串口运行时的共享映射、通知与服务线程。
+//! Establish shared mappings, notifications, and service threads for UART runtime.
 
 use moana_std::boot::{BootMemoryKind, InitialCap};
 use moana_std::cap::{
@@ -34,11 +34,12 @@ pub(super) unsafe fn map_shared(setup: &mut Setup, cpuid: usize, cpu_count: usiz
     let ram = Cap::from(shared.next().expect("QEMU console shared RAM").slot);
     assert!(shared.next().is_none(), "ambiguous QEMU console shared RAM");
 
-    // SAFETY: 启动配置为控制页和输出环保留了共享 RAM 与固定虚拟地址区间。
+    // SAFETY: Boot configuration reserves shared RAM and output for control pages, retaining a
+    // fixed virtual address range.
     unsafe {
         setup.map_pages(ram, CONSOLE_BASE as u64, 1, VmAttributes::UXN);
         if cpuid != 0 {
-            // 为前面的环派生一个子 Untyped，直接推进本核共享能力的游标。
+            // Skip earlier rings by retyping their combined size as one child Untyped.
             setup.retype(ram, ObjectType::Untyped, (cpuid * RING_BYTES) as u64, 1);
         }
         let count = if cpuid == 0 { cpu_count * RING_PAGES } else { RING_PAGES };
@@ -54,7 +55,7 @@ pub(super) unsafe fn map_uart(setup: &mut Setup) {
             region.kind == BootMemoryKind::Device && region.range.start.value() == UART_PHYS
         })
         .expect("CPU0 requires the QEMU PL011");
-    // SAFETY: CPU0 独占 PL011，串口窗口仍为空。
+    // SAFETY: CPU0 exclusively holds PL011. The UART window remains empty.
     unsafe {
         setup.map_pages(Cap::from(uart.slot), UART_BASE as u64, 1, VmAttributes::DEVICE);
     }
@@ -66,7 +67,8 @@ pub(super) unsafe fn receiver(
     intid: u64,
     badge: u64,
 ) -> Cap<IrqHandler> {
-    // SAFETY: 根线程独占 IRQ 配置，通知能力及其派生由运行时保活。
+    // SAFETY: Root thread exclusively configures IRQ, notifying capability and its derivatives to
+    // be kept alive by the runtime.
     unsafe {
         let handler = setup.object(ObjectType::IrqHandler, 0);
         let delivery = setup.badge(notification, CapRights::WRITE, badge);
@@ -86,7 +88,7 @@ pub(super) unsafe fn sender(setup: &mut Setup, cpu_count: usize) -> Cap<IpiSigna
     let words = cpu_count.div_ceil(u64::BITS as usize);
     let mut mask = [0; MessageInfo::MAX_MRS.truncate::<u16>() as usize - 1];
     mask[0] = 1;
-    // SAFETY: SGI 15 为 console 保留，掩码只选择逻辑 CPU0。
+    // SAFETY: SGI 15 reserved for console, mask selects only logical CPU0.
     unsafe {
         let sender = setup.object(ObjectType::IpiSignal, 0);
         cap::irq_control_configure_ipi_signal(
@@ -101,8 +103,9 @@ pub(super) unsafe fn sender(setup: &mut Setup, cpu_count: usize) -> Cap<IpiSigna
 }
 
 pub(super) unsafe fn start_worker(setup: &mut Setup, entry: fn() -> !) {
-    // SAFETY: 栈、调度上下文和浮点上下文由工作线程独占。
-    // 工作线程的中断操作使用寄存器，IPC buffer 保持禁用。
+    // SAFETY: Stack, scheduling context, and floating-point context are exclusively owned by the
+    // worker thread.
+    // Interrupt operations for worker threads use registers, with IPC buffer disabled.
     unsafe {
         let config = setup.thread_config(
             STACK_BASE as u64,

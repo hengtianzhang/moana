@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 交付设备中断并处理线程调度。
+//! Deliver device interrupts and handle thread scheduling.
 
 use moa_boot::FIRST_LPI;
 
@@ -8,14 +8,14 @@ use crate::arch::SgiTarget;
 use crate::config::KernelConfig;
 use crate::object::{IrqState, IrqStatus, NotificationCap};
 
-/// 本核中断控制器及各中断号的交付状态。
+/// Interrupt controller and delivery status for each interrupt number in this core.
 #[derive(Debug)]
 pub(crate) struct Interrupts {
-    /// 加载器交接的中断控制器私有数据，存放在常驻 RAM。
+    /// Private interrupt controller data passed during loader handoff, stored in resident RAM.
     pub(crate) irqchip_data: &'static [u8],
-    /// `GICv3` 按逻辑核号排列的 SGI 目标。
+    /// SGI destinations ordered by logical core number in `GICv3`.
     pub(crate) sgi_targets: &'static [SgiTarget],
-    /// 启动拓扑能组成的 SGI 目标组数量。
+    /// Number of SGI target groups that can be formed by the startup topology.
     pub(crate) sgi_groups: usize,
     pub(crate) lines: &'static mut [*mut IrqState],
     pub(crate) routed_spis: &'static [u32],
@@ -42,25 +42,27 @@ pub(crate) const fn spi_is_routed(routes: &[u32], irq: usize) -> bool {
 }
 
 impl KernelState {
-    /// 将 IRQ 交付给绑定的通知对象。
+    /// Deliver the IRQ to the bound notification object.
     ///
     /// # Safety
     ///
-    /// 本核已对中断降优先级，并独占仍处于 active 的中断及其状态。
+    /// This core has lowered the priority of interrupts and exclusively holds the state of
+    /// interrupts still in active state.
     #[inline(always)]
     pub(crate) unsafe fn notify_irq<C: KernelConfig>(&mut self, state: &mut IrqState, token: u32) {
         state.status = IrqStatus::AwaitingAck(token);
-        // SAFETY: 已登记的 IRQ 对象保活通知能力。
+        // SAFETY: The registered IRQ object keeps the notification capability alive.
         unsafe { self.signal_irq::<C>(state) };
     }
 
-    /// 向 IRQ 绑定的通知对象发信号。
+    /// Send a signal to the notification object bound to IRQ.
     ///
     /// # Safety
-    /// 中断状态和能力图由本核独占。
+    ///
+    /// Interrupt state and capability graph are exclusive to this core.
     #[inline(always)]
     pub(crate) unsafe fn signal_irq<C: KernelConfig>(&mut self, state: &IrqState) {
-        // SAFETY: MDB 关系保活通知对象。
+        // SAFETY: The MDB relationship keeps the notification object alive.
         unsafe {
             if let Some(cap) = NotificationCap::checked_from(&state.notification.cap) {
                 self.send_signal(cap.notification::<C>(), cap.badge());

@@ -1,4 +1,4 @@
-//! 对象方法的固定编号、标志位和参数表示。
+//! Fixed number, flags, and parameter representation for object method calls.
 
 use core::mem::{align_of, size_of};
 

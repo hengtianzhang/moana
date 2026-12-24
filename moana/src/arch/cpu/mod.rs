@@ -1,4 +1,5 @@
-//! 本核处理器能力、浮点和调试状态，以及缓存维护。
+//! This core handles processor capabilities, floating-point and debugging
+//! states, and cache maintenance.
 
 mod cache;
 mod debug;

@@ -1,6 +1,7 @@
-//! 演示 `AArch64` 的 `AES` 指令，用 `AESE` 和 `AESMC` 加密一个 AES-128 数据块。
+//! Encrypt one AES-128 block with `AESE` and `AESMC`.
 //!
-//! 从启动信息查询 `HwCap::Aes`，用预展开的轮密钥加密，并与已知密文比较。
+//! Check `HwCap::Aes`, use precomputed round keys and compare the
+//! ciphertext with the expected block.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -32,14 +33,15 @@ const ROUND_KEYS: [[u8; BLOCK_BYTES]; ROUNDS as usize + 1] = [
 fn main() {
     qruntime::print_in_cpu_order(|| {
         let cpu = qruntime::cpuid();
-        // SAFETY: 本示例的根任务入口接收内核交付的启动块。
+        // SAFETY: The root task entry in this example receives the boot
+        // block delivered by the kernel.
         if !unsafe { boot_info() }.has_hwcap(HwCap::Aes) {
             qruntime::println!("CPU{cpu}: AES is unavailable");
             return;
         }
 
         let mut ciphertext = [0; BLOCK_BYTES];
-        // SAFETY: 本核已通告 AES，根任务已绑定 FP 上下文。
+        // SAFETY: This core advertises AES and the root task has a bound FP context.
         unsafe { encrypt_block(&PLAINTEXT, &ROUND_KEYS, &mut ciphertext) };
         assert_eq!(ciphertext, CIPHERTEXT);
         qruntime::println!("CPU{cpu}: AES-128 ciphertext {ciphertext:02x?}");
@@ -53,7 +55,7 @@ unsafe fn encrypt_block(
 ) {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
-            // SAFETY: 已核验 AES，缓冲区和轮密钥的大小由数组类型保证。
+            // SAFETY: Verified AES. Buffer and round key sizes are guaranteed by array type.
             unsafe {
                 core::arch::asm!(
                     ".arch_extension aes",

@@ -1,23 +1,23 @@
-//! `QEMU` 配置与运行参数的校验错误。
+//! Error in validation of `QEMU` configuration and runtime parameters.
 
 use core::{error, fmt};
 
 use moatargets::ConfigError;
 
-/// `QEMU` 配置或运行参数无法接受的原因。
+/// Reasons why `QEMU` configuration or runtime parameters cannot be accepted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QemuError {
-    /// 目标配置本身无效。
+    /// The target configuration is invalid.
     Target(ConfigError),
-    /// `virt` 只支持一种核心组。
+    /// `virt` supports only one core group.
     CoreGroups,
-    /// 目标 `CPU` 数量、范围或拓扑不符合 `virt` 约束。
+    /// Number of CPUs, range, or topology does not meet `virt` constraints.
     CpuRange,
-    /// 内存参数格式或目标内存范围无效。
+    /// Invalid memory parameter format or target memory range.
     MemoryRange,
-    /// 运行 `CPU` 数超出配置范围。
+    /// Number of CPU cores exceeds configured range.
     RuntimeCpus(usize),
-    /// 运行内存超出配置范围，单位 `MiB`。
+    /// Runtime memory exceeds configured range, unit MiB.
     RuntimeMemory(usize),
 }
 

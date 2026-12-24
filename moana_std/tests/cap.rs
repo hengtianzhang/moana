@@ -1,4 +1,4 @@
-//! 能力错误的公开类型及返回布局。
+//! Incorrect exposure of capability types and return layout.
 
 use core::mem::size_of;
 
@@ -29,7 +29,7 @@ fn ipi_configure_rejects_mask_lengths_outside_the_message_limit() {
     let number = IpiNumber::try_from(0).unwrap();
     let max_mask_words = MessageInfo::MAX_MRS - 1;
     let oversized = vec![1; usize::try_from(max_mask_words + 1).unwrap()];
-    // SAFETY: 两个掩码均在访问 IPC buffer 前被拒绝。
+    // SAFETY: Both masks are rejected prior to accessing the IPC buffer.
     unsafe {
         assert_eq!(
             irq_control_configure_ipi_signal(ctl, signal, number, &[]),

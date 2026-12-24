@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 静态 `AArch64` ELF64 可执行映像的只读解析器。
+//! Read-only parser for static `AArch64` ELF64 executable images.
 //!
-//! 从小端 ELF 的文件头与程序头读取入口地址及装载段。解析过程不分配内存，
-//! 段数据直接借用输入字节。调用方根据段权限和地址检查实际装载布局，
-//! 再复制文件内容并清零内存中的尾部。裁剪节表和符号表后的映像仍可读。
+//! Read entry address and load segment information from the little-endian ELF file header and
+//! program header. The parsing process does not allocate memory. Segment data is directly borrowed
+//! from input bytes. The caller verifies the actual load layout based on segment permissions and
+//! addresses, then copies the file content and zeros the trailing memory. The image, after pruning
+//! section and symbol tables, remains readable.
 
 #![no_std]
 #![feature(const_trait_impl)]
@@ -25,52 +27,57 @@ const EM_AARCH64: u16 = 183;
 const PN_XNUM: u16 = u16::MAX;
 const AARCH64_INSTRUCTION_SIZE: u64 = 4;
 
-/// `PT_LOAD` 程序头，描述需要装载到内存的段。
+/// `PT_LOAD` program header describes segments that need to be loaded into memory.
 pub const PT_LOAD: u32 = 1;
 const PT_DYNAMIC: u32 = 2;
 const PT_INTERP: u32 = 3;
-/// `PT_TLS` 程序头，描述线程本地存储模板。
+/// `PT_TLS` program header describes a thread-local storage template.
 pub const PT_TLS: u32 = 7;
-/// `PT_GNU_STACK` 程序头，记录初始栈的属性。
+/// `PT_GNU_STACK` program header, records attributes of the initial stack.
 pub const PT_GNU_STACK: u32 = 0x6474_e551;
 
-/// 映像解析失败的原因。
+/// Reason for image parsing failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ElfError {
-    /// 文件头或程序头表超出输入范围。
+    /// Header or program header table out of input range.
     Truncated,
-    /// ELF 文件标识错误。
+    /// ELF file header error.
     BadMagic,
-    /// 文件类型、目标架构、字长、字节序或版本不受支持。
+    /// File type, target architecture, word size, byte order, or version not supported.
     UnsupportedFormat,
-    /// 文件头或程序头的尺寸错误，或程序头表起点与文件头重叠。
+    /// Incorrect size for the file header or program header, or the program header table start
+    /// overlaps with the file header.
     BadHeader,
-    /// 程序头数量使用需通过节表解析的扩展编码。
+    /// The number of program headers must be determined using extended encoding
+    /// resolved via section table.
     ExtendedProgramHeaderCount,
-    /// 映像含动态链接信息或解释器。
+    /// Image contains dynamic linking information or an interpreter.
     DynamicLinking,
-    /// 装载段的文件字节越界、文件长度大于内存长度，或虚拟区间溢出。
+    /// File byte overflow in load segment, file length greater than memory length, or virtual
+    /// address overflow.
     BadLoadRange,
-    /// 装载段的对齐值无效，或文件偏移与虚拟地址不满足该对齐值。
+    /// Invalid alignment value for the load segment, or the file offset does not satisfy the
+    /// alignment requirement of the virtual address.
     BadLoadAlignment,
-    /// 入口地址未按 `AArch64` 指令对齐，或入口指令未包含在可执行装载段的文件内容中。
+    /// Entry address is not aligned to `AArch64` instruction boundaries, or the entry instruction
+    /// is not present in the file content of an executable load segment.
     BadEntry,
 }
 
 bitflags! {
-    /// ELF 程序头 `p_flags` 字段。
+    /// ELF program header `p_flags` field.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub struct SegmentFlags: u32 {
-        /// 该段可执行。
+        /// This segment is executable.
         const EXECUTE = 1;
-        /// 该段可写。
+        /// This region is writable.
         const WRITE = 2;
-        /// 该段可读。
+        /// This section is readable.
         const READ = 4;
     }
 }
 
-/// 借用 ELF 字节的程序头视图。
+/// Borrow a program header view of the ELF bytes.
 #[derive(Clone, Copy, Debug)]
 pub struct ProgramHeader<'a> {
     bytes: &'a [u8],
@@ -78,48 +85,50 @@ pub struct ProgramHeader<'a> {
 }
 
 impl<'a> ProgramHeader<'a> {
-    /// 段类型 `p_type`，例如 [`PT_LOAD`]。
+    /// Section type `p_type`, for example [`PT_LOAD`].
     pub const fn kind(&self) -> u32 {
         u32::from_le_bytes(field(self.header, 0))
     }
 
-    /// 段权限 `p_flags`，保留 ELF 中的全部位。
+    /// Page permission `p_flags` retains all bits from ELF.
     pub const fn flags(&self) -> SegmentFlags {
         SegmentFlags::from(u32::from_le_bytes(field(self.header, 4)))
     }
 
-    /// 段在文件中的起始偏移 `p_offset`。
+    /// Section's starting offset within the file `p_offset`.
     pub const fn offset(&self) -> u64 {
         u64::from_le_bytes(field(self.header, 8))
     }
 
-    /// 段的链接虚拟地址 `p_vaddr`。
+    /// The virtual address `p_vaddr` of the segment's link.
     pub const fn vaddr(&self) -> u64 {
         u64::from_le_bytes(field(self.header, 16))
     }
 
-    /// ELF 程序头中的物理地址 `p_paddr`。实际装载位置由调用方选择。
+    /// Physical address `p_paddr` in ELF program headers. The actual load
+    /// position is chosen by the caller.
     pub const fn paddr(&self) -> u64 {
         u64::from_le_bytes(field(self.header, 24))
     }
 
-    /// 段的文件长度 `p_filesz`。
+    /// The file length of the segment `p_filesz`.
     pub const fn filesz(&self) -> u64 {
         u64::from_le_bytes(field(self.header, 32))
     }
 
-    /// 段的内存长度 `p_memsz`。
+    /// The memory length of the segment `p_memsz`.
     pub const fn memsz(&self) -> u64 {
         u64::from_le_bytes(field(self.header, 40))
     }
 
-    /// 段的对齐要求 `p_align`。取值为零或一表示无需对齐。
+    /// Section alignment requirement `p_align`. A value of zero or one indicates no alignment.
     pub const fn align(&self) -> u64 {
         u64::from_le_bytes(field(self.header, 48))
     }
 
-    /// 段的文件内容。长度为零时返回空切片，其余越界范围返回 `None`。
-    /// [`Elf64::load_segments`] 返回的段在解析时已校验此范围。
+    /// The file content of a segment. Returns an empty slice when the length is zero, otherwise
+    /// returns `None` for out-of-bounds ranges. The segments returned by [`Elf64::load_segments`]
+    /// have had this range validated during parsing.
     pub fn file_data(&self) -> Option<&'a [u8]> {
         if self.filesz() == 0 {
             return Some(&[]);
@@ -129,7 +138,8 @@ impl<'a> ProgramHeader<'a> {
         self.bytes.get(offset..offset.checked_add(size)?)
     }
 
-    /// 给定虚拟地址处是否有一条完整、对齐且由可执行装载段文件数据提供的指令。
+    /// Does a complete, aligned instruction exist at the given virtual address, provided by
+    /// executable load segment file data?
     pub const fn contains_instruction(&self, address: u64) -> bool {
         let Some(end) = address.checked_add(AARCH64_INSTRUCTION_SIZE) else { return false };
         self.kind() == PT_LOAD
@@ -139,13 +149,14 @@ impl<'a> ProgramHeader<'a> {
             && end <= self.vaddr() + self.filesz()
     }
 
-    /// 装载段在文件数据之后需要清零的虚拟地址区间。
-    /// 文件长度等于内存长度时返回空区间，其他程序头返回 `None`。
+    /// The zeroing virtual address range required for the load segment after file data.
+    /// Returns an empty interval when the file length equals the memory length. For all other
+    /// program headers, returns `None`.
     pub const fn zero_fill(&self) -> Option<Range<u64>> {
         if self.kind() != PT_LOAD {
             return None;
         }
-        // 解析已校验 PT_LOAD 的内存末端以及文件长度。
+        // Parse the end of memory for a validated PT_LOAD segment and the file length.
         Some(self.vaddr() + self.filesz()..self.vaddr() + self.memsz())
     }
 
@@ -167,7 +178,7 @@ impl<'a> ProgramHeader<'a> {
     }
 }
 
-/// 已校验的静态 `AArch64` ELF64 可执行映像。
+/// Validated static `AArch64` ELF64 executable image.
 #[derive(Clone, Copy, Debug)]
 pub struct Elf64<'a> {
     bytes: &'a [u8],
@@ -176,13 +187,17 @@ pub struct Elf64<'a> {
 }
 
 impl<'a> Elf64<'a> {
-    /// 借用映像字节并校验文件头、程序头表、所有装载段及执行入口。
+    /// Borrow image bytes and verify the file header, program header table, all load segments, and
+    /// execution entry point.
     ///
-    /// 解析开销随程序头数量增长，段内容只检查范围。
-    /// 实际物理位置、映射粒度、段间冲突与权限由装载方校验。
+    /// Overhead of parsing scales with the number of program headers. Segment content is checked
+    /// only for range. Actual physical locations, mapping granularity, segment conflicts, and
+    /// permissions are validated by the loader.
     ///
     /// # Errors
-    /// 输入截断、格式不受支持，或头部、段范围、段对齐及入口非法时返回 [`ElfError`]。
+    ///
+    /// Returns [`ElfError`] when input is truncated, format is not supported, or header, section
+    /// ranges, section alignment, or entry point is invalid.
     pub fn parse(bytes: &'a [u8]) -> Result<Self, ElfError> {
         let header = bytes.first_chunk::<HEADER_SIZE>().ok_or(ElfError::Truncated)?;
         if !header.starts_with(ELF_MAGIC) {
@@ -219,12 +234,12 @@ impl<'a> Elf64<'a> {
         Ok(Self { bytes, entry, headers })
     }
 
-    /// 映像的虚拟入口地址。
+    /// Virtual entry address of the image.
     pub const fn entry(&self) -> u64 {
         self.entry
     }
 
-    /// 按 ELF 程序头表的顺序遍历所有程序头。
+    /// Iterate over all program headers in the order specified by the ELF program header table.
     pub fn program_headers(
         &self,
     ) -> impl ExactSizeIterator<Item = ProgramHeader<'a>> + FusedIterator + Clone + use<'a> {
@@ -232,7 +247,8 @@ impl<'a> Elf64<'a> {
         self.headers.iter().map(move |header| ProgramHeader { bytes, header })
     }
 
-    /// 按 ELF 程序头表的顺序遍历内存长度非零的装载段。
+    /// Iterate over memory segments with non-zero length in the order specified by the
+    /// ELF program header table.
     pub fn load_segments(&self) -> impl FusedIterator<Item = ProgramHeader<'a>> + Clone + use<'a> {
         self.program_headers().filter(|header| header.kind() == PT_LOAD && header.memsz() != 0)
     }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 计数器 tick、纳秒时长及其整数换算。
+//! Counter tick, nanosecond duration, and integer conversion.
 
 use core::ops::{Add, AddAssign, Sub, SubAssign};
 
@@ -8,31 +8,31 @@ use moa_types::newtype;
 use crate::NSEC_PER_SEC;
 
 newtype! {
-    /// 以同一频率计数器的 tick 表示的时刻或时长。
+    /// A moment or duration expressed in ticks of a shared frequency counter.
     pub struct Tick(u64);
 }
 
 impl Tick {
-    /// 零 tick。
+    /// Zero tick.
     pub const ZERO: Self = Self::from(0);
-    /// 计数器类型能表示的最大值。
+    /// The maximum value that a counter type can represent.
     pub const MAX: Self = Self::from(u64::MAX);
 
-    /// 相加，超过计数范围时取最大值。
+    /// Add with saturation: if overflow occurs, return the maximum value.
     #[must_use]
     #[inline(always)]
     pub const fn saturating_add(self, rhs: Self) -> Self {
         Self::from(self.value().saturating_add(rhs.value()))
     }
 
-    /// 相减，结果为负时取零。
+    /// Subtract. If result is negative, take zero.
     #[must_use]
     #[inline(always)]
     pub const fn saturating_sub(self, rhs: Self) -> Self {
         Self::from(self.value().saturating_sub(rhs.value()))
     }
 
-    /// 乘以无单位的倍数，超过计数范围时取最大值。
+    /// Multiply by a dimensionless factor. If overflow occurs, take the maximum value.
     #[must_use]
     #[inline(always)]
     pub const fn saturating_mul(self, factor: u64) -> Self {
@@ -73,15 +73,18 @@ impl SubAssign for Tick {
 }
 
 newtype! {
-    /// 以纳秒为单位的时长，占一个 64 位消息字。
+    /// A duration in nanoseconds, occupying one 64-bit message word.
     ///
-    /// 调度预算、周期、已消耗时间和调度域时长统一使用此单位。
-    /// 构造时保留完整数值，范围和最小可用时长由相应接口检查。
-    /// 纳秒是接口单位，实际计时与调度精度仍受硬件计时器频率限制。
+    /// Budgets, periods, CPU time and domain windows share this unit. Construction preserves
+    /// the full value. Each interface checks its own range and minimum duration.
+    ///
+    /// The hardware timer frequency limits scheduling precision even though the ABI uses
+    /// nanoseconds.
     pub struct TimeNs(u64);
 }
 
-/// 约分后的 tick 与纳秒之比。固定频率的调用者可以在编译期构造。
+/// Reduced ratio of ticks to nanoseconds. Callers with a fixed frequency can
+/// construct it at compile time.
 #[derive(Clone, Copy, Debug)]
 pub struct TickRate {
     ticks: Tick,
@@ -89,7 +92,7 @@ pub struct TickRate {
 }
 
 impl TickRate {
-    /// 从计数器频率（Hz）构造换算比例。频率为零时返回 `None`。
+    /// Derive the ratio from a counter frequency in Hz. A zero frequency returns `None`.
     pub const fn new(hz: u32) -> Option<Self> {
         if hz == 0 {
             return None;
@@ -102,7 +105,7 @@ impl TickRate {
         Some(Self { ticks: Tick::from(hz / a), nanos: TimeNs::from(NSEC_PER_SEC / a) })
     }
 
-    /// 纳秒换算为 tick，向下取整。结果超出计数范围时返回 `None`。
+    /// Convert nanoseconds to ticks, rounding down. Return `None` on counter overflow.
     #[inline]
     pub const fn nanos_to_ticks_floor(&self, nanos: TimeNs) -> Option<Tick> {
         match scale(nanos.value(), self.ticks.value(), self.nanos.value(), false) {
@@ -111,7 +114,7 @@ impl TickRate {
         }
     }
 
-    /// 纳秒换算为 tick，向上取整。结果超出计数范围时返回 `None`。
+    /// Convert nanoseconds to ticks, rounding up. Return `None` on counter overflow.
     #[inline]
     pub const fn nanos_to_ticks_ceil(&self, nanos: TimeNs) -> Option<Tick> {
         match scale(nanos.value(), self.ticks.value(), self.nanos.value(), true) {
@@ -120,7 +123,7 @@ impl TickRate {
         }
     }
 
-    /// tick 换算为纳秒，向下取整。结果超出 64 位时返回 `None`。
+    /// Convert ticks to nanoseconds, rounding down. Return `None` on 64-bit overflow.
     #[inline]
     pub const fn ticks_to_nanos_floor(&self, ticks: Tick) -> Option<TimeNs> {
         match scale(ticks.value(), self.nanos.value(), self.ticks.value(), false) {
@@ -129,7 +132,7 @@ impl TickRate {
         }
     }
 
-    /// tick 换算为纳秒，向上取整。结果超出 64 位时返回 `None`。
+    /// Convert ticks to nanoseconds, rounding up. Return `None` on 64-bit overflow.
     #[inline]
     pub const fn ticks_to_nanos_ceil(&self, ticks: Tick) -> Option<TimeNs> {
         match scale(ticks.value(), self.nanos.value(), self.ticks.value(), true) {
@@ -138,7 +141,7 @@ impl TickRate {
         }
     }
 
-    /// tick 换算为纳秒，向下取整。结果超出 64 位时返回 64 位最大值。
+    /// Convert ticks to nanoseconds, rounding down and saturating at the maximum 64-bit value.
     #[inline]
     pub const fn saturating_ticks_to_nanos_floor(&self, ticks: Tick) -> TimeNs {
         match self.ticks_to_nanos_floor(ticks) {
@@ -147,7 +150,7 @@ impl TickRate {
         }
     }
 
-    /// tick 换算为纳秒，向上取整。结果超出 64 位时返回 64 位最大值。
+    /// Convert ticks to nanoseconds, rounding up and saturating at the maximum 64-bit value.
     #[inline]
     pub const fn saturating_ticks_to_nanos_ceil(&self, ticks: Tick) -> TimeNs {
         match self.ticks_to_nanos_ceil(ticks) {
@@ -162,7 +165,8 @@ const fn scale(value: u64, numerator: u64, denominator: u64, ceil: bool) -> Opti
     let (whole, remainder) = if let Some(product) = value.checked_mul(numerator) {
         (0, product)
     } else {
-        // 乘积越界时，先拆出整组。两个倍率均能用 u32 表示，余数乘积一定容得下。
+        // On overflow, extract the full group first. Since both multipliers can be represented in
+        // u32, the product of remainders is guaranteed to fit.
         let Some(whole) = (value / denominator).checked_mul(numerator) else { return None };
         (whole, (value % denominator) * numerator)
     };

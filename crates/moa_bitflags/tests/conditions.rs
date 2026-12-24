@@ -1,4 +1,4 @@
-//! 条件编译、空掩码和宏卫生性的回归测试。
+//! Regression test for conditional compilation, empty mask, and macro hygiene.
 
 #[path = "support/conditions.rs"]
 mod scenarios;

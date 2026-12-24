@@ -1,4 +1,4 @@
-//! 区分上传被拒绝、上传结果未知，以及索引尚未同步。
+//! Distinguish between upload rejected, upload result unknown, and index not yet synchronized.
 
 use std::io::{self, Error, ErrorKind};
 use std::process::{Command, Stdio};
@@ -23,7 +23,7 @@ pub(super) fn is_crates_io(registry: &str) -> bool {
     )
 }
 
-/// 发布前的查询是幂等的，短暂网络错误可重试。
+/// Pre-release queries are idempotent and can be retried in case of transient network errors.
 pub(super) fn already_published(name: &str, version: &str) -> io::Result<bool> {
     for _ in 0..2 {
         match lookup(name, version) {

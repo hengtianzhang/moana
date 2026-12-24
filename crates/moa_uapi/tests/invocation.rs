@@ -1,4 +1,4 @@
-//! 对象调用的公开方法号、对象类型和结果编码测试。
+//! Test of public method numbers, object types, and result codes for object calls.
 
 use core::mem::{align_of, size_of};
 

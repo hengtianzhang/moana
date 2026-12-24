@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核调度状态、统一调度出口与跨队列操作。
+//! Per-core scheduling, dispatch and queue transitions.
 
 use moa_time::Tick;
 
@@ -10,19 +10,19 @@ use crate::config::KernelConfig;
 use crate::kernel::KernelState;
 use crate::object::{Tcb, ThreadState};
 
-/// 本核的调度状态、就绪队列与域时间表。
+/// Per-core queues, domain schedule and CPU time accounting.
 #[derive(Debug)]
 #[repr(C)]
 pub(crate) struct Scheduler {
-    /// 上一次 CPU 时间记账的计数器时刻。
+    /// Last tick charged to the running thread.
     pub(crate) accounted_at: Tick,
-    /// 是否需要重新选择运行线程。
+    /// Whether the scheduler must select a thread again.
     pub(crate) reschedule: bool,
-    /// 各域的就绪队列及其优先级位图。
+    /// Ready queues for each domain and their priority bitmaps.
     pub(crate) ready: ReadyQueues,
-    /// 等待补充 CPU 预算的线程组及到期处理进度。
+    /// Threads waiting for budget and the last tick processed.
     pub(crate) release: ReleaseQueue,
-    /// 调度域轮转表和当前运行窗口。
+    /// Scheduling domain rotation table and current running window.
     pub(crate) domains: DomainSchedule,
 }
 
@@ -37,7 +37,7 @@ impl Scheduler {
         }
     }
 
-    /// 释放队列和域时间表中最近的截止点。
+    /// Return the earlier of the next budget release and the end of the domain window.
     #[inline(always)]
     pub(crate) fn wall_deadline(&self) -> Tick {
         self.domains.deadline.min(self.release.deadline())
@@ -50,30 +50,33 @@ impl Scheduler {
 }
 
 impl KernelState {
-    /// 结算实际运行量，返回下一线程及定时器截止点。
+    /// Charge elapsed CPU time, then select the next thread and timer deadline.
     ///
     /// # Safety
     ///
-    /// 异常入口须保存当前线程，所有调度对象须地址稳定并由本核独占。
+    /// Exception entry must save the current thread. All scheduling objects must have stable
+    /// addresses and be exclusively owned by this core.
     pub(crate) unsafe fn finish_schedule<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
         now: Tick,
     ) -> (*mut Tcb, Tick) {
-        // SAFETY: 先结算本次运行量，再推进队列并选取线程。
+        // SAFETY: First settle the current run count, then advance the queue and select a thread.
         unsafe {
             self.account::<C>(current, now);
             self.schedule_accounted::<C>(current, now)
         }
     }
 
-    /// 已按 `now` 结算运行量后，返回选中的线程及定时器截止点。
+    /// After settling the runtime according to `now`, return the selected thread and timer
+    /// expiration point.
     pub(crate) unsafe fn schedule_accounted<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
         now: Tick,
     ) -> (*mut Tcb, Tick) {
-        // SAFETY: 统一调度出口串行维护运行、释放和域队列。
+        // SAFETY: Unified scheduling export serially maintains execution,
+        // release, and domain queues.
         unsafe {
             if self.sched.domains.deadline != Tick::MAX && now >= self.sched.domains.deadline {
                 self.advance_domain();
@@ -85,7 +88,7 @@ impl KernelState {
             if selected.is_null() {
                 return (selected, self.sched.wall_deadline());
             }
-            // 调度器只选择持有已配置且到期预算的线程。
+            // The scheduler selects only threads that hold a configured and expired budget.
             let sc = (*selected).sc;
             if selected != current && !(*sc).refills.sporadic() {
                 (*sc).refills.unblock(now);
@@ -95,10 +98,13 @@ impl KernelState {
         }
     }
 
-    /// 当前线程能直接继续时，返回其下一个预算、释放或域窗口截止时刻。
+    /// When the current thread can proceed directly, return its next budget, release,
+    /// or domain window deadline.
     ///
     /// # Safety
-    /// 调用方已结算预算，线程、SC 和调度队列必须有效并由本核独占。
+    ///
+    /// The caller has settled the budget. The thread, SC, and scheduling queue must be valid and
+    /// exclusively owned by this core.
     #[inline(always)]
     pub(crate) unsafe fn continuation_deadline(&self, thread: &Tcb) -> Option<Tick> {
         if self.sched.reschedule
@@ -110,12 +116,13 @@ impl KernelState {
         {
             return None;
         }
-        // SAFETY: 调用方保活线程和绑定的 SC，本核独占补充队列。
+        // SAFETY: The caller keeps the thread and its bound SC alive. This core exclusively owns
+        // the refill queue.
         let sc = unsafe { thread.sc.as_ref() }?;
         if !sc.refills.is_configured() {
             return None;
         }
-        // SAFETY: 已核对 SC 的补充队列已配置。
+        // SAFETY: The SC's refill queue is known to be configured.
         let head = unsafe { sc.refills.front() };
         let now = self.sched.accounted_at;
         if head.ready > now {
@@ -125,13 +132,15 @@ impl KernelState {
         (deadline > now).then_some(deadline)
     }
 
-    /// 下一个预算、释放或域窗口截止时刻。无截止点时返回 `Tick::MAX`。
+    /// The next budget, release, or domain window deadline. Returns `Tick::MAX` if
+    /// no deadline is specified.
     ///
     /// # Safety
     ///
-    /// 当前线程及释放队列须由本核独占且链接有效。
+    /// The current thread and release queue must be exclusively owned by this
+    /// core and have valid links.
     pub(crate) unsafe fn next_deadline(&self, current: *mut Tcb) -> Tick {
-        // SAFETY: 调用者保证所有队列和 SC 有效。
+        // SAFETY: The caller guarantees that all queues and SCs are valid.
         unsafe {
             if !current.is_null() {
                 let sc = (*current).sc;
@@ -143,14 +152,17 @@ impl KernelState {
         self.sched.wall_deadline()
     }
 
-    /// 选择最高优先级的有预算线程，返回空指针表示本核应进入 idle。
+    /// Select the thread with the highest priority that has a budget. Return a null pointer to
+    /// indicate this core should enter idle.
     ///
     /// # Safety
     ///
-    /// 当前线程及所有就绪队列、SC 链接必须有效且由本核独占。
-    /// 调用前应完成时间记账并处理已经到期的补充。
+    /// The current thread and all ready queues, SC links must be valid and exclusively owned by
+    /// this core.
+    /// Finish time accounting and process all due refills before calling.
     pub(crate) unsafe fn schedule(&mut self, current: *mut Tcb) -> *mut Tcb {
-        // SAFETY: 调用方保证当前线程和就绪队列有效，队列更新均在本核执行。
+        // SAFETY: The caller guarantees that the current thread and the ready queue are valid, and
+        // all queue updates occur on this core.
         unsafe {
             if !current.is_null() {
                 let thread = current;
@@ -176,42 +188,46 @@ impl KernelState {
         }
     }
 
-    /// 当前域所有就绪线程的优先级是否不高于指定值。
+    /// Return true if no ready thread in the current domain outranks `priority`.
     #[inline(always)]
     pub(crate) fn highest_priority(&self, priority: u8) -> bool {
         self.sched.ready.no_higher_priority(self.sched.domains.current, priority)
     }
 
-    /// 把可运行且具有预算的线程加入本核就绪队列。
+    /// Add runnable and budgeted threads to this core's ready queue.
     ///
     /// # Safety
     ///
-    /// 线程和 SC 必须满足本实例的对象有效性要求，不能正在其他内核或队列上运行。
+    /// Threads and SC must satisfy the object validity requirements of this instance and must not
+    /// be running on another kernel or queue.
     pub(crate) unsafe fn make_ready(&mut self, thread: *mut Tcb) {
-        // SAFETY: 调用方保证线程和 SC 有效，并由本核独占。
+        // SAFETY: The caller guarantees that the thread and SC are valid and
+        // exclusively owned by this core.
         unsafe {
             (*thread).state = ThreadState::Runnable;
             self.enqueue_runnable::<false>(thread);
         }
     }
 
-    /// 把线程插入其所属域的就绪队列尾部。
+    /// Append the thread to its domain's ready queue.
     ///
     /// # Safety
     ///
-    /// 线程及其可达链接必须有效，且由本核独占访问。
+    /// The thread and its reachable links must be valid and exclusively accessed by this core.
     pub(crate) unsafe fn enqueue_ready(&mut self, thread: *mut Tcb) {
         unsafe { self.enqueue::<false>(thread) }
     }
 
-    /// 在活动域首插，其他域仍按 FIFO 尾插。
+    /// On the active domain, insert at the head. Other domains still insert
+    /// at the tail in FIFO order.
     pub(crate) unsafe fn enqueue_front(&mut self, thread: *mut Tcb) {
         unsafe { self.enqueue::<true>(thread) }
     }
 
     #[inline]
     unsafe fn enqueue<const FRONT: bool>(&mut self, thread: *mut Tcb) {
-        // SAFETY: 调用者保证线程与队列链接有效，所有更新在本核独占期间执行。
+        // SAFETY: The caller guarantees that the thread and queue linkage is valid, and all updates
+        // are performed during this core's exclusive period.
         unsafe {
             if (*thread).queued {
                 if (*thread).release_at <= self.sched.release.released_through {
@@ -233,7 +249,8 @@ impl KernelState {
 
     #[inline]
     unsafe fn enqueue_runnable<const FRONT: bool>(&mut self, thread: *mut Tcb) {
-        // SAFETY: 调用者已确认线程可运行，且不在就绪或释放队列中。
+        // SAFETY: Caller has confirmed the thread is runnable and is not in
+        // the ready or released queue.
         unsafe {
             let sc = (*thread).sc;
             if sc.is_null() || !(*sc).refills.is_configured() {
@@ -250,9 +267,10 @@ impl KernelState {
         }
     }
 
-    /// 常数时间移除已排队线程。
+    /// Remove queued threads in constant time.
     pub(crate) unsafe fn dequeue_ready(&mut self, thread: *mut Tcb) {
-        // SAFETY: 调用方保持队列不变量，thread 及双向链接均由本实例独占。
+        // SAFETY: The caller maintains queue invariants, with thread and bidirectional links
+        // exclusively owned by this instance.
         unsafe {
             if !(*thread).queued || (*thread).release_at > self.sched.release.released_through {
                 return;
@@ -261,10 +279,12 @@ impl KernelState {
         }
     }
 
-    /// 摘除线程的调度链接，返回它是否在等待预算补充。
+    /// Remove the thread's scheduling link, and return whether it was waiting
+    /// for budget replenishment.
     #[inline(always)]
     pub(crate) unsafe fn dequeue_scheduled(&mut self, thread: *mut Tcb) -> bool {
-        // SAFETY: 调用方保活线程和队列链接，线程最多属于一个调度队列。
+        // SAFETY: The caller keeps the thread and queue links alive. A thread belongs to at most
+        // one scheduling queue.
         unsafe {
             let pending = (*thread).release_at > self.sched.release.released_through;
             if pending {
@@ -276,7 +296,7 @@ impl KernelState {
         }
     }
 
-    /// 变更线程所属域，并按原来的排队状态重新调度。
+    /// Change the domain of the thread and reschedule it according to its original queuing state.
     #[inline(always)]
     pub(crate) unsafe fn set_thread_domain(
         &mut self,
@@ -284,7 +304,8 @@ impl KernelState {
         thread: *mut Tcb,
         domain: u8,
     ) {
-        // SAFETY: 调用方保证线程和域有效。先从旧域队列摘除，再改域。
+        // SAFETY: The caller guarantees that the thread and domain are valid. First remove the
+        // thread from the old domain queue, then transition the domain.
         unsafe {
             let pending = self.dequeue_scheduled(thread);
             (*thread).domain = domain;
@@ -316,7 +337,8 @@ mod tests {
         let mut first_refills = [Refill::EMPTY; 2];
         let mut second_refills = [Refill::EMPTY; 2];
         let mut kernel = KernelState::test_storage();
-        // SAFETY: 测试对象均在栈上稳定存活，调度器独占所有链接。
+        // SAFETY: All test objects reside on the stack with stable lifetime. The scheduler holds
+        // exclusive access to all links.
         unsafe {
             let mut first_sc = SchedContext::new(first_refills.as_mut_ptr(), 2);
             let mut second_sc = SchedContext::new(second_refills.as_mut_ptr(), 2);
@@ -346,7 +368,7 @@ mod tests {
         let mut current_refills = [Refill::EMPTY; 2];
         let mut target_refills = [Refill::EMPTY; 2];
         let mut kernel = KernelState::test_storage();
-        // SAFETY: 线程、SC 和延期读取链接在检查期间有效。
+        // SAFETY: Threads, SC, and deferred read links are valid during checks.
         unsafe {
             let mut running = SchedContext::new(current_refills.as_mut_ptr(), 2);
             running.refills.configure(Tick::ZERO, Tick::from(10), Tick::ZERO, 2, false, false);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! ASID 池及其登记项。
+//! ASID pool and its entries.
 
 use core::{iter, ptr, slice};
 
@@ -40,16 +40,21 @@ impl AsidPoolCap {
     const CONFIGURED_BIT: u8 = 1 << 6;
 
     /// # Safety
-    /// 物理地址须指向独占且对齐的 ASID 池。
+    ///
+    /// Physical addresses must point to exclusive and aligned ASID pools.
     pub(crate) const unsafe fn new_unregistered(physical: PhysAddr) -> Self {
-        // SAFETY: 调用方保证后备对象有效，ASID 池尚未登记。
+        // SAFETY: The caller guarantees that the backing object is valid and the ASID
+        // pool is not yet registered.
         unsafe { Self::new_with_rights_phys(CapRights::NONE, physical) }
     }
 
     /// # Safety
-    /// 物理地址须指向本核已登记的池，base 须与登记的 ASID 范围一致。
+    ///
+    /// The physical address must point to a pool registered by this core, and the base must match
+    /// the registered ASID range.
     pub(crate) const unsafe fn new_registered(physical: PhysAddr, base: u64) -> Self {
-        // SAFETY: 调用方保证池地址和 ASID 范围已经登记。
+        // SAFETY: The caller guarantees that the pool address and ASID range
+        // have already been registered.
         unsafe { Self::new(CapRights::NONE, Self::CONFIGURED_BIT, physical, base) }
     }
 
@@ -67,7 +72,7 @@ impl AsidPoolCap {
     }
 }
 
-/// ASID 池指针及两级空闲位图。置位表示可分配。
+/// ASID pool pointer and two-level free bitmaps. Set indicates available for allocation.
 #[derive(Debug)]
 #[repr(C)]
 struct AsidPoolEntry {
@@ -102,7 +107,7 @@ impl AsidPoolEntry {
         self.free_groups |= 1 << group;
     }
 
-    /// 分配编号最小的空闲 ASID。
+    /// Allocate the ASID with the smallest available number.
     unsafe fn assign(&mut self, root: *mut u64) -> Option<usize> {
         if self.free_groups == 0 {
             return None;
@@ -111,7 +116,8 @@ impl AsidPoolEntry {
         let bit = self.free_slots[group].trailing_zeros() as usize;
         let offset = group * WORD_BITS + bit;
         self.occupy(group, bit);
-        // SAFETY: 两级位图只标记已登记池中可分配的空闲槽。
+        // SAFETY: The two-level bitmap marks only the free slots in the allocable range of
+        // registered pools.
         unsafe { (*self.pool).roots[offset] = root };
         Some(offset)
     }
@@ -120,7 +126,8 @@ impl AsidPoolEntry {
 const _: () = assert!(size_of::<AsidPool>() as u64 == AsidControlOp::POOL_SIZE);
 const _: () = assert!(WORDS_PER_POOL == u8::BITS as usize);
 
-/// 本核的 ASID 池登记表，启动时按配置的 ASID 位宽分配。
+/// This core's ASID pool registration table is allocated at boot time based on the
+/// configured ASID bit width.
 #[derive(Debug)]
 #[repr(transparent)]
 pub(crate) struct AsidTable(&'static mut [AsidPoolEntry]);
@@ -137,15 +144,20 @@ impl AsidTable {
     }
 
     /// # Safety
-    /// `storage` 须满足 `storage_layout`，并由本核独占、清零且常驻。
+    ///
+    /// `storage` must satisfy `storage_layout`, and be exclusively owned, zeroed, and persistently
+    /// resident by this core.
     #[inline(always)]
     pub(crate) const unsafe fn from_storage<C: KernelConfig>(storage: *mut u8) -> Self {
-        // SAFETY: 调用方提供已清零的存储，表项的池指针和位图均可取零。
+        // SAFETY: The caller provides zeroed storage, and both the table entry pool pointer and
+        // bitmap can be zero.
         Self(unsafe { slice::from_raw_parts_mut(storage.cast(), asid_pool_count::<C>()) })
     }
 
     /// # Safety
-    /// 启动时调用。池的存储已清零，池和根页表由本核保活。
+    ///
+    /// Called during boot. The pool storage is zeroed. This core keeps the pool
+    /// and root page table alive.
     #[moa_sec_macros::init]
     pub(crate) unsafe fn register_initial<C: KernelConfig>(
         &mut self,
@@ -155,7 +167,8 @@ impl AsidTable {
     ) {
         let index = usize::from(asid);
         let offset = index % ROOTS_PER_POOL;
-        // SAFETY: 初始池属于本核，发布登记前先写入根槽。
+        // SAFETY: The initial pool belongs to this core. Before registration, it is
+        // written to the root slot.
         unsafe { (*pool).roots[offset] = root };
         let pool_index = index / ROOTS_PER_POOL;
         let mut entry = AsidPoolEntry::new(pool, const { asid_pool_words::<C>() }, pool_index == 0);
@@ -177,14 +190,16 @@ impl AsidTable {
         Ok((pool_index * ROOTS_PER_POOL) as u64)
     }
 
-    /// 撤销整个池的登记并失效仍在占用的 ASID。
+    /// Deregister the entire pool and invalidate the ASID currently in use.
     ///
     /// # Safety
-    /// `cap` 必须是由本表登记过的能力，仍保活池的存储。
+    ///
+    /// `cap` must be registered in this table and still keep the pool storage alive.
     unsafe fn unregister<C: KernelConfig>(&mut self, cap: &AsidPoolCap) -> bool {
         let base = cap.asid_base::<C>();
         let pool_index = base / ROOTS_PER_POOL;
-        // SAFETY: 能力的 base 由本表登记时写入，对应的表项下标始终有效。
+        // SAFETY: The capability's base is written in when the entry is registered in this table,
+        // and the corresponding table index remains valid.
         let entry = unsafe { self.0.get_unchecked_mut(pool_index) };
         if entry.pool != cap.pool::<C>() {
             return false;
@@ -207,13 +222,15 @@ impl AsidTable {
                     Some((group_base + bit).truncate::<u16>())
                 })
             });
-        // SAFETY: 位图只枚举本核已分配的 ASID，登记在整批失效完成后撤销。
+        // SAFETY: The bitmap lists only ASIDs allocated by this core. Deregister them after the
+        // entire invalidation batch completes.
         unsafe { arch::tlb_invalidate_asids(&mut asids) };
         *entry = AsidPoolEntry::EMPTY;
         true
     }
 
-    /// 查找 ASID 登记的根页表。没有登记时返回空指针。
+    /// Find the root page table registered with the ASID. Return a null pointer
+    /// if no registration exists.
     #[inline]
     pub(crate) fn lookup_root(&self, asid: u16) -> *mut u64 {
         let index = usize::from(asid);
@@ -221,21 +238,24 @@ impl AsidTable {
         if entry.pool.is_null() {
             return ptr::null_mut();
         }
-        // SAFETY: 池登记期间由本核保活，所有根槽在启动或 Retype 时清零。
+        // SAFETY: This core keeps the pool alive during registration. Boot or
+        // Retype zeroed all root slots.
         unsafe { (*entry.pool).roots[index % ROOTS_PER_POOL] }
     }
 
-    /// 从指定池分配 ASID，并登记根页表。
+    /// Allocate an ASID from the specified pool and register the root page table.
     ///
     /// # Safety
-    /// `cap` 必须是由本表登记过的能力，`root` 必须是存活的根页表。
+    ///
+    /// `cap` must be a capability registered by this table, `root` must be a live root page table.
     unsafe fn assign_root<C: KernelConfig>(
         &mut self,
         cap: &AsidPoolCap,
         root: *mut u64,
     ) -> Result<u16> {
         let base = cap.asid_base::<C>();
-        // SAFETY: 能力的 base 由本表登记时写入，对应的表项下标始终有效。
+        // SAFETY: The capability's base is written in when the entry is registered in this table,
+        // and the corresponding table index remains valid.
         let entry = unsafe { self.0.get_unchecked_mut(base / ROOTS_PER_POOL) };
         if entry.pool.is_null() {
             return Err(failed_lookup(0));
@@ -243,13 +263,14 @@ impl AsidTable {
         if entry.pool != cap.pool::<C>() {
             return Err(invalid_cap(0));
         }
-        // SAFETY: 已核对池的身份，位图只标记本池可分配的槽。
+        // SAFETY: Verified the pool identity. The bitmap marks only slots
+        // allocable within this pool.
         let available =
             unsafe { entry.assign(root) }.ok_or(InvocationError::new(ErrorCode::DeleteFirst))?;
         Ok((base + available).truncate())
     }
 
-    /// 移除与给定根页表匹配的登记，返回是否释放了该 ASID。
+    /// Remove an entry matching the given root page table, return whether the ASID was freed.
     pub(super) unsafe fn remove_root(&mut self, asid: u16, root: *mut u64) -> bool {
         let index = usize::from(asid);
         if asid == 0 {
@@ -260,7 +281,8 @@ impl AsidTable {
             return false;
         }
         let offset = index % ROOTS_PER_POOL;
-        // SAFETY: 池已登记且由本核独占，只清理与能力指向同一根表的槽。
+        // SAFETY: The pool is registered and exclusively owned by this core. Only slots pointing to
+        // the same table as the capability are cleaned.
         unsafe {
             let pool = &mut *entry.pool;
             if pool.roots[offset] == root {
@@ -275,13 +297,14 @@ impl AsidTable {
 }
 
 impl KernelState {
-    /// 配置附带的 ASID 池并在原槽发布。
+    /// Configure the attached ASID pool and publish it in the original slot.
     pub(super) unsafe fn configure_asid_pool<C: KernelConfig>(
         &mut self,
         request: &Invocation,
     ) -> Result<()> {
         request.require(0, 1)?;
-        // SAFETY: Retype 已分配对齐的池。未配置时能力没有副本，可原地启用。
+        // SAFETY: Retype the allocated, aligned pool. When not configured, the capability has no
+        // copy and can be enabled in-place.
         unsafe {
             let cap: &AsidPoolCap = request.typed_cap(0)?;
             let base = self.vm.asids.register::<C>(cap)?;
@@ -300,7 +323,7 @@ impl KernelState {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
         request.require(0, 1)?;
-        // SAFETY: 附带槽已校验，分配前检查池身份和 VSpace 状态。
+        // SAFETY: Slot is verified. Before allocation, checks pool identity and VSpace state.
         unsafe {
             let vspace = VSpaceCap::checked_from(request.cap(0)).ok_or(invalid_cap(1))?;
             if vspace.asid() != 0 {
@@ -318,7 +341,8 @@ impl KernelState {
         final_cap: bool,
     ) {
         if final_cap {
-            // SAFETY: 最后一份能力仍保活 ASID 池。实际撤销后须重新选择 TTBR0。
+            // SAFETY: The last capability still keeps the ASID pool alive. Reselect TTBR0 after
+            // actual revocation.
             self.syscall.restore_registers |= unsafe { self.vm.asids.unregister::<C>(cap) };
         }
     }
@@ -342,7 +366,8 @@ mod tests {
                 entry.occupy(0, 1);
             }
             let end = words * WORD_BITS;
-            // SAFETY: 池的所有槽均已初始化，且只由当前测试访问。
+            // SAFETY: All slots in the pool have been initialized, and are accessed exclusively by
+            // the current test.
             unsafe {
                 for offset in usize::from(first_pool) * 2..end {
                     assert_eq!(entry.assign(root), Some(offset));

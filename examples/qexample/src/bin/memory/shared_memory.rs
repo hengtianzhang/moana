@@ -1,8 +1,7 @@
-//! 演示各核将同一段共享 RAM 映射到自己的地址空间。
+//! Exchange values around a ring of cores using shared RAM and SGI 14.
 //!
-//! 每核向下一核写入数据，并用 SGI 通知对方读取。
-//! 启动配置须预留 SGI 14，至少启动两个核，并将交换区放在首个共享内存表项。
-//! 交换区须初始为零。
+//! Each core writes its own slot and signals the next core to read it. Start at least two cores,
+//! reserve SGI 14 and zero the exchange area in the first shared memory region.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -24,18 +23,21 @@ const BADGE: u64 = 1;
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 示例启动配置为各核提供同一段初始为零的共享内存，SGI 14 专用于此交换。
+    // SAFETY: Example startup configuration provides each core with a shared memory segment
+    // initialized to zero, with SGI 14 dedicated exclusively for this exchange.
     unsafe { exchange() };
 }
 
 unsafe fn exchange() {
-    // SAFETY: 根线程独占本核的能力槽和页表。共享协议只经原子字访问共同映射。
+    // SAFETY: The root thread exclusively holds the capability slot and page table for this core.
+    // Shared access is mediated through atomic-word operations on jointly mapped regions.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let cpus = setup.info.cpu_count;
         assert!(cpus >= 2, "shared_memory requires at least two CPUs");
         let cpu = u64::from(setup.info.cpuid);
-        // 每核发给下一核，同时接收上一核写入的数据。
+        // Per-core sends data to the next core, while simultaneously receiving data
+        // written by the previous core.
         let next = (cpu + 1) % cpus;
         let prev = (cpu + cpus - 1) % cpus;
         let region = setup
@@ -116,7 +118,7 @@ unsafe fn exchange() {
         assert_eq!(payload, 0x1000 + prev);
         cap::irq_handler_ack(handler).expect("ack data SGI");
 
-        // 下一轮开始前确保每个接收核都重新使能了中断。
+        // Before the next round begins, ensure that each receiving core has re-enabled interrupts.
         arrive(acknowledged, cpus);
         cap::ipi_signal(send);
         assert_eq!(cap::wait(notification).value(), BADGE);

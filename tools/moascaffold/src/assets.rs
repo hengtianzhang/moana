@@ -1,4 +1,4 @@
-//! 从磁盘或发布包读取生成工程所需的素材。
+//! Read project generation assets from disk or from the published package.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -6,14 +6,14 @@ use std::fs;
 use std::io::{self, Error};
 use std::path::Path;
 
-/// 工程配置与示例源码，以工作区内的文件名索引。
+/// Project configuration and example sources indexed by workspace file name.
 #[derive(Debug)]
 pub struct Assets<'a> {
     files: BTreeMap<Cow<'a, str>, Cow<'a, str>>,
 }
 
 impl<'a> Assets<'a> {
-    /// 使用独立生成器嵌入的素材。
+    /// Use the assets embedded in the standalone generator.
     pub fn embedded(files: &[(&'a str, &'a str)]) -> Self {
         Self {
             files: files
@@ -23,10 +23,12 @@ impl<'a> Assets<'a> {
         }
     }
 
-    /// 读取素材目录及其引用的示例源码。
+    /// Read the asset directory and the example sources it references.
     ///
     /// # Errors
-    /// 文件或目录无法读取，或文件内容不是 UTF-8 时返回错误。
+    ///
+    /// Returns an error when the file or directory cannot be read, or the
+    /// file content is not UTF-8.
     pub fn read(root: &Path) -> io::Result<Self> {
         let mut assets = Self { files: BTreeMap::new() };
         for name in [
@@ -44,7 +46,7 @@ impl<'a> Assets<'a> {
         Ok(assets)
     }
 
-    /// 按文件名字典序遍历素材。
+    /// Visit assets in lexicographic order by file name.
     pub fn files(&self) -> impl Iterator<Item = (&str, &str)> {
         self.files.iter().map(|(name, text)| (name.as_ref(), text.as_ref()))
     }
@@ -66,7 +68,8 @@ impl<'a> Assets<'a> {
                 Some("rs" | "toml" | "txt")
             ) {
                 let name = path.strip_prefix(root).map_err(Error::other)?;
-                // Cargo 打包会跳过子 crate，示例清单在素材目录内使用不同的文件名。
+                // Cargo skips nested crates when packaging, so the example manifests use different
+                // file names in the asset directory.
                 let name = if name.file_name().is_some_and(|file| file == "manifest.toml") {
                     name.with_file_name("Cargo.toml")
                 } else {

@@ -1,7 +1,9 @@
-//! 物理页的映射、地址查询及缓存维护。
+//! Page mapping, address lookup, and cache management for physical pages.
 //!
-//! 缓存维护的 `start`、`end` 是页内字节偏移，表示非空半开区间。
-//! 操作按缓存行执行，端点所在缓存行中的相邻字节也可能受影响。
+//! The `start` and `end` values for cache maintenance are byte offsets within a page, representing
+//! a non-empty half-open interval.
+//! Operations are performed on a cache line basis, and adjacent bytes within the same cache line
+//! containing the endpoint may also be affected.
 
 use moa_uapi::{Cap, CapRights, FrameOp, IpcBuffer, MessageInfo, VSpace};
 pub use moa_uapi::{Frame, PhysAddr, VmAttributes};
@@ -9,19 +11,20 @@ pub use moa_uapi::{Frame, PhysAddr, VmAttributes};
 use super::error::{Result, decode_status};
 use crate::ipc::{self, call0_0, call0_1, call2_4, call3_4};
 
-/// 建立或更新一个物理页映射。
+/// Establish or update a physical page mapping.
 ///
-/// rights 限制读写权限，attr 指定内存类型和执行限制。
+/// Rights limits read/write permissions, attr specifies memory type and execution restrictions.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`FrameOp::Map`]。
+/// See [`FrameOp::Map`].
 ///
 /// # Safety
 ///
-/// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
-/// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
-/// 映射、权限及内存属性的变更不得破坏存活的 Rust 内存、引用和线程执行上下文。
+/// Initialize the caller's TLS and IPC buffer. The TLS pointer and kernel binding must refer to the
+/// same buffer. Keep the buffer readable, writable and exclusively accessible throughout the call.
+/// Avoid conflicting references and aliasing mappings. Changes to mappings, permissions, and memory
+/// attributes must not corrupt live Rust memory, references, or thread execution contexts.
 #[inline]
 pub unsafe fn page_map(
     frame: Cap<Frame>,
@@ -30,130 +33,133 @@ pub unsafe fn page_map(
     rights: CapRights,
     attr: VmAttributes,
 ) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, vspace) };
     let info = MessageInfo::with_caps(FrameOp::Map.value(), 1, 3);
-    // SAFETY: 调用者保证映射操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller ensures the mapping and IPC buffer binding are valid.
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call3_4(frame.erase(), info, vaddr, rights.value(), attr.value()) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 解除本能力记录的映射。
+/// Unmap the mapping of this capability record.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`FrameOp::Unmap`]。
+/// See [`FrameOp::Unmap`].
 ///
 /// # Safety
 ///
-/// `frame` 须指向有效的 `Frame` 能力。
-/// 不得移除当前代码、栈、TLS、IPC buffer 或存活引用所依赖的映射。
+/// `frame` must point to a valid `Frame` capability. Do not remove the mappings currently
+/// referenced by the existing code, stack, TLS, IPC buffer, or live references.
 #[inline]
 pub unsafe fn page_unmap(frame: Cap<Frame>) -> Result<()> {
     let info = MessageInfo::new(FrameOp::Unmap.value(), 0);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    // SAFETY: The caller guarantees that the target supports this ABI operation.
     let (_, info) = unsafe { call0_0(frame.erase(), info) };
     decode_status!(info)
 }
 
-/// 读取物理页的起始地址。
+/// Read the starting address of a physical page.
 ///
-/// 成功值直接取自回复 MR0，不写回 IPC buffer。
+/// The success value is directly read from reply MR0 and is not written back to the IPC buffer.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`FrameOp::GetAddress`]。
+/// See [`FrameOp::GetAddress`].
 ///
 /// # Safety
 ///
-/// `frame` 须指向有效的 `Frame` 能力。
+/// `frame` must point to a valid `Frame` capability.
 #[inline]
 pub unsafe fn page_get_address(frame: Cap<Frame>) -> Result<PhysAddr> {
     let info = MessageInfo::new(FrameOp::GetAddress.value(), 0);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    // SAFETY: The caller guarantees that the target supports this ABI operation.
     let (_, info, mr0) = unsafe { call0_1(frame.erase(), info) };
     decode_status!(info => Ok(PhysAddr::from(mr0)))
 }
 
-/// 将指定页内范围的脏数据写回到一致性点。
+/// Write dirty data within a specified page-range back to a consistency point.
 ///
-/// start、end 为页内字节偏移。
+/// start, end are byte offsets within a page.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`FrameOp::CleanData`]。
+/// See [`FrameOp::CleanData`].
 ///
 /// # Safety
 ///
-/// 同 [`page_map`] 的 TLS 和 IPC buffer 要求。
-/// 调用者须协调其他 CPU 和设备对相关缓存行的访问，维护 Rust 内存与引用不变量。
+/// Same as [`page_map`]'s TLS and IPC buffer requirements.
+/// The caller must coordinate cache line accesses on other CPUs and devices, and maintain Rust
+/// memory and reference invariants.
 #[inline]
 pub unsafe fn page_clean_data(frame: Cap<Frame>, start: u64, end: u64) -> Result<()> {
     let info = MessageInfo::new(FrameOp::CleanData.value(), 2);
-    // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller ensures the cache range and IPC buffer binding are valid.
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(frame.erase(), info, start, end) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 使指定页内范围的数据缓存失效。
+/// Invalidate data cache for a specified page-range.
 ///
-/// start、end 为页内字节偏移。
+/// start, end are byte offsets within a page.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`FrameOp::InvalidateData`]。
+/// See [`FrameOp::InvalidateData`].
 ///
 /// # Safety
 ///
-/// 同 [`page_clean_data`]；丢弃脏数据不得破坏存活的 Rust 值或引用。
+/// Same as [`page_clean_data`]. Discarding dirty data must not corrupt live
+/// Rust values or references.
 #[inline]
 pub unsafe fn page_invalidate_data(frame: Cap<Frame>, start: u64, end: u64) -> Result<()> {
     let info = MessageInfo::new(FrameOp::InvalidateData.value(), 2);
-    // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller ensures the cache range and IPC buffer binding are valid.
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(frame.erase(), info, start, end) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 写回并失效指定页内范围的数据缓存。
+/// Write back and invalidate the specified page-range data cache.
 ///
-/// start、end 为页内字节偏移。
+/// start, end are byte offsets within a page.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`FrameOp::CleanInvalidateData`]。
+/// See [`FrameOp::CleanInvalidateData`].
 ///
 /// # Safety
 ///
-/// 同 [`page_clean_data`]。
+/// Same as [`page_clean_data`].
 #[inline]
 pub unsafe fn page_clean_invalidate_data(frame: Cap<Frame>, start: u64, end: u64) -> Result<()> {
     let info = MessageInfo::new(FrameOp::CleanInvalidateData.value(), 2);
-    // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller ensures the cache range and IPC buffer binding are valid.
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(frame.erase(), info, start, end) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 将数据写到统一点并使对应指令缓存失效。
+/// Write data to a unified point and invalidate the corresponding instruction cache.
 ///
-/// start、end 为页内字节偏移。
+/// start, end are byte offsets within a page.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`FrameOp::UnifyInstruction`]。
+/// See [`FrameOp::UnifyInstruction`].
 ///
 /// # Safety
 ///
-/// 同 [`page_clean_data`]；调用者须同步代码修改与执行，保证取到的指令有效。
+/// Same as [`page_clean_data`]. The caller must synchronize code modifications and execution to
+/// ensure the fetched instructions are valid.
 #[inline]
 pub unsafe fn page_unify_instruction(frame: Cap<Frame>, start: u64, end: u64) -> Result<()> {
     let info = MessageInfo::new(FrameOp::UnifyInstruction.value(), 2);
-    // SAFETY: 调用者保证缓存操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller ensures the cache range and IPC buffer binding are valid.
     let (_, info, mr0, mr1, mr2, mr3) = unsafe { call2_4(frame.erase(), info, start, end) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }

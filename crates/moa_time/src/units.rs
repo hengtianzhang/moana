@@ -1,48 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 时间单位常量与 ns/us/ms/s 换算
+//! Time unit constants and conversions between ns, us, ms, s
 
-/// 一秒包含的毫秒数
+/// Number of milliseconds in a second
 pub const MSEC_PER_SEC: u64 = 1_000;
-/// 一毫秒包含的微秒数
+/// Number of microseconds in one millisecond
 pub const USEC_PER_MSEC: u64 = 1_000;
-/// 一微秒包含的纳秒数
+/// Number of nanoseconds in one microsecond
 pub const NSEC_PER_USEC: u64 = 1_000;
-/// 一毫秒包含的纳秒数
+/// Number of nanoseconds in one millisecond
 pub const NSEC_PER_MSEC: u64 = 1_000_000;
-/// 一秒包含的微秒数
+/// Number of microseconds in a second
 pub const USEC_PER_SEC: u64 = 1_000_000;
-/// 一秒包含的纳秒数
+/// Number of nanoseconds in a second
 pub const NSEC_PER_SEC: u64 = 1_000_000_000;
 
-/// 一天包含的秒数（UTC 历法换算用）。
+/// Number of seconds in a day (for UTC calendar conversion).
 pub const SEC_PER_DAY: u64 = 86_400;
-/// 一小时包含的秒数。
+/// Number of seconds in an hour.
 pub const SEC_PER_HOUR: u64 = 3_600;
-/// 一分钟包含的秒数。
+/// Number of seconds in a minute.
 pub const SEC_PER_MINUTE: u64 = 60;
 
-/// 可用于时间单位换算的无符号整数类型。
+/// An unsigned integer type usable for time unit conversion.
 ///
-/// 已为 `u32`、`u64`、`u128` 与 `usize` 实现，它们都能容纳 [`NSEC_PER_SEC`]。
-/// 更窄的类型无法表示秒与纳秒之间的倍率。该 trait 已封闭。
+/// Implemented for `u32`, `u64`, `u128`, and `usize`. All can hold [`NSEC_PER_SEC`]. A narrower
+/// type cannot represent the ratio between seconds and nanoseconds. The trait is now closed.
 pub const trait TimeUint: [const] sealed::Sealed {}
 
 mod sealed {
-    /// 换算所需的按类型实现；位于私有模块，外部无法命名与调用。
+    /// Conversion requires type-specific implementations. Located in a private module, not nameable
+    /// or callable from outside.
     pub const trait Sealed: Copy {
-        /// 相邻单位（s、ms、us、ns）之间的倍率 10^3。
+        /// Ratio between adjacent units (s, ms, us, ns) is 10^3.
         const THOUSAND: Self;
 
-        /// 跨两级单位的倍率 10^6。
+        /// Scaling factor across two-level units of 10^6.
         const MILLION: Self;
 
-        /// 秒与纳秒之间的倍率 10^9。
+        /// Conversion rate between seconds and nanoseconds is 10^9.
         const BILLION: Self;
 
-        /// 换算到更细单位：饱和乘法。
+        /// Convert to finer units: saturated multiplication.
         fn finer(self, factor: Self) -> Self;
 
-        /// 换算到更粗单位：向下取整的除法。
+        /// Convert to a coarser unit: floor division.
         fn coarser(self, factor: Self) -> Self;
     }
 }
@@ -71,87 +72,89 @@ macro_rules! impl_time_uint {
 
 impl_time_uint!(u32, u64, u128, usize);
 
-// 换算约定：换到更粗单位时向下取整；换到更细单位时结果超出 `T` 则饱和为 `T::MAX`。
-// 超时、延时等时长按饱和处理不会回绕成极短的值，代价只是一次溢出判断。
+// Conversion convention: when converting to a coarser unit, round down. When converting to a finer
+// unit, if the result exceeds `T`, saturate to `T::MAX`.
+// Timeout, delay, etc. durations are saturated rather than wrapping to very short values. The cost
+// is only a single overflow check.
 
-/// 纳秒 → 微秒，向下取整。
+/// Convert nanoseconds to microseconds, rounding down.
 #[must_use]
 #[inline(always)]
 pub const fn nsec_to_usec<T: [const] TimeUint>(ns: T) -> T {
     T::coarser(ns, T::THOUSAND)
 }
 
-/// 纳秒 → 毫秒，向下取整。
+/// Convert nanoseconds to milliseconds, rounding down.
 #[must_use]
 #[inline(always)]
 pub const fn nsec_to_msec<T: [const] TimeUint>(ns: T) -> T {
     T::coarser(ns, T::MILLION)
 }
 
-/// 纳秒 → 秒，向下取整。
+/// Convert nanoseconds to seconds, rounding down.
 #[must_use]
 #[inline(always)]
 pub const fn nsec_to_sec<T: [const] TimeUint>(ns: T) -> T {
     T::coarser(ns, T::BILLION)
 }
 
-/// 微秒 → 纳秒，超出 `T` 时饱和为 `T::MAX`。
+/// Convert microseconds to nanoseconds, saturating at `T::MAX` on overflow.
 #[must_use]
 #[inline(always)]
 pub const fn usec_to_nsec<T: [const] TimeUint>(us: T) -> T {
     T::finer(us, T::THOUSAND)
 }
 
-/// 微秒 → 毫秒，向下取整。
+/// Convert microseconds to milliseconds, rounding down.
 #[must_use]
 #[inline(always)]
 pub const fn usec_to_msec<T: [const] TimeUint>(us: T) -> T {
     T::coarser(us, T::THOUSAND)
 }
 
-/// 微秒 → 秒，向下取整。
+/// Convert microseconds to seconds, rounding down.
 #[must_use]
 #[inline(always)]
 pub const fn usec_to_sec<T: [const] TimeUint>(us: T) -> T {
     T::coarser(us, T::MILLION)
 }
 
-/// 毫秒 → 纳秒，超出 `T` 时饱和为 `T::MAX`。
+/// Convert milliseconds to nanoseconds, saturating at `T::MAX` on overflow.
 #[must_use]
 #[inline(always)]
 pub const fn msec_to_nsec<T: [const] TimeUint>(ms: T) -> T {
     T::finer(ms, T::MILLION)
 }
 
-/// 毫秒 → 微秒，超出 `T` 时饱和为 `T::MAX`。
+/// Convert milliseconds to microseconds, saturating at `T::MAX` on overflow.
 #[must_use]
 #[inline(always)]
 pub const fn msec_to_usec<T: [const] TimeUint>(ms: T) -> T {
     T::finer(ms, T::THOUSAND)
 }
 
-/// 毫秒 → 秒，向下取整。
+/// Convert milliseconds to seconds, rounding down.
 #[must_use]
 #[inline(always)]
 pub const fn msec_to_sec<T: [const] TimeUint>(ms: T) -> T {
     T::coarser(ms, T::THOUSAND)
 }
 
-/// 秒 → 纳秒，超出 `T` 时饱和为 `T::MAX`。
+/// Convert seconds to nanoseconds, saturating at `T::MAX` on overflow.
 #[must_use]
 #[inline(always)]
 pub const fn sec_to_nsec<T: [const] TimeUint>(s: T) -> T {
     T::finer(s, T::BILLION)
 }
 
-/// 秒 → 微秒，超出 `T` 时饱和为 `T::MAX`。
+/// Convert seconds to microseconds, saturating at `T::MAX` on overflow.
 #[must_use]
 #[inline(always)]
 pub const fn sec_to_usec<T: [const] TimeUint>(s: T) -> T {
     T::finer(s, T::MILLION)
 }
 
-/// 秒 → 毫秒，超出 `T` 时饱和为 `T::MAX`。
+/// Convert seconds to milliseconds, saturating at `T::MAX` on overflow.
 #[must_use]
 #[inline(always)]
 pub const fn sec_to_msec<T: [const] TimeUint>(s: T) -> T {

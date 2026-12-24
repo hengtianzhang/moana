@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 能力派生、MDB 链接和槽的渐进删除。
+//! Capability derivation, MDB linking, and progressive slot deletion.
 
 use core::ptr;
 
@@ -18,7 +18,8 @@ use crate::syscall::{InvocationError, Result};
 
 impl KernelState {
     pub(crate) unsafe fn derive_cap(slot: *mut CapabilitySlot, cap: &RawCap) -> Result<RawCap> {
-        // SAFETY: slot 及其 MDB 链接由本核维护，cap 是 slot 的能力或其减权结果。
+        // SAFETY: The slot and its MDB linkage are maintained by this core. The cap is the
+        // capability of the slot or its weight-reduced form.
         unsafe {
             let illegal = InvocationError::new(ErrorCode::IllegalOperation);
             match cap.kind() {
@@ -68,7 +69,8 @@ impl KernelState {
         dest: *mut CapabilitySlot,
         cap: RawCap,
     ) {
-        // SAFETY: dest 是有效空槽且不同于 source，MDB 链由本核独占。
+        // SAFETY: Dest is a valid empty slot different from source, and the MDB chain is
+        // exclusively owned by this core.
         unsafe {
             let old = &(*source).cap;
             let untyped = old.is_kind(CapabilityKind::Untyped);
@@ -101,7 +103,8 @@ impl KernelState {
         dest: *mut CapabilitySlot,
         cap: RawCap,
     ) {
-        // SAFETY: 两个槽有效且不同，dest 为空，source 持有能力及有效 MDB 链接。
+        // SAFETY: Two slots are valid and distinct, destination is empty, source holds a capability
+        // and a valid MDB link.
         unsafe {
             (*dest).cap = cap;
             (*dest).mdb = (*source).mdb;
@@ -119,7 +122,8 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn swap_caps(a: *mut CapabilitySlot, b: *mut CapabilitySlot) {
-        // SAFETY: 两槽均持有能力及有效 MDB 链接，交换后逐项修正地址引用。
+        // SAFETY: Both slots hold a capability and a valid MDB link. After exchange, each address
+        // reference is individually corrected.
         unsafe {
             if a == b {
                 return;
@@ -156,7 +160,7 @@ impl KernelState {
 
     #[inline(always)]
     pub(crate) unsafe fn first_child(slot: *mut CapabilitySlot) -> *mut CapabilitySlot {
-        // SAFETY: slot 持有能力，其 MDB 后继槽有效或为空指针。
+        // SAFETY: Slot holds a capability, its MDB successor slot is valid or is a null pointer.
         unsafe {
             let mdb = &(*slot).mdb;
             let next = mdb.next();
@@ -174,7 +178,7 @@ impl KernelState {
         start: u64,
         bytes: u64,
     ) -> bool {
-        // SAFETY: slot 持有该区间的 Untyped，其 MDB 后继有效或为空。
+        // SAFETY: Slot holds the untyped region, with its MDB successor valid or null.
         unsafe {
             let mdb = &(*slot).mdb;
             let next = mdb.next();
@@ -185,7 +189,7 @@ impl KernelState {
     }
 
     unsafe fn is_parent(parent: *mut CapabilitySlot, child: *mut CapabilitySlot) -> bool {
-        // SAFETY: 两个槽和它们的能力均有效。
+        // SAFETY: Two slots and their capabilities are valid.
         unsafe {
             let a = &(*parent).cap;
             let b = &(*child).cap;
@@ -206,7 +210,7 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn final_cap(slot: *mut CapabilitySlot) -> bool {
-        // SAFETY: 能力副本在 MDB 中保持相邻，前后链接均有效。
+        // SAFETY: Capability copies remain adjacent in MDB, with valid forward and backward links.
         unsafe {
             let cap = &(*slot).cap;
             for neighbour in [(*slot).mdb.prev(), (*slot).mdb.next()] {
@@ -219,7 +223,7 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn empty_slot(slot: *mut CapabilitySlot) {
-        // SAFETY: 对象清理已经完成，只移除有效 MDB 节点。
+        // SAFETY: Object cleanup is complete. Only remove valid MDB nodes.
         unsafe {
             let previous = (*slot).mdb.prev();
             let next = (*slot).mdb.next();
@@ -266,12 +270,13 @@ pub(crate) const fn update_data(cap: &RawCap, data: u64, preserve: bool) -> Resu
             data
         },
         Some(CapabilityKind::CNode) => {
-            // SAFETY: 已匹配 CNode 类型。
+            // SAFETY: CNode type matched.
             return unsafe { CNodeCap::unchecked_from(cap) }.with_guard(CapData::from(data));
         },
         _ => cap.data(),
     };
-    // SAFETY: 已根据能力种类验证新数据，不改变对象地址或权限。
+    // SAFETY: Verified new data according to capability type without altering
+    // object address or permissions.
     Ok(unsafe { cap.with_data(value) })
 }
 
@@ -294,7 +299,8 @@ impl KernelState {
         current: *mut Tcb,
         slot: *mut CapabilitySlot,
     ) -> Result<()> {
-        // SAFETY: slot 与 MDB 有效，渐进清理把剩余工作保存在 zombie 能力中。
+        // SAFETY: Slot and MDB are valid. Progressive cleanup saves remaining work
+        // in the zombie capability.
         unsafe { self.delete_slot_inner::<C>(current, slot, true) }
     }
 
@@ -304,7 +310,8 @@ impl KernelState {
         slot: *mut CapabilitySlot,
         immediate: bool,
     ) -> Result<()> {
-        // SAFETY: 每次降阶后保持 MDB 与 zombie 引用有效；非立即模式不会向下递归。
+        // SAFETY: After each reduction, keep MDB and zombie references valid. Non-immediate mode
+        // does not descend recursively.
         unsafe {
             loop {
                 let mut cap = (*slot).cap;
@@ -325,7 +332,8 @@ impl KernelState {
                     Self::empty_slot(slot);
                     return Ok(());
                 }
-                // 递归删除可能改写同一槽，返回后须与旧能力比较。
+                // Recursively delete may rewrite the same slot. Upon return, must compare with the
+                // original capability.
                 let zombie = cap;
                 let base = zombie.pointer::<C, CapabilitySlot>();
                 let count = zombie.data();
@@ -360,7 +368,8 @@ impl KernelState {
         slot: *mut CapabilitySlot,
         cap: &RawCap,
     ) -> Result<RawCap> {
-        // SAFETY: slot 的能力有效，仅最后一份能力销毁对象和它持有的链接。
+        // SAFETY: The slot's capability is valid. Only the last capability destroys the
+        // object and its held links.
         unsafe {
             let kind = cap.kind();
             if matches!(
@@ -456,7 +465,8 @@ impl KernelState {
     }
 
     unsafe fn ipc_cleanup(cap: &RawCap, queue: *mut WaitQueue) -> RawCap {
-        // SAFETY: 队列位于对象起始处。内部能力继续通过 MDB 保活对象。
+        // SAFETY: The queue starts at the object base. The internal capability keeps the object
+        // alive through the MDB.
         unsafe {
             if (*queue).head.is_null() {
                 RawCap::EMPTY
@@ -484,7 +494,8 @@ mod tests {
 
     #[test]
     fn power_derivations_intersect_rights_and_ignore_cap_data() {
-        // SAFETY: 电源能力没有后备对象，构造参数与根任务的初始能力一致。
+        // SAFETY: Power capabilities have no backing object. The constructor arguments match the
+        // root task's initial capability.
         let root = unsafe { RawCap::new_with_rights(CapabilityKind::PowerControl, CapRights::ALL) };
         for source in 0..=CapRights::ALL.value() {
             let cap = mask_rights(&root, CapRights::from(source));
@@ -501,7 +512,8 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         let mut endpoint = Endpoint::new();
         let mut slots: [CapabilitySlot; 4] = array::from_fn(|_| CapabilitySlot::new(RawCap::EMPTY));
-        // SAFETY: 独占对象和四个槽地址固定，派生过程维护 MDB。
+        // SAFETY: Exclusive objects and four slot addresses are fixed. The
+        // derivation process maintains MDB.
         unsafe {
             let cap = RawCap::new_with_rights_phys(
                 CapabilityKind::Endpoint,
@@ -529,7 +541,8 @@ mod tests {
     #[test]
     fn moving_swapping_and_unlinking_preserve_mdb_flags() {
         let mut endpoint = Endpoint::new();
-        // SAFETY: 端点和槽在派生链操作期间存活且地址稳定。
+        // SAFETY: Endpoints and slots remain alive and their addresses are stable during derived
+        // chain operations.
         unsafe {
             let cap = RawCap::new_with_rights_phys(
                 CapabilityKind::Endpoint,

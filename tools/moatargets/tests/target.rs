@@ -1,4 +1,4 @@
-//! 部署目标目录、核心组和依赖约束。
+//! Deployment target catalog, core groups, and dependency constraints.
 
 use std::collections::BTreeSet;
 
@@ -10,10 +10,11 @@ use moatargets::{
 };
 use toml::Value;
 
-/// A72 目标的核心组，供构造测试目标使用。
+/// Core group for A72 target, for constructing test targets.
 const A72: CoreGroup = TargetId::QemuVirtCortexA72.spec().core_groups[0];
 
-/// 两个核心组：第一组与 A72 相同，第二组启用 CRC 和原子指令。
+/// Two core groups: the first group is identical to A72, the second group enables
+/// CRC and atomic instructions.
 const TWO_GROUPS: &[CoreGroup] = &[A72, CoreGroup {
     model: CpuModel::CortexA76,
     enable: &[Capability::Crc32, Capability::Atomics],
@@ -26,7 +27,7 @@ const MIXED_CPUS: &[Cpu] =
         core_group: 1,
     }];
 
-/// 测试使用的两组异构目标。
+/// Heterogeneous test target with two core groups.
 const fn heterogeneous() -> TargetSpec {
     TargetSpec { core_groups: TWO_GROUPS, cpus: MIXED_CPUS, ..TargetId::QemuVirtCortexA72.spec() }
 }
@@ -311,7 +312,8 @@ fn heterogeneous_target_accepts_valid_cpu_assignments() {
 fn core_group_selections_do_not_leak_between_groups() {
     let info = heterogeneous();
     let [first, second] = TWO_GROUPS else { unreachable!() };
-    // 平台级选择对两组都生效，核心级选择只对本组生效。
+    // Platform-level selections apply to both groups, while core-level selections apply
+    // only to the current group.
     assert!(info.has(*first, Capability::Gicv3));
     assert!(info.has(*second, Capability::Gicv3));
     assert!(!info.has(*first, Capability::Atomics));
@@ -436,7 +438,8 @@ fn runtime_manifests_only_depend_on_runtime_interfaces() {
     let kernel: Value = toml::from_str(include_str!("../../../moana/Cargo.toml")).unwrap();
     let user: Value = toml::from_str(include_str!("../../../moana_std/Cargo.toml")).unwrap();
     for manifest in [&kernel, &user] {
-        // 配置只经由配置 trait 传入，运行库不声明目标 feature，也不依赖目标目录。
+        // Only the configuration trait supplies these settings. The runtime declares no target
+        // features and has no dependency on the target catalog.
         assert!(manifest.get("features").is_none());
         let deps = manifest.get("dependencies").and_then(Value::as_table);
         for forbidden in ["moatargets", "moa_board", "moa_cpumask"] {

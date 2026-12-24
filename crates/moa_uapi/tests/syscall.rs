@@ -1,4 +1,4 @@
-//! 系统调用的公开编号、表示和未知值解码测试。
+//! Test for public syscall numbers, their representation, and decoding of unknown values.
 
 use core::mem::{align_of, size_of};
 

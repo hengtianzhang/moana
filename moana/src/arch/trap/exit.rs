@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 恢复选中线程的硬件现场并返回 EL0。
+//! Restore the hardware context of the selected thread and return to EL0.
 
 use moa_uapi::MessageInfo;
 
@@ -12,7 +12,8 @@ cfg_select! {
     all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
         use super::frame::TrapFrame;
 
-        // 屏障紧跟 ERET，阻断沿异常返回指令之后的顺序推测执行。
+        // The barrier follows ERET and prevents out-of-order speculation execution after an
+        // exception return.
         macro_rules! eret_to_user {
             () => {
                 cfg_select! {
@@ -22,7 +23,8 @@ cfg_select! {
             };
         }
 
-        // x0 至 x5 由各返回入口准备，此处恢复其余通用寄存器。
+        // x0 to x5 are prepared by each return entry. Here, the remaining
+        // general-purpose registers are restored.
         macro_rules! restore_x6_to_x29 {
             () => {
                 r"
@@ -69,7 +71,8 @@ cfg_select! {
         .hidden __return_to_ipc
         .type __return_to_ipc, @function
         __return_to_ipc:
-            // 从 x2 指向的现场恢复 x2 至 x5，x3 为 TTBR0 参数，x4 指向目标线程现场。
+            // Restore registers from the context pointed by x2 to x5, where x3 is the TTBR0
+            // parameter, and x4 points to the target thread's context.
             mov sp, x4
             ldp x30, x9, [sp, #{LR}]
             ldp x10, x11, [sp, #{ELR_EL1}]
@@ -83,7 +86,7 @@ cfg_select! {
             "#,
             restore_x6_to_x29!(),
             r#"
-            // 最后一对消息字通过 TTBR1 读取。ERET 同步新 ASID。
+            // The last pair of message words is fetched via TTBR1. ERET synchronizes the new ASID.
             tbnz x3, #{KEEP_VSPACE_BIT}, 2f
             msr ttbr0_el1, x3
         2:
@@ -113,7 +116,8 @@ unsafe fn prepare_context<C: KernelConfig>(
     ttbr: u64,
 ) -> u64 {
     let context = &mut kernel.context;
-    // SAFETY: 被选中线程独占寄存器现场，返回前恢复本核扩展状态。
+    // SAFETY: The selected thread exclusively accesses the register context, and before returning,
+    // restores this core's extended state.
     unsafe {
         context.fp.restore(thread);
         context.debug.restore(thread);
@@ -130,18 +134,19 @@ unsafe fn prepare_context<C: KernelConfig>(
     }
 }
 
-/// 从已选中线程的完整现场返回 EL0。
+/// Return EL0 from the full context of the selected thread.
 #[inline(always)]
 pub(super) unsafe fn return_to_user<C: KernelConfig>(
     kernel: &mut KernelState,
     thread: *mut Tcb,
     ttbr: u64,
 ) -> ! {
-    // SAFETY: 调用者已选中线程，本核屏蔽异常直至 ERET。
+    // SAFETY: The caller selected the thread. Exceptions stay masked on this core until ERET.
     let ttbr = unsafe { prepare_context::<C>(kernel, thread, ttbr) };
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 被选中线程的返回现场已就绪，本核屏蔽异常直至 ERET。
+            // SAFETY: The return context of the selected thread is ready. This core masks
+            // exceptions until ERET.
             unsafe { __return_to_user(&raw mut (*thread).frame, ttbr) }
         },
         _ => {
@@ -151,8 +156,9 @@ pub(super) unsafe fn return_to_user<C: KernelConfig>(
     }
 }
 
-/// 快速 IPC 交接后返回目标线程。x0、x1 取 badge 和消息头，
-/// x2 至 x5 取自 `registers`，其余现场取自已选中的目标线程。
+/// After fast IPC handoff, return to the target thread. x0, x1 hold badge and message header, x2 to
+/// x5 are loaded from `registers`, and the rest of the context is taken from
+/// the selected target thread.
 #[inline(always)]
 pub(super) unsafe fn return_to_ipc<C: KernelConfig>(
     kernel: &mut KernelState,
@@ -162,11 +168,12 @@ pub(super) unsafe fn return_to_ipc<C: KernelConfig>(
     ttbr: u64,
     registers: *const Tcb,
 ) -> ! {
-    // SAFETY: 调用者已选中线程，本核屏蔽异常直至 ERET。
+    // SAFETY: The caller selected the thread. Exceptions stay masked on this core until ERET.
     let ttbr = unsafe { prepare_context::<C>(kernel, thread, ttbr) };
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 本核已提交 IPC 并选中接收线程，直至 ERET 都屏蔽异常。
+            // SAFETY: This core committed IPC and selected the receiver.
+            // Exceptions stay masked until ERET.
             unsafe {
                 __return_to_ipc(
                     badge,
@@ -184,12 +191,15 @@ pub(super) unsafe fn return_to_ipc<C: KernelConfig>(
     }
 }
 
-/// 返回被打断的同一 EL0 线程，其栈、TLS、异常返回寄存器、调试及 FP 状态仍在硬件中。
+/// Return to the same EL0 thread that was interrupted, with its stack, TLS, exception return
+/// registers, debugging, and FP states still preserved in hardware.
 #[inline(always)]
 pub(super) unsafe fn return_to_current(current: *mut Tcb) -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 调用方保证返回原线程，现场中的通用寄存器包含本次入口的修改。
+            // SAFETY: The caller guarantees returning to the original thread, and the
+            // general-purpose registers in context contain modifications
+            // from the current entry point.
             unsafe {
                 core::arch::asm!(
                     "mov sp, {frame}",
@@ -212,12 +222,13 @@ pub(super) unsafe fn return_to_current(current: *mut Tcb) -> ! {
     }
 }
 
-/// 写回更新过的 SPSR 后，继续当前线程的单步执行。
+/// After writing back the updated SPSR, continue the current thread's single-step execution.
 #[inline(always)]
 pub(super) unsafe fn return_to_stepping_thread(current: *mut Tcb) -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 此次异常仅更新了单步状态，其余用户状态仍保留在硬件中。
+            // SAFETY: This exception only updates the step-state. Other user
+            // states remain in hardware.
             unsafe {
                 let spsr = (*current).frame.user.spsr;
                 core::arch::asm!("msr spsr_el1, {}", in(reg) spsr, options(nostack, preserves_flags));

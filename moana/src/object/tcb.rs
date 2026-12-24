@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 线程控制、寄存器传输及线程内部能力槽的生命周期。
+//! Thread control, register transfer, and lifecycle of capability slots within a thread.
 
 use core::mem::offset_of;
 use core::ops::Range;
@@ -25,25 +25,25 @@ use crate::kernel::{
 use crate::syscall::{Invocation, InvocationError, Result};
 
 repr_enum! {
-    /// 线程的内核执行状态。
+    /// Thread's kernel execution state.
     pub(crate) enum ThreadState: u64, start = 0, step = 1 {
-        /// 可以参与调度，仍须检查 SC 预算。
+        /// Can participate in scheduling, but must still check SC budget.
         Runnable,
-        /// 显式停止或没有可恢复的调用关系。
+        /// Explicit stop or no recoverable call relationship.
         Inactive,
-        /// 阻塞在 Endpoint 的发送队列，等待接收方。
+        /// Blocked on the Endpoint's send queue, waiting for the receiver.
         WaitSend,
-        /// 阻塞在 Endpoint 的接收队列，等待发送方。
+        /// Blocking on the Endpoint's receive queue, waiting for the sender.
         WaitRecv,
-        /// 阻塞在 Notification 的等待队列，等待信号。
+        /// Blocked in the Notification wait queue, waiting for a signal.
         WaitNtfn,
-        /// 请求已交付，等待已建立的 Reply 关系完成。
+        /// Request has been delivered, waiting for the established Reply relationship to complete.
         WaitReply,
     }
 }
 
 repr_enum! {
-    /// TCB 内部能力槽在连续槽数组中的索引。
+    /// Index of the TCB's internal capability slot within a contiguous array of slots.
     pub(crate) enum TcbSlot: usize, start = 0, step = 1 {
         CSpace,
         VSpace,
@@ -54,54 +54,62 @@ repr_enum! {
     }
 }
 
-/// 线程对象，现场和能力直接留在对象内。
+/// Thread object, context, and capability are embedded directly within the object.
 ///
-/// 快速路径只访问实际需要的字段，不把整个现场复制为请求对象。
-/// 原始链接由内核独占维护，对象在删除最后一份能力前必须保持地址稳定。
+/// The fast path accesses only the required fields, avoiding copying the entire context into the
+/// request object.
+/// The original link is exclusively maintained by the kernel, and the object must remain
+/// address-stable until the last capability is deleted.
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct Tcb {
-    // 执行现场。
+    // Execute context.
     pub(crate) frame: TrapFrame,
     pub(crate) fp: *mut FpContext,
     pub(crate) fp_used: bool,
 
-    // 调度和预算。
+    // Scheduling and budgeting.
     pub(crate) state: ThreadState,
     pub(crate) sc: *mut SchedContext,
     pub(crate) priority: u8,
     pub(crate) mcp: u8,
     pub(crate) domain: u8,
-    /// 线程已链接到就绪队列或等待补充的同组线程环。
+    /// The thread belongs to the ready queue or to a ring of threads waiting
+    /// for the same refill time.
     pub(crate) queued: bool,
-    /// 预算释放树的节点高度。零表示本线程不是组首。
+    /// Height of the budget release tree node. Zero indicates that the current
+    /// thread is not the group leader.
     pub(crate) release_height: u8,
     pub(crate) yield_reply: bool,
     pub(crate) ready_links: ThreadLinks,
     pub(crate) release_children: [*mut Self; 2],
-    /// 零表示直接就绪。大于本核已释放时刻表示仍在等待补充。
+    /// Zero means ready immediately. A value beyond this core's release time means the
+    /// thread still awaits a refill.
     pub(crate) release_at: Tick,
     pub(crate) yield_to: *mut SchedContext,
 
-    // IPC 等待和回复。
+    // IPC waiting and replying.
     pub(crate) notification: *mut Notification,
     pub(crate) reply: *mut Reply,
-    /// 当前等待队列。发送线程的指针由 `Endpoint::wait_queue` 从完整端点取得。
+    /// Current wait queue. The pointer to the sending thread is obtained from
+    /// `Endpoint::wait_queue` of the full endpoint.
     pub(crate) wait_queue: *mut WaitQueue,
     pub(crate) wait_links: ThreadLinks,
 
-    // 内部能力槽和 IPC buffer。
+    // Internal capability slot and IPC buffer.
     pub(crate) slots: [CapabilitySlot; TcbSlot::ALL.len()],
-    /// 绑定时计算的内核线性地址，使用前须检查 buffer 槽仍持有相应权限。
+    /// Kernel linear address calculated at binding time. Permission check on the buffer slot must
+    /// be performed prior to usage.
     pub(crate) ipcbuf: *mut IpcBuffer,
 
-    // 阻塞发送与发送队列的 badge 索引。
+    // Block-issued send with badge index of the send queue.
     pub(crate) pending_send: PendingSend,
-    // 同一 badge 的发送者按端点顺序成环，环首同时是按 badge 位查找的树节点。
+    // Senders of the same badge form a ring ordered by endpoint, with the ring head also serving as
+    // a tree node for badge-bit lookup.
     pub(crate) badge_links: ThreadLinks,
     pub(super) badge_children: [*mut Self; 2],
 
-    // 故障和调试。
+    // Failures and debugging.
     pub(crate) fault: FaultState,
     pub(crate) debug: *mut DebugContext,
     pub(crate) pmu: *mut PmuContext,
@@ -111,7 +119,7 @@ pub(crate) struct Tcb {
 }
 
 impl Tcb {
-    /// 构造停止的线程，不授予能力、预算或地址空间。
+    /// Construct a stopped thread without granting capability, budget, or address space.
     pub(crate) const fn new() -> Self {
         Self {
             frame: TrapFrame::EMPTY,
@@ -157,24 +165,26 @@ impl Tcb {
         &self.slots[slot.value()].cap
     }
 
-    /// 根据目标线程的调试状态规范用户现场。
+    /// Specify the user context according to the target thread's debugging state.
     ///
     /// # Safety
-    /// 已绑定的调试上下文须仍然有效，并由本核维护。
+    ///
+    /// The bound debug context must remain valid and be maintained by this core.
     pub(crate) unsafe fn sanitize_context(&mut self) {
-        // SAFETY: 调用方保活调试上下文，空指针表示未绑定。
+        // SAFETY: The caller keeps the debug context alive. A null pointer means no binding.
         let single_step = unsafe { self.debug.as_ref() }.is_some_and(|d| d.step.remaining != 0);
         self.frame.sanitize_spsr(single_step);
         self.cache_progress.cancel_if_redirected(&self.frame);
     }
 
-    /// 读取本核当前 TCB 的指针，空指针表示尚未选中线程。
+    /// Read the pointer to the current TCB of this core. A null pointer indicates that no thread
+    /// has been selected.
     #[inline(always)]
     pub(crate) fn current() -> *mut Self {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 let tcb: *mut Self;
-                // SAFETY: 内核在 EL1 读取本核的线程指针。
+                // SAFETY: The kernel reads the thread pointer for this core at EL1.
                 unsafe {
                     core::arch::asm!(
                         "mrs {}, tpidr_el1",
@@ -188,16 +198,20 @@ impl Tcb {
         }
     }
 
-    /// 设置本核当前 TCB 的指针，传入空指针可清除当前线程。
+    /// Set the pointer to the current TCB for this core. Passing a null pointer
+    /// clears the current thread.
     ///
     /// # Safety
-    /// 调用时须屏蔽异常。选中的 TCB 须由本核独占并保持地址稳定，
-    /// 直到线程再次陷入内核并被换出。返回用户态前须准备好有效的 EL0 现场。
+    ///
+    /// Exceptions must be masked upon entry. The selected TCB must be exclusively held and its
+    /// address must remain stable on this core until the thread re-enters the kernel and is
+    /// context-switched out. A valid EL0 context must be prepared prior to returning to user space.
     #[inline(always)]
     pub(crate) unsafe fn set_current(tcb: *mut Self) {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                // SAFETY: 调用方保证本核独占线程选择及目标 TCB。
+                // SAFETY: The caller guarantees exclusive thread selection and
+                // target TCB for this core.
                 unsafe {
                     core::arch::asm!(
                         "msr tpidr_el1, {}",
@@ -214,23 +228,27 @@ impl Tcb {
     }
 }
 
-/// 指向一个已初始化线程控制块的能力。
+/// A capability pointing to an initialized thread control block.
 pub(crate) type TcbCap = Cap<{ CapabilityKind::Tcb }>;
 
 impl TcbCap {
-    /// 创建控制指定线程的能力。
+    /// Create a capability to control a specified thread.
     ///
     /// # Safety
-    /// 物理地址须指向已初始化且由本核保活的线程控制块。
+    ///
+    /// The physical address must point to an initialized TCB kept alive by this core.
     pub(crate) const unsafe fn new_tcb(physical: PhysAddr) -> Self {
-        // SAFETY: 调用者保证线程控制块已经初始化并由本核持有。
+        // SAFETY: The caller guarantees that the thread control block has been initialized and is
+        // held by this core.
         unsafe { Self::new_with_rights_phys(CapRights::ALL, physical) }
     }
 
     /// # Safety
-    /// 地址须指向对齐、已清零且由本核独占的 TCB 存储。
+    ///
+    /// The address must point to an aligned, zeroed, and exclusively owned
+    /// by this core TCB storage.
     pub(super) const unsafe fn retype<C: KernelConfig>(physical: PhysAddr) -> Self {
-        // SAFETY: Retype 已清零存储，枚举初始化后才发布能力。
+        // SAFETY: Retype zeroed storage. Capability is published after enumeration initialization.
         unsafe {
             let thread = arch::phys_to_virt_ptr::<C, Tcb>(physical);
             (&raw mut (*thread).state).write(ThreadState::Inactive);
@@ -246,13 +264,15 @@ impl TcbCap {
 }
 
 impl KernelState {
-    /// 解除线程绑定，交给能力槽删除流程逐步清空内部槽。
+    /// Unbind the thread, and hand over the capability slot deletion process to gradually
+    /// clear the internal slots.
     pub(crate) unsafe fn finalise_tcb<C: KernelConfig>(
         &mut self,
         current: *mut Tcb,
         cap: &RawCap,
     ) -> RawCap {
-        // SAFETY: 最后一份 TCB 能力仍保活线程及其内部能力槽。
+        // SAFETY: The last TCB capability still keeps the thread and its
+        // internal capability slots alive.
         unsafe {
             let thread = cap.pointer::<C, Tcb>();
             Self::cancel_retype(thread);
@@ -290,7 +310,7 @@ impl KernelState {
     ) -> Result<()> {
         let operation = TcbOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
-        // SAFETY: 分发保证目标为存活 TCB，方法在写入前验证输入。
+        // SAFETY: Guarantees destination is a live TCB. Method validates input before writing.
         unsafe {
             let thread = TcbCap::unchecked_from(&(*request.slot).cap).thread::<C>();
             self.syscall.restore_registers |=
@@ -376,7 +396,8 @@ impl KernelState {
         thread: *mut Tcb,
     ) -> Result<()> {
         request.require(5, 3)?;
-        // SAFETY: 先读取全部参数并验证源能力，再替换挂起线程的内部能力和入口现场。
+        // SAFETY: First, read all parameters and verify the source capability. Then replace the
+        // internal capability and entry context of the suspended thread.
         unsafe {
             if (*thread).state != ThreadState::Inactive {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
@@ -425,7 +446,8 @@ impl KernelState {
         thread: *mut Tcb,
     ) -> Result<()> {
         request.require(1, 1)?;
-        // SAFETY: 分发已解析源槽，内部 CSpace 槽使用单独派生的能力。
+        // SAFETY: Distribute parsed source slots, using a separately derived capability for
+        // internal CSpace slots.
         unsafe {
             let source = request.extra[0];
             let cap = Self::cnode_cap(source, request.word(0))?;
@@ -439,7 +461,7 @@ impl KernelState {
     }
 
     unsafe fn cnode_cap(source: *mut CapabilitySlot, cnode_data: u64) -> Result<RawCap> {
-        // SAFETY: 源槽已经过调用者的 CSpace 查找。
+        // SAFETY: The source slot has been looked up in the caller's CSpace.
         unsafe {
             let cnode = CNodeCap::checked_from(&(*source).cap)
                 .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
@@ -458,7 +480,8 @@ impl KernelState {
         thread: *mut Tcb,
     ) -> Result<()> {
         request.require(0, 1)?;
-        // SAFETY: 分发已解析源槽，派生阶段校验 VSpace 已分配 ASID。
+        // SAFETY: Distribute parsed source slots, during derivation phase validate
+        // VSpace has allocated ASID.
         unsafe {
             let source = request.extra[0];
             let cap = Self::vspace_cap(source)?;
@@ -472,7 +495,7 @@ impl KernelState {
     }
 
     unsafe fn vspace_cap(source: *mut CapabilitySlot) -> Result<RawCap> {
-        // SAFETY: 源槽已经过调用者的 CSpace 查找。
+        // SAFETY: The source slot has been looked up in the caller's CSpace.
         unsafe {
             let cap = &(*source).cap;
             if !cap.is_kind(CapabilityKind::VSpace) {
@@ -490,7 +513,8 @@ impl KernelState {
         cap: &RawCap,
         address: u64,
     ) -> Result<()> {
-        // SAFETY: 目标 TCB 有效，源槽、派生能力和地址已经校验。
+        // SAFETY: Target TCB is valid, source slot, derived capability, and
+        // address have been verified.
         unsafe {
             self.replace_thread_cap::<C>(
                 current,
@@ -514,7 +538,8 @@ impl KernelState {
         if !moa_align::is_aligned(address, IpcBuffer::ALIGN as u64) {
             return Err(InvocationError::new(ErrorCode::AlignmentError));
         }
-        // SAFETY: source 已由分发解析，即便停用缓冲区也要求该附带槽存在。
+        // SAFETY: The source has been parsed by the distributor, and even if the buffer is
+        // disabled, the associated slot must still exist.
         unsafe {
             let Some(frame) = FrameCap::checked_from(&(*source).cap) else {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
@@ -527,7 +552,8 @@ impl KernelState {
     }
 
     unsafe fn fault_endpoint_cap(source: *mut CapabilitySlot) -> Result<RawCap> {
-        // SAFETY: 验证能力类型、权限并派生后才允许进入线程内部槽。
+        // SAFETY: Validation of capability type, permissions, and derivation is required before
+        // entry into the thread's internal slot.
         unsafe {
             let cap = &(*source).cap;
             if cap.is_empty() {
@@ -547,7 +573,8 @@ impl KernelState {
         source: *mut CapabilitySlot,
         cap: &RawCap,
     ) -> Result<()> {
-        // SAFETY: 目标为内部槽；删除旧引用后重新核对源，避免级联删除造成悬空能力。
+        // SAFETY: Target is internal slot. Verify source after removing old reference to prevent
+        // cascading deletion and dangling capability.
         unsafe {
             if !(*destination).cap.is_empty() {
                 self.delete_slot::<C>(current, destination)?;
@@ -568,7 +595,7 @@ impl KernelState {
         if !authority.is_kind(CapabilityKind::Tcb) {
             return Err(InvocationError::argument(ErrorCode::InvalidCapability, 0));
         }
-        // SAFETY: 类型已验证，TCB 能力保活目标对象。
+        // SAFETY: The type is verified. The TCB capability keeps the target object alive.
         let maximum = unsafe { (*authority.pointer::<C, Tcb>()).mcp };
         if value > u64::from(maximum) {
             return Err(InvocationError::range(0, u64::from(maximum)));
@@ -582,7 +609,8 @@ impl KernelState {
         thread: *mut Tcb,
         priority: u8,
     ) {
-        // SAFETY: 必须在改变优先级之前，从使用旧优先级索引的队列摘除。
+        // SAFETY: Must remove from the queue using the old priority index
+        // before changing the priority.
         unsafe {
             let pending = self.dequeue_scheduled(thread);
             let queue = (*thread).wait_queue;
@@ -601,7 +629,7 @@ impl KernelState {
 
     unsafe fn register_range(request: &Invocation, caps: usize) -> Result<Range<u8>> {
         request.require(3, caps)?;
-        // SAFETY: 消息长度涵盖起点和数量。
+        // SAFETY: Message length includes both the start and the count.
         let (start, count) = unsafe { (request.word(1), request.word(2)) };
         if start > UserContext::WORDS {
             return Err(InvocationError::argument(ErrorCode::InvalidArgument, 1));
@@ -620,7 +648,8 @@ impl KernelState {
         thread: *mut Tcb,
         call: bool,
     ) -> Result<()> {
-        // SAFETY: 请求和目标线程由分发入口保活，校验范围时同时验证消息头长度。
+        // SAFETY: Dispatch keeps the request and target thread alive. Check the message header
+        // length when validating the range.
         unsafe {
             let range = Self::register_range(request, 0)?;
             if thread == request.thread {
@@ -629,7 +658,7 @@ impl KernelState {
             if range.is_empty() {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 2));
             }
-            // 单向发送可以挂起目标，只有 Call 才交付读取结果。
+            // A unidirectional send can suspend the target. Only a Call delivers the read result.
             let buffer = if call { Some(request.register_buffer(true)?) } else { None };
             if request.word(0) & ReadRegistersFlags::SUSPEND_SOURCE.value() != 0 {
                 self.syscall.restore_registers = true;
@@ -646,7 +675,8 @@ impl KernelState {
     }
 
     unsafe fn write_registers(&mut self, request: &Invocation, thread: *mut Tcb) -> Result<()> {
-        // SAFETY: 先验证范围、消息长度和线程身份，再访问目标现场及请求数据。
+        // SAFETY: First verify the range, message length, and thread identity, then access the
+        // target context and request data.
         unsafe {
             let range = Self::register_range(request, 0)?;
             let count = range.len();
@@ -674,7 +704,8 @@ impl KernelState {
         request: &Invocation,
         thread: *mut Tcb,
     ) -> Result<()> {
-        // SAFETY: 两个 TCB 均被能力保活。范围经过校验，只在现场不重叠时复制。
+        // SAFETY: Capabilities keep both TCBs alive. The range is valid and copying occurs only
+        // when the contexts do not overlap.
         unsafe {
             let range = Self::register_range(request, 1)?;
             let cap = request.cap(0);
@@ -708,7 +739,7 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn suspend_thread(&mut self, thread: *mut Tcb) {
-        // SAFETY: 先取消 IPC 及调度链接，再发布停止状态。
+        // SAFETY: First disable IPC and scheduling links, then publish the stopped state.
         unsafe {
             let state = (*thread).state;
             if (*thread).fault.is_pending() {
@@ -721,7 +752,8 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn resume_thread(&mut self, current: *mut Tcb, thread: *mut Tcb) {
-        // SAFETY: 不重复重启运行中的线程；取消阻塞后重新执行对应用户指令。
+        // SAFETY: Do not restart running threads. Upon unblocking, reexecute the
+        // corresponding user command.
         unsafe {
             if (*thread).state == ThreadState::Runnable {
                 return;
@@ -737,7 +769,8 @@ impl KernelState {
     }
 }
 
-// 调用者自身的硬件现场被修改，或内部能力替换可能级联删除对象时，需要完整恢复。
+// The caller's hardware context is modified, or an internal capability replacement may cascade the
+// deletion of objects, requiring full context restoration.
 const fn needs_context_restore(operation: TcbOp, current: bool) -> bool {
     match operation {
         TcbOp::Suspend | TcbOp::Resume => current,

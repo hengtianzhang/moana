@@ -1,34 +1,62 @@
-//! `CPU` 能力、勘误和缓解目录；说明保留在源码注释中。
+//! CPU features, errata and mitigations.
+//!
+//! The status field distinguishes implemented features from design requirements. An entry in
+//! this catalog alone does not authorize the build to enable a feature.
+//!
+//! # Hardware checks
+//!
+//! Check each required field on every core that can run the task. For encodings other than
+//! those listed, consult the architecture specification. Advertise an HWCAP bit only after
+//! checking hardware support and enabling the kernel facilities that EL0 needs.
+//!
+//! # Shared register state
+//!
+//! - FP and Advanced SIMD share V0–V31, FPCR and FPSR. Extensions that use only these registers
+//!   reuse the FPSIMD context. Check each extension separately at boot.
+//! - Check SVE before reading `ID_AA64ZFR0_EL1`. Test the specific field even if the base SVE
+//!   version is known. Reuse the task's Z, P and FFR state and choose a fixed vector length
+//!   supported by every eligible core.
+//! - Check SME and access to streaming mode before reading `ID_AA64SMFR0_EL1`. Test each required
+//!   field separately. Reuse the task's streaming mode, streaming vector length and ZA state.
+//!
+//! # Compiler support
+//!
+//! A user-space `cfg` selects a library implementation or an API contract. It does not enable
+//! instruction selection. Check assembly encodings, operands and calling conventions by hand.
+//! For vector code, also check intrinsics, vector lengths and calls across streaming modes.
+//! Keep ordinary kernel code on the soft-float ABI. The kernel must save and restore extended
+//! state itself, regardless of the instruction set enabled for user space.
 
 use crate::catalog::catalog;
 use crate::{Capability, Parameter};
 
-/// 实现状态，不代表硬件是否支持。
+/// Implementation status, independent of hardware support.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Status {
-    /// 已完成实现及相应验证。
+    /// Implemented and verified.
     Implemented,
-    /// 尚未完成实现，不能进入可执行构建计划。
+    /// Implementation incomplete. Exclude this entry from executable build plans.
     Unimplemented,
 }
 
-/// 某一侧的实现和强制修复约束。
+/// Implementation requirements and mandatory fixes for the kernel or user space.
 #[derive(Clone, Copy, Debug)]
 pub struct Implementation {
-    /// 对应 `moana` 或 `moana_std` 配置 trait 中的 `bool` 关联常量名；未实现条目尚不可启用。
+    /// Name of the associated `bool` constant in the `moana` or `moana_std` configuration trait.
+    /// Unimplemented entries cannot be enabled.
     pub constant: Option<&'static str>,
-    /// 必须满足的指令集开关，不能由后续参数覆盖。
+    /// Required instruction set flags. Later arguments must not override them.
     pub target_features: &'static [&'static str],
-    /// 通过 Rust 目标规范启用的 LLVM 后端特性。
+    /// LLVM backend features enabled by the Rust target specification.
     pub target_spec_features: &'static [&'static str],
-    /// 编译目标镜像及其依赖时设置的 Rust `cfg`。
+    /// Rust `cfg` settings used when compiling the target image and its dependencies.
     pub compile_cfgs: &'static [&'static str],
-    /// 最终 `ELF` 必须应用的链接修复。
+    /// Final `ELF` link-time fixups to be applied.
     pub linker_fixes: &'static [&'static str],
 }
 
 impl Implementation {
-    /// 没有配置常量、指令集开关和链接修复的一侧。
+    /// No configuration constants, instruction set flags, or linker fixes.
     pub const NONE: Self = Self {
         constant: None,
         target_features: &[],
@@ -37,30 +65,30 @@ impl Implementation {
         linker_fixes: &[],
     };
 
-    /// 只声明配置常量名的一侧。
+    /// Declare only the name of a configuration constant.
     pub const fn constant(name: &'static str) -> Self {
         Self { constant: Some(name), ..Self::NONE }
     }
 }
 
-/// 能力、勘误或安全缓解的依赖信息。
+/// Dependencies of a capability, erratum, or security mitigation.
 #[derive(Clone, Copy, Debug)]
 pub struct CapabilityDef {
-    /// 稳定的目录标识。
+    /// Stable catalog identifier.
     pub id: &'static str,
-    /// 实现状态。
+    /// Implementation status.
     pub status: Status,
-    /// 必须已选择的前提，不自动增加。
+    /// Prerequisites that must already be selected. The build does not add them automatically.
     pub requires: &'static [Capability],
-    /// 不可同时选择的条目。
+    /// Entries that cannot be selected simultaneously.
     pub conflicts: &'static [Capability],
-    /// 必须提供的参数。
+    /// Parameters that must be provided.
     pub parameters: &'static [Parameter],
-    /// 参数契约尚未确定，必须拒绝构建。
+    /// Reject the build if the parameter contract is unknown.
     pub parameters_pending: bool,
-    /// 内核责任。
+    /// Kernel responsibilities.
     pub kernel: Implementation,
-    /// 用户态责任。
+    /// User-space responsibilities.
     pub user: Implementation,
 }
 
@@ -71,4311 +99,2288 @@ impl CapabilityDef {
 }
 
 catalog! {
-/// 返回能力的构建约束及实现状态。
+/// Return the build constraints and implementation status of the capability.
 pub const fn capability_definition(Capability) -> CapabilityDef;
 
-// hwcap:
 // HWCAP_FP
-//
-// hardware:
-// 所有可运行该用户任务的 CPU 均须支持基础浮点。
-// 检查 ID_AA64PFR0_EL1.FP：0b0000 支持基础浮点，0b0001 还支持半精度，0b1111 表示未实现；
-// 其他编码需核验。
-// 固件须允许内核管理浮点访问；CPU 具备执行单元不代表用户态已获访问权限。
-//
-//
-// compiler:
-// 用户目标 aarch64-unknown-none 已包含基础 FP/NEON 能力及相应调用约定，
-// 本项无需额外追加 target-feature。
-// 内核目标 aarch64-unknown-none-softfloat 使用 softfloat ABI，普通内核代码不依赖 FP/SIMD；
-// 状态存取由专用汇编完成。
-// 当前工具链的 fp-armv8 仅列在 LLVM 特性中，不作为已确认的 rustc target-feature 输出。
-//
-//
-// kernel:
-// 用户 ABI 固定要求基础 FP/ASIMD；内核无条件提供逐核 Rust 初始化检查及共用 FPSIMD 状态管理。
-// 配置用户态浮点访问权限，初始化任务的浮点状态，保存和恢复 V0–V31、FPCR、FPSR。
-// 浮点与 SIMD 共用寄存器状态管理；保证任务切换、抢占及跨核迁移时状态不丢失、不串扰。
-// 可主动保存恢复，也可使用惰性陷入；惰性方案需计入重新启用浮点时的异常处理开销。
-// 状态存储提前准备，切换路径不分配；支持代码、访问授权和状态管理均由内核提供。
-//
-//
-// user:
-// 程序及其依赖采用匹配的目标和浮点 ABI，可通过 f32/f64 等运算使用基础浮点。
-// 无需自行开启硬件，也不负责操作系统任务切换时的浮点状态保存恢复。
-// 基础 FP 是当前 Rust 用户态目标的必选能力。
+// Hardware  ID_AA64PFR0_EL1.FP encodes baseline FP (0b0000), FP with half precision (0b0001)
+//           or no FP (0b1111). Firmware must let the kernel control EL0 access.
+// Compiler  aarch64-unknown-none includes FP and NEON. No extra flag is needed. LLVM lists
+//           fp-armv8, but rustc support for that flag is unconfirmed.
+// Kernel    Check FP and ASIMD on each core at startup. Initialize and preallocate each task's
+//           FPSIMD context so a switch never allocates. Use dedicated assembly to preserve state
+//           across preemption and task switches. Lazy restore would add trap latency.
+// User      Build the program and all dependencies for the same floating-point ABI. The kernel
+//           enables access and preserves registers.
 Fp => CapabilityDef { id: "features.fp", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_ASIMD
-//
-// hardware:
-// 所有可运行该用户任务的 CPU 均须支持基础 Advanced SIMD。
-// 检查 ID_AA64PFR0_EL1.AdvSIMD：0b0000 支持基础 SIMD，0b0001 还支持半精度浮点，0b1111 表示未实现；
-// 其他编码需核验。
-// 固件须允许内核管理 FP/SIMD 访问；编译器允许生成 NEON 指令不代表硬件具备能力或用户态已获访问权限。
-//
-//
-// compiler:
-// 用户目标默认已有 NEON，目标基础要求仍不可禁用；普通内核保持 softfloat，状态存取用专用汇编。
-//
-//
-// kernel:
-// 基础 ASIMD 与 FP 一起由用户 ABI 固定要求，内核共用状态管理，不提供可关闭的配置常量。
-// 配置用户态 FP/SIMD 访问权限，初始化并保存和恢复完整的 V0–V31、FPCR、FPSR。
-// 与 features.fp 共用同一套 FPSIMD 状态管理，不为 SIMD 再维护一份独立寄存器存档。
-// 保证任务切换、抢占及跨核迁移时状态不丢失、不串扰；若使用惰性陷入，
-// 需计入重新启用时的异常处理开销。
-// 状态存储提前准备，切换路径不分配；普通内核保持 softfloat，不允许自动使用 NEON。
-//
-//
-// user:
-// 允许编译器生成基础 NEON 指令，可使用自动向量化、相应 intrinsic 或汇编；
-// 并不保证每段代码都会向量化。
-// 程序及其依赖遵守匹配的目标和 ABI，无需自行开启硬件，也不负责操作系统任务切换时的寄存器保存恢复。
-// 基础 ASIMD 是当前 Rust 用户态目标的必选能力。额外指令扩展须分别满足条件。
+// Hardware  ID_AA64PFR0_EL1.AdvSIMD encodes baseline SIMD (0b0000), SIMD with half precision
+//           (0b0001) or no SIMD (0b1111). Firmware must allow kernel control of EL0 access.
+// Compiler  The user ABI requires NEON. The kernel uses aarch64-unknown-none-softfloat.
+// Kernel    Use the same per-task context as HWCAP_FP. Both features are mandatory.
+// User      The compiler may vectorize code or emit NEON instructions for intrinsics. Check
+//           optional extensions independently before using them.
 Asimd => CapabilityDef { id: "features.asimd", status: Status::Implemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_EVTSTRM
-//
-// hardware:
-// 所有可运行相关用户任务的 CPU 均须具备可用的通用计时器事件生成功能，
-// 计数器频率须与平台实际配置一致。
-// 固件须允许内核配置 CNTKCTL_EL1，并允许用户 WFE 按预期执行；不能仅凭 CPU 型号认定事件流已可用。
-// 事件流由计数器指定位的跳变产生，频率受计数器频率和可选分频限制；
-// 使用 EVNTIS 扩展选择范围时还须核验 ECV 支持。
-//
-//
-// compiler:
-// 事件流是计时器运行配置，不是新增指令集；内核和用户侧均无需本项专用的 target-feature。
-// WFE 属于基础 AArch64 指令，可通过汇编或对应封装使用；只有执行 WFE 并不会自动配置周期性事件流。
-// WFET/WFIT 对应独立的 WFxT 扩展，不作为本项的编译参数或必需依赖。
-//
-//
-// kernel:
-// 在每个 CPU 启动时核验计时器频率和访问条件，配置 CNTKCTL_EL1 的 EVNTI、EVNTDIR、EVNTEN，
-// 按硬件能力处理 EVNTIS。
-// 本项沿用 HWCAP_EVTSTRM 的含义：按实际计数器频率选择分频，形成约 10 kHz 的事件流；
-// 只启用任意频率事件不等于满足该通告。
-// 允许 EL0 使用 WFE，保留计时器和计数器的其他访问控制；
-// CPU 上线或从丢失寄存器状态的休眠中恢复时重新建立配置。
-// 通告能力前须确保相关 CPU 配置一致并验证事件等待行为；不需要每任务的事件流寄存器存档。
-// 周期性事件可减少 WFE 等待时间，也会增加等待循环重试及功耗；频率选择须评估这两方面的成本。
-//
-//
-// user:
-// 可在等待循环中使用 WFE，由事件流提供周期性的再次检查机会；无需自行配置计时器或开启硬件功能。
-// WFE 可能提前返回或被其他事件唤醒，每次返回后仍须重新检查等待条件，并使用正确的原子操作和内存序。
-// 事件周期不提供精确超时或硬实时保证；不依赖该事件流的等待方式无需启用本项。
+// Hardware  All CPUs capable of running user tasks must support available generic timer event
+//           generation functionality, and the counter frequency must match the actual platform
+//           configuration. Firmware must let the kernel configure CNTKCTL_EL1 and allow WFE to work
+//           as expected in user space. The CPU model alone cannot establish event stream
+//           availability. The event stream is generated by counter-triggered edge transitions, with
+//           frequency limited by counter frequency and optional divide-down. When using EVNTIS
+//           extension to select range, ECV support must also be verified.
+// Compiler  The event stream is a timer configuration, not a new instruction set. Neither the
+//           kernel nor user space requires a dedicated target-feature for this. WFE is a
+//           fundamental AArch64 instruction, usable via assembly or corresponding wrapper
+//           functions. Executing WFE alone does not automatically configure periodic event streams.
+//           WFET/WFIT maps to separate WFxT extensions and is not included as a compilation option
+//           or required dependency.
+// Kernel    On each CPU startup, verify the timer frequency and access conditions, configure the
+//           EVNTI, EVNTDIR, and EVNTEN bits in CNTKCTL_EL1, and handle EVNTIS according to hardware
+//           capability. This follows the meaning of HWCAP_EVTSTRM: select a divide factor based on
+//           the actual counter frequency to generate an event stream at approximately 10 kHz.
+//           Enabling events at any frequency does not constitute satisfying this advertise. Allow
+//           EL0 to use WFE, retain other access controls for timers and counters. Reconfigure upon
+//           CPU online or recovery from sleep with lost register state. Before advertising
+//           capability, ensure consistent CPU configurations and verify event waiting behavior. No
+//           per-task event stream register archiving is required. Periodic events can reduce WFE
+//           wait time but also increase wait loop retries and power consumption. Frequency
+//           selection must evaluate the costs of both aspects.
+// User      WFE can be used in a wait loop, providing periodic recheck opportunities via the event
+//           stream. No need to manually configure timers or enable hardware features. WFE may
+//           return prematurely or be woken by other events. Upon each return, the waiting condition
+//           must be rechecked, and the correct atomic operations and memory ordering must be used.
+//           The event cycle does not provide precise timeouts or hard real-time guarantees. Waiting
+//           mechanisms not dependent on this event stream do not require enabling this feature.
 Evtstrm => CapabilityDef { id: "features.evtstrm", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_AES
-//
-// hardware:
-// 所有可运行该用户任务的 CPU 均须支持所使用的 AES 指令。
-// 检查 ID_AA64ISAR0_EL1.AES：0b0000 表示未实现，0b0001 支持 AES，0b0010 还支持 PMULL；
-// 其他编码需核验。
-// AES 指令使用 SIMD 寄存器，需要基础 SIMD 能力和有效的 FP/SIMD 访问权限；
-// HWCAP_AES 本身不承诺 PMULL。
-//
-//
-// compiler:
-// codegen.aes 的开关覆盖 AES 与 PMULL，故编译策略要求两项能力；这不改变两项 HWCAP 的独立含义。
-// 受控汇编只能使用已选能力的指令，须限制函数/汇编文件的 ISA；
-// 仅设置能力 cfg 不会使编译器认识新指令。
-//
-//
-// kernel:
-// 目标通过 CPU_CAP.has_aes 选择该能力。内核逐核校验，能力缺失时停止启动。
-// 沿用 FP/ASIMD 的 V0–V31、FPCR、FPSR 状态管理，保证任务切换、抢占及跨核迁移时状态隔离。
-// AES 没有独立的任务寄存器存档，也无需单独的 AES 使能寄存器；不向普通 softfloat 内核代码追加 +aes。
-// 状态存储提前准备，切换路径不分配；采用惰性 FPSIMD 管理时，首次使用路径的异常处理开销仍需计入。
-//
-//
-// user:
-// 通过密码库、AES intrinsic 或汇编组织轮运算、密钥扩展和工作模式；
-// 开启指令特性不会自动把普通软件算法替换成硬件 AES。
-// 用户态通过 HWCAP_AES 选择指令路径，运行线程须绑定 FP 上下文。
-// 算法实现仍须用已知答案测试核验正确性，并评估具体负载的吞吐和延迟；
-// 硬件指令支持不等于完整算法已正确实现。
+// Hardware  All CPUs capable of running the user task must support the AES instructions used. Check
+//           ID_AA64ISAR0_EL1.AES: 0b0000 indicates not implemented, 0b0001 indicates AES support,
+//           0b0010 indicates additional PMULL support. Other encodings require verification. AES
+//           instructions use SIMD registers and require basic SIMD capability along with valid
+//           FP/SIMD access privileges. HWCAP_AES does not guarantee PMULL.
+// Compiler  The codegen.aes switch overrides both AES and PMULL, thus the compilation strategy
+//           requires both capabilities. This does not alter the independent meanings of the two
+//           HWCAP flags. Controlled assembly can only use instructions from selected capabilities.
+//           The ISA must be restricted for functions/assembly files. Merely setting a capability
+//           cfg does not inform the compiler of new instructions.
+// Kernel    The target selects this capability via CPU_CAP.has_aes. The kernel performs per-core
+//           validation, and halts boot if the capability is missing. Reuse the V0–V31, FPCR, FPSR
+//           state management from FP/ASIMD to ensure state isolation during task switching,
+//           preemption, and across-core migration. AES requires neither separate per-task register
+//           state nor a dedicated enable register. Ordinary softfloat kernel code does not need
+//           +aes. State storage is prepped, path switching avoids allocation. When lazy FPSIMD
+//           management is used, the exception handling overhead for the first use of a path must
+//           still be accounted for.
+// User      Organize round function, key expansion, and operation modes using the crypto library,
+//           AES intrinsics, or assembly. Enabling instruction sets does not automatically replace
+//           software algorithms with hardware AES. User space selects instruction paths via
+//           HWCAP_AES, and the running thread must be bound to an FP context. The algorithm
+//           implementation still requires validation against known answers to verify correctness
+//           and evaluate throughput and latency under specific workloads. Hardware instruction
+//           support does not imply that the full algorithm has been correctly implemented.
 Aes => CapabilityDef { id: "features.aes", status: Status::Implemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_PMULL
-//
-// hardware:
-// 所有可运行该用户任务的 CPU 均须支持 PMULL/PMULL2 的 64 位多项式操作数形式。
-// 检查 ID_AA64ISAR0_EL1.AES：0b0010 表示支持 AES 和 PMULL，0b0001 只有 AES，0b0000 两者均未实现；
-// 其他编码需核验。
-// 基础 NEON 的 8 位多项式乘法不能证明本项的 64 位形式可用；本项使用 SIMD 寄存器，
-// 需满足 FP/SIMD 访问条件。
-// HWCAP_PMULL 与 HWCAP_AES 分别描述多项式乘法和 AES 指令能力，编译器共用开关不改变这一区别。
-//
-//
-// compiler:
-// codegen.aes 的开关覆盖 AES 与 PMULL，故编译策略要求两项能力；这不改变两项 HWCAP 的独立含义。
-// 受控汇编只能使用已选能力的指令，须限制函数/汇编文件的 ISA；
-// 仅设置能力 cfg 不会使编译器认识新指令。
-//
-//
-// kernel:
-// 目标通过 CPU_CAP.has_pmull 选择该能力。内核逐核校验，能力缺失时停止启动。
-// 沿用 FP/ASIMD 的 V0–V31、FPCR、FPSR 状态管理，保证任务切换、抢占及跨核迁移时状态隔离。
-// PMULL 没有独立的任务寄存器存档，也无需单独的 PMULL 使能寄存器；
-// 不向普通 softfloat 内核代码追加 +aes。
-// 状态存储提前准备，切换路径不分配；采用惰性 FPSIMD 管理时，首次使用路径的异常处理开销仍需计入。
-//
-//
-// user:
-// 通过密码库、多项式乘法 intrinsic 或汇编使用 PMULL/PMULL2；
-// 完整的 GHASH 等算法还需软件组织分块运算与多项式约简。
-// 普通整数乘法不是无进位乘法；开启该编译特性不会自动把任意软件算法替换成 PMULL，
-// 也不会自动完成 AES 加解密。
-// 用户态通过 HWCAP_PMULL 选择指令路径，运行线程须绑定 FP 上下文。
-// 算法实现须用已知答案测试核验正确性，并测量具体负载的吞吐和延迟；指令可用不代表完整算法已验证。
+// Hardware  All CPUs capable of running the user task must support the 64-bit polynomial operand
+//           form of PMULL/PMULL2. Check ID_AA64ISAR0_EL1.AES: 0b0010 indicates support for AES and
+//           PMULL, 0b0001 indicates only AES, 0b0000 indicates neither. Other encodings require
+//           verification. The 8-bit polynomial multiplication of NEON cannot prove the 64-bit form
+//           is usable. This implementation uses SIMD registers and requires FP/SIMD access
+//           conditions. HWCAP_PMULL and HWCAP_AES respectively indicate polynomial multiplication
+//           and AES instruction capabilities. The compiler's shared switch does not alter this
+//           distinction.
+// Compiler  The codegen.aes switch overrides both AES and PMULL, thus the compilation strategy
+//           requires both capabilities. This does not alter the independent meanings of the two
+//           HWCAP flags. Controlled assembly can only use instructions from selected capabilities.
+//           The ISA must be restricted for functions/assembly files. Merely setting a capability
+//           cfg does not inform the compiler of new instructions.
+// Kernel    The target selects this capability via CPU_CAP.has_pmull. The kernel performs per-core
+//           validation, and halts boot if the capability is missing. Reuse the V0–V31, FPCR, FPSR
+//           state management from FP/ASIMD to ensure state isolation during task switching,
+//           preemption, and across-core migration. PMULL has no dedicated task register archiving,
+//           nor does it require a separate PMULL enable register. No additional +aes is needed in
+//           the regular softfloat kernel code. State storage is prepped, path switching avoids
+//           allocation. When lazy FPSIMD management is used, the exception handling overhead for
+//           the first use of a path must still be accounted for.
+// User      Use the crypto library, polynomial multiplication intrinsics, or assembly with
+//           PMULL/PMULL2. Full GHASH algorithm requires software-based block processing and
+//           polynomial reduction. Ordinary integer multiplication is not carry-less multiplication.
+//           Enabling this compile feature does not automatically replace any software algorithm
+//           with PMULL, nor does it automatically perform AES encryption or decryption. User space
+//           selects instruction paths via HWCAP_PMULL, and running threads must be bound to FP
+//           context. The algorithm implementation must be verified for correctness using known
+//           answers, and throughput and latency under specific workloads must be measured. The
+//           availability of instructions does not imply complete algorithm validation.
 Pmull => CapabilityDef { id: "features.pmull", status: Status::Implemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_SHA1
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.SHA1 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 目标通过 CPU_CAP.has_sha1 选择该能力。内核逐核校验，能力缺失时停止启动。
-// 复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 用 SHA1C/SHA1P/SHA1M、SHA1H 及消息扩展指令实现 SHA-1 压缩轮；填充、
-// 分块和完整摘要流程仍由软件完成。
+// Hardware  ID_AA64ISAR0_EL1.SHA1 is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// Kernel    The target selects this capability via CPU_CAP.has_sha1. The kernel performs per-core
+//           validation, and boot stops if the capability is missing. Reuse FPSIMD's V0–V31,
+//           FPCR/FPSR save and restore.
+// User      Implement SHA-1 compression rounds using SHA1C/SHA1P/SHA1M, SHA1H, and message
+//           extension instructions. Padding, block processing, and final digest computation remain
+//           handled in software.
 Sha1 => CapabilityDef { id: "features.sha1", status: Status::Implemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_SHA2
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.SHA2 为 0b0001/0b0010；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 目标通过 CPU_CAP.has_sha2 选择该能力。内核逐核校验，能力缺失时停止启动。
-// 复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 用 SHA256H/SHA256H2、SHA256SU0/SHA256SU1 实现 SHA-256 压缩及消息扩展；
-// 输入分块与完整摘要流程仍由软件完成。
+// Hardware  ID_AA64ISAR0_EL1.SHA2 shall be 0b0001 or 0b0010. Enable FP/ASIMD access and preserve
+//           FPSIMD state on task switches.
+// Kernel    The target selects this capability via CPU_CAP.has_sha2. The kernel performs per-core
+//           validation, and boot stops if the capability is missing. Reuse FPSIMD's V0–V31,
+//           FPCR/FPSR save and restore.
+// User      Implement SHA-256 compression and message expansion using SHA256H/SHA256H2,
+//           SHA256SU0/SHA256SU1. Input block processing and full digest computation remain handled
+//           in software.
 Sha2 => CapabilityDef { id: "features.sha2", status: Status::Implemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_CRC32
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.CRC32 为 0b0001；其他编码须按规范确认。
-//
-//
-// kernel:
-// 无需新增任务状态；启动时核验 CRC32 字段后才能进入按 +crc 编译的路径。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 CRC32/CRC32C 的字节、半字、字和双字更新指令；初值、最终异或和分块规则由协议实现决定。
+// Hardware  ID_AA64ISAR0_EL1.CRC32 is 0b0001.
+// Kernel    No new task state required. Entry to the +crc compilation path occurs only after CRC32
+//           field validation at startup.
+// User      Byte, half-word, word, and double-word update instructions using CRC32/CRC32C. Initial
+//           value, final XOR, and block rules are determined by the protocol implementation.
 Crc32 => CapabilityDef { id: "features.crc32", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CRC32"), user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_ATOMICS
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.Atomic 为 0b0010/0b0011；其他编码须按规范确认。
-//
-//
-// kernel:
-// 无需新增任务寄存器；在运行可能包含 LSE 的原子代码前核验硬件，并审查共享内存类型、对齐及原子宽度。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 通过原子 API 或经验证的 LSE 汇编实现同步，正确选择 acquire/release 等内存序；LSE 不替代锁协议，
-// 也不保证无争用。
+// Hardware  ID_AA64ISAR0_EL1.Atomic is 0b0010 or 0b0011.
+// Kernel    No need to add new task registers. Verify hardware support for LSE before running
+//           atomic code, and inspect shared memory types, alignment, and atomic width.
+// User      Achieve synchronization via atomic APIs or verified LSE assembly, correctly selecting
+//           acquire/release memory orders. LSE does not replace locking protocols and does not
+//           guarantee contention-free operation.
 Atomics => CapabilityDef { id: "features.atomics", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ATOMICS"), user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_FPHP
-//
-// hardware:
-// 启动时逐核核验 ID_AA64PFR0_EL1.FP == 0b0001。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 使用 CPU_CAP.has_fphp 校验硬件，根任务启动信息通过 HWCAP_FPHP 通告。
-// 线程复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复。普通内核代码保持 softfloat。
-//
-//
-// user:
-// 使用标量半精度浮点运算；核对舍入、非正规数和异常行为，不能把基础 FP 支持当成 FP16 运算支持。
+// Hardware  Verify per-core that ID_AA64PFR0_EL1.FP == 0b0001 at boot time. Enable FP/ASIMD access
+//           and preserve FPSIMD state on task switches.
+// Kernel    Verify hardware using CPU_CAP.has_fphp. The root task advertises startup information
+//           via HWCAP_FPHP. Thread reuse of FPSIMD V0–V31, FPCR/FPSR save and restore. Regular
+//           kernel code retains softfloat.
+// User      Use scalar half-precision floating-point operations. Verify rounding, denormal numbers,
+//           and exception behavior. Do not assume that basic FP support implies FP16 operation
+//           support.
 Fphp => CapabilityDef { id: "features.fphp", status: Status::Implemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_ASIMDHP
-//
-// hardware:
-// 启动时逐核核验 ID_AA64PFR0_EL1.AdvSIMD == 0b0001。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 使用 CPU_CAP.has_asimdhp 校验硬件，根任务启动信息通过 HWCAP_ASIMDHP 通告。
-// 线程复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复。普通内核代码保持 softfloat。
-//
-//
-// user:
-// 使用半精度浮点向量运算；每个 lane 的精度、舍入及异常行为遵循 FP16 指令定义。
+// Hardware  Verify per-core that ID_AA64PFR0_EL1.AdvSIMD == 0b0001 at boot time. Enable FP/ASIMD
+//           access and preserve FPSIMD state on task switches.
+// Kernel    Check hardware using CPU_CAP.has_asimdhp. The root task startup information is
+//           advertised via HWCAP_ASIMDHP. Thread reuse of FPSIMD V0–V31, FPCR/FPSR save and
+//           restore. Regular kernel code retains softfloat.
+// User      Use half-precision floating-point vector operations. Each lane's precision, rounding,
+//           and exception behavior conforms to the FP16 instruction definition.
 Asimdhp => CapabilityDef { id: "features.asimdhp", status: Status::Implemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_ASIMDRDM
-//
-// hardware:
-// 启动时逐核核验 ID_AA64ISAR0_EL1.RDM == 0b0001。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 使用 CPU_CAP.has_asimdrdm 校验硬件，根任务启动信息通过 HWCAP_ASIMDRDM 通告。
-// 线程复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复。普通内核代码保持 softfloat。
-//
-//
-// user:
-// 使用 SQRDMLAH/SQRDMLSH 等舍入、饱和倍乘累加指令；检查定点数缩放、饱和边界和 FPSR.QC 状态。
+// Hardware  Verify per-core that ID_AA64ISAR0_EL1.RDM == 0b0001 during startup. Enable FP/ASIMD
+//           access and preserve FPSIMD state on task switches.
+// Kernel    Check hardware using CPU_CAP.has_asimdrdm. The root task's startup information is
+//           advertised via HWCAP_ASIMDRDM. Thread reuse of FPSIMD V0–V31, FPCR/FPSR save and
+//           restore. Regular kernel code retains softfloat.
+// User      Use SQRDMLAH/SQRDMLSH-style round-and-saturate multiply-accumulate instructions. Verify
+//           fixed-point scaling, saturation boundaries, and FPSR.QC state.
 Asimdrdm => CapabilityDef { id: "features.asimdrdm", status: Status::Implemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_JSCVT
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.JSCVT 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 通过 FJCVTZS 实现规定的浮点到整数转换语义；它用于特定 JavaScript 数值转换规则，
-// 不替代所有普通浮点转换。
+// Hardware  ID_AA64ISAR1_EL1.JSCVT is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// User      Implement the specified floating-point to integer conversion semantics via FJCVTZS. It
+//           serves specific JavaScript numeric conversion rules and does not replace all general
+//           floating-point conversions.
 Jscvt => CapabilityDef { id: "features.jscvt", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_JSCVT"), user: Implementation::constant("FPSIMD_JSCVT") },
 
-// hwcap:
 // HWCAP_FCMA
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.FCMA 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 用 FCMLA/FCADD 等指令实现复数乘加和加法；软件明确实部、虚部排列和旋转参数。
+// Hardware  ID_AA64ISAR1_EL1.FCMA is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// User      Implement complex multiply-accumulate and add operations using FCMLA/FCADD
+//           instructions. Software manages real/imaginary part ordering and rotation parameters.
 Fcma => CapabilityDef { id: "features.fcma", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FCMA"), user: Implementation::constant("FPSIMD_FCMA") },
 
-// hwcap:
 // HWCAP_LRCPC
-//
-// hardware:
-// 启动时逐核核验 ID_AA64ISAR1_EL1.LRCPC，等级 1、2 和 3 均支持 LDAPR。
-//
-//
-// kernel:
-// 使用 CPU_CAP.has_lrcpc 校验硬件，根任务启动信息通过 HWCAP_LRCPC 通告。
-//
-//
-// user:
-// 使用 RCpc acquire load 时遵守其传播与排序语义；不能把任意 RCsc 序列机械替换为更弱的序列。
+// Hardware  During boot, verify per-core ID_AA64ISAR1_EL1.LRCPC. Level 1, 2, and 3 all support
+//           LDAPR.
+// Kernel    Verify hardware using CPU_CAP.has_lrcpc. The root task's startup information is
+//           advertised via HWCAP_LRCPC.
+// User      When using RCpc acquire load, adhere to its propagation and ordering semantics.
+//           Arbitrary RCsc sequences cannot be mechanically replaced with weaker sequences.
 Lrcpc => CapabilityDef { id: "features.lrcpc", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_DCPOP
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.DPB 为 0b0001/0b0010；其他编码须按规范确认。
-//
-//
-// kernel:
-// 启动时核验 CPU_CAP.has_dcpop，设置 SCTLR_EL1.UCI 以允许用户执行 DC CVAP，
-// 通过根任务启动信息通告 HWCAP_DCPOP。
-//
-//
-// user:
-// 用户自行核验 HWCAP_DCPOP，对已映射的地址执行 DC CVAP 并使用完成屏障。
-// 物理区域的持久化范围由平台决定。
+// Hardware  ID_AA64ISAR1_EL1.DPB must be 0b0001 or 0b0010.
+// Kernel    At boot time, verify CPU_CAP.has_dcpop, set SCTLR_EL1.UCI to enable user execution of
+//           DC CVAP, and have the root task advertise HWCAP_DCPOP.
+// User      User verifies HWCAP_DCPOP, performs DC CVAP on mapped addresses, and uses a completion
+//           barrier. The persistence scope of physical regions is determined by the platform.
 Dcpop => CapabilityDef { id: "features.dcpop", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_SHA3
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.SHA3 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 用 EOR3、RAX1、XAR、BCAX 等指令构造 SHA-3/Keccak 运算；轮常量、状态排列与填充规则由算法实现负责。
+// Hardware  ID_AA64ISAR0_EL1.SHA3 is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// User      Construct SHA-3/Keccak operations using instructions such as EOR3, RAX1, XAR, BCAX,
+//           etc.. Round constants, state permutations, and padding rules are managed by the
+//           algorithm implementation.
 Sha3 => CapabilityDef { id: "features.sha3", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SHA3"), user: Implementation::constant("FPSIMD_SHA3") },
 
-// hwcap:
 // HWCAP_SM3
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.SM3 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 用 SM3 专用轮运算和消息扩展指令组织 SM3 摘要计算；完整分组处理和填充规则仍由软件实现。
+// Hardware  ID_AA64ISAR0_EL1.SM3 must be 0b0001. Enable FP/ASIMD access and preserve FPSIMD state
+//           on task switches.
+// User      Organize SM3 hash computation using dedicated SM3 rotation and message extension
+//           instructions. Complete block processing and padding rules are still implemented in
+//           software.
 Sm3 => CapabilityDef { id: "features.sm3", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SM3"), user: Implementation::constant("FPSIMD_SM3") },
 
-// hwcap:
 // HWCAP_SM4
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.SM4 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 用 SM4E、SM4EKEY 组织 SM4 轮运算与密钥扩展；工作模式及缓冲区处理仍由密码库负责。
+// Hardware  ID_AA64ISAR0_EL1.SM4 must be 0b0001. Enable FP/ASIMD access and preserve FPSIMD state
+//           on task switches.
+// User      Organize SM4 round computation and key expansion using SM4E and SM4EKEY. Mode handling
+//           and buffer processing remain the responsibility of the cryptographic library.
 Sm4 => CapabilityDef { id: "features.sm4", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SM4"), user: Implementation::constant("FPSIMD_SM4") },
 
-// hwcap:
 // HWCAP_ASIMDDP
-//
-// hardware:
-// 启动时逐核核验 ID_AA64ISAR0_EL1.DP == 0b0001。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 使用 CPU_CAP.has_asimddp 校验硬件，根任务启动信息通过 HWCAP_ASIMDDP 通告。
-// 线程复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复。普通内核代码保持 softfloat。
-//
-//
-// user:
-// 用 SDOT/UDOT 对字节元素作点积并累加到较宽整数元素；核对有符号性、累加宽度和溢出语义。
+// Hardware  Verify per-core that ID_AA64ISAR0_EL1.DP == 0b0001 at boot time. Enable FP/ASIMD access
+//           and preserve FPSIMD state on task switches.
+// Kernel    Verify hardware using CPU_CAP.has_asimddp. The root task advertises startup information
+//           via HWCAP_ASIMDDP. Thread reuse of FPSIMD V0–V31, FPCR/FPSR save and restore. Regular
+//           kernel code retains softfloat.
+// User      Perform SDOT/UDOT dot products on byte elements and accumulate into wider integer
+//           elements. Verify signedness, accumulation width, and overflow semantics.
 Asimddp => CapabilityDef { id: "features.asimddp", status: Status::Implemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hwcap:
 // HWCAP_SHA512
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.SHA2 为 0b0010；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 用 SHA512H/SHA512H2、SHA512SU0/SHA512SU1 实现 SHA-512 压缩及消息扩展；
-// 不能只凭支持 SHA-256 判断本项可用。
+// Hardware  ID_AA64ISAR0_EL1.SHA2 is 0b0010. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// User      Implement SHA-512 compression and message expansion using SHA512H/SHA512H2,
+//           SHA512SU0/SHA512SU1. Availability cannot be determined solely by support for SHA-256.
 Sha512 => CapabilityDef { id: "features.sha512", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SHA512"), user: Implementation::constant("FPSIMD_SHA512") },
 
-// hwcap:
 // HWCAP_SVE
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001；其他编码须按规范确认。
-// 还须检查固件对 EL1/EL0 的访问授权及支持的向量长度；只有 ID 字段不足以运行用户代码。
-//
-//
-// compiler:
-// 编译器启用 SVE 时需要完整 FP16，代码生成策略据此额外核验两类 FP16 能力。
-// 受控 SVE 汇编必须限制实际使用的指令；只要某个函数或文件使用 +sve 编译，
-// 就须满足同样的完整 FP16 约束。
-// 用户编译参数不传给普通内核 softfloat 代码；仍须核验向量长度假设、函数 ABI 和 intrinsic/汇编。
-//
-//
-// kernel:
-// 检查每个 CPU 的 SVE 与可用 VL，配置 CPACR_EL1.ZEN、ZCR_EL1；为任务保存 Z0–Z31、P0–P15、FFR、
-// FPCR/FPSR 及 VL 控制。
-// V 寄存器与 Z 低位重叠，须保持唯一一致状态。
-// 核心组须给出 sve-vl-bits。配置 ZCR_EL1 后逐核确认实际 VL 与配置值相同。
-// 按固定 VL 预留上下文，切换路径不临时分配；与 SME 共用的向量保存区须覆盖两种模式所需长度。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 按实际 VL 编写谓词化向量循环，处理尾部元素和 first-fault 读取；跨函数调用遵守所选 SVE ABI，
-// 不能假定 VL 恒为 128 位。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001. Must also verify firmware's access authorization for
+//           EL1/EL0 and supported vector length. The ID field alone is insufficient to run user
+//           code.
+// Compiler  When the compiler enables SVE, it requires full FP16 support, and the code generation
+//           strategy performs additional validation for two classes of FP16 capabilities.
+//           Controlled SVE assembly must restrict the actual instructions used. Any function or
+//           file compiled with +sve must satisfy the same complete FP16 constraints. User
+//           compilation parameters are not passed to the normal kernel softfloat code. Vector
+//           length assumptions, function ABI, and intrinsic/assembly must still be verified.
+// Kernel    Check each CPU's SVE and available VL, configure CPACR_EL1.ZEN, ZCR_EL1. Save for
+//           tasks: Z0–Z31, P0–P15, FFR, FPCR/FPSR, and VL control. V register and Z low bits
+//           overlap. Must maintain a consistent state. The core team must provide sve-vl-bits.
+//           After configuring ZCR_EL1, verify per-core that the actual VL matches the configured
+//           value. Reserve context with fixed VL. Avoid temporary allocation during path switching.
+//           The shared vector storage area with SME must cover the required length for both modes.
+// User      Generate predicate vector loops with actual VL, handling tail elements and first-fault
+//           reads. Across function calls adheres to the selected SVE ABI, without assuming VL is
+//           always 128-bit.
 Sve => CapabilityDef { id: "features.sve", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[Parameter::SveVlBits], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE"), user: Implementation::constant("FPSIMD_SVE") },
 
-// hwcap:
 // HWCAP_ASIMDFHM
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.FHM 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用半精度输入、单精度累加的向量乘加或乘减指令；不要用全半精度中间结果替代混合精度语义。
+// Hardware  ID_AA64ISAR0_EL1.FHM is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// User      Vector multiply-accumulate or multiply-subtract instructions using half-precision
+//           inputs and single-precision accumulation. Do not use full half-precision intermediate
+//           results to substitute for mixed-precision semantics.
 Asimdfhm => CapabilityDef { id: "features.asimdfhm", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_ASIMDFHM"), user: Implementation::constant("FPSIMD_ASIMDFHM") },
 
-// hwcap:
 // HWCAP_DIT
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.DIT 为 0b0001；其他编码须按规范确认。
-//
-//
-// kernel:
-// 按 cfg 核验并初始化 PSTATE.DIT，通过异常返回状态保持任务隔离；明确内核入口和用户任务的 DIT 策略。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 可在内核约定下控制 DIT；保证只覆盖架构指定指令的特定数据相关时序，不涵盖缓存、
-// 内存访问模式或全部算法侧信道。
+// Hardware  ID_AA64PFR0_EL1.DIT is 0b0001. All other fields must be confirmed according to
+//           specification.
+// Kernel    Verify and initialize PSTATE.DIT based on cfg, maintaining task isolation via exception
+//           return state. Define DIT policies for kernel entry and user tasks.
+// User      Control DIT under kernel conventions. Ensures coverage of specific data-dependent
+//           timing for architecture-defined instructions, without encompassing cache, memory access
+//           patterns, or full algorithm side-channel analysis.
 Dit => CapabilityDef { id: "features.dit", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("DIT"), user: Implementation::constant("DIT") },
 
-// hwcap:
 // HWCAP_USCAT
-//
-// hardware:
-// 逐核核验：ID_AA64MMFR2_EL1.AT 为 0b0001；其他编码须按规范确认。
-//
-//
-// compiler:
-// rustc 列出了 +lse2，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 按本项 cfg 核验 AT/LSE2，只有满足架构列出的访问大小、边界和 Normal 内存条件才可依赖增强原子性。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 手写同步代码必须逐条满足访问条件；本项不赋予所有未对齐 load/store 原子性，
-// 也不解除语言层的数据竞争限制。
+// Hardware  ID_AA64MMFR2_EL1.AT is 0b0001.
+// Compiler  rustc reports +lse2 as unstable. Leave it out of the build flags.
+// Kernel    Verify AT/LSE2 with this cfg. Enhanced atomicity is only guaranteed if access sizes,
+//           boundaries, and Normal memory conditions match the architecture specifications.
+// User      Hand-written synchronized code must individually satisfy access conditions. This does
+//           not provide atomicity for all unaligned load/store operations, nor does it lift
+//           language-level data race restrictions.
 Uscat => CapabilityDef { id: "features.uscat", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("USCAT"), user: Implementation::constant("USCAT") },
 
-// hwcap:
 // HWCAP_ILRCPC
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.LRCPC 为 0b0010/0b0011；其他编码须按规范确认。
-//
-//
-// kernel:
-// 在基础 RCpc 上核验 LRCPC 的增强等级；审查带偏移量的访问、地址异常和所需内存序，无新任务状态。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 LDAPUR/STLUR 等带立即数偏移的 acquire/release 形式；有效地址及宽度必须满足指令约束。
+// Hardware  ID_AA64ISAR1_EL1.LRCPC must be 0b0010 or 0b0011.
+// Kernel    Validate LRCPC's enhanced level on the base RCpc core. Inspect offsetted accesses,
+//           address exceptions, and required memory ordering, with no new task state.
+// User      Use acquire/release forms with immediate-offset addressing such as LDAPUR/STLUR. The
+//           effective address and width must satisfy instruction constraints.
 Ilrcpc => CapabilityDef { id: "features.ilrcpc", status: Status::Unimplemented,
  requires: &[Capability::Lrcpc], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ILRCPC"), user: Implementation::constant("ILRCPC") },
 
-// hwcap:
 // HWCAP_FLAGM
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.TS 为 0b0001/0b0010；其他编码须按规范确认。
-//
-//
-// kernel:
-// 按本项 cfg 检查 TS 字段；NZCV 已属于通常的异常上下文，无额外保存区。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 CFINV、RMIF、SETF8/SETF16 等操作条件标志；内联汇编正确声明条件码被修改。
+// Hardware  ID_AA64ISAR0_EL1.TS is 0b0001 or 0b0010.
+// Kernel    Check the TS field based on this cfg. NZCV is already part of the normal exception
+//           context and has no additional save area.
+// User      Use CFINV, RMIF, SETF8/SETF16, and other operations to conditionally modify flags.
+//           Inline assembly correctly declares the condition codes being modified.
 Flagm => CapabilityDef { id: "features.flagm", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FLAGM"), user: Implementation::constant("FLAGM") },
 
-// hwcap:
 // HWCAP_SSBS
-//
-// hardware:
-// 逐核核验：ID_AA64PFR1_EL1.SSBS 为 0b0010；其他编码须按规范确认。
-//
-//
-// kernel:
-// 核验可直接控制 SSBS 的等级，初始化任务 PSTATE.SSBS 及异常入口策略；
-// 应用 SSBS 更新同步类勘误并维护切换语义。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 按照内核策略控制或依赖推测存储旁路限制；控制位含义、开销和适用漏洞范围要与具体缓解方案一致。
+// Hardware  ID_AA64PFR1_EL1.SSBS is 0b0010. All other fields must be verified according to
+//           specification.
+// Kernel    Validate the level of SSBS that can be directly controlled, initialize task PSTATE.SSBS
+//           and exception entry policies. Apply SSBS updates to synchronized errata and maintain
+//           switch semantics.
+// User      Control speculation-based store bypass restrictions according to kernel policies. The
+//           meaning, overhead, and applicable vulnerability scope of control bits must align with
+//           the specific mitigation scheme.
 Ssbs => CapabilityDef { id: "features.ssbs", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("SSBS"), user: Implementation::constant("SSBS") },
 
-// hwcap:
 // HWCAP_SB
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.SB 为 0b0001；其他编码须按规范确认。
-//
-//
-// kernel:
-// 核验 SB 后在已审计的推测边界发出屏障；它不增加任务状态，放置位置仍由具体缓解算法决定。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 在需要限制推测执行的序列中使用 SB；不能替代普通内存排序屏障或自动消除全部侧信道。
+// Hardware  ID_AA64ISAR1_EL1.SB is 0b0001.
+// Kernel    After verifying SB, emit a barrier at audited speculative boundaries. It does not alter
+//           task state, and the placement remains determined by the specific mitigation algorithm.
+// User      Use SB in sequences where speculation execution must be limited. It does not replace
+//           regular memory ordering barriers or eliminate all side-channel vulnerabilities.
 Sb => CapabilityDef { id: "features.sb", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("SB"), user: Implementation::constant("SB") },
 
-// hwcap:
 // HWCAP_PACA
-//
-// hardware:
-// 逐核检查 ID_AA64ISAR1_EL1.APA/API 或 ID_AA64ISAR2_EL1.APA3 中的地址认证算法及等级；
-// 固件须允许 EL1 管理认证控制和密钥。
-// 区分 QARMA3、QARMA5 和实现定义算法；跨核运行须满足相同算法及相关参数约定，
-// 不能只检查存在任意 PAC 算法。
-//
-//
-// compiler:
-// branch-protection=pac-ret 是另行验证的插桩候选；与其他 branch-protection 选项合并为统一策略，
-// 不在此直接输出。
-// 核对 ELF 属性、汇编边界和链接生成的跳板；ISA 开关不替代插桩。
-//
-//
-// kernel:
-// 检查地址认证算法及跨核兼容性，配置 SCTLR_EL1 的地址认证使能；
-// 初始化并隔离 APIA/APIB/APDA/APDB 密钥，处理任务切换。
-// 任务迁移时须核验算法兼容性。平台算法约束的具体参数仍待定义，
-// 不另设能力开关。
-// 内核密钥必须在首段签名代码之前建立，不能与用户任务混用。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 按统一 ABI 签名和认证代码/数据指针，遵守指针标签、VA 位宽和密钥生命周期；
-// 返回地址保护还需要编译器插桩及汇编入口配套。
-// 所有传递带签名指针的组件遵守统一算法约定，不能在不兼容算法间直接复用签名指针。
+// Hardware  Check per-core the address authentication algorithms and levels in
+//           ID_AA64ISAR1_EL1.APA/API or ID_AA64ISAR2_EL1.APA3. Firmware must allow EL1 to manage
+//           authentication controls and keys. Distinguish QARMA3, QARMA5, and algorithm-defined
+//           implementations. Cross-core execution must adhere to the same algorithm and associated
+//           parameter specifications, and must not merely verify the existence of any PAC
+//           algorithm.
+// Compiler  branch-protection=pac-ret is a separately validated instrumentation candidate. Merged
+//           with other branch-protection options into a unified strategy, not output directly here.
+//           Verify ELF attributes, assembly boundaries, and linker-generated stubs. ISA switches do
+//           not replace instrumentation.
+// Kernel    Check address authentication algorithm and cross-core compatibility, enable address
+//           authentication in SCTLR_EL1. Initialize and isolate APIA/APIB/APDA/APDB keys, handle
+//           task switching. Capability switches are not established. Specific platform algorithm
+//           constraints and their parameters remain to be defined. Algorithm compatibility must be
+//           verified during task migration. The kernel key must be established before the first
+//           segment's signed code and must not be shared with user tasks.
+// User      Follow a unified ABI signature and authenticate code/data pointers. Enforce pointer
+//           tags, VA bitwidth, and key lifecycle. Address space protection return requires compiler
+//           instrumentation and assembly entrypoint support. All components receiving signed
+//           pointer arguments adhere to a unified algorithm convention and cannot directly reuse
+//           signed pointers across incompatible algorithms.
 Paca => CapabilityDef { id: "features.paca", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: true, kernel: Implementation::constant("PACA"), user: Implementation::constant("PACA") },
 
-// hwcap:
 // HWCAP_PACG
-//
-// hardware:
-// 逐核检查 ID_AA64ISAR1_EL1.GPA/GPI 或 ID_AA64ISAR2_EL1.GPA3 中的通用认证算法；
-// 固件须允许 EL1 管理 APGA 密钥，跨核算法须兼容。
-// 区分 QARMA3、QARMA5 和实现定义算法，所有可运行 CPU 必须满足共同算法及相关参数约定。
-//
-//
-// kernel:
-// 检查通用认证算法及跨核兼容性，初始化并隔离 APGAKey_EL1，保存和恢复任务密钥；
-// 内核使用时建立独立密钥生命周期。
-// 算法兼容检查是本能力的必要实现，避免迁移后同一认证码验证结果不同；
-// 平台算法约束的具体参数仍待定义，不另设能力开关。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 用 PACGA 构造认证码并由协议完成比较、存储和重放防护；算法兼容、密钥归属与认证数据布局必须明确。
-// 使用 PACGA 的组件遵守相同的密钥和算法生命周期约定，没有独立于本能力的算法选择指令开关。
+// Hardware  Check per-core the general-purpose authentication algorithms in
+//           ID_AA64ISAR1_EL1.GPA/GPI or ID_AA64ISAR2_EL1.GPA3. Firmware must allow EL1 to manage
+//           APGA keys, and cross-core algorithm compatibility is required. Distinguish QARMA3,
+//           QARMA5, and algorithm-defined implementations. All runnable CPUs must satisfy the
+//           common algorithm and associated parameter specifications.
+// Kernel    Check generic authentication algorithms and cross-core compatibility, initialize and
+//           isolate APGAKey_EL1, store and restore task keys. The kernel establishes an independent
+//           key lifecycle during usage. Algorithm compatibility checking is a necessary
+//           implementation of this capability to prevent inconsistent authentication code
+//           verification results after migration. Specific platform algorithm constraint parameters
+//           are yet to be defined and no separate capability switch is provided.
+// User      Construct an authentication tag using PACGA and rely on the protocol for comparison,
+//           storage, and replay protection. Algorithm compatibility, key ownership, and
+//           authentication data layout must be explicitly defined. Components using PACGA adhere to
+//           the same key and algorithm lifecycle conventions and include no independent algorithm
+//           selection instruction switches outside this capability.
 Pacg => CapabilityDef { id: "features.pacg", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: true, kernel: Implementation::constant("PACG"), user: Implementation::constant("PACG") },
 
-// hwcap:
 // HWCAP_GCS
-//
-// hardware:
-// 逐核核验：ID_AA64PFR1_EL1.GCS 为 0b0001；其他编码须按规范确认。
-//
-//
-// compiler:
-// LLVM 参考名称为 +gcs；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 核对 GCS ELF/调用约定支持；加载器/栈启动代码适配，具体工具链接口待验证。
-//
-//
-// kernel:
-// 分配并保护控制栈，设置 GCSCRE0_EL1/GCSPR_EL0 等控制和指针；管理任务创建、切换、
-// 销毁以及越界和返回不匹配异常。
-// 控制栈空间须预先预算，避免在调用热路径分配。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 程序、库和加载器遵守 GCS 调用与返回协议；处理线程启动、非局部跳转、异常展开和协程换栈，
-// 不能任意改写控制栈。
+// Hardware  ID_AA64PFR1_EL1.GCS is 0b0001. All other encodings must be confirmed according to
+//           specifications.
+// Compiler  LLVM calls this +gcs. Check rustc support before passing it as a flag. Verify GCS
+//           ELF/call convention support. Adapt loader/stack startup code, specific toolchain
+//           interface pending validation.
+// Kernel    Allocate and protect the control stack. Configure controls and pointers such as
+//           GCSCRE0_EL1 and GCSPR_EL0. Handle task creation, context switches, teardown, bounds
+//           violations, and return address mismatches. The control stack space must be
+//           pre-allocated to avoid allocation during hot path execution.
+// User      The program, library, and loader adhere to the GCS call and return protocol. Handle
+//           thread startup, non-local jumps, exception unwinding, and coroutine stack switching,
+//           and must not arbitrarily modify the control stack.
 Gcs => CapabilityDef { id: "features.gcs", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GCS"), user: Implementation::constant("GCS") },
 
-// hwcap:
 // HWCAP_CMPBR
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR2_EL1.CSSC 为 0b0010；其他编码须按规范确认。
-//
-//
-// compiler:
-// LLVM 参考名称为 +cmpbr；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 核验 CSSC 的比较分支扩展等级；使用普通寄存器和控制流，无新增任务状态。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用比较并分支形式缩短指令序列，遵守立即数、寄存器宽度和分支距离限制。
+// Hardware  ID_AA64ISAR2_EL1.CSSC is 0b0010.
+// Compiler  LLVM calls this +cmpbr. Check rustc support before passing it as a flag.
+// Kernel    Verify CSSC's comparison branch extension level. Uses general-purpose registers and
+//           control flow, with no additional task state.
+// User      Use comparison and branch forms to shorten instruction sequences, respecting immediate
+//           value, register width, and branch distance limits.
 Cmpbr => CapabilityDef { id: "features.cmpbr", status: Status::Unimplemented,
  requires: &[Capability::Cssc], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CMPBR"), user: Implementation::constant("CMPBR") },
 
-// hwcap:
 // HWCAP_FPRCVT
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR3_EL1.FPRCVT 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// LLVM 参考名称为 +fprcvt；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用新增浮点转换指令时核对源/目标格式、舍入、越界及异常语义；不能从基础浮点能力推定本扩展存在。
+// Hardware  ID_AA64ISAR3_EL1.FPRCVT is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// Compiler  LLVM calls this +fprcvt. Check rustc support before passing it as a flag.
+// User      When using the new floating-point conversion instructions, verify source/destination
+//           formats, rounding, overflow, and exception semantics. The existence of this extension
+//           cannot be inferred from the base floating-point capability.
 Fprcvt => CapabilityDef { id: "features.fprcvt", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FPRCVT"), user: Implementation::constant("FPSIMD_FPRCVT") },
 
-// hwcap:
 // HWCAP_F8MM8
-//
-// hardware:
-// 逐核核验：ID_AA64FPFR0_EL1.F8MM8 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// LLVM 参考名称为 +f8f32mm；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 独立核验本项 FP8 子能力；依赖 FPSIMD 和 FPMR 初始化及任务切换保存。
-// 格式位和运算位分别核验，不能用其中一个推定另一个。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 FP8 输入、FP32 累加的矩阵乘指令，核对矩阵块布局、FP8 格式和 FPMR 模式。
-// 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
+// Hardware  ID_AA64FPFR0_EL1.F8MM8 is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// Compiler  LLVM calls this +f8f32mm. Check rustc support before passing it as a flag.
+// Kernel    Independent validation of this FP8 sub-capability. Relies on FPSIMD and FPMR for
+//           initialization and task switch preservation. The format bit and operation bit are
+//           separately verified. Neither can be inferred from the other.
+// User      Matrix multiply instruction using FP8 inputs and FP32 accumulation, verify matrix block
+//           layout, FP8 format, and FPMR mode. The operations and format entries must be selected.
+//           The kernel must preserve FPMR, and ordinary kernel code does not enable FP8 instruction
+//           generation.
 F8mm8 => CapabilityDef { id: "features.f8mm8", status: Status::Unimplemented,
  requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8MM8"), user: Implementation::constant("FPSIMD_F8MM8") },
 
-// hwcap:
 // HWCAP_F8MM4
-//
-// hardware:
-// 逐核核验：ID_AA64FPFR0_EL1.F8MM4 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// LLVM 参考名称为 +f8f16mm；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 独立核验本项 FP8 子能力；依赖 FPSIMD 和 FPMR 初始化及任务切换保存。
-// 格式位和运算位分别核验，不能用其中一个推定另一个。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 FP8 输入、FP16 累加的矩阵乘指令，核对矩阵块布局、FP8 格式和 FPMR 模式。
-// 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
+// Hardware  ID_AA64FPFR0_EL1.F8MM4 is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// Compiler  LLVM calls this +f8f16mm. Check rustc support before passing it as a flag.
+// Kernel    Independent validation of this FP8 sub-capability. Relies on FPSIMD and FPMR for
+//           initialization and task switch preservation. The format bit and operation bit are
+//           separately verified. Neither can be inferred from the other.
+// User      Matrix multiply instruction using FP8 inputs and FP16 accumulation, verify matrix block
+//           layout, FP8 format, and FPMR mode. The operations and format entries must be selected.
+//           The kernel must preserve FPMR, and ordinary kernel code does not enable FP8 instruction
+//           generation.
 F8mm4 => CapabilityDef { id: "features.f8mm4", status: Status::Unimplemented,
  requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8MM4"), user: Implementation::constant("FPSIMD_F8MM4") },
 
-// hwcap:
 // HWCAP_SVE_F16MM
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.F16MM 为 0b0001；
-// 其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// LLVM 参考名称为 +sve-f16f32mm；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SVE 半精度矩阵输入、单精度累加的矩阵乘指令，核对输入排列、VL 和结果精度。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.F16MM is 0b0001.
+// Compiler  LLVM calls this +sve-f16f32mm. Check rustc support before passing it as a flag.
+// User      Use SVE half-precision matrix inputs and single-precision accumulation matrix multiply
+//           instructions, verify input ordering, VL, and output precision.
 SveF16mm => CapabilityDef { id: "features.sve_f16mm", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_F16MM"), user: Implementation::constant("FPSIMD_SVE_F16MM") },
 
-// hwcap:
 // HWCAP_SVE_ELTPERM
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.ELTPERM 为 0b0001；
-// 其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SVE 元素排列扩展，按具体指令核对元素宽度、索引范围及跨向量重排规则。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.ELTPERM is 0b0001.
+// User      Using SVE element permutation extensions, verify element width, index ranges, and
+//           cross-vector rearrangement rules on a per-instruction basis.
 SveEltperm => CapabilityDef { id: "features.sve_eltperm", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_ELTPERM"), user: Implementation::constant("FPSIMD_SVE_ELTPERM") },
 
-// hwcap:
 // HWCAP_SVE_AES2
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.AES 为 0b0011；其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// LLVM 参考名称为 +sve-aes2；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用多向量 AES/PMULL 指令并满足寄存器分组约束；基本 SVE AES 支持不足以证明此等级。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.AES is 0b0011.
+// Compiler  LLVM calls this +sve-aes2. Check rustc support before passing it as a flag.
+// User      Use multi-vector AES/PMULL instructions and satisfy register grouping constraints.
+//           Basic SVE AES support is insufficient to demonstrate this level.
 SveAes2 => CapabilityDef { id: "features.sve_aes2", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_AES2"), user: Implementation::constant("FPSIMD_SVE_AES2") },
 
-// hwcap:
 // HWCAP_SVE_BFSCALE
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.B16B16 为 0b0010；
-// 其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// LLVM 参考名称为 +sve-bfscale；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 BF16 的缩放操作，核对指数缩放、特殊值与舍入语义；须有非拓宽 BF16 的基础支持。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.B16B16 is 0b0010.
+// Compiler  LLVM calls this +sve-bfscale. Check rustc support before passing it as a flag.
+// User      Scale operations using BF16: verify exponent scaling, special values, and rounding
+//           semantics. Requires fundamental support for non-widened BF16.
 SveBfscale => CapabilityDef { id: "features.sve_bfscale", status: Status::Unimplemented,
  requires: &[Capability::SveB16b16], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_BFSCALE"), user: Implementation::constant("FPSIMD_SVE_BFSCALE") },
 
-// hwcap:
 // HWCAP_SVE2P2
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.SVEver 为 0b0011；
-// 其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// LLVM 参考名称为 +sve2p2；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SVE 2.2 新增指令时确认具体编码及操作数限制；不能从版本号推定所有可选密码、矩阵子扩展存在。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.SVEver is 0b0011.
+// Compiler  LLVM calls this +sve2p2. Check rustc support before passing it as a flag.
+// User      When using SVE 2.2 new instructions, verify the exact encoding and operand constraints.
+//           The presence of all optional cipher, matrix subextensions cannot be inferred from the
+//           version number.
 Sve2p2 => CapabilityDef { id: "features.sve2p2", status: Status::Unimplemented,
  requires: &[Capability::Sve2p1], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE2P2"), user: Implementation::constant("FPSIMD_SVE2P2") },
 
-// hwcap:
 // HWCAP_SME2P2
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.SMEver 为 0b0011；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// LLVM 参考名称为 +sme2p2；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SME 2.2 新增指令，核对模式和操作数约束；版本支持不等于所有 FP8、密码或稀疏矩阵子扩展可用。
+// Hardware  ID_AA64SMFR0_EL1.SMEver must be 0b0011.
+// Compiler  LLVM calls this +sme2p2. Check rustc support before passing it as a flag.
+// User      Use SME 2.2 new instructions, validate mode and operand constraints. Version support
+//           does not equal availability of all FP8, cryptography, or sparse matrix subextensions.
 Sme2p2 => CapabilityDef { id: "features.sme2p2", status: Status::Unimplemented,
  requires: &[Capability::Sme2p1], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME2P2"), user: Implementation::constant("FPSIMD_SME2P2") },
 
-// hwcap:
 // HWCAP_SME_SBITPERM
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.SBitPerm 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// LLVM 参考名称为 +ssve-bitperm；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 在流式模式使用位排列指令；非流式 SVE 位排列能力与此项分开验证。
+// Hardware  ID_AA64SMFR0_EL1.SBitPerm is 0b0001.
+// Compiler  LLVM calls this +ssve-bitperm. Check rustc support before passing it as a flag.
+// User      Use bit-permute instructions in streaming mode. Non-streaming SVE bit-permute
+//           capability is validated separately.
 SmeSbitperm => CapabilityDef { id: "features.sme_sbitperm", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SBITPERM"), user: Implementation::constant("FPSIMD_SME_SBITPERM") },
 
-// hwcap:
 // HWCAP_SME_AES
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.AES 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// LLVM 参考名称为 +ssve-aes；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 在流式模式使用 AES 相关指令，核对寄存器分组与模式；普通 ASIMD/SVE AES 通告不代替此项。
+// Hardware  ID_AA64SMFR0_EL1.AES shall be 0b0001.
+// Compiler  LLVM calls this +ssve-aes. Check rustc support before passing it as a flag.
+// User      When using AES instructions in streaming mode, check register grouping and mode.
+//           Ordinary ASIMD or SVE AES feature flags cannot establish support for streaming mode.
 SmeAes => CapabilityDef { id: "features.sme_aes", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_AES"), user: Implementation::constant("FPSIMD_SME_AES") },
 
-// hwcap:
 // HWCAP_SME_SFEXPA
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.SFEXPA 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// LLVM 参考名称为 +ssve-fexpa；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 在流式模式使用指数近似指令，按其近似误差及输入范围设计后续计算。
+// Hardware  ID_AA64SMFR0_EL1.SFEXPA is 0b0001. All other encodings must be confirmed according to
+//           specifications.
+// Compiler  LLVM calls this +ssve-fexpa. Check rustc support before passing it as a flag.
+// User      Use exponential approximation instructions in streaming mode, designing subsequent
+//           computations based on their approximation error and input range.
 SmeSfexpa => CapabilityDef { id: "features.sme_sfexpa", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SFEXPA"), user: Implementation::constant("FPSIMD_SME_SFEXPA") },
 
-// hwcap:
 // HWCAP_SME_STMOP
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.STMOP 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// LLVM 参考名称为 +sme-tmop；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用结构稀疏外积指令，按规定编码稀疏元数据、输入排列及 ZA 更新区域。
+// Hardware  ID_AA64SMFR0_EL1.STMOP is 0b0001.
+// Compiler  LLVM calls this +sme-tmop. Check rustc support before passing it as a flag.
+// User      Use structured sparse outer-product instructions, with encoded sparse metadata, input
+//           permutation, and ZA update regions as specified.
 SmeStmop => CapabilityDef { id: "features.sme_stmop", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_STMOP"), user: Implementation::constant("FPSIMD_SME_STMOP") },
 
-// hwcap:
 // HWCAP_SME_SMOP4
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.SMOP4 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// LLVM 参考名称为 +sme-mop4；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用四分之一 tile 的外积操作，按指令选择正确的 ZA 区域与数据排列，避免覆盖其他累加结果。
+// Hardware  ID_AA64SMFR0_EL1.SMOP4 is 0b0001.
+// Compiler  LLVM calls this +sme-mop4. Check rustc support before passing it as a flag.
+// User      Use the outer product of quarter-tile data, select the correct ZA region and data
+//           layout via instruction, to avoid overwriting other accumulation results.
 SmeSmop4 => CapabilityDef { id: "features.sme_smop4", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SMOP4"), user: Implementation::constant("FPSIMD_SME_SMOP4") },
 
-// hwcap:
 // HWCAP2_DCPODP
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.DPB 为 0b0010；其他编码须按规范确认。
-//
-//
-// kernel:
-// 在基础持久化维护上核验更深 PoDP 的支持和平台保证，配置 DC CVADP 访问权限及必要的异常处理。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 用 DC CVADP 清到深持久化点，并执行协议要求的屏障。
-// 持久化范围须由平台的存储和电源域共同保证。
+// Hardware  ID_AA64ISAR1_EL1.DPB is 0b0010.
+// Kernel    Validate deeper PoDP support and platform guarantees for core persistence maintenance,
+//           configure DC CVADP access permissions and necessary exception handling.
+// User      DC CVADP to deep persistent point and execute protocol-required barrier. The
+//           persistence scope must be guaranteed jointly by the platform's storage and power
+//           domains.
 Dcpodp => CapabilityDef { id: "features.dcpodp", status: Status::Unimplemented,
  requires: &[Capability::Dcpop], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("DCPODP"), user: Implementation::constant("DCPODP") },
 
-// hwcap:
 // HWCAP2_SVE2
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.SVEver 为 0b0001/0b0010/0b0011；
-// 其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SVE2 增加的整数、定点及排列指令；SVE AES、PMULL、SHA3、SM4 等可选子扩展仍分别选择。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.SVEver is 0b0001/0b0010/0b0011.
+// User      Integer, fixed-point, and permutation instructions added by SVE2. Optional SVE
+//           extensions such as AES, PMULL, SHA3, and SM4 are selected independently.
 Sve2 => CapabilityDef { id: "features.sve2", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE2"), user: Implementation::constant("FPSIMD_SVE2") },
 
-// hwcap:
 // HWCAP2_SVEAES
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.AES 为 0b0001/0b0010/0b0011；
-// 其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// LLVM 参考名称为 +sve-aes；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-// sve-aes 关联 AES 和 PMULL 能力，未来启用时须同时核验相关子等级，不能只凭基础 AES 放行。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SVE 形式的 AES 轮运算；完整密钥扩展、轮调度和工作模式由密码库实现，PMULL128 另行检查。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.AES is 0b0001/0b0010/0b0011.
+// Compiler  LLVM calls this +sve-aes. Check rustc support before passing it as a flag. SVE-AES
+//           associates AES and PMULL capabilities. When enabled in the future, both related
+//           sublevels must be verified simultaneously, not just based on basic AES support.
+// User      Use SVE-based AES round operations. Full key expansion, round scheduling, and working
+//           modes are implemented by the cryptography library, with PMULL128 used for additional
+//           verification.
 Sveaes => CapabilityDef { id: "features.sveaes", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEAES"), user: Implementation::constant("FPSIMD_SVEAES") },
 
-// hwcap:
 // HWCAP2_SVEPMULL
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.AES 为 0b0010/0b0011；
-// 其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// LLVM 参考名称为 +sve-aes；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-// sve-aes 关联 AES 和 PMULL 能力，未来启用时须同时核验相关子等级，不能只凭基础 AES 放行。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SVE 的 64×64→128 位多项式乘法构造 GHASH 等算法；与普通整数乘法及较窄多项式形式分开。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.AES is 0b0010/0b0011.
+// Compiler  LLVM calls this +sve-aes. Check rustc support before passing it as a flag. SVE-AES
+//           associates AES and PMULL capabilities. When enabled in the future, both related
+//           sublevels must be verified simultaneously, not just based on basic AES support.
+// User      Construct GHASH and similar algorithms using 64×64→128-bit polynomial multiplication
+//           with SVE. Separate from regular integer multiplication and narrower polynomial forms.
 Svepmull => CapabilityDef { id: "features.svepmull", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEPMULL"), user: Implementation::constant("FPSIMD_SVEPMULL") },
 
-// hwcap:
 // HWCAP2_SVEBITPERM
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.BitPerm 为 0b0001；
-// 其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// LLVM 参考名称为 +sve-bitperm；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 BDEP/BEXT/BGRP 等位排列指令，明确位选择掩码和每个元素内的排列语义。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.BitPerm is 0b0001.
+// Compiler  LLVM calls this +sve-bitperm. Check rustc support before passing it as a flag.
+// User      Use BDEP/BEXT/BGRP bit-rearrangement instructions with explicit bit-select masks and
+//           per-element bit-order semantics.
 Svebitperm => CapabilityDef { id: "features.svebitperm", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEBITPERM"), user: Implementation::constant("FPSIMD_SVEBITPERM") },
 
-// hwcap:
 // HWCAP2_SVESHA3
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.SHA3 为 0b0001；其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// LLVM 参考名称为 +sve-sha3；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// LLVM 的 sve-sha3 还依赖普通 sha3 开关；
-// 未来接入时须核验普通 SHA-3/SHA-512 及其隐含能力的完整编译约束。
-// 编译器开关之间的依赖不改变 HWCAP2_SVESHA3 的硬件含义，不能据此承诺本项支持 SHA-512 专用指令。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 RAX1 等 SVE SHA-3 辅助操作组织 Keccak 运算；状态布局、填充和完整摘要仍由软件实现。
-// HWCAP2_SVESHA3 不承诺 SHA-512 专用指令；使用那些指令须另满足 features.sha512 的能力约束。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.SHA3 is 0b0001.
+// Compiler  LLVM calls this +sve-sha3. Check rustc support before passing it as a flag. The LLVM
+//           sve-sha3 still depends on the regular sha3 switch. When integrating in the future,
+//           verify the complete compilation constraints for regular SHA-3/SHA-512 and their implied
+//           capabilities. Dependencies between compiler flags do not alter the hardware meaning of
+//           HWCAP2_SVESHA3. Support for SHA-512 dedicated instructions cannot be guaranteed based
+//           on this.
+// User      Organize Keccak operations using SVE SHA-3 auxiliary instructions like RAX1. The state
+//           layout, padding, and final digest are still implemented in software. HWCAP2_SVESHA3
+//           does not guarantee support for dedicated SHA-512 instructions. Those instructions also
+//           require the features.sha512 capability constraints to be met.
 Svesha3 => CapabilityDef { id: "features.svesha3", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVESHA3"), user: Implementation::constant("FPSIMD_SVESHA3") },
 
-// hwcap:
 // HWCAP2_SVESM4
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.SM4 为 0b0001；其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// LLVM 参考名称为 +sve-sm4；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SVE 的 SM4 轮运算和密钥扩展指令；按实际 VL 组织并行分组，工作模式仍由密码库负责。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.SM4 is 0b0001.
+// Compiler  LLVM calls this +sve-sm4. Check rustc support before passing it as a flag.
+// User      SM4 rotation and key scheduling instructions using SVE. Parallel groups organized
+//           according to actual VL, work mode still managed by the crypto library.
 Svesm4 => CapabilityDef { id: "features.svesm4", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVESM4"), user: Implementation::constant("FPSIMD_SVESM4") },
 
-// hwcap:
 // HWCAP2_FLAGM2
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.TS 为 0b0010；其他编码须按规范确认。
-//
-//
-// compiler:
-// rustc 列出了 +flagm2，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 核验 TS 的 FLAGM2 等级；AXFLAG/XAFLAG 修改的 NZCV 随通常异常上下文保存。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 AXFLAG/XAFLAG 转换浮点比较的条件标志表示；明确输入标志与输出谓词，
-// 不能作为普通比较的任意替换。
+// Hardware  ID_AA64ISAR0_EL1.TS is 0b0010.
+// Compiler  rustc reports +flagm2 as unstable. Leave it out of the build flags.
+// Kernel    Verify TS's FLAGM2 level. AXFLAG/XAFLAG modification's NZCV is preserved as in normal
+//           exception context.
+// User      Convert floating-point comparison condition flags using AXFLAG/XAFLAG. Explicitly map
+//           input flags to output predicates, not as a general replacement for ordinary
+//           comparisons.
 Flagm2 => CapabilityDef { id: "features.flagm2", status: Status::Unimplemented,
  requires: &[Capability::Flagm], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FLAGM2"), user: Implementation::constant("FLAGM2") },
 
-// hwcap:
 // HWCAP2_FRINT
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.FRINTTS 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用按 32/64 位整数范围约束的浮点舍入指令；选择是否产生浮点异常的形式并核对越界结果。
+// Hardware  ID_AA64ISAR1_EL1.FRINTTS is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// User      Use floating-point round instructions constrained by 32/64-bit integer range. Select
+//           whether to generate floating-point exceptions and validate out-of-bounds results.
 Frint => CapabilityDef { id: "features.frint", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FRINT"), user: Implementation::constant("FPSIMD_FRINT") },
 
-// hwcap:
 // HWCAP2_SVEI8MM
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.I8MM 为 0b0001；其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SVE 整数矩阵乘指令，核对输入有符号性、每段矩阵排列和累加宽度；
-// 普通 ASIMD 的 I8MM 需独立核验。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.I8MM is 0b0001.
+// User      Use SVE integer matrix multiply instructions to verify input signedness, per-segment
+//           matrix layout, and accumulation width. Ordinary ASIMD I8MM requires independent
+//           validation.
 Svei8mm => CapabilityDef { id: "features.svei8mm", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEI8MM"), user: Implementation::constant("FPSIMD_SVEI8MM") },
 
-// hwcap:
 // HWCAP2_SVEF32MM
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.F32MM 为 0b0001；
-// 其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SVE 的单精度矩阵乘累加，按指令规定排列矩阵块并评估累加误差；
-// 基础 SVE 的普通浮点乘加不能证明本项存在。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.F32MM is 0b0001.
+// User      SVE-based single-precision matrix multiply-accumulate, with matrix block arrangement as
+//           per instruction specification and accumulation error evaluation. Standard SVE
+//           floating-point multiply-accumulate cannot establish the existence of this feature.
 Svef32mm => CapabilityDef { id: "features.svef32mm", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEF32MM"), user: Implementation::constant("FPSIMD_SVEF32MM") },
 
-// hwcap:
 // HWCAP2_SVEF64MM
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.F64MM 为 0b0001；
-// 其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SVE 的双精度矩阵乘累加，按规定的分块排列和 VL 组织数据；测量寄存器压力及累加误差。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.F64MM is 0b0001.
+// User      Double-precision matrix multiply-accumulate using SVE, organized by specified block
+//           layouts and VL. Measure register pressure and accumulation error.
 Svef64mm => CapabilityDef { id: "features.svef64mm", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEF64MM"), user: Implementation::constant("FPSIMD_SVEF64MM") },
 
-// hwcap:
 // HWCAP2_SVEBF16
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.BF16 为 0b0001/0b0010；
-// 其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SVE 的 BF16 转换、点积及矩阵运算，匹配 BF16 数据布局和累加精度；不能以普通 FP16 代替。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.BF16 is 0b0001/0b0010.
+// User      Use SVE-based BF16 conversion, dot product, and matrix operations with matched BF16
+//           data layout and accumulation precision. Ordinary FP16 must not be used.
 Svebf16 => CapabilityDef { id: "features.svebf16", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVEBF16"), user: Implementation::constant("FPSIMD_SVEBF16") },
 
-// hwcap:
 // HWCAP2_I8MM
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.I8MM 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用整数矩阵乘及相关点积指令，明确输入有符号性、矩阵排列和累加宽度；
-// 普通矩阵代码不保证自动采用这些指令。
+// Hardware  ID_AA64ISAR1_EL1.I8MM must be 0b0001. Enable FP/ASIMD access and preserve FPSIMD state
+//           on task switches.
+// User      Use integer matrix multiply and related dot-product instructions, explicitly specifying
+//           input signedness, matrix layout, and accumulation width. Standard matrix code does not
+//           guarantee automatic use of these instructions.
 I8mm => CapabilityDef { id: "features.i8mm", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_I8MM"), user: Implementation::constant("FPSIMD_I8MM") },
 
-// hwcap:
 // HWCAP2_BF16
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.BF16 为 0b0001/0b0010；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 BF16 转换、点积或矩阵乘指令；BF16 的指数和尾数范围不同于 IEEE 半精度，
-// 数据布局与误差预算须匹配。
+// Hardware  ID_AA64ISAR1_EL1.BF16 shall be 0b0001 or 0b0010. Enable FP/ASIMD access and preserve
+//           FPSIMD state on task switches.
+// User      Use BF16 conversion, dot product, or matrix multiply instructions. The exponent and
+//           mantissa ranges of BF16 differ from IEEE half precision, and data layout and error
+//           budget must be aligned.
 Bf16 => CapabilityDef { id: "features.bf16", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_BF16"), user: Implementation::constant("FPSIMD_BF16") },
 
-// hwcap:
 // HWCAP2_DGH
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.DGH 为 0b0001；其他编码须按规范确认。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 核验 DGH 能力并在设备协议要求的位置发出提示；无需新任务状态，不能删掉必要的 DMB/DSB。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 在允许聚集的内存访问边界使用 DGH，限制数据聚集范围；它不是通用完成或排序屏障。
+// Hardware  ID_AA64ISAR1_EL1.DGH is 0b0001.
+// Kernel    Verify DGH capability and issue a warning at the location specified by the device
+//           protocol. No new task state required, cannot remove necessary DMB/DSB.
+// User      Use DGH at memory access boundaries that allow aggregation, limiting the scope of data
+//           aggregation. It is not a general-purpose completion or ordering barrier.
 Dgh => CapabilityDef { id: "features.dgh", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("DGH"), user: Implementation::constant("DGH") },
 
-// hwcap:
 // HWCAP2_RNG
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.RNDR 为 0b0001；其他编码须按规范确认。
-//
-//
-// kernel:
-// 核验 RNDR/RNDRRS 及固件访问策略；实现失败状态处理和有界重试，明确熵源不可用时的行为，
-// 无需新增任务状态。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 读取 RNDR/RNDRRS 后检查成功标志，不能将失败结果作为随机数；
-// 安全随机接口仍需完整熵管理和 CSPRNG 策略。
+// Hardware  ID_AA64ISAR0_EL1.RNDR is 0b0001.
+// Kernel    Validate RNDR/RNDRRS and firmware access policies. Implement failure state handling and
+//           bounded retries, clearly define behavior when entropy source is unavailable, without
+//           introducing new task states.
+// User      Read the RNDR/RNDRRS output and verify the success flag. Do not treat failure results
+//           as random numbers. The secure random interface still requires full entropy management
+//           and CSPRNG policies.
 Rng => CapabilityDef { id: "features.rng", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("RNG"), user: Implementation::constant("RNG") },
 
-// hwcap:
 // HWCAP2_BTI
-//
-// hardware:
-// 逐核核验：ID_AA64PFR1_EL1.BT 为 0b0001；其他编码须按规范确认。
-//
-//
-// compiler:
-// branch-protection=bti 是另行验证的插桩候选；与其他 branch-protection 选项合并为统一策略，
-// 不在此直接输出。
-// 保留/校验 GNU property 与入口/PLT/veneer；Moana 加载器须实际消费或采用等价固定契约。
-//
-//
-// kernel:
-// 核验 BTI，配置执行映射的 guarded 属性和相关控制；加载器审查 ELF GNU property，确保异常入口、
-// 间接跳转目标和手写汇编具备合法 landing pad。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 按 ABI 为间接调用/跳转入口生成对应 BTI，库、PLT、veneer 和汇编都须匹配；
-// 仅打开 ISA 参数不会自动保护全部代码。
+// Hardware  ID_AA64PFR1_EL1.BT is 0b0001.
+// Compiler  branch-protection=bti is a separately validated instrumentation candidate. When
+//           combined with other branch-protection options, it is unified into a single policy and
+//           is not output directly. Preserve/verify GNU properties and entry/PLT/veneer. The Moana
+//           loader must either consume them or adopt an equivalent fixed contract.
+// Kernel    Validate BTI, configure the guarded attribute and associated controls for execution
+//           mappings. Loader verifies ELF GNU properties to ensure exception entry points, indirect
+//           jump targets, and hand-written assembly have valid landing pads.
+// User      Generate BTI for indirect calls/branches according to ABI. All components including
+//           libraries, PLT, veneer, and assembly must be consistent. Enabling only the ISA
+//           parameter does not automatically protect all code.
 Bti => CapabilityDef { id: "features.bti", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("BTI"), user: Implementation::constant("BTI") },
 
-// hwcap:
 // HWCAP2_MTE
-//
-// hardware:
-// 逐核核验：ID_AA64PFR1_EL1.MTE 为 0b0010/0b0011；其他编码须按规范确认。
-//
-//
-// compiler:
-// 若选择静态数据 tagging/编译器插桩，链接布局与运行库需共同适配；纯手动 tagging 无专用修复。
-//
-//
-// kernel:
-// 核验至少可作 tag 检查的 MTE 等级，建立 Tagged Normal 映射和访问控制；
-// 分配/复用内存时初始化并清理 allocation tag，管理 GCR_EL1、RGSR_EL1 等任务控制和相关故障状态，
-// 处理同步/异步异常及任务归属。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 通过运行库分配带 tag 指针和内存，保证 logical tag 与 allocation tag 关系正确；
-// 选择检查模式并处理错误，普通编译的指针访问不会自动获得正确标签。
+// Hardware  ID_AA64PFR1_EL1.MTE must be 0b0010 or 0b0011.
+// Compiler  If static data tagging/compiler instrumentation is chosen, the linking layout and
+//           runtime library must jointly support it. Pure manual tagging has no dedicated fix.
+// Kernel    Validate at least tag-checking MTE levels, establish Tagged Normal mappings and access
+//           control. Initialize and clear allocation tags during memory allocation/reuse, manage
+//           GCR_EL1, RGSR_EL1, and related fault states, handle synchronous/asynchronous exceptions
+//           and task ownership.
+// User      By running library allocation with tagged pointers and memory, ensure the logical tag
+//           matches the allocation tag. Select check mode and handle errors, ordinary compilation
+//           does not automatically assign correct tags to pointer accesses.
 Mte => CapabilityDef { id: "features.mte", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MTE"), user: Implementation::constant("MTE") },
 
-// hwcap:
 // HWCAP2_ECV
-//
-// hardware:
-// 逐核核验：ID_AA64MMFR0_EL1.ECV 为 0b0001/0b0010；其他编码须按规范确认。
-//
-//
-// compiler:
-// rustc 列出了 +ecv，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 核验 ECV 等级及计数器授权，提供 CNTVCTSS_EL0/CNTPCTSS_EL0 的自同步读取路径；计数频率、
-// offset 和跨核连续性仍由计时器契约保证。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 获准后用自同步读取减少相邻 ISB 需求；本项不允许任意访问物理计数器，也不自动保证跨 CPU 读数连续。
+// Hardware  ID_AA64MMFR0_EL1.ECV shall be 0b0001 or 0b0010.
+// Compiler  rustc reports +ecv as unstable. Leave it out of the build flags.
+// Kernel    Validate ECV level and counter authorization, providing a self-synchronized read path
+//           for CNTVCTSS_EL0/CNTPCTSS_EL0. Counter frequency, offset, and cross-core continuity
+//           remain guaranteed by the timer contract.
+// User      After approval, use self-synchronized reads to reduce adjacent ISB requirements. This
+//           feature does not allow arbitrary access to physical counters and does not automatically
+//           guarantee cross-CPU read continuity.
 Ecv => CapabilityDef { id: "features.ecv", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ECV"), user: Implementation::constant("ECV") },
 
-// hwcap:
 // HWCAP2_AFP
-//
-// hardware:
-// 逐核核验：ID_AA64MMFR1_EL1.AFP 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 核验 AFP，初始化 FPCR.AH/NEP/FIZ 并随 FPSIMD 上下文保存和恢复；明确任务创建时的模式，
-// 不继承其他任务的浮点行为。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 仅在声明的 FPCR 模式下使用替代浮点语义；数学库、编译器假设与非正规数/NaN 行为须一致。
+// Hardware  ID_AA64MMFR1_EL1.AFP is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// Kernel    Validate AFP, initialize FPCR.AH/NEP/FIZ and save/recover with FPSIMD context.
+//           Explicitly set task creation mode, without inheriting floating-point behavior from
+//           other tasks.
+// User      Use alternative floating-point semantics only in declared FPCR modes. The math library
+//           and compiler must assume consistent behavior with respect to non-normal numbers/NaN.
 Afp => CapabilityDef { id: "features.afp", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_AFP"), user: Implementation::constant("FPSIMD_AFP") },
 
-// hwcap:
 // HWCAP2_RPRES
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR2_EL1.RPRES 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用具有增强精度保证的倒数和倒数平方根估计结果；按该精度设计后续迭代，
-// 不能将估计指令当成精确除法。
+// Hardware  ID_AA64ISAR2_EL1.RPRES is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// User      Use reciprocal and reciprocal square root estimates with enhanced precision guarantees.
+//           Design subsequent iterations according to this precision, and do not treat estimate
+//           instructions as exact division.
 Rpres => CapabilityDef { id: "features.rpres", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_RPRES"), user: Implementation::constant("FPSIMD_RPRES") },
 
-// hwcap:
 // HWCAP2_MTE3
-//
-// hardware:
-// 逐核核验：ID_AA64PFR1_EL1.MTE 为 0b0011；其他编码须按规范确认。
-//
-//
-// compiler:
-// 若选择静态数据 tagging/编译器插桩，链接布局与运行库需共同适配；纯手动 tagging 无专用修复。
-//
-//
-// kernel:
-// 在 MTE 状态和映射管理上核验 MTE3，支持读同步、写异步等非对称检查模式，并正确分配异步故障归属。
-// 明确异步错误交付时机及内存回收条件；支持本能力不等于为任务自动选择非对称检查模式。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 通过运行库/内核接口选择检查模式；已有 +mte 不能证明 MTE3 可用，也不自动选择非对称检查。
-// 不能将尚未收到异步报告当成访问已成功且无错误。
+// Hardware  ID_AA64PFR1_EL1.MTE is 0b0011.
+// Compiler  If static data tagging/compiler instrumentation is chosen, the linking layout and
+//           runtime library must jointly support it. Pure manual tagging has no dedicated fix.
+// Kernel    Validate MTE3 in MTE state and mapping management, support asymmetric check modes such
+//           as read-synchronized and write-asynchronous, and correctly assign asynchronous fault
+//           ownership. Specify when asynchronous errors are delivered and when memory can be
+//           reclaimed. Supporting this capability does not automatically select asymmetric checking
+//           for a task.
+// User      Select check mode via the library/kernel interface. Existing +mte does not prove MTE3
+//           availability, nor does it automatically select asymmetric checking. It is not valid to
+//           treat an unreported asynchronous notification as a successful access with no error.
 Mte3 => CapabilityDef { id: "features.mte3", status: Status::Unimplemented,
  requires: &[Capability::Mte], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MTE3"), user: Implementation::constant("MTE3") },
 
-// hwcap:
 // HWCAP2_SME
-//
-// hardware:
-// 逐核核验：ID_AA64PFR1_EL1.SME 为 0b0001/0b0010；其他编码须按规范确认。
-// 还须检查固件对 EL1/EL0 的访问授权及支持的向量长度；只有 ID 字段不足以运行用户代码。
-//
-//
-// compiler:
-// rustc 列出了 +sme，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 检查 SME、流式 VL 和固件授权，配置 CPACR_EL1.SMEN、SMCR_EL1 及 TPIDR2 访问；管理 SVCR.SM/ZA、
-// 流式 Z/P、ZA、TPIDR2_EL0 和浮点状态。
-// 核心组须给出 sme-svl-bits。配置 SMCR_EL1 后逐核确认实际 SVL 与配置值相同。
-// ZA 寄存器数据占 (SVL / 8)² 字节，连同流式 Z/P、控制状态及适用的 FFR/ZT0 一并预算并预分配；
-// 切换路径不分配。
-// 流式 FFR 按 FA64 能力处理；非流式 SVE 另选，本项不隐含其支持。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 在流式模式下进行向量/ZA 矩阵运算，显式管理模式转换和 ZA 生命周期；
-// 调用非流式函数前遵守模式及共享/私有 ZA 的 ABI。
+// Hardware  ID_AA64PFR1_EL1.SME shall be 0b0001 or 0b0010. Must also verify firmware's access
+//           authorization for EL1/EL0 and supported vector length. The ID field alone is
+//           insufficient to run user code.
+// Compiler  rustc reports +sme as unstable. Leave it out of the build flags.
+// Kernel    Check SME, streaming VL, and firmware authorization, configure CPACR_EL1.SMEN,
+//           SMCR_EL1, and TPIDR2 access. Manage SVCR.SM/ZA, streaming Z/P, ZA, TPIDR2_EL0, and
+//           floating-point state. The core team must provide sme-svl-bits. After configuring
+//           SMCR_EL1, verify per-core that the actual SVL matches the configured value. The ZA
+//           register data occupies (SVL / 8)² bytes, including streaming Z/P, control status, and
+//           applicable FFR/ZT0. Path switching does not allocate. Streaming FFR processed according
+//           to FA64 capability. Non-streaming SVE optional, support not implied herein.
+// User      Perform vector/ZA matrix operations in streaming mode, explicitly manage mode
+//           transitions and ZA lifecycle. Adhere to mode and shared/private ZA ABI before invoking
+//           non-streaming functions.
 Sme => CapabilityDef { id: "features.sme", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[Parameter::SmeSvlBits], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME"), user: Implementation::constant("FPSIMD_SME") },
 
-// hwcap:
 // HWCAP2_SME_I16I64
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.I16I64 为 0b1111；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme-i16i64，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 INT16 输入、INT64 累加的外积指令更新 ZA，正确选择有符号/无符号形式和 tile 切片。
+// Hardware  ID_AA64SMFR0_EL1.I16I64 shall be 0b1111.
+// Compiler  rustc reports +sme-i16i64 as unstable. Leave it out of the build flags.
+// User      Update ZA with outer-product instructions using INT16 input and INT64 accumulation,
+//           correctly selecting signed/unsigned forms and tile slicing.
 SmeI16i64 => CapabilityDef { id: "features.sme_i16i64", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_I16I64"), user: Implementation::constant("FPSIMD_SME_I16I64") },
 
-// hwcap:
 // HWCAP2_SME_F64F64
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.F64F64 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme-f64f64，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 FP64 输入及 FP64 累加的外积指令，评估舍入误差并遵守 ZA 的双精度布局。
+// Hardware  ID_AA64SMFR0_EL1.F64F64 must be 0b0001.
+// Compiler  rustc reports +sme-f64f64 as unstable. Leave it out of the build flags.
+// User      Evaluate rounding error using FP64 inputs and FP64 accumulation in outer-product
+//           instructions, adhering to ZA's double-precision layout.
 SmeF64f64 => CapabilityDef { id: "features.sme_f64f64", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F64F64"), user: Implementation::constant("FPSIMD_SME_F64F64") },
 
-// hwcap:
 // HWCAP2_SME_I8I32
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.I8I32 为 0b1111；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-// 关联的 SME/SME2 总开关覆盖多种操作，未来接入前必须补齐其全部硬件子能力约束，
-// 不能仅凭本条就输出总开关。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 INT8 输入、INT32 累加的外积指令；明确符号扩展、饱和/溢出规则和 ZA tile 布局。
+// Hardware  ID_AA64SMFR0_EL1.I8I32 shall be 0b1111.
+// Compiler  rustc reports +sme as unstable. Leave it out of the build flags. The SME/SME2 global
+//           switch covers multiple operations. Prior to future integration, all hardware
+//           sub-capability constraints must be fully addressed, and the global switch cannot be
+//           enabled based on this alone.
+// User      Use INT8 input, INT32 accumulation outer-product instructions. Specify sign extension,
+//           saturation/overflow rules, and ZA tile layout.
 SmeI8i32 => CapabilityDef { id: "features.sme_i8i32", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_I8I32"), user: Implementation::constant("FPSIMD_SME_I8I32") },
 
-// hwcap:
 // HWCAP2_SME_F16F32
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.F16F32 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-// 关联的 SME/SME2 总开关覆盖多种操作，未来接入前必须补齐其全部硬件子能力约束，
-// 不能仅凭本条就输出总开关。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 FP16 输入、FP32 累加的外积运算；混合精度结果不能用全 FP16 运算代替。
+// Hardware  ID_AA64SMFR0_EL1.F16F32 is 0b0001.
+// Compiler  rustc reports +sme as unstable. Leave it out of the build flags. The SME/SME2 global
+//           switch covers multiple operations. Prior to future integration, all hardware
+//           sub-capability constraints must be fully addressed, and the global switch cannot be
+//           enabled based on this alone.
+// User      Outer product operation with FP16 inputs and FP32 accumulation. Mixed-precision results
+//           cannot be replaced with full FP16 computation.
 SmeF16f32 => CapabilityDef { id: "features.sme_f16f32", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F16F32"), user: Implementation::constant("FPSIMD_SME_F16F32") },
 
-// hwcap:
 // HWCAP2_SME_B16F32
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.B16F32 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-// 关联的 SME/SME2 总开关覆盖多种操作，未来接入前必须补齐其全部硬件子能力约束，
-// 不能仅凭本条就输出总开关。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 BF16 输入、FP32 累加的外积运算；数据格式、舍入与 FP16 不同。
+// Hardware  ID_AA64SMFR0_EL1.B16F32 is 0b0001.
+// Compiler  rustc reports +sme as unstable. Leave it out of the build flags. The SME/SME2 global
+//           switch covers multiple operations. Prior to future integration, all hardware
+//           sub-capability constraints must be fully addressed, and the global switch cannot be
+//           enabled based on this alone.
+// User      Bilinear outer product with BF16 inputs and FP32 accumulation. Differs from FP16 in
+//           data format and rounding.
 SmeB16f32 => CapabilityDef { id: "features.sme_b16f32", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_B16F32"), user: Implementation::constant("FPSIMD_SME_B16F32") },
 
-// hwcap:
 // HWCAP2_SME_F32F32
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.F32F32 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-// 关联的 SME/SME2 总开关覆盖多种操作，未来接入前必须补齐其全部硬件子能力约束，
-// 不能仅凭本条就输出总开关。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 FP32 输入和累加的外积指令更新 ZA；按流式 VL 分块并处理尾部谓词。
+// Hardware  ID_AA64SMFR0_EL1.F32F32 is 0b0001.
+// Compiler  rustc reports +sme as unstable. Leave it out of the build flags. The SME/SME2 global
+//           switch covers multiple operations. Prior to future integration, all hardware
+//           sub-capability constraints must be fully addressed, and the global switch cannot be
+//           enabled based on this alone.
+// User      Use FP32 input and accumulate outer-product instructions to update ZA. Process in
+//           stream-wise VL chunks and handle tail predicate.
 SmeF32f32 => CapabilityDef { id: "features.sme_f32f32", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F32F32"), user: Implementation::constant("FPSIMD_SME_F32F32") },
 
-// hwcap:
 // HWCAP2_SME_FA64
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.FA64 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme-fa64，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 在 SME 基础上核验 FA64，配置 SMCR_EL1.FA64；补齐流式模式下 FFR 的初始化及保存恢复，
-// 审查额外允许指令涉及的访问控制。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 仅在 FA64 可用时于流式模式执行其额外允许的 A64 指令；
-// 流式 SVE 的 FFR 使用和跨模式调用仍需遵守状态约定。
+// Hardware  ID_AA64SMFR0_EL1.FA64 is 0b0001.
+// Compiler  rustc reports +sme-fa64 as unstable. Leave it out of the build flags.
+// Kernel    On SME foundation, verify FA64 and configure SMCR_EL1.FA64. Complete initialization and
+//           save/restore of FFR in streaming mode. Review access controls for instructions
+//           explicitly allowed.
+// User      Execute additional A64 instructions in streaming mode only when FA64 is available.
+//           Usage of streaming SVE FFR and cross-mode calls still adhere to state conventions.
 SmeFa64 => CapabilityDef { id: "features.sme_fa64", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_FA64"), user: Implementation::constant("FPSIMD_SME_FA64") },
 
-// hwcap:
 // HWCAP2_WFXT
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR2_EL1.WFXT 为 0b0010；其他编码须按规范确认。
-//
-//
-// compiler:
-// rustc 列出了 +wfxt，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 核验 WFxT 与固件陷入策略，分别配置 WFET/WFIT 的授权；
-// 调度器不能把等待指令退出等同于收到中断或等待条件成立。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 按计数器时间基准设置绝对超时，等待后重查条件；用户 WFIT 的执行权限独立于 WFET，
-// 本项不依赖或生成 EVTSTRM。
+// Hardware  ID_AA64ISAR2_EL1.WFXT is 0b0010.
+// Compiler  rustc reports +wfxt as unstable. Leave it out of the build flags.
+// Kernel    Verify WFxT against firmware trap policy and respectively configure authorization for
+//           WFET/WFIT. The scheduler must not equate exit from waiting instruction with receipt of
+//           an interrupt or fulfillment of a wait condition.
+// User      Set absolute timeout based on counter timer baseline, wait, then recheck condition.
+//           Execution permission for user WFIT is independent of WFET. This item does not depend on
+//           or generate EVTSTRM.
 Wfxt => CapabilityDef { id: "features.wfxt", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("WFXT"), user: Implementation::constant("WFXT") },
 
-// hwcap:
 // HWCAP2_EBF16
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.BF16 为 0b0010；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 按增强 BF16 语义使用已有 BF16 运算；精度和舍入保证来自硬件子能力，
-// 不能仅凭编译器允许 BF16 指令判断。
+// Hardware  ID_AA64ISAR1_EL1.BF16 is 0b0010. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// User      Use existing BF16 operations with enhanced BF16 semantics. Precision and rounding
+//           guarantees come from hardware sub-capability and cannot be inferred solely from the
+//           compiler permitting BF16 instructions.
 Ebf16 => CapabilityDef { id: "features.ebf16", status: Status::Unimplemented,
  requires: &[Capability::Bf16], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_EBF16"), user: Implementation::constant("FPSIMD_EBF16") },
 
-// hwcap:
 // HWCAP2_SVE_EBF16
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.BF16 为 0b0010；其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 依赖增强 BF16 的精度及舍入语义组织 SVE 运算；只打开基础 BF16 指令选项不能承诺增强行为。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.BF16 is 0b0010.
+// User      Enhances BF16 precision and rounding semantics for SVE operations. Enabling only the
+//           basic BF16 instruction set does not guarantee enhanced behavior.
 SveEbf16 => CapabilityDef { id: "features.sve_ebf16", status: Status::Unimplemented,
  requires: &[Capability::Svebf16], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_EBF16"), user: Implementation::constant("FPSIMD_SVE_EBF16") },
 
-// hwcap:
 // HWCAP2_CSSC
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR2_EL1.CSSC 为 0b0001/0b0010；其他编码须按规范确认。
-//
-//
-// compiler:
-// rustc 列出了 +cssc，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 核验基础 CSSC 指令支持；无需额外任务状态，编译器可能在普通整数运算中选择这些指令，
-// 检测必须足够早。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用新增整数最小值、最大值、位计数等短序列指令；不由此推定后续 CMPBR 等级可用。
+// Hardware  ID_AA64ISAR2_EL1.CSSC must be 0b0001 or 0b0010.
+// Compiler  rustc reports +cssc as unstable. Leave it out of the build flags.
+// Kernel    Verify basic CSSC instruction support. No additional task state required, the compiler
+//           may select these instructions during ordinary integer operations, detection must occur
+//           early.
+// User      Use newly added integer minimum, maximum, and bit count instructions. Do not infer
+//           availability of subsequent CMPBR instructions.
 Cssc => CapabilityDef { id: "features.cssc", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CSSC"), user: Implementation::constant("CSSC") },
 
-// hwcap:
 // HWCAP2_RPRFM
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR2_EL1.RPRFM 为 0b0001；其他编码须按规范确认。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 核验 RPRFM 支持，限定合法地址范围和预取参数；不建立额外寄存器上下文。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 按数据跨度与访问模式发出范围预取提示；不能依赖预取完成性或用它验证地址可访问，
-// 收益需在实际工作负载测量。
+// Hardware  ID_AA64ISAR2_EL1.RPRFM is 0b0001.
+// Kernel    Validate RPRFM support, constrain valid address range and prefetch parameters. Do not
+//           establish additional register context.
+// User      Issue range prefetch hints based on data span and access patterns. Do not rely on
+//           prefetch completeness or use it to verify address accessibility. Performance gains must
+//           be measured under actual workloads.
 Rprfm => CapabilityDef { id: "features.rprfm", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("RPRFM"), user: Implementation::constant("RPRFM") },
 
-// hwcap:
 // HWCAP2_SVE2P1
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.SVEver 为 0b0010/0b0011；
-// 其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// rustc 列出了 +sve2p1，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SVE 2.1 的新增谓词与多向量等操作；函数签名、谓词状态和 VL 约束遵守对应 ABI。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.SVEver is 0b0010 or 0b0011.
+// Compiler  rustc reports +sve2p1 as unstable. Leave it out of the build flags.
+// User      Use the new predicate and vectorized operations from SVE 2.1. Function signature,
+//           predicate state, and VL constraints conform to the corresponding ABI.
 Sve2p1 => CapabilityDef { id: "features.sve2p1", status: Status::Unimplemented,
  requires: &[Capability::Sve2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE2P1"), user: Implementation::constant("FPSIMD_SVE2P1") },
 
-// hwcap:
 // HWCAP2_SME2
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.SMEver 为 0b0001/0b0010/0b0011；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme2，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 在 SME 状态管理上独立检查 SMEver，管理对 ZT0 的访问并增加 512 位 ZT0 的初始化、保存和恢复；切换、
-// 异常及跨任务复用不能泄漏其内容。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SME2 的多向量与矩阵操作，按 ABI 管理 ZT0 查表状态和 ZA 生命周期；
-// SME 基础支持不能替代 SME2 检查。
+// Hardware  ID_AA64SMFR0_EL1.SMEver must be 0b0001/0b0010/0b0011.
+// Compiler  rustc reports +sme2 as unstable. Leave it out of the build flags.
+// Kernel    Independently verify SMEver in SME state management, manage access to ZT0, and add
+//           initialization, saving, and restoration of 512-bit ZT0. Ensure that switching,
+//           exceptions, and cross-task reuse do not leak its contents.
+// User      Use SME2-enabled multi-vector and matrix operations, manage ZT0 lookup state and ZA
+//           lifecycle via ABI. SME baseline support does not replace SME2 validation.
 Sme2 => CapabilityDef { id: "features.sme2", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME2"), user: Implementation::constant("FPSIMD_SME2") },
 
-// hwcap:
 // HWCAP2_SME2P1
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.SMEver 为 0b0010/0b0011；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme2p1，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 涉及 ZT0 的操作依赖 SME2 保存恢复。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SME 2.1 的新增操作，遵守流式模式、向量分组及 ZA/ZT0 的调用约定；可选数据类型仍独立选择。
+// Hardware  ID_AA64SMFR0_EL1.SMEver must be 0b0010 or 0b0011.
+// Compiler  rustc reports +sme2p1 as unstable. Leave it out of the build flags.
+// Kernel    Operations involving ZT0 depend on SME2 for save and restore.
+// User      Use the new instructions of SME 2.1, adhering to streaming mode, vector grouping, and
+//           ZA/ZT0 calling conventions. Optional data types remain independently selectable.
 Sme2p1 => CapabilityDef { id: "features.sme2p1", status: Status::Unimplemented,
  requires: &[Capability::Sme2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME2P1"), user: Implementation::constant("FPSIMD_SME2P1") },
 
-// hwcap:
 // HWCAP2_SME_I16I32
-//
-// hardware:
-// 在已核验基础 SME 后，逐核检查 ID_AA64SMFR0_EL1.I16I32 为 0b0101；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme2，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-// 关联的 SME/SME2 总开关覆盖多种操作，未来接入前必须补齐其全部硬件子能力约束，
-// 不能仅凭本条就输出总开关。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 涉及 ZT0 的操作依赖 SME2 保存恢复。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 INT16 输入、INT32 累加的运算，按对应指令核对分组、符号性与累加宽度。
+// Hardware  After verifying the base SME, check each core: if ID_AA64SMFR0_EL1.I16I32 is 0b0101,
+//           proceed. Otherwise, conform to specifications.
+// Compiler  rustc reports +sme2 as unstable. Leave it out of the build flags. The SME/SME2 global
+//           switch covers multiple operations. Prior to future integration, all hardware
+//           sub-capability constraints must be fully addressed, and the global switch cannot be
+//           enabled based on this alone.
+// Kernel    Operations involving ZT0 depend on SME2 for save and restore.
+// User      Use INT16 input, INT32 accumulation operations, and verify group, signality, and
+//           accumulation width per instruction core.
 SmeI16i32 => CapabilityDef { id: "features.sme_i16i32", status: Status::Unimplemented,
  requires: &[Capability::Sme2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_I16I32"), user: Implementation::constant("FPSIMD_SME_I16I32") },
 
-// hwcap:
 // HWCAP2_SME_BI32I32
-//
-// hardware:
-// 在已核验基础 SME 后，逐核检查 ID_AA64SMFR0_EL1.BI32I32 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme2，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-// 关联的 SME/SME2 总开关覆盖多种操作，未来接入前必须补齐其全部硬件子能力约束，
-// 不能仅凭本条就输出总开关。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 涉及 ZT0 的操作依赖 SME2 保存恢复。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用二进制整数矩阵运算，按指令规则编码位矩阵、组织分组及解释 INT32 累加结果。
+// Hardware  After verifying the base SME, check each core: if ID_AA64SMFR0_EL1.BI32I32 is 0b0001.
+// Compiler  rustc reports +sme2 as unstable. Leave it out of the build flags. The SME/SME2 global
+//           switch covers multiple operations. Prior to future integration, all hardware
+//           sub-capability constraints must be fully addressed, and the global switch cannot be
+//           enabled based on this alone.
+// Kernel    Operations involving ZT0 depend on SME2 for save and restore.
+// User      Use binary integer matrix operations to encode bit matrices according to instruction
+//           rules, group them, and interpret INT32 accumulation results.
 SmeBi32i32 => CapabilityDef { id: "features.sme_bi32i32", status: Status::Unimplemented,
  requires: &[Capability::Sme2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_BI32I32"), user: Implementation::constant("FPSIMD_SME_BI32I32") },
 
-// hwcap:
 // HWCAP2_SME_B16B16
-//
-// hardware:
-// 在已核验基础 SME 后，逐核检查 ID_AA64SMFR0_EL1.B16B16 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme-b16b16，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 BF16 输入和 BF16 结果的非拓宽运算；明确中间结果精度，不能沿用 BF16 到 FP32 的误差假设。
+// Hardware  After verifying the base SME, check each core: if ID_AA64SMFR0_EL1.B16B16 is 0b0001.
+//           All other fields must conform to specifications.
+// Compiler  rustc reports +sme-b16b16 as unstable. Leave it out of the build flags.
+// User      Non-broadened operations with BF16 inputs and BF16 outputs. Explicitly specify
+//           intermediate precision, without relying on the error assumptions from BF16 to FP32.
 SmeB16b16 => CapabilityDef { id: "features.sme_b16b16", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_B16B16"), user: Implementation::constant("FPSIMD_SME_B16B16") },
 
-// hwcap:
 // HWCAP2_SME_F16F16
-//
-// hardware:
-// 在已核验基础 SME 后，逐核检查 ID_AA64SMFR0_EL1.F16F16 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme-f16f16，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 FP16 输入和 FP16 结果的非拓宽运算，核对溢出、舍入和 ZA/向量的元素布局。
+// Hardware  After verifying the base SME, check each core: if ID_AA64SMFR0_EL1.F16F16 is 0b0001.
+//           All other fields must conform to specifications.
+// Compiler  rustc reports +sme-f16f16 as unstable. Leave it out of the build flags.
+// User      Check for overflow, rounding, and ZA/vector element layout in non-widened operations
+//           with FP16 input and FP16 output.
 SmeF16f16 => CapabilityDef { id: "features.sme_f16f16", status: Status::Unimplemented,
  requires: &[Capability::Sme], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F16F16"), user: Implementation::constant("FPSIMD_SME_F16F16") },
 
-// hwcap:
 // HWCAP2_MOPS
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR2_EL1.MOPS 为 0b0001；其他编码须按规范确认。
-//
-//
-// compiler:
-// rustc 列出了 +mops，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 核验 MOPS，配置 SCTLR_EL1.MSCEn 等访问控制；实现 MOPS 异常和序列重启，
-// 维护被改写的地址/长度寄存器，覆盖缺页、抢占和迁核。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用匹配的 prologue/main/epilogue 复制或填充序列，遵守操作数约束；
-// 库的 memcpy/memset 替换必须支持异常后重启语义。
+// Hardware  ID_AA64ISAR2_EL1.MOPS is 0b0001.
+// Compiler  rustc reports +mops as unstable. Leave it out of the build flags.
+// Kernel    Validate MOPS, configure SCTLR_EL1.MSCEn for access control. Implement MOPS exceptions
+//           and sequence restart, maintain modified address/length registers, and handle page
+//           faults, preemption, and migration.
+// User      Use matched prologue/main/epilogue copy or fill sequences, respecting operand
+//           constraints. Library memcpy/memset replacements must support exception-post-restart
+//           semantics.
 Mops => CapabilityDef { id: "features.mops", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MOPS"), user: Implementation::constant("MOPS") },
 
-// hwcap:
 // HWCAP2_HBC
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR2_EL1.BC 为 0b0001；其他编码须按规范确认。
-//
-//
-// compiler:
-// rustc 列出了 +hbc，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 核验 HBC；BC.cond 的条件标志使用普通上下文，内核无需额外状态区。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 在符合分支行为的地方使用一致分支提示；提示不改变条件分支的逻辑结果，收益需实测。
+// Hardware  ID_AA64ISAR2_EL1.BC is 0b0001.
+// Compiler  rustc reports +hbc as unstable. Leave it out of the build flags.
+// Kernel    Verify HBC. BC.cond uses regular context, and the kernel does not require additional
+//           state area.
+// User      Use consistent branch hints where branch behavior is specified. Hints do not alter the
+//           logical outcome of conditional branches, and benefits must be empirically verified.
 Hbc => CapabilityDef { id: "features.hbc", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("HBC"), user: Implementation::constant("HBC") },
 
-// hwcap:
 // HWCAP2_SVE_B16B16
-//
-// hardware:
-// 逐核核验：ID_AA64PFR0_EL1.SVE 为 0b0001 且 ID_AA64ZFR0_EL1.B16B16 为 0b0001/0b0010；
-// 其他编码须按规范确认。
-// 读取 ZFR0 前先核验基础 SVE，所选 VL 必须在所有运行 CPU 上可用。
-//
-//
-// compiler:
-// rustc 列出了 +sve-b16b16，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 ZFR0 子能力；复用 SVE 的 Z/P/FFR、固定 VL 及任务隔离，不另建重复上下文。
-// 基础 SVE 或某个版本号不能替代本子字段检查。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用不拓宽到 FP32 的 BF16 运算，按 BF16 中间结果评估舍入、溢出和误差。
+// Hardware  ID_AA64PFR0_EL1.SVE is 0b0001 and ID_AA64ZFR0_EL1.B16B16 is 0b0001/0b0010.
+// Compiler  rustc reports +sve-b16b16 as unstable. Leave it out of the build flags.
+// User      Use BF16 operations without widening to FP32, and evaluate rounding, overflow, and
+//           error based on BF16 intermediate results.
 SveB16b16 => CapabilityDef { id: "features.sve_b16b16", status: Status::Unimplemented,
  requires: &[Capability::Sve], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SVE_B16B16"), user: Implementation::constant("FPSIMD_SVE_B16B16") },
 
-// hwcap:
 // HWCAP2_LRCPC3
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.LRCPC 为 0b0011；其他编码须按规范确认。
-//
-//
-// compiler:
-// rustc 列出了 +rcpc3，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 核验 LRCPC3 等级，逐项审查新增成对和向量访问的对齐、原子性与内存序；
-// 特定向量形式另依赖 FPSIMD 授权。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 按指令定义使用新增 RCpc load/store；需要向量寄存器的形式还须选用 ASIMD 及其上下文支持。
+// Hardware  ID_AA64ISAR1_EL1.LRCPC is 0b0011.
+// Compiler  rustc reports +rcpc3 as unstable. Leave it out of the build flags.
+// Kernel    Verify LRCPC3 level. Individually review alignment, atomicity, and memory ordering for
+//           newly added paired and vector accesses. Specific vector forms additionally depend on
+//           FPSIMD authorization.
+// User      Use the newly added RCpc load/store instructions. Vector register access requires
+//           selection of ASIMD and its associated context.
 Lrcpc3 => CapabilityDef { id: "features.lrcpc3", status: Status::Unimplemented,
  requires: &[Capability::Ilrcpc], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LRCPC3"), user: Implementation::constant("LRCPC3") },
 
-// hwcap:
 // HWCAP2_LSE128
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR0_EL1.Atomic 为 0b0011；其他编码须按规范确认。
-//
-//
-// compiler:
-// rustc 列出了 +lse128，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 核验 Atomic 字段对应的 LSE128 等级；审查 CASP 以外的新增 128 位原子操作、内存类型和 16 字节对齐，
-// 无新增任务寄存器。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 通过明确的 128 位原子接口或汇编使用新增操作，核对原子性与内存序；
-// 编译器支持本项不等于 Rust 自动提供所有 128 位原子 API。
+// Hardware  ID_AA64ISAR0_EL1.Atomic is 0b0011.
+// Compiler  rustc reports +lse128 as unstable. Leave it out of the build flags.
+// Kernel    Verify the Atomic field corresponds to LSE128 level. Review newly added 128-bit atomic
+//           operations, memory types, and 16-byte alignment outside of CASP. No new task registers
+//           added.
+// User      Verify atomicity and memory ordering via explicit 128-bit atomic interfaces or assembly
+//           with new operations. Compiler support for this does not equate to Rust automatically
+//           providing all 128-bit atomic APIs.
 Lse128 => CapabilityDef { id: "features.lse128", status: Status::Unimplemented,
  requires: &[Capability::Atomics], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LSE128"), user: Implementation::constant("LSE128") },
 
-// hwcap:
 // HWCAP2_FPMR
-//
-// hardware:
-// 逐核检查 ID_AA64PFR2_EL1.FPMR=0b0001，确认相关寄存器访问被授权；
-// 不要将寄存器存在与全部 FP8 格式/运算支持混为一谈。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 核验 FPMR 后建立合法初值，扩展任务浮点上下文保存/恢复 FPMR；它不属于原有 FPCR/FPSR 保存范围，
-// FP8 运行前模式必须确定。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用受 FPMR 控制的指令时设置约定模式，在调用边界遵守寄存器保存约定；
-// 仅支持 FPMR 不代表任一 FP8 运算或格式均存在。
+// Hardware  Per-core verification of ID_AA64PFR2_EL1.FPMR=0b0001 to ensure authorized access to
+//           relevant registers. Do not conflate the existence of registers with full FP8
+//           format/operation support.
+// Kernel    After verifying FPMR, establish valid initial values and extend the task's
+//           floating-point context save/restore for FPMR. It falls outside the original FPCR/FPSR
+//           save scope, and the FP8 operation pre-mode must be determined.
+// User      Set convention mode when using instructions controlled by FPMR. Adhere to register
+//           preservation convention at call boundaries. Support for FPMR does not imply the
+//           presence of any FP8 operation or format.
 Fpmr => CapabilityDef { id: "features.fpmr", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FPMR"), user: Implementation::constant("FPSIMD_FPMR") },
 
-// hwcap:
 // HWCAP2_LUT
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR2_EL1.LUT 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// rustc 列出了 +lut，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 LUTI 等向量查表指令，按指令规定组织表和索引；它不是任意大小内存查找表的直接替代。
+// Hardware  ID_AA64ISAR2_EL1.LUT is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// Compiler  rustc reports +lut as unstable. Leave it out of the build flags.
+// User      Using vector lookup instructions like LUTI, organize tables and indices as specified by
+//           the instruction. It is not a direct substitute for arbitrary-sized memory lookup
+//           tables.
 Lut => CapabilityDef { id: "features.lut", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_LUT"), user: Implementation::constant("FPSIMD_LUT") },
 
-// hwcap:
 // HWCAP2_FAMINMAX
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR3_EL1.FAMINMAX 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// rustc 列出了 +faminmax，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用按绝对值比较的浮点最小值/最大值运算，核对 NaN、正负零及相等绝对值时的选择语义。
+// Hardware  ID_AA64ISAR3_EL1.FAMINMAX is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state
+//           on task switches.
+// Compiler  rustc reports +faminmax as unstable. Leave it out of the build flags.
+// User      Use floating-point min/max operations comparing by absolute value to verify NaN,
+//           positive/negative zero, and selection semantics when absolute values are equal.
 Faminmax => CapabilityDef { id: "features.faminmax", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_FAMINMAX"), user: Implementation::constant("FPSIMD_FAMINMAX") },
 
-// hwcap:
 // HWCAP2_F8CVT
-//
-// hardware:
-// 逐核核验：ID_AA64FPFR0_EL1.F8CVT 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// rustc 列出了 +fp8，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// +fp8 涵盖一组格式/转换能力，未来接入时须完整核验其能力集合，不能只用本条硬件检查放行整个开关。
-//
-//
-// kernel:
-// 独立核验本项 FP8 子能力；依赖 FPSIMD 和 FPMR 初始化及任务切换保存。
-// 格式位和运算位分别核验，不能用其中一个推定另一个。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 在 FP8 与较宽浮点格式之间转换，检查已选 FP8 格式、缩放、舍入、饱和及 NaN 编码。
-// 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
+// Hardware  ID_AA64FPFR0_EL1.F8CVT is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// Compiler  rustc reports +fp8 as unstable. Leave it out of the build flags. The fp8 covers a set
+//           of format/convert capability. When future access is made, the full capability set must
+//           be verified, and passage of the switch cannot be permitted based solely on this
+//           hardware check.
+// Kernel    Independent validation of this FP8 sub-capability. Relies on FPSIMD and FPMR for
+//           initialization and task switch preservation. The format bit and operation bit are
+//           separately verified. Neither can be inferred from the other.
+// User      Convert between FP8 and wider floating-point formats, verifying the selected FP8
+//           format, scaling, rounding, saturation, and NaN encoding. The operations and format
+//           entries must be selected. The kernel must preserve FPMR, and ordinary kernel code does
+//           not enable FP8 instruction generation.
 F8cvt => CapabilityDef { id: "features.f8cvt", status: Status::Unimplemented,
  requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8CVT"), user: Implementation::constant("FPSIMD_F8CVT") },
 
-// hwcap:
 // HWCAP2_F8FMA
-//
-// hardware:
-// 逐核核验：ID_AA64FPFR0_EL1.F8FMA 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// rustc 列出了 +fp8fma，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 独立核验本项 FP8 子能力；依赖 FPSIMD 和 FPMR 初始化及任务切换保存。
-// 格式位和运算位分别核验，不能用其中一个推定另一个。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 FP8 输入的乘加指令，核对实际累加格式、FPMR 缩放和舍入模式。
-// 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
+// Hardware  ID_AA64FPFR0_EL1.F8FMA is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// Compiler  rustc reports +fp8fma as unstable. Leave it out of the build flags.
+// Kernel    Independent validation of this FP8 sub-capability. Relies on FPSIMD and FPMR for
+//           initialization and task switch preservation. The format bit and operation bit are
+//           separately verified. Neither can be inferred from the other.
+// User      Verify actual accumulation format, FPMR scaling, and rounding mode for FP8 input
+//           multiply-accumulate instructions. The operations and format entries must be selected.
+//           The kernel must preserve FPMR, and ordinary kernel code does not enable FP8 instruction
+//           generation.
 F8fma => CapabilityDef { id: "features.f8fma", status: Status::Unimplemented,
  requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8FMA"), user: Implementation::constant("FPSIMD_F8FMA") },
 
-// hwcap:
 // HWCAP2_F8DP4
-//
-// hardware:
-// 逐核核验：ID_AA64FPFR0_EL1.F8DP4 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// rustc 列出了 +fp8dot4，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 独立核验本项 FP8 子能力；依赖 FPSIMD 和 FPMR 初始化及任务切换保存。
-// 格式位和运算位分别核验，不能用其中一个推定另一个。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 FP8 四路点积，按指令布局排列四路输入并核对累加格式。
-// 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
+// Hardware  ID_AA64FPFR0_EL1.F8DP4 is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// Compiler  rustc reports +fp8dot4 as unstable. Leave it out of the build flags.
+// Kernel    Independent validation of this FP8 sub-capability. Relies on FPSIMD and FPMR for
+//           initialization and task switch preservation. The format bit and operation bit are
+//           separately verified. Neither can be inferred from the other.
+// User      Use FP8 four-way dot product, arrange four-way inputs according to instruction layout,
+//           and verify accumulation format. The operations and format entries must be selected. The
+//           kernel must preserve FPMR, and ordinary kernel code does not enable FP8 instruction
+//           generation.
 F8dp4 => CapabilityDef { id: "features.f8dp4", status: Status::Unimplemented,
  requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8DP4"), user: Implementation::constant("FPSIMD_F8DP4") },
 
-// hwcap:
 // HWCAP2_F8DP2
-//
-// hardware:
-// 逐核核验：ID_AA64FPFR0_EL1.F8DP2 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// rustc 列出了 +fp8dot2，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 独立核验本项 FP8 子能力；依赖 FPSIMD 和 FPMR 初始化及任务切换保存。
-// 格式位和运算位分别核验，不能用其中一个推定另一个。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 FP8 两路点积，按指令布局排列两路输入并核对累加格式。
-// 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
+// Hardware  ID_AA64FPFR0_EL1.F8DP2 is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// Compiler  rustc reports +fp8dot2 as unstable. Leave it out of the build flags.
+// Kernel    Independent validation of this FP8 sub-capability. Relies on FPSIMD and FPMR for
+//           initialization and task switch preservation. The format bit and operation bit are
+//           separately verified. Neither can be inferred from the other.
+// User      Use FP8 two-way dot product, arrange two-way inputs according to instruction layout,
+//           and verify accumulation format. The operations and format entries must be selected. The
+//           kernel must preserve FPMR, and ordinary kernel code does not enable FP8 instruction
+//           generation.
 F8dp2 => CapabilityDef { id: "features.f8dp2", status: Status::Unimplemented,
  requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8DP2"), user: Implementation::constant("FPSIMD_F8DP2") },
 
-// hwcap:
 // HWCAP2_F8E4M3
-//
-// hardware:
-// 逐核核验：ID_AA64FPFR0_EL1.F8E4M3 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// rustc 列出了 +fp8，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// +fp8 涵盖一组格式/转换能力，未来接入时须完整核验其能力集合，不能只用本条硬件检查放行整个开关。
-//
-//
-// kernel:
-// 独立核验本项 FP8 子能力；依赖 FPSIMD 和 FPMR 初始化及任务切换保存。
-// 格式位和运算位分别核验，不能用其中一个推定另一个。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 以 E4M3 格式编码和解释 FP8 数据；本项只承诺格式，所用转换、点积或矩阵指令需另选。
-// 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
+// Hardware  ID_AA64FPFR0_EL1.F8E4M3 is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// Compiler  rustc reports +fp8 as unstable. Leave it out of the build flags. The fp8 covers a set
+//           of format/convert capability. When future access is made, the full capability set must
+//           be verified, and passage of the switch cannot be permitted based solely on this
+//           hardware check.
+// Kernel    Independent validation of this FP8 sub-capability. Relies on FPSIMD and FPMR for
+//           initialization and task switch preservation. The format bit and operation bit are
+//           separately verified. Neither can be inferred from the other.
+// User      Encode and interpret FP8 data in E4M3 format. This specification only commits to the
+//           format, and any conversion, dot-product, or matrix operations must be implemented
+//           separately. The operations and format entries must be selected. The kernel must
+//           preserve FPMR, and ordinary kernel code does not enable FP8 instruction generation.
 F8e4m3 => CapabilityDef { id: "features.f8e4m3", status: Status::Unimplemented,
  requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8E4M3"), user: Implementation::constant("FPSIMD_F8E4M3") },
 
-// hwcap:
 // HWCAP2_F8E5M2
-//
-// hardware:
-// 逐核核验：ID_AA64FPFR0_EL1.F8E5M2 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// rustc 列出了 +fp8，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// +fp8 涵盖一组格式/转换能力，未来接入时须完整核验其能力集合，不能只用本条硬件检查放行整个开关。
-//
-//
-// kernel:
-// 独立核验本项 FP8 子能力；依赖 FPSIMD 和 FPMR 初始化及任务切换保存。
-// 格式位和运算位分别核验，不能用其中一个推定另一个。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 以 E5M2 格式编码和解释 FP8 数据；它与 E4M3 的动态范围和特殊值不同，运算指令需另选。
-// 使用的运算与格式条目都须选择；内核必须保存 FPMR，普通内核代码不启用 FP8 指令生成。
+// Hardware  ID_AA64FPFR0_EL1.F8E5M2 is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// Compiler  rustc reports +fp8 as unstable. Leave it out of the build flags. The fp8 covers a set
+//           of format/convert capability. When future access is made, the full capability set must
+//           be verified, and passage of the switch cannot be permitted based solely on this
+//           hardware check.
+// Kernel    Independent validation of this FP8 sub-capability. Relies on FPSIMD and FPMR for
+//           initialization and task switch preservation. The format bit and operation bit are
+//           separately verified. Neither can be inferred from the other.
+// User      Encode and interpret FP8 data in E5M2 format. Differs from E4M3 in dynamic range and
+//           special values, requiring separate operation instructions. The operations and format
+//           entries must be selected. The kernel must preserve FPMR, and ordinary kernel code does
+//           not enable FP8 instruction generation.
 F8e5m2 => CapabilityDef { id: "features.f8e5m2", status: Status::Unimplemented,
  requires: &[Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_F8E5M2"), user: Implementation::constant("FPSIMD_F8E5M2") },
 
-// hwcap:
 // HWCAP2_SME_LUTV2
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.LUTv2 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme-lutv2，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 涉及 ZT0 的操作依赖 SME2 保存恢复。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 使用 SME 查表扩展并按指令初始化 ZT0/相关表状态，遵守索引和元素布局约束。
+// Hardware  ID_AA64SMFR0_EL1.LUTv2 is 0b0001.
+// Compiler  rustc reports +sme-lutv2 as unstable. Leave it out of the build flags.
+// Kernel    Operations involving ZT0 depend on SME2 for save and restore.
+// User      Use SME lookup table extension and initialize ZT0/related table states per instruction,
+//           respecting index and element layout constraints.
 SmeLutv2 => CapabilityDef { id: "features.sme_lutv2", status: Status::Unimplemented,
  requires: &[Capability::Sme2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_LUTV2"), user: Implementation::constant("FPSIMD_SME_LUTV2") },
 
-// hwcap:
 // HWCAP2_SME_F8F16
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.F8F16 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme-f8f16，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 另依赖 FPMR 保存与恢复，并检查实际输入 FP8 格式。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 将已支持格式的 FP8 输入用于 FP16 累加的外积，预设 FPMR 并核对 ZA 布局和累加误差。
+// Hardware  ID_AA64SMFR0_EL1.F8F16 is 0b0001.
+// Compiler  rustc reports +sme-f8f16 as unstable. Leave it out of the build flags.
+// Kernel    Save and restore FPMR and check the input FP8 format.
+// User      Use FP8 input (supported formats) for outer product with FP16 accumulation, preset
+//           FPMR, and verify ZA layout and accumulation error.
 SmeF8f16 => CapabilityDef { id: "features.sme_f8f16", status: Status::Unimplemented,
  requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F8F16"), user: Implementation::constant("FPSIMD_SME_F8F16") },
 
-// hwcap:
 // HWCAP2_SME_F8F32
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.F8F32 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +sme-f8f32，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 另依赖 FPMR 保存与恢复，并检查实际输入 FP8 格式。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 将已支持格式的 FP8 输入用于 FP32 累加的外积，预设 FPMR 并核对 ZA 布局和累加误差。
+// Hardware  ID_AA64SMFR0_EL1.F8F32 is 0b0001.
+// Compiler  rustc reports +sme-f8f32 as unstable. Leave it out of the build flags.
+// Kernel    Save and restore FPMR and check the input FP8 format.
+// User      Use FP8 input for outer product with FP32 accumulation, preset FPMR, and verify ZA
+//           layout and accumulation error.
 SmeF8f32 => CapabilityDef { id: "features.sme_f8f32", status: Status::Unimplemented,
  requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_F8F32"), user: Implementation::constant("FPSIMD_SME_F8F32") },
 
-// hwcap:
 // HWCAP2_SME_SF8FMA
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.SF8FMA 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +ssve-fp8fma，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 另依赖 FPMR 保存与恢复，并检查实际输入 FP8 格式。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 在流式向量模式使用 FP8 乘加，确认输入格式及 FPMR 模式；不能用普通非流式 FP8 支持推定本项存在。
+// Hardware  ID_AA64SMFR0_EL1.SF8FMA is 0b0001.
+// Compiler  rustc reports +ssve-fp8fma as unstable. Leave it out of the build flags.
+// Kernel    Save and restore FPMR and check the input FP8 format.
+// User      In streaming vector mode, use FP8 multiply-accumulate. Verify input format and FPMR
+//           mode. Ordinary non-streaming FP8 cannot support inference of this operation.
 SmeSf8fma => CapabilityDef { id: "features.sme_sf8fma", status: Status::Unimplemented,
  requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SF8FMA"), user: Implementation::constant("FPSIMD_SME_SF8FMA") },
 
-// hwcap:
 // HWCAP2_SME_SF8DP4
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.SF8DP4 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +ssve-fp8dot4，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 另依赖 FPMR 保存与恢复，并检查实际输入 FP8 格式。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 在流式向量模式使用 FP8 四路点积，正确组织四路输入和累加结果，并预设 FPMR。
+// Hardware  ID_AA64SMFR0_EL1.SF8DP4 is 0b0001.
+// Compiler  rustc reports +ssve-fp8dot4 as unstable. Leave it out of the build flags.
+// Kernel    Save and restore FPMR and check the input FP8 format.
+// User      Use FP8 four-way dot product in streaming vector mode, properly organize four-way
+//           inputs and accumulation results, and preconfigure FPMR.
 SmeSf8dp4 => CapabilityDef { id: "features.sme_sf8dp4", status: Status::Unimplemented,
  requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SF8DP4"), user: Implementation::constant("FPSIMD_SME_SF8DP4") },
 
-// hwcap:
 // HWCAP2_SME_SF8DP2
-//
-// hardware:
-// 逐核核验：ID_AA64SMFR0_EL1.SF8DP2 为 0b0001；其他编码须按规范确认。
-// 读取 SMFR0 前先核验基础 SME，并确认所用流式模式可访问。
-//
-//
-// compiler:
-// rustc 列出了 +ssve-fp8dot2，但当前工具链仍报告 unstable feature specified，
-// 因此暂不提供可选的 codegen 策略。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-// 必须确认所用 intrinsic/汇编、向量长度假设和函数 ABI；启用指令集不会自动处理跨模式调用或任务切换。
-//
-//
-// kernel:
-// 按本项 cfg 独立核验 SMFR0 子能力；复用 SME 的流式模式、流式 VL、ZA 和任务隔离，
-// 不能用基础 SME 开关替代子字段检查。
-// 另依赖 FPMR 保存与恢复，并检查实际输入 FP8 格式。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 在流式向量模式使用 FP8 两路点积，正确组织两路输入和累加结果，并预设 FPMR。
+// Hardware  ID_AA64SMFR0_EL1.SF8DP2 is 0b0001.
+// Compiler  rustc reports +ssve-fp8dot2 as unstable. Leave it out of the build flags.
+// Kernel    Save and restore FPMR and check the input FP8 format.
+// User      Use FP8 two-way dot product in streaming vector mode, properly organize two-way inputs
+//           and accumulation results, and preconfigure FPMR.
 SmeSf8dp2 => CapabilityDef { id: "features.sme_sf8dp2", status: Status::Unimplemented,
  requires: &[Capability::Sme, Capability::Fpmr], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_SME_SF8DP2"), user: Implementation::constant("FPSIMD_SME_SF8DP2") },
 
-// hwcap:
 // HWCAP2_POE
-//
-// hardware:
-// 逐核核验：ID_AA64MMFR3_EL1.S1POE 为 0b0001；其他编码须按规范确认。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 检查 Stage-1 POE 和访问授权，初始化 TCR2_EL1/CPACR_EL1 对应控制与权限索引，
-// 维护 POR_EL0 等覆盖状态并随任务隔离；覆盖权限与基础页表权限须共同解释。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 通过权限覆盖运行库调整获准的访问范围，遵守 POR_EL0 更新与调用边界约定；
-// 不能通过覆盖取得基础映射未授予的权限。
+// Hardware  ID_AA64MMFR3_EL1.S1POE is 0b0001. All other encodings must be confirmed according to
+//           specifications.
+// Kernel    Check Stage-1 POE and access authorization, initialize TCR2_EL1/CPACR_EL1 control and
+//           permission indices, maintain POR_EL0 and similar cover state with task isolation. Cover
+//           permissions and base page table permissions must be interpreted jointly.
+// User      Adjust the granted access scope via privilege override of the runtime library, adhering
+//           to POR_EL0 update and call boundary conventions. Privilege override cannot acquire
+//           permissions not granted in the base mapping.
 Poe => CapabilityDef { id: "features.poe", status: Status::Unimplemented,
  requires: &[Capability::Tcr2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("POE"), user: Implementation::constant("POE") },
 
-// hwcap:
 // HWCAP3_MTE_FAR
-//
-// hardware:
-// 逐核核验：ID_AA64PFR2_EL1.MTEFAR 为 0b0001；其他编码须按规范确认。
-//
-//
-// compiler:
-// 若选择静态数据 tagging/编译器插桩，链接布局与运行库需共同适配；纯手动 tagging 无专用修复。
-//
-//
-// kernel:
-// 在 MTE 错误处理基础上核验 MTEFAR，根据异常类别及 FAR 有效性规则报告故障地址；
-// 避免使用架构仍声明无效的地址字段。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 故障处理接口可利用有效地址定位错误，但不可推定所有异步 tag 错误都提供精确地址。
+// Hardware  ID_AA64PFR2_EL1.MTEFAR is 0b0001. All other encodings must be confirmed according to
+//           specifications.
+// Compiler  If static data tagging/compiler instrumentation is chosen, the linking layout and
+//           runtime library must jointly support it. Pure manual tagging has no dedicated fix.
+// Kernel    On MTE error handling, validate MTEFAR. Report fault address based on exception type
+//           and FAR validity rules. Avoid using address fields still declared invalid by the
+//           architecture.
+// User      The fault handling interface can use effective addresses to locate errors, but it
+//           cannot reliably determine that all asynchronous tag errors provide precise addresses.
 MteFar => CapabilityDef { id: "features.mte_far", status: Status::Unimplemented,
  requires: &[Capability::Mte], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MTE_FAR"), user: Implementation::constant("MTE_FAR") },
 
-// hwcap:
 // HWCAP3_MTE_STORE_ONLY
-//
-// hardware:
-// 逐核核验：ID_AA64PFR2_EL1.MTESTOREONLY 为 0b0001；其他编码须按规范确认。
-//
-//
-// compiler:
-// 若选择静态数据 tagging/编译器插桩，链接布局与运行库需共同适配；纯手动 tagging 无专用修复。
-//
-//
-// kernel:
-// 核验 MTESTOREONLY 并实现仅写检查的任务控制与异常处理；切换时恢复模式，
-// 不能误称读取也受到 tag 保护。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 通过运行库/内核接口选择只检查写访问的模式；读越界仍可能不报 tag 错误，应按该保证设计诊断。
+// Hardware  ID_AA64PFR2_EL1.MTESTOREONLY is 0b0001.
+// Compiler  If static data tagging/compiler instrumentation is chosen, the linking layout and
+//           runtime library must jointly support it. Pure manual tagging has no dedicated fix.
+// Kernel    Validate MTESTOREONLY and implement write-only check task control and exception
+//           handling. Switch back to recovery mode, and do not mistakenly claim that read
+//           operations are protected by tag.
+// User      Run library/kernel interface to select mode that checks only write accesses. Read
+//           overflow may still not trigger tag errors, and diagnostics should be designed according
+//           to this guarantee.
 MteStoreOnly => CapabilityDef { id: "features.mte_store_only", status: Status::Unimplemented,
  requires: &[Capability::Mte], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MTE_STORE_ONLY"), user: Implementation::constant("MTE_STORE_ONLY") },
 
-// hwcap:
 // HWCAP3_LSFE
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR3_EL1.LSFE 为 0b0001；其他编码须按规范确认。
-// 同时需要基础 FP/ASIMD 访问授权及其任务上下文支持。
-//
-//
-// compiler:
-// LLVM 参考名称为 +lsfe；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-// 用户态指令开关不能复制到普通内核 softfloat 代码；编译器也不会替内核保存扩展状态。
-//
-//
-// kernel:
-// 按本项 cfg 在启动时独立核验上述子能力；复用 FPSIMD 的 V0–V31、FPCR/FPSR 保存与恢复，
-// 不新增专属任务寄存器。
-// 普通内核代码保持 softfloat，本项不为内核启用向量代码生成。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 通过浮点原子操作接口实现共享浮点数据更新，明确访问宽度、对齐、内存序和浮点舍入语义；
-// 普通 f32/f64 读写不是原子操作。
+// Hardware  ID_AA64ISAR3_EL1.LSFE is 0b0001. Enable FP/ASIMD access and preserve FPSIMD state on
+//           task switches.
+// Compiler  LLVM calls this +lsfe. Check rustc support before passing it as a flag.
+// User      Implement shared floating-point data updates via floating-point atomic operation
+//           interfaces, explicitly specifying access width, alignment, memory ordering, and
+//           floating-point rounding semantics. Ordinary f32/f64 reads and writes are not atomic
+//           operations.
 Lsfe => CapabilityDef { id: "features.lsfe", status: Status::Unimplemented,
  requires: &[Capability::Fp], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("FPSIMD_LSFE"), user: Implementation::constant("FPSIMD_LSFE") },
 
-// hwcap:
 // HWCAP3_LS64
-//
-// hardware:
-// 逐核核验：ID_AA64ISAR1_EL1.LS64 为 0b0001/0b0010/0b0011/0b0100；其他编码须按规范确认。
-// 还须满足互连、设备地址和对齐契约。
-//
-//
-// compiler:
-// LLVM 参考名称为 +ls64；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 除 CPU 字段外，验证互连和每段设备内存的 64 字节原子事务支持；配置相关 EL0 访问授权，
-// 限制用户映射范围并处理不受支持的访问。
-// 只有硬件核验和所述支持齐备后，才可向用户通告本项 HWCAP。
-//
-//
-// user:
-// 仅在明确支持且满足对齐的设备地址执行 LD64B/ST64B；HWCAP3_LS64 只表示 CPU 能力，
-// 不能用来证明任意内存可作 64 字节原子访问。
+// Hardware  ID_AA64ISAR1_EL1.LS64 shall be 0b0001/0b0010/0b0011/0b0100. Must also satisfy
+//           interconnect, device address, and alignment contracts.
+// Compiler  LLVM calls this +ls64. Check rustc support before passing it as a flag.
+// Kernel    Verify the interconnect and 64-byte atomic transaction support for each device memory
+//           region. Configure relevant EL0 access permissions, restrict user mapping ranges, and
+//           handle unsupported accesses.
+// User      Execute LD64B/ST64B only on device addresses explicitly supported and properly aligned.
+//           HWCAP3_LS64 indicates CPU capability only and cannot be used to prove that any memory
+//           can support 64-byte atomic access.
 Ls64 => CapabilityDef { id: "features.ls64", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LS64"), user: Implementation::constant("LS64") },
 
-// hardware:
-// 检查 ID_AA64PFR0_EL1.AMU 的实现等级、可用计数器和固件访问权限；
-// 核对低功耗期间的计数语义及 Cortex-A510 2457168 等勘误。
-//
-//
-// compiler:
-// LLVM 参考名称为 +am；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 初始化并按用途授权 AMU 计数器，建立每 CPU 的采样、溢出和低功耗处理；
-// 受勘误影响的常速计数器不能作为可靠测量依据。
-//
-//
-// user:
-// 通过内核提供的监控接口取得数据；若允许直接读计数器，仍须有明确授权与迁移语义，
-// 不能把计数值当成全局统一时间。
+// Hardware  Check the implementation level, available counter count, and firmware access
+//           permissions of ID_AA64PFR0_EL1.AMU. Verify counter semantics during low-power states
+//           and address errata such as Cortex-A510 2457168.
+// Compiler  LLVM calls this +am. Check rustc support before passing it as a flag. The kernel checks
+//           and enables this feature. User code needs no extra flags.
+// Kernel    Initialize and authorize AMU counters by usage, establish per-CPU sampling, overflow,
+//           and low-power handling. Constant-rate counters affected by errata cannot be used as
+//           reliable measurement basis.
+// User      Obtain data via the kernel's monitoring interface. If direct counter reading is
+//           permitted, explicit authorization and migration semantics are still required, and
+//           counter values must not be treated as a global, unified timestamp.
 Amu => CapabilityDef { id: "features.amu", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("AMU"), user: Implementation::NONE },
 
-// hardware:
-// 检查 ID_AA64MMFR2_EL1.TTL，并核对当前页粒度与页表层级；仅有 TLBI 指令支持不代表 TTL 提示可用。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 仅在已知翻译级别时为 TLBI 编码正确的 TTL 提示；无法确定时使用无级别提示的合法形式，
-// 覆盖各页粒度和层级。
-//
-//
-// user:
-// 应用无需指令开关或初始化；页表失效和跨核同步由内核负责。
+// Hardware  Check ID_AA64MMFR2_EL1.TTL and verify the current page granularity against the page
+//           table hierarchy. The presence of TLBI instructions does not imply TTL hints are
+//           available.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Encode the correct TTL hint for TLBI only when the translation level is known.
+//           Otherwise use a valid form without level hints, covering all page granularities and
+//           levels.
+// User      Applications require no instruction switches or initialization. Page table invalidation
+//           and cross-core synchronization are handled by the kernel.
 Ttl => CapabilityDef { id: "features.ttl", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("TTL"), user: Implementation::NONE },
 
-// hardware:
-// 检查各 CPU 的 CTR_EL0.DIC 及型号勘误；DIC=1 表示特定指令一致性流程可省略显式 I-cache invalidate，
-// 并非所有缓存维护均可省略。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 调整生成代码和修改可执行映射后的缓存维护序列，保留所需屏障与跨核同步；
-// Neoverse-N1 1542419 等勘误仍须规避。
-//
-//
-// user:
-// 生成或修改可执行代码时遵守内核的代码同步接口约定；不能根据本项省略任意设备缓存维护。
+// Hardware  Check each CPU's CTR_EL0.DIC and model errata. DIC=1 indicates that explicit I-cache
+//           invalidate can be omitted during certain instruction consistency flows, but not all
+//           cache maintenance operations can be omitted.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Adjust the generated code and executable mapping cache maintenance sequences to
+//           preserve required barriers and cross-core synchronization. Continue to work around
+//           errata such as Neoverse-N1 1542419.
+// User      Follow the kernel's code synchronization interface conventions when generating or
+//           modifying executable code. Arbitrary device cache maintenance must not be omitted.
 CacheDic => CapabilityDef { id: "features.cache_dic", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CACHE_DIC"), user: Implementation::NONE },
 
-// hardware:
-// 检查 CTR_EL0.IDC；若依据 CLIDR_EL1 推导有效 IDC，须满足架构规定的 LoC/LoUU/LoUIS 条件，
-// 并核对所有相关 CPU。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 在数据到指令一致性流程中按有效 IDC 省略不必要的 clean 到 PoU，
-// 仍保留 DSB/ISB 和必要 I-cache 操作；DMA 一致性单独处理。
-//
-//
-// user:
-// 代码生成器遵守内核提供的缓存同步接口；这项优化不授权应用跳过 DMA clean。
+// Hardware  Check CTR_EL0.IDC. If a valid IDC is derived from CLIDR_EL1, it must satisfy the
+//           architecture-defined LoC/LoUU/LoUIS conditions, and all relevant CPUs must be verified.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    In the data-to-instruction coherence flow, skip unnecessary clean to PoU for valid IDC,
+//           while retaining DSB/ISB and required I-cache operations. DMA coherence is handled
+//           separately.
+// User      The code generator complies with the kernel-provided cache synchronization interface.
+//           This optimization does not authorize applications to skip DMA clean.
 CacheIdc => CapabilityDef { id: "features.cache_idc", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("CACHE_IDC"), user: Implementation::NONE },
 
-// hardware:
-// CnP 允许同一内共享域中的核心在使用共同翻译表项时共享地址翻译缓存。
-//
-//
-// compiler:
-// 本项无需额外的编译选项或配置常量。
-//
-//
-// kernel:
-// 每个内核实例独立维护内核页表、用户页表和 ASID，各核的地址翻译无需共享。
-// 写入 TTBR0_EL1 和 TTBR1_EL1 时使用 CnP=0。
-//
-//
-// user:
-// 用户无需配置。
+// Hardware  CnP enables cores within the same shareability domain to share address translation
+//           cache when using common translation table entries.
+// Compiler  No extra flags or configuration constants required.
+// Kernel    Each ARM core maintains its own kernel page table, user page table, and ASID. Address
+//           translation across cores does not require sharing. Use CnP=0 when writing to TTBR0_EL1
+//           and TTBR1_EL1.
+// User      No user configuration required.
 Cnp => CapabilityDef { id: "features.cnp", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hardware:
-// 检查 ID_AA64MMFR2_EL1.E0PD，核对用户和内核地址空间在 TTBR0/TTBR1 中的布局。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 配置 TCR_EL1.E0PD0/E0PD1 限制 EL0 对指定地址区间的翻译；检查异常语义与入口映射，
-// 不把它直接等同于全部 KPTI 缓解。
-//
-//
-// user:
-// 用户只可访问内核允许的映射，不需要设置额外指令参数。
+// Hardware  Check ID_AA64MMFR2_EL1.E0PD to verify the layout of user and kernel address spaces in
+//           TTBR0/TTBR1.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Configure TCR_EL1.E0PD0/E0PD1 to restrict EL0 translation for specified address ranges.
+//           Verify exception semantics and entry mapping, and do not equate this directly with full
+//           KPTI mitigation.
+// User      Users can only access mappings permitted by the kernel and do not require additional
+//           instruction parameters.
 E0pd => CapabilityDef { id: "features.e0pd", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("E0PD"), user: Implementation::NONE },
 
-// hardware:
-// 检查 ID_AA64MMFR1_EL1.PAN 是否达到 PAN3/EPAN 等级；基础 PAN 存在并不证明增强的执行权限约束存在。
-//
-//
-// compiler:
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 在基础 PAN 机制上配置增强控制，审计用户内存临时访问、异常入口及恢复序列；
-// +pan 不能替代 EPAN 控制位初始化。
-//
-//
-// user:
-// 应用无需直接设置 PAN；内核访问用户映射时必须遵守增强权限检查。
+// Hardware  Check if ID_AA64MMFR1_EL1.PAN reaches PAN3/EPAN level. The presence of base PAN does
+//           not guarantee the existence of enhanced execution permission constraints.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Enhance control and auditing of user memory temporary accesses, exception entry, and
+//           recovery sequences on the base PAN mechanism. The +pan option does not replace the
+//           initialization of EPAN control bits.
+// User      The application does not need to explicitly set PAN. When the kernel accesses user
+//           mappings, enhanced permission checks must be enforced.
 Epan => CapabilityDef { id: "features.epan", status: Status::Unimplemented,
  requires: &[Capability::Pan], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("EPAN"), user: Implementation::NONE },
 
-// hardware:
-// 逐核检查 ID_AA64MMFR1_EL1.PAN 的基础支持。
-//
-//
-// compiler:
-// +pan 允许内核使用 PAN 指令，保护由内核在启动时开启。
-//
-//
-// kernel:
-// 启动时设置 PSTATE.PAN=1 和 SCTLR_EL1.SPAN=0，异常入口由硬件置位 PAN。
-// CPU 下电恢复时重建保护。内核通过自己的 RAM 线性映射读写用户帧。
-//
-//
-// user:
-// 普通用户程序不操作 PAN，也无需本项编译器参数；合法系统调用访问由内核负责。
+// Hardware  Check ID_AA64MMFR1_EL1.PAN on every core for baseline PAN support.
+// Compiler  +pan allows the kernel to use the PAN instruction, protected by the kernel when enabled
+//           at boot time.
+// Kernel    At startup, set PSTATE.PAN=1 and SCTLR_EL1.SPAN=0. The exception entry point is
+//           hardware-set PAN. Rebuild protection upon CPU power-down recovery. The kernel reads and
+//           writes user frames via its own RAM linear mapping.
+// User      Normal user programs do not manipulate PAN and do not need this compiler flag.
+//           Legitimate system calls are handled by the kernel.
 Pan => CapabilityDef { id: "features.pan", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hardware:
-// 核验 ID_AA64PFR0_EL1.GIC、实际 GICD/GICR 实现及固件对系统寄存器 CPU interface 的授权。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 配置 ICC_SRE_EL1 和 ICC_* 接口，落实优先级、EOI、SGI、Redistributor 与跨核路由，
-// 并应用对应 GIC/SoC 勘误。
-//
-//
-// user:
-// 通过内核的中断或驱动接口使用设备；普通用户态不直接访问 ICC_* 特权寄存器。
+// Hardware  Verify ID_AA64PFR0_EL1.GIC, the actual GICD and GICR implementations, and firmware
+//           authorization for the system register CPU interface.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Configure ICC_SRE_EL1 and ICC_* interfaces to establish priority, EOI, SGI,
+//           Redistributor, and cross-core routing, and apply corresponding GIC/SoC errata.
+// User      Access devices via kernel interrupts or driver interfaces. Ordinary user space does not
+//           directly access ICC_* privileged registers.
 Gicv3 => CapabilityDef { id: "features.gicv3", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GICV3"), user: Implementation::NONE },
 
-// hardware:
-// 核对 ID_AA64PFR2_EL1.GCIE、平台连接及固件授权，并探测实际 GICv5 控制器。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 实现 GICv5 对应的配置、路由、同步与中断完成协议，并以实际硬件验证；不能只替换 GICv3 的型号判断。
-//
-//
-// user:
-// 应用通过内核中断接口工作，无本项用户指令开关。
+// Hardware  Verify ID_AA64PFR2_EL1.GCIE, platform connectivity, and firmware authorization, and
+//           detect the actual GICv5 controller.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Implement the configuration, routing, synchronization, and interrupt completion
+//           protocols for GICv5, and verify them against actual hardware. Do not simply replace the
+//           GICv3 model detection.
+// User      Applications operate via the kernel interrupt interface with no corresponding
+//           user-level instruction switch.
 Gicv5 => CapabilityDef { id: "features.gicv5", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("GICV5"), user: Implementation::NONE },
 
-// hardware:
-// GICv3 CPU 接口通过 ICC_PMR_EL1 设置本核的中断优先级门槛。
-//
-//
-// compiler:
-// 本项无需额外的编译选项或配置常量。
-//
-//
-// kernel:
-// Moana 为所管理的 IRQ 使用相同优先级，内核执行期间通过 DAIF.I 屏蔽 IRQ。
-// 长操作在显式抢占点检查待处理中断。内核不允许中断嵌套，无需动态调整 PMR。
-// 现有 GICv3 路径在启动时设置 PMR，并在电源状态转换时保存和恢复该寄存器。
-//
-//
-// user:
-// 用户无需配置。
+// Hardware  The GICv3 CPU interface sets the interrupt priority threshold for this core via
+//           ICC_PMR_EL1.
+// Compiler  No extra flags or configuration constants required.
+// Kernel    Moana uses the same priority for IRQs it manages. During kernel execution, IRQs are
+//           masked via DAIF.I. Long operations check for pending interrupts at explicit preemption
+//           points. The kernel disallows interrupt nesting, so no dynamic adjustment of PMR is
+//           required. The existing GICv3 path sets the PMR during startup and saves and restores
+//           the register during power state transitions.
+// User      No user configuration required.
 GicPrioMasking => CapabilityDef { id: "features.gic_prio_masking", status: Status::Implemented,
  requires: &[Capability::Gicv3], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hardware:
-// ICC_CTLR_EL1.PMHE=0 时，GIC 不使用 PMR 作为中断分发提示。
-// 此时放宽 PMR 门槛无需为该写入单独执行 DSB SY。
-//
-//
-// compiler:
-// 本项无需额外的编译选项或配置常量。
-//
-//
-// kernel:
-// Moana 通过 DAIF.I 屏蔽 IRQ，PMR 只在 GICv3 初始化和电源恢复时写入。
-// 当前路径没有专用于 PMR 写入的 DSB SY。重分发器恢复所需的屏障照常执行。
-//
-//
-// user:
-// 用户无需配置。
+// Hardware  When ICC_CTLR_EL1.PMHE = 0, the GIC does not use PMR as an interrupt distribution hint.
+//           Relaxing PMR threshold does not require a separate DSB SY for this write.
+// Compiler  No extra flags or configuration constants required.
+// Kernel    Moana masks IRQs via DAIF.I, and PMR is written only during GICv3 initialization and
+//           power recovery. The current path does not have a dedicated DSB SY for PMR writes. The
+//           barrier required by the redistributor is still executed.
+// User      No user configuration required.
 GicRelaxedSync => CapabilityDef { id: "features.gic_relaxed_sync", status: Status::Implemented,
  requires: &[Capability::GicPrioMasking], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hardware:
-// 按所选 4 KiB/16 KiB 页粒度检查 ID_AA64MMFR0_EL1.TGran4/TGran16 的 LPA2 编码，
-// 同时核验物理地址宽度。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 配置 TCR_EL1.DS 和相应翻译参数，重写 Stage-1 描述符地址编码、页表层级及 TLBI 参数；
-// 共享性字段位置变化也须处理。
-//
-//
-// user:
-// 用户通过内核映射接口使用地址空间，无本项指令开关；指针及系统调用中的地址必须符合选定布局。
+// Hardware  Check the physical address width and the ID_AA64MMFR0_EL1 field for the selected
+//           granule (TGran4 for 4 KiB or TGran16 for 16 KiB).
+// Kernel    Configure TCR_EL1.DS and the translation controls. Adjust stage 1 descriptor address
+//           bits, shareability fields, page table levels and TLBI operands for LPA2.
+// User      No compiler flag is needed. Pointers and syscall addresses must fit the chosen layout.
 Lpa2 => CapabilityDef { id: "features.lpa2", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LPA2"), user: Implementation::NONE },
 
-// hardware:
-// 64 KiB 粒度检查 ID_AA64MMFR2_EL1.VARange 的 52 位能力；
-// 4 KiB/16 KiB 粒度须结合 LPA2 和对应 TGran 字段，不能统一依赖一种路径。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 固定 VA 位宽与页粒度，调整页表层级、规范地址检查、地址掩码及内核/用户边界；
-// 地址布局参数由目标配置定义。
-//
-//
-// user:
-// 运行库、分配器和序列化地址的代码须支持实际 VA 范围；不能假定所有高 16 位始终可作标签。
+// Hardware  Check the 64 KiB granularity of ID_AA64MMFR2_EL1.VARange's 52-bit capability; 4 KiB or
+//           16 KiB granularity must be combined with LPA2 and the corresponding TGran field, and
+//           cannot rely uniformly on a single path.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Fixed VA bit width and page granularity, adjusted page table hierarchy, standardized
+//           address validation, address masking, and kernel/user boundaries. Address layout
+//           parameters are defined by target configuration.
+// User      The runtime, allocator, and serialization code for address spaces must support actual
+//           VA ranges. It is not assumed that all high 16 bits are always available for tagging.
 Va52 => CapabilityDef { id: "features.va52", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[Parameter::VaBits, Parameter::PageSize, Parameter::TranslationMode], parameters_pending: false, kernel: Implementation::constant("VA52"), user: Implementation::NONE },
 
-// hardware:
-// 逐核检查 ID_AA64ISAR1_EL1.LS64 达到 LS64_V 等级（0b0010，或包含它的 LS64_ACCDATA=0b0011、
-// LS64WB=0b0100），再核验互连、目标设备和访问权限。
-//
-//
-// compiler:
-// LLVM 参考名称为 +ls64；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// user.cfg 只选择运行库实现或使用契约，不让编译器自动认识新指令；手写汇编仍须单独核验编码、
-// 操作数和调用约定。
-//
-//
-// kernel:
-// 检查 LS64_V 子等级，并验证设备协议及状态返回语义；配置 ST64BV 的访问权限，
-// 不能仅凭基础 LS64 放行所有设备地址。
-//
-//
-// user:
-// 在平台声明支持的设备地址用 ST64BV 读取事务状态，按协议处理失败且限制重试次数；
-// 无 HWCAP 通告可替代每个设备地址的能力契约。
+// Hardware  Per-core validation of ID_AA64ISAR1_EL1.LS64 to meet LS64_V level (0b0010), or
+//           including it in LS64_ACCDATA=0b0011 or LS64WB=0b0100, followed by interconnect, target
+//           device, and access permission verification.
+// Compiler  LLVM calls this +ls64. Check rustc support before passing it as a flag.
+// Kernel    Check the LS64_V sublevel, and verify device protocol and state return semantics.
+//           Configure ST64BV access permissions, cannot simply allow all device addresses based on
+//           basic LS64.
+// User      Use ST64BV to read transaction status at device addresses the platform declares
+//           compatible. Handle failures according to the protocol and bound retries. No HWCAP flag
+//           can replace the capability contract for each device address.
 Ls64V => CapabilityDef { id: "features.ls64_v", status: Status::Unimplemented,
  requires: &[Capability::Ls64], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("LS64_V"), user: Implementation::constant("LS64_V") },
 
-// hardware:
-// 检查 ID_AA64MMFR2_EL1.BBM 并结合 CPU 实现保证；
-// 能放宽 break-before-make 与不会产生 TLB conflict abort 是两个条件。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 只对硬件明确允许的描述符变化放宽 BBM，仍执行需要的 TLB 无效化、屏障与并发页表同步。
-//
-//
-// user:
-// 应用不修改页表，无需本项指令或 cfg；不能据此假定任意映射变化都无同步开销。
+// Hardware  Check ID_AA64MMFR2_EL1.BBM and combine with CPU implementation guarantees. The two
+//           conditions are that break-before-make can be relaxed and TLB conflict aborts do not
+//           occur.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Relax BBM only for descriptor changes explicitly allowed by hardware, still performing
+//           required TLB invalidation, barriers, and concurrent page table synchronization.
+// User      The application does not modify the page table, so this instruction or cfg is
+//           unnecessary. One cannot assume that arbitrary mapping changes incur no synchronization
+//           overhead.
 Bbml2Noabort => CapabilityDef { id: "features.bbml2_noabort", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("BBML2_NOABORT"), user: Implementation::NONE },
 
-// hardware:
-// 检查 ID_AA64DFR0_EL1.PMUVer、实际计数器数目和宽度、固件访问限制及溢出中断连接。
-//
-//
-// compiler:
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 配置事件、计数器和溢出中断；明确按 CPU 或按任务计数的归属、迁移及访问策略，
-// 防止不同任务测量状态串扰。
-//
-//
-// user:
-// 通过 PmuControl 授权按线程或整核测量，再使用 PmuContext 启停和读取。
-// EL0 对 PMU 寄存器的直接访问保持关闭。
+// Hardware  Check ID_AA64DFR0_EL1.PMUVer, actual counter count and width, firmware access
+//           restrictions, and overflow interrupt connections.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Configure events, counters, and overflow interrupts. Clearly define ownership,
+//           migration, and access policies based on CPU or task, to prevent state contamination
+//           among different tasks.
+// User      Authorize PMU control per-thread or per-core, then enable/disable and read via PMU
+//           context. Direct access to PMU registers from EL0 is disabled.
 Pmuv3 => CapabilityDef { id: "features.pmuv3", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hardware:
-// 检查 ID_AA64MMFR3_EL1.S1PIE 与 TCR2 支持，核对页表格式和权限索引组合。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 初始化 PIR_EL1/PIRE0_EL1 并配置 TCR2_EL1，编码对应权限索引；重写权限合成和检查逻辑，
-// 不能沿用旧 AP/PXN/UXN 的含义。
-//
-//
-// user:
-// 应用使用常规内存权限接口，由内核将权限请求映射到选定页表格式。
+// Hardware  Check ID_AA64MMFR3_EL1.S1PIE and TCR2 support, verify page table format and permission
+//           index combinations.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Initialize PIR_EL1 and PIRE0_EL1, configure TCR2_EL1, and encode the permission
+//           indices. Rewrite permission composition and checks. The old AP, PXN, and UXN semantics
+//           no longer apply.
+// User      The application uses standard memory permission interfaces, with the kernel mapping
+//           permission requests to a selected page table format.
 S1pie => CapabilityDef { id: "features.s1pie", status: Status::Unimplemented,
  requires: &[Capability::Tcr2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("S1PIE"), user: Implementation::NONE },
 
-// hardware:
-// 检查 ID_AA64MMFR3_EL1.SCTLRX；寄存器存在不代表其中每个功能位均实现。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 建立 SCTLR2_EL1 的合法初值，按所选子功能设置控制位并完成同步；不继承固件留下的未知位值。
-//
-//
-// user:
-// 用户不能直接配置 SCTLR2_EL1，无本项用户编译参数。
+// Hardware  Check ID_AA64MMFR3_EL1.SCTLRX. The presence of the register does not imply that each
+//           feature bit is implemented.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Establish a valid initial value for SCTLR2_EL1, set control bits according to the
+//           selected sub-function and complete synchronization. Do not inherit unknown bit values
+//           left by firmware.
+// User      Users cannot directly configure SCTLR2_EL1. There is no corresponding user compilation
+//           parameter.
 Sctlr2 => CapabilityDef { id: "features.sctlr2", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("SCTLR2"), user: Implementation::NONE },
 
-// hardware:
-// 选中本项时，内核启动逐核检查 ID_AA64PFR0_EL1.RAS。
-//
-//
-// compiler:
-// 内核使用 +ras，用户态无需为本项追加编译参数。
-//
-//
-// kernel:
-// 基础 CPU 支持沿用现有 SError 策略。
-// EL0 的架构化 SError 若报告错误已纠正（CE）或尚未被消费（UEO），可以返回原线程。
-// 其余 EL0 SError 和所有 EL1 SError 均停驻本核。
-// 同步异常沿用现有分发。平台错误记录的归属、ECC 隔离和恢复由具体板型定义。
-//
-//
-// user:
-// 本项由内核处理。
+// Hardware  When selected, the kernel boots and performs per-core verification of
+//           ID_AA64PFR0_EL1.RAS.
+// Compiler  The kernel uses +ras. User space does not need to add compilation flags for this
+//           feature.
+// Kernel    Base CPU support reuses the existing SError policy. In EL0, if the structured SError
+//           reports a correctable error (CE) or an uncorrected error (UEO) that has not been
+//           consumed, the original thread may be returned. All other EL0 SError and all EL1 SError
+//           are trapped on this core. Synchronous exceptions use existing dispatching. Platform
+//           error logging ownership, ECC isolation, and recovery are defined by the specific board
+//           type.
+// User      This is handled by the kernel.
 Ras => CapabilityDef { id: "features.ras", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hardware:
-// 检查 ID_AA64PFR0_EL1.RAS 的 V1P1 等级，或 RAS 基础等级加 ID_AA64PFR1_EL1.RAS_frac 的 1.1 扩展；
-// 不能只看基础 RAS 位。
-//
-//
-// compiler:
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 在基础 RAS 处理上解释 1.1 的记录和状态语义，验证清除、错误归属及恢复流程；
-// +ras 不足以证明这些硬件语义。
-//
-//
-// user:
-// 应用无需独立编译开关，错误处理依赖内核的 RAS 策略。
+// Hardware  Check the V1P1 level of ID_AA64PFR0_EL1.RAS, or the base RAS level plus the 1.1
+//           extension from ID_AA64PFR1_EL1.RAS_frac. Do not consider only the base RAS bit.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Explain the record and state semantics of version 1.1 RAS processing, verify clear,
+//           error attribution, and recovery flows; + RAS alone is insufficient to prove these
+//           hardware semantics.
+// User      The application does not require a separate compilation flag. Error handling relies on
+//           the kernel's RAS strategy.
 Rasv1p1 => CapabilityDef { id: "features.rasv1p1", status: Status::Unimplemented,
  requires: &[Capability::Ras], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("RASV1P1"), user: Implementation::NONE },
 
-// hardware:
-// 检查 ID_AA64MMFR3_EL1.TCRX；使用寄存器内的每个子功能前仍须核验其独立能力位。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 在使用 S1PIE、S1POE、HAFT 等功能前初始化 TCR2_EL1；
-// 由各已选子功能决定合法位值及与 TCR 的配置顺序。
-//
-//
-// user:
-// 用户不直接配置翻译控制寄存器，无本项指令开关。
+// Hardware  Check ID_AA64MMFR3_EL1.TCRX. Prior to using each subfeature within the register,
+//           independently verify its corresponding capability bit.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Initialize TCR2_EL1 before using features such as S1PIE, S1POE, HAFT. The valid bit
+//           values and configuration order for TCR are determined by the selected subfeatures.
+// User      Users do not directly configure translation control registers. No instruction switch is
+//           provided for this feature.
 Tcr2 => CapabilityDef { id: "features.tcr2", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("TCR2"), user: Implementation::NONE },
 
-// hardware:
-// 检查 ID_AA64MMFR1_EL1.TIDCP1 及固件陷入路由；只能按架构规定控制相关的实现定义访问。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 配置 SCTLR_EL1.TIDCP 等控制位，处理 EL0 实现定义指令和寄存器访问产生的异常，
-// 明确允许列表与拒绝策略。
-//
-//
-// user:
-// 用户不可假设实现定义访问总能执行；被拒绝的访问按内核异常策略处理。
+// Hardware  Check ID_AA64MMFR1_EL1.TIDCP1 and firmware entry routing. Access to
+//           implementation-defined features is governed by architecture specifications.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Configure SCTLR_EL1.TIDCP and similar control bits to handle exceptions generated by
+//           EL0 implementation-defined instructions and register accesses, specifying an explicit
+//           allow list and rejection policies.
+// User      Users cannot assume that implementation-defined access can always be performed. Denied
+//           accesses are handled according to the kernel exception policy.
 Tidcp1 => CapabilityDef { id: "features.tidcp1", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("TIDCP1"), user: Implementation::NONE },
 
-// hardware:
-// 检查 ID_AA64ISAR0_EL1.TLB 的 RANGE 等级，并核对页粒度和所用 TLBI 形式。
-//
-//
-// compiler:
-// 内核用汇编指令局部启用扩展，无需为镜像添加全局目标特性。
-//
-//
-// kernel:
-// 4 KiB 粒度下，摘除 2 MiB 或 1 GiB 的用户页表子树时使用本地 RVAE1。
-// 较大的子树使用本地 ASID 失效。
-//
-//
-// user:
-// 应用通过内核映射接口触发失效，无权直接执行 TLBI。
+// Hardware  Check the RANGE level of ID_AA64ISAR0_EL1.TLB and verify page granularity and the TLBI
+//           format used.
+// Compiler  The kernel enables extensions via assembly instructions locally, without requiring
+//           global target features to be added for the image.
+// Kernel    At 4 KiB granularity, use local RVAE1 when removing a 2 MiB or 1 GiB user page table
+//           subtree. Larger subtrees use local ASID invalidation.
+// User      The application triggers a fault via the kernel-mapped interface and has no authority
+//           to directly execute TLBI.
 TlbRange => CapabilityDef { id: "features.tlb_range", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("TLB_RANGE"), user: Implementation::NONE },
 
-// hardware:
-// 检查 ID_AA64MMFR1_EL1.HAFDBS 的 HAFT 等级，以及 TCR2 和基础硬件访问位支持。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 配置 TCR2_EL1.HAFT，管理 table descriptor 的访问位；并发修改页表时不能覆盖硬件更新，
-// 清除与失效操作遵循顺序要求。
-//
-//
-// user:
-// 用户不操作页表访问位；内核可据此调整访问统计及回收策略。
+// Hardware  Check the HAFT level in ID_AA64MMFR1_EL1.HAFDBS, and the TCR2 and base hardware access
+//           bits support.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Configure TCR2_EL1.HAFT to manage access bits of table descriptors. During concurrent
+//           page table modifications, hardware updates cannot be overridden, and clear/fail
+//           operations adhere to ordering requirements.
+// User      Users do not manipulate page table access bits. The kernel can use them to tune access
+//           statistics and page recycling policies.
 Haft => CapabilityDef { id: "features.haft", status: Status::Unimplemented,
  requires: &[Capability::HwAf, Capability::Tcr2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("HAFT"), user: Implementation::NONE },
 
-// hardware:
-// 硬件 DBM 可通过更新页表权限位记录对映射的首次写入。
-//
-//
-// compiler:
-// 本项无需额外的编译选项或配置常量。
-//
-//
-// kernel:
-// Moana 建立映射时直接按能力权限设置页表的 AP 位。
-// 当前页表策略无需脏页追踪，使用 TCR_EL1.HD=0 和 DBM=0。
-//
-//
-// user:
-// 用户仍按映射权限访问内存。
+// Hardware  Hardware DBM can track the first write to a page mapping by updating the page table
+//           permission bit record.
+// Compiler  No extra flags or configuration constants required.
+// Kernel    Moana sets the AP bit in the page table directly according to the capability permission
+//           when establishing a mapping. The current page table strategy does not require dirty
+//           page tracking, using TCR_EL1.HD=0 and DBM=0.
+// User      Users still access memory under the mapping permissions.
 HwDbm => CapabilityDef { id: "features.hw_dbm", status: Status::Implemented,
  requires: &[Capability::HwAf], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// hardware:
-// 逐核读取 CTR_EL0、CLIDR_EL1 及所需 CCSIDR_EL1 信息，核验缓存行、索引和别名条件；
-// IminLine/DminLine 的字节数为 4 << 字段值。
-// 共同扫描步长不能超过任一相关 CPU 的有效维护粒度；
-// 软件防伪共享与非一致 DMA 对齐须分别按缓存/互连路径确定。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 使用两个维护步长参数扫描 I/D 缓存范围，处理首尾部分行及别名；不能简单取异构 CPU 的最大行宽。
-// IDC/DIC 优化与缓存勘误沿用对应 features/errata 条目，
-// DMA 对齐另由实际设备要求 dma-cache-alignment-bytes。
-// 较小步长会增加维护次数。初始化时核验步长，后续维护使用核验后的值。
-//
-//
-// user:
-// 运行库和用户态驱动须获得一致的缓存维护与对齐约定，不能根据编译器默认 cache line 大小推断硬件。
+// Hardware  Read per-core CTR_EL0, CLIDR_EL1, and required CCSIDR_EL1 information to validate cache
+//           line, index, and aliasing conditions. The byte size of IminLine/DminLine is 4 << field
+//           value. The common scan step length must not exceed the effective maintenance
+//           granularity of any related CPU. Software anti-tamper sharing and non-coherent DMA
+//           alignment must be determined separately according to cache/interconnect paths.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags.
+// Kernel    Use a two-step stride parameter to scan the I/D cache range, handling the first and
+//           last row segments and aliases. Cannot simply take the maximum row width from
+//           heterogeneous CPUs. IDC/DIC optimization and cache errata reuse corresponding
+//           features/errata entries. DMA alignment is separately specified by actual device via
+//           dma-cache-alignment-bytes. Smaller step sizes increase maintenance frequency. The step
+//           size is validated at initialization, and subsequent maintenance uses the validated
+//           value.
+// User      The runtime and user space drivers must adhere to a consistent cache maintenance and
+//           alignment convention, and cannot infer hardware cache line sizes from compiler
+//           defaults.
 CacheGeometry => CapabilityDef { id: "features.cache_geometry", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[Parameter::IcacheLineBytes, Parameter::DcacheLineBytes, Parameter::IcachePipt, Parameter::IcacheMaintenanceStepBytes, Parameter::DcacheMaintenanceStepBytes], parameters_pending: false, kernel: Implementation::constant("CACHE_GEOMETRY"), user: Implementation::NONE },
 
-// hardware:
-// 核验 ID_AA64PFR0_EL1.MPAM/相关版本字段、内存系统 MSC、资源监控能力及固件所有权；
-// CPU 支持不代表 MSC 可用。
-//
-//
-// compiler:
-// LLVM 参考名称为 +mpam；尚未确认可作为当前 rustc 参数使用，不直接输出。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-//
-//
-// kernel:
-// 初始化 CPU 的 PARTID/PMG 和 MSC 分区/监控策略，维护任务切换时的标识；
-// 分区粒度与共享资源争用必须按硬件评估。
-//
-//
-// user:
-// 通过内核提供的资源分配接口申请策略，普通用户程序不直接写 MPAM 特权寄存器。
+// Hardware  Verify ID_AA64PFR0_EL1.MPAM/related version field, memory system MSC, resource
+//           monitoring capability, and firmware ownership. CPU support does not imply MSC
+//           availability.
+// Compiler  LLVM calls this +mpam. Check rustc support before passing it as a flag. The kernel
+//           checks and enables this feature. User code needs no extra flags.
+// Kernel    Initialize the CPU's PARTID/PMG and MSC partitions/monitoring policies, maintain
+//           identity during task switching. Partition granularity and shared resource contention
+//           must be evaluated based on hardware.
+// User      Through the kernel-provided resource allocation interface, strategy is requested.
+//           Ordinary user programs do not directly write MPAM privileged registers.
 Mpam => CapabilityDef { id: "features.mpam", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("MPAM"), user: Implementation::NONE },
 
-// hardware:
-// 这是页表隔离策略，不存在直接表示“支持 KPTI”的 CPU 特性位；核验地址空间布局、
-// ASID 预算及需缓解的 CPU 行为。
-//
-//
-// compiler:
-// 本项没有已确认需要输出的独立 target-feature；通过 cfg 选择检测、控制或手写实现。
-// 内核 cfg 选择检测及初始化；用户态无需为此项追加编译参数。
-// 入口 trampoline 的段布局、地址与保留规则。
-//
-//
-// kernel:
-// 建立入口 trampoline、内核/用户页表切换、ASID 配对及 TLB 同步规则，
-// 保证中断和异常入口在切换前可达；测量系统调用和中断额外延迟。
-//
-//
-// user:
-// 应用不需要编译器开关，不能依赖用户态运行时仍能映射或访问内核地址。
+// Hardware  This is the page table isolation strategy, and there is no direct CPU feature bit
+//           indicating "support for KPTI". It verifies address space layout, ASID budget, and the
+//           required CPU behaviors to mitigate.
+// Compiler  The kernel checks and enables this feature. User code needs no extra flags. Section
+//           layout, addresses, and retention rules for the entry trampoline.
+// Kernel    Establish entry trampoline, kernel/user page table switching, ASID pairing, and TLB
+//           synchronization rules to ensure interrupt and exception entry points are reachable
+//           prior to context switch. Measure additional latency for system calls and interrupts.
+// User      The application does not require compiler flags and can still map or access kernel
+//           addresses without relying on a user space runtime.
 Kpti => CapabilityDef { id: "features.kpti", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("KPTI"), user: Implementation::NONE },
 
-// hardware:
-// 硬件 AF 更新可在访问映射时将页表项的 AF 位置 1。
-//
-//
-// compiler:
-// 本项无需额外的编译选项或配置常量。
-//
-//
-// kernel:
-// Moana 建立叶映射时预置 AF=1。
-// 当前页表策略无需记录访问状态，使用 TCR_EL1.HA=0。
-//
-//
-// user:
-// 用户无需配置。
+// Hardware  Hardware AF updates can set the AF bit of a page table entry to 1 when accessing the
+//           mapping.
+// Compiler  No extra flags or configuration constants required.
+// Kernel    Moana preconfigures AF=1 when establishing leaf mappings. The current page table
+//           strategy does not need to track access status and uses TCR_EL1.HA=0.
+// User      No user configuration required.
 HwAf => CapabilityDef { id: "features.hw_af", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// affected:
-// AmpereOne / AmpereOne A；AC03_CPU_38、AC04_CPU_10；Linux 匹配全部修订。
-//
-// kernel:
-// 每个 CPU 初始化时显式清除 TCR_EL1.HA/HD，禁止继承固件遗留的硬件 A/D 更新状态。
-// 页表访问标志和脏位使用软件维护；额外缺页及写保护处理的代价计入内存管理路径。
+// Affected  AmpereOne / AmpereOne A. AC03_CPU_38, AC04_CPU_10. Linux matches all revisions.
+// Kernel    On CPU initialization, explicitly clear TCR_EL1.HA/HD to disable inheritance of
+//           firmware-left hardware A/D update states. Page table access flags and dirty bits are
+//           maintained in software. The cost of additional page faults and write protection
+//           handling is accounted for in the memory management path.
 ErratumAmpereErratumAc03Cpu38 => CapabilityDef { id: "errata.ampere_erratum_ac03_cpu_38", status: Status::Unimplemented,
  requires: &[], conflicts: &[Capability::HwAf, Capability::HwDbm], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_AMPERE_AC03_CPU_38"), user: Implementation::NONE },
 
-// affected:
-// Cortex-A53 r0p0–r0p2，带 L2、AMBA 4 ACE/AXI 主接口。
-//
-// kernel:
-// 将受影响的 D-cache clean 替换为 clean+invalidate，覆盖 DMA 交接和可执行代码缓存维护入口。
-// 保留相应屏障及脏数据所有权规则；对 EL0 可执行的 clean 操作须采用受控陷入与修复，
-// 避免绕过内核序列。
-// 额外失效增加缓存回填与维护延迟，代价随维护区域增长。
-//
-//
-// user:
-// 用户缓存维护通过内核提供的规避接口；直接执行 DC clean 时依赖内核的陷入处理。
-// 不需要全局 target-feature；用户库不能自行省略原有排序要求。
+// Affected  Cortex-A53 r0p0–r0p2, with L2, AMBA 4 ACE/AXI master interfaces.
+// Kernel    Replace affected D-cache clean with clean+invalidate, covering DMA handoff and
+//           executable code cache maintenance entry points. Retain corresponding barrier and dirty
+//           data ownership rules. For EL0 executable clean operations, use controlled trap and
+//           recovery to avoid bypassing kernel sequences. Additional failures increase cache refill
+//           and maintenance latency, with cost scaling with the size of the maintenance region.
+// User      User cache maintenance is handled via kernel-provided bypass interfaces. Direct DC
+//           clean execution relies on kernel exception handling. No global target-feature required.
+//           User libraries cannot arbitrarily drop existing ordering requirements.
 Erratum826319 => CapabilityDef { id: "errata.826319", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_826319"), user: Implementation::NONE },
 
-// affected:
-// Cortex-A53 r0p0–r0p2，带 L2、AMBA 5 CHI 主接口。
-//
-// kernel:
-// 将受影响的 D-cache clean 替换为 clean+invalidate，覆盖 DMA 交接和可执行代码缓存维护入口。
-// 保留相应屏障及脏数据所有权规则；对 EL0 可执行的 clean 操作须采用受控陷入与修复，
-// 避免绕过内核序列。
-// 额外失效增加缓存回填与维护延迟，代价随维护区域增长。
-//
-//
-// user:
-// 用户缓存维护通过内核提供的规避接口；直接执行 DC clean 时依赖内核的陷入处理。
-// 不需要全局 target-feature；用户库不能自行省略原有排序要求。
+// Affected  Cortex-A53 r0p0–r0p2, with L2, AMBA 5 CHI master interface.
+// Kernel    Replace affected D-cache clean with clean+invalidate, covering DMA handoff and
+//           executable code cache maintenance entry points. Retain corresponding barrier and dirty
+//           data ownership rules. For EL0 executable clean operations, use controlled trap and
+//           recovery to avoid bypassing kernel sequences. Additional failures increase cache refill
+//           and maintenance latency, with cost scaling with the size of the maintenance region.
+// User      User cache maintenance is handled via kernel-provided bypass interfaces. Direct DC
+//           clean execution relies on kernel exception handling. No global target-feature required.
+//           User libraries cannot arbitrarily drop existing ordering requirements.
 Erratum827319 => CapabilityDef { id: "errata.827319", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_827319"), user: Implementation::NONE },
 
-// affected:
-// Cortex-A53 r0p0–r0p2，连接一致性互连。
-//
-// kernel:
-// 将受影响的 D-cache clean 替换为 clean+invalidate，覆盖 DMA 交接和可执行代码缓存维护入口。
-// 保留相应屏障及脏数据所有权规则；对 EL0 可执行的 clean 操作须采用受控陷入与修复，
-// 避免绕过内核序列。
-// 额外失效增加缓存回填与维护延迟，代价随维护区域增长。
-//
-//
-// user:
-// 用户缓存维护通过内核提供的规避接口；直接执行 DC clean 时依赖内核的陷入处理。
-// 不需要全局 target-feature；用户库不能自行省略原有排序要求。
+// Affected  Cortex-A53 r0p0–r0p2, coherent interconnect.
+// Kernel    Replace affected D-cache clean with clean+invalidate, covering DMA handoff and
+//           executable code cache maintenance entry points. Retain corresponding barrier and dirty
+//           data ownership rules. For EL0 executable clean operations, use controlled trap and
+//           recovery to avoid bypassing kernel sequences. Additional failures increase cache refill
+//           and maintenance latency, with cost scaling with the size of the maintenance region.
+// User      User cache maintenance is handled via kernel-provided bypass interfaces. Direct DC
+//           clean execution relies on kernel exception handling. No global target-feature required.
+//           User libraries cannot arbitrarily drop existing ordering requirements.
 Erratum824069 => CapabilityDef { id: "errata.824069", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_824069"), user: Implementation::NONE },
 
-// affected:
-// Cortex-A53 r0p0–r0p1，带 L2、连接一致性互连。
-//
-// kernel:
-// 将受影响的 D-cache clean 替换为 clean+invalidate，覆盖 DMA 交接和可执行代码缓存维护入口。
-// 保留相应屏障及脏数据所有权规则；对 EL0 可执行的 clean 操作须采用受控陷入与修复，
-// 避免绕过内核序列。
-// 额外失效增加缓存回填与维护延迟，代价随维护区域增长。
-//
-//
-// user:
-// 用户缓存维护通过内核提供的规避接口；直接执行 DC clean 时依赖内核的陷入处理。
-// 不需要全局 target-feature；用户库不能自行省略原有排序要求。
+// Affected  Cortex-A53 r0p0–r0p1, with L2, coherent interconnect.
+// Kernel    Replace affected D-cache clean with clean+invalidate, covering DMA handoff and
+//           executable code cache maintenance entry points. Retain corresponding barrier and dirty
+//           data ownership rules. For EL0 executable clean operations, use controlled trap and
+//           recovery to avoid bypassing kernel sequences. Additional failures increase cache refill
+//           and maintenance latency, with cost scaling with the size of the maintenance region.
+// User      User cache maintenance is handled via kernel-provided bypass interfaces. Direct DC
+//           clean execution relies on kernel exception handling. No global target-feature required.
+//           User libraries cannot arbitrarily drop existing ordering requirements.
 Erratum819472 => CapabilityDef { id: "errata.819472", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_819472"), user: Implementation::NONE },
 
-// affected:
-// Cortex-A57 r0p0–r1p2。
-//
-// compiler:
-// target-cpu 或普通指令扩展开关不会自动修复所有 MMIO 读取，必须修改访问封装及手写汇编。
-//
-//
-// kernel:
-// 将 Device MMIO 读取集中到带规避的 acquire-load 序列，覆盖全部访问宽度及驱动内联汇编。
-// 保留设备协议要求的屏障；更强的访问排序会增加 MMIO 延迟。
-//
-//
-// user:
-// 用户态驱动直接读取 Device MMIO 时采用同样的 acquire-load 规避序列。
-// 普通 volatile load 不足以替代；不访问 MMIO 的普通应用无需额外操作。
+// Affected  Cortex-A57 r0p0–r1p2.
+// Compiler  The target-cpu or generic instruction expansion switch does not automatically fix all
+//           MMIO reads. Manual modification of access wrappers and hand-written assembly is
+//           required.
+// Kernel    Centralize Device MMIO read operations into a bypassed acquire-load sequence, covering
+//           all access widths and inline assembly. Retain barriers required by device protocols.
+//           Stronger access ordering increases MMIO latency.
+// User      When user-space drivers directly read Device MMIO, they use the same acquire-load
+//           sequence to avoid races. A regular volatile load is not sufficient. Ordinary
+//           applications that do not access MMIO require no additional actions.
 Erratum832075 => CapabilityDef { id: "errata.832075", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_832075"), user: Implementation::constant("ERRATUM_832075") },
 
-// affected:
-// Cortex-A53 r0p0–r0p4；r0p4 且 REVIDR bit8 已标明修复者例外。Brahma-B53 r0p0。
-//
-// compiler:
-// 构建计划通过 linker_fixes 向最终 ELF 统一传入 --fix-cortex-a53-843419。
-// 固定工具链的 aarch64-unknown-none 目标自带该参数，LLD 将重复的启用参数视为同一开关。
-//
-//
-// kernel:
-// 受影响核心组的内核 ELF 应用链接规避，加载器按执行核心组的勘误并集应用。
-// 修复以最终指令布局为依据，跳板位于被修复指令所在的可执行输出段。
-//
-//
-// user:
-// 每个用户 ELF 都在最终链接时应用修复。外部预链接的 ELF 须由其构建流程完成规避。
+// Affected  Cortex-A53 r0p0–r0p4. R0p4 with REVIDR bit8 indicating exception fixer. Brahma-B53
+//           r0p0.
+// Compiler  The build script passes through linker_fixes to uniformly inject
+//           --fix-cortex-a53-843419 into the final ELF. The aarch64-unknown-none target in the
+//           fixed toolchain includes this flag. LLD treats repeated enablements of the same flag as
+//           a single enable.
+// Kernel    Kernel ELF application linking bypass for affected core groups, loader applies errata
+//           from executed core group's errata set. Fixes the jump target layout based on the final
+//           instruction layout, with the jump landing at the executable output section containing
+//           the original instruction.
+// User      Each user ELF applies fixes during final linking. External pre-linked ELFs must be
+//           handled by their build flow to avoid conflicts.
 Erratum843419 => CapabilityDef { id: "errata.843419", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { linker_fixes: &["cortex-a53-843419"], ..Implementation::NONE }, user: Implementation { linker_fixes: &["cortex-a53-843419"], ..Implementation::NONE } },
 
-// affected:
-// Cortex-A55 全部修订；Linux 还匹配 Kryo4xx Silver rdpe（对应 A55 r1p0）。
-//
-// kernel:
-// 关闭 TCR_EL1.HD 及相关硬件 DBM 更新路径，不继承固件设置。
-// 页表脏位、写保护和 COW 使用软件处理；可能增加写入缺页与处理延迟。
-// 硬件 AF 与硬件 dirty 更新分别判断，本项不自动禁用 AF。
+// Affected  All revisions of Cortex-A55. Linux also matches Kryo4xx Silver rdpe (corresponding to
+//           A55 r1p0).
+// Kernel    Disable TCR_EL1.HD and related hardware DBM update paths, not inheriting firmware
+//           settings. Page table dirty bits, write protection, and COW are handled in software. May
+//           increase write miss page fault and handling latency. Hardware AF and hardware dirty
+//           update are separately evaluated. AF is not automatically disabled.
 Erratum1024718 => CapabilityDef { id: "errata.1024718", status: Status::Unimplemented,
  requires: &[], conflicts: &[Capability::HwDbm], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_1024718"), user: Implementation::NONE },
 
-// affected:
-// Linux 7.0 匹配 Cortex-A55 r0p0 至 r2p0；RK3588 的 TF-A 也显式启用该勘误的规避。
-//
-// kernel:
-// 分别核验固件和内核管辖的翻译路径。只有启动固件和实际异常级的规避契约均得到验证，
-// 才能允许构建。
+// Affected  Linux 7.0 matches Cortex-A55 r0p0 to r2p0. TF-A for RK3588 also explicitly enables
+//           workarounds for this errata.
+// Kernel    Verify firmware and kernel's responsibility for translation paths separately.
+//           Construction is permitted only if both the boot firmware and the actual exception level
+//           avoidance contracts are validated.
 Erratum1530923 => CapabilityDef { id: "errata.1530923", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// affected:
-// Cortex-A55，Linux 匹配全部修订。
-//
-// kernel:
-// 在受影响的失效序列中执行规定的重复 TLBI 与 DSB；将规避集中到 TLB 维护接口。
-// 逐一核对本地、广播、范围失效、解除映射和权限改变的适用序列；不能只修改单个 unmap 调用。
-// 重复失效及完成屏障增加页表更新和跨核 TLB 同步延迟。
+// Affected  Cortex-A55, Linux matches all revisions.
+// Kernel    Execute specified repeated TLBI and DSB in the affected failure sequence. Defer
+//           avoidance to the TLB maintenance interface. Verify individually the applicability
+//           sequences for local, broadcast, range invalidation, unmap, and permission changes. Do
+//           not modify only a single unmap call. Repetitive invalidation and completion barriers
+//           increase page table update and cross-core TLB synchronization latency.
 Erratum2441007 => CapabilityDef { id: "errata.2441007", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2441007"), user: Implementation::NONE },
 
-// affected:
-// Cortex-A76 r0p0–r3p0；Kryo4xx Gold rcpe–rfpe 对应这些修订。
-//
-// kernel:
-// 在受影响的失效序列中执行规定的重复 TLBI 与 DSB；将规避集中到 TLB 维护接口。
-// 逐一核对本地、广播、范围失效、解除映射和权限改变的适用序列；不能只修改单个 unmap 调用。
-// 重复失效及完成屏障增加页表更新和跨核 TLB 同步延迟。
+// Affected  Cortex-A76 r0p0–r3p0. Kryo4xx Gold rcpe–rfpe correspond to these revisions.
+// Kernel    Execute specified repeated TLBI and DSB in the affected failure sequence. Defer
+//           avoidance to the TLB maintenance interface. Verify individually the applicability
+//           sequences for local, broadcast, range invalidation, unmap, and permission changes. Do
+//           not modify only a single unmap call. Repetitive invalidation and completion barriers
+//           increase page table update and cross-core TLB synchronization latency.
 Erratum1286807 => CapabilityDef { id: "errata.1286807", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_1286807"), user: Implementation::NONE },
 
-// affected:
-// Cortex-A76 r0p0–r3p1；Kryo4xx Gold rcpe–rfpf。
-// Linux 仅在 is_kernel_in_hyp_mode() 为真时启用此规避；纯 EL1 下的适用性仍需厂商勘误资料确认。
-//
-//
-// kernel:
-// 先确认 Moana 纯 EL1 运行及单步调试是否满足触发条件，再定义对应规避 cfg。
-// 参考实现通过 SVC 路径的辅助单步异常恢复中断识别，并保存/恢复调试状态；不能直接搬入 EL1。
-// 适用性与完整序列未确认前，本条不能作为已支持该 CPU 调试路径的依据。
+// Affected  Cortex-A76 r0p0–r3p1. Kryo4xx Gold rcpe–rfpf. Linux enables this workarounds only when
+//           is_kernel_in_hyp_mode() is true. Applicability in pure EL1 remains to be confirmed by
+//           vendor errata documentation.
+// Kernel    First verify that Moana runs purely in EL1 and single-stepping debugging satisfies the
+//           trigger condition, then define the corresponding avoidance cfg. The reference
+//           implementation recovers interrupt identification through SVC-path assisted single-step
+//           exception recovery and saves/restores debug state. It cannot be directly loaded into
+//           EL1. This statement cannot be used as evidence that the CPU debug path is supported
+//           until compatibility and complete sequence validation is confirmed.
 Erratum1463225 => CapabilityDef { id: "errata.1463225", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// affected:
-// Neoverse-N1；Linux 匹配全部修订且 CTR_EL0.DIC=1，并依赖固件配套。
-//
-// kernel:
-// 不依赖 CTR_EL0.DIC 省略跨核代码修改后的缓存维护，统一实现完整的代码同步接口。
-// 控制用户直接读取 CTR 的路径及其可见 DIC 值，防止用户据原始值省略维护；核验固件配套修复。
-// 额外缓存维护增加代码加载、修改与跨核同步的成本。
-//
-//
-// user:
-// 用户代码加载器、运行时及手写缓存维护代码不得依赖 DIC 跳过规避。
-// 通过系统代码同步接口完成必要维护；仅修改内核 flush 实现不能覆盖用户自带的维护序列。
+// Affected  Neoverse-N1. Linux matches all revisions and requires CTR_EL0.DIC=1, with firmware
+//           support.
+// Kernel    Without relying on CTR_EL0.DIC, omitting cross-core code modifications and achieving
+//           unified, complete code synchronization interface for cache maintenance. Control the
+//           path allowing users to directly read CTR and its visible DIC value, preventing users
+//           from omitting maintenance based on raw values. Verify firmware patch fixes. The
+//           additional cache maintenance increases the cost of code loading, modification, and
+//           cross-core synchronization.
+// User      The user code loader, runtime, and hand-written cache maintenance code must not depend
+//           on DIC to bypass. Perform necessary maintenance via system code synchronization
+//           interface. Modifying only the kernel flush implementation is insufficient to override
+//           user-provided maintenance sequences.
 Erratum1542419 => CapabilityDef { id: "errata.1542419", status: Status::Unimplemented,
  requires: &[], conflicts: &[Capability::CacheDic], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_1542419"), user: Implementation::constant("ERRATUM_1542419") },
 
-// affected:
-// Cortex-A77 r0p0–r1p0，必须同时具备固件修复。
-//
-// kernel:
-// 每次读取 PAR_EL1 前后执行 DMB SY，集中封装并审计所有直接寄存器读取。
-// 必须同时确认固件修复；仅增加 EL1 屏障不能宣称完整修复。额外全系统屏障增加地址转换查询延迟。
+// Affected  Cortex-A77 r0p0–r1p0: firmware patch required.
+// Kernel    Execute DMB SY before and after each read of PAR_EL1, centrally encapsulate and audit
+//           all direct register reads. Firmware patch must be verified concurrently. Merely adding
+//           an EL1 barrier does not constitute a complete fix. Additional full-system barriers
+//           increase address translation latency.
 Erratum1508412 => CapabilityDef { id: "errata.1508412", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_1508412"), user: Implementation::NONE },
 
-// affected:
-// Cortex-A510 r0p0–r0p2。
-//
-// kernel:
-// 关闭 TCR_EL1.HD 及相关硬件 DBM 更新路径，不继承固件设置。
-// 页表脏位、写保护和 COW 使用软件处理；可能增加写入缺页与处理延迟。
-// 硬件 AF 与硬件 dirty 更新分别判断，本项不自动禁用 AF。
+// Affected  Cortex-A510 r0p0–r0p2.
+// Kernel    Disable TCR_EL1.HD and related hardware DBM update paths, not inheriting firmware
+//           settings. Page table dirty bits, write protection, and COW are handled in software. May
+//           increase write miss page fault and handling latency. Hardware AF and hardware dirty
+//           update are separately evaluated. AF is not automatically disabled.
 Erratum2051678 => CapabilityDef { id: "errata.2051678", status: Status::Unimplemented,
  requires: &[], conflicts: &[Capability::HwDbm], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2051678"), user: Implementation::NONE },
 
-// affected:
-// Cortex-A510 r0p0–r1p1；r1p1 且 REVIDR bit25 标明修复者例外。
-// 问题涉及共享 NEON 资源时的 BFMMLA；共享方式不能靠通用 ID 寄存器可靠判定，因此保守禁用 BF16。
-//
-//
-// compiler:
-// -bf16 是必须满足的限制，不是可选优化策略；
-// 与 +bf16 或隐含启用 BF16 的 target-cpu/扩展组合冲突时拒绝构建。
-// 还须检查依赖 BF16/SVE BF16 的增强能力；不能依赖参数先后顺序静默覆盖冲突。
-//
-//
-// kernel:
-// 不使用有问题的 BF16 指令，不向用户通告 BF16/SVE BF16 可用。
-// 约束包括受控向量汇编、独立编译代码及预编译库；
-// 普通 softfloat 内核同样不得被其他配置重新引入 BF16。
-// 使用不依赖 BF16 的计算路径；仅清除 HWCAP 不会阻止用户自行执行指令。
-//
-//
-// user:
-// 所有用户目标代码禁止受影响的 BF16 指令，包括 intrinsic、函数级扩展和手写汇编。
-// 全局 -bf16 只限制编译器生成，不能修复已有机器码或阻止任意汇编；预编译输入须单独核验。
+// Affected  Cortex-A510 r0p0–r1p1. R1p1 with REVIDR bit25 indicating fixer exception. The issue
+//           involves BFMMLA with shared NEON resources. The shared mode cannot be reliably
+//           determined using a generic ID register, thus conservatively disabling BF16.
+// Compiler  bf16 is a required constraint, not an optional optimization. Builds are rejected when
+//           conflicting with +bf16 or implicit BF16-enabled target-cpu/extensions. Must also verify
+//           dependency on enhanced capability for BF16/SVE BF16. Cannot rely on parameter order to
+//           silently resolve conflicts.
+// Kernel    Do not use faulty BF16 instructions. Do not advertise BF16/SVE BF16 availability to
+//           users. Constraints include controlled vector assembly, independently compiled code, and
+//           precompiled libraries. The standard softfloat kernel must not be re-introduced for BF16
+//           in any other configuration. Use a computation path independent of BF16. Clearing HWCAP
+//           alone does not prevent users from executing instructions.
+// User      All user code targets are prohibited from using affected BF16 instructions, including
+//           intrinsics, function-level extensions, and hand-written assembly. Global -bf16 limits
+//           only compiler-generated code and does not repair existing machine code or prevent
+//           arbitrary assembly. Precompiled inputs must be validated separately.
 Erratum2658417 => CapabilityDef { id: "errata.2658417", status: Status::Unimplemented,
  requires: &[], conflicts: &[Capability::Bf16, Capability::Svebf16], parameters: &[], parameters_pending: false, kernel: Implementation { constant: Some("ERRATUM_2658417"), target_features: &["-bf16"], ..Implementation::NONE }, user: Implementation { constant: Some("ERRATUM_2658417"), target_features: &["-bf16"], ..Implementation::NONE } },
 
-// affected:
-// Cortex-A510 r0p0–r1p1，r1p2 起修复。
-//
-// kernel:
-// 在受影响的失效序列中执行规定的重复 TLBI 与 DSB；将规避集中到 TLB 维护接口。
-// 逐一核对本地、广播、范围失效、解除映射和权限改变的适用序列；不能只修改单个 unmap 调用。
-// 重复失效及完成屏障增加页表更新和跨核 TLB 同步延迟。
+// Affected  Fixes introduced from Cortex-A510 r0p0 to r1p1, with r1p2 onwards.
+// Kernel    Execute specified repeated TLBI and DSB in the affected failure sequence. Defer
+//           avoidance to the TLB maintenance interface. Verify individually the applicability
+//           sequences for local, broadcast, range invalidation, unmap, and permission changes. Do
+//           not modify only a single unmap call. Repetitive invalidation and completion barriers
+//           increase page table update and cross-core TLB synchronization latency.
 Erratum2441009 => CapabilityDef { id: "errata.2441009", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2441009"), user: Implementation::NONE },
 
-// affected:
-// Cortex-A510 r0p0–r1p1。
-//
-// kernel:
-// 不把受影响的 AMU 常速计数器用于频率估算或调度容量，相关接口报告不可用。
-// 若开放用户 AMU 访问，也须约束该计数器的使用；其他计数器单独评估，不一并视为损坏。
-//
-//
-// user:
-// 用户监测工具不得依赖该常速计数器计算频率；采用内核提供的有效计时/统计接口。
+// Affected  Cortex-A510 r0p0–r1p1.
+// Kernel    Do not use the affected AMU constant-speed counters for frequency estimation or
+//           scheduling capacity, as the relevant interfaces are reported as unavailable. If user
+//           AMU access is enabled, the usage of that counter must be constrained. Other counters
+//           are individually assessed and not collectively deemed corrupted.
+// User      User monitoring tools must not rely on this fixed counter for frequency calculation.
+//           They should use the kernel-provided effective timing/statistics interfaces.
 Erratum2457168 => CapabilityDef { id: "errata.2457168", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2457168"), user: Implementation::NONE },
 
-// affected:
-// Cortex-A715，Linux 匹配全部修订。
-//
-// kernel:
-// 对受影响的用户执行权限改变执行严格 break-before-make 及所需 TLBI/屏障。
-// 覆盖映射创建、权限切换、页/块转换等相关路径，不能仅修改普通 mprotect 入口。
-// 额外失效与同步增加映射更新成本，短暂无效的页表状态也须纳入并发访问设计。
+// Affected  Cortex-A715, Linux matches all revisions.
+// Kernel    Enforce strict break-before-make permission changes and required TLBI/barriers for
+//           affected users. Paths related to mapping creation, permission switching, page/block
+//           translation, etc., cannot be addressed by merely modifying the standard mprotect entry.
+//           Additional failures and synchronization increase mapping update overhead, and
+//           transiently invalid page table states must be accounted for in concurrent access
+//           design.
 Erratum2645198 => CapabilityDef { id: "errata.2645198", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2645198"), user: Implementation::NONE },
 
-// affected:
-// Cortex-A520 r0p0–r0p1。
-//
-// kernel:
-// 在规定的 EL0 返回序列中执行 TLBI 及同步屏障，覆盖系统调用、中断和异常返回。
-// 规避集中在共同的返回入口，避免遗漏或重复维护；每次返回均会增加延迟及后续 TLB 回填开销。
+// Affected  Cortex-A520 r0p0–r0p1.
+// Kernel    Execute TLBI and sync barrier during the specified EL0 return sequence, covering system
+//           call, interrupt, and exception returns. Avoid concentrating at a common return entry
+//           point to prevent omissions or redundant maintenance. Each return incurs additional
+//           latency and subsequent TLB refill overhead.
 Erratum2966298 => CapabilityDef { id: "errata.2966298", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_2966298"), user: Implementation::NONE },
 
-// affected:
-// Cortex-A510，Linux 匹配全部修订。
-//
-// kernel:
-// 在规定的 EL0 返回序列中执行 TLBI 及同步屏障，覆盖系统调用、中断和异常返回。
-// 规避集中在共同的返回入口，避免遗漏或重复维护；每次返回均会增加延迟及后续 TLB 回填开销。
+// Affected  Cortex-A510, Linux matches all revisions.
+// Kernel    Execute TLBI and sync barrier during the specified EL0 return sequence, covering system
+//           call, interrupt, and exception returns. Avoid concentrating at a common return entry
+//           point to prevent omissions or redundant maintenance. Each return incurs additional
+//           latency and subsequent TLB refill overhead.
 Erratum3117295 => CapabilityDef { id: "errata.3117295", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_3117295"), user: Implementation::NONE },
 
-// affected:
-// 以下 CPU 在参考匹配中均覆盖全部修订；型号后的编号是同类问题在对应产品上的勘误号：
-// Cortex-A76 3324349、A77 3324348、A78 3324344、A78C 3324346/3324347；
-// A710 3324338、A715 3456084、A720 3456091、A725 3456106；
-// Cortex-X1 3324344、X1C 3324346、X2 3324338、X3 3324335、X4 3194386、X925 3324334；
-// Neoverse-N1 3324349、N2 3324339、N3 3456111、V1 3324341、V2 3324336、V3/V3AE 3312417；
-// Microsoft Azure Cobalt 100 3324339。参考匹配还包含 Cortex-A720AE，其独立编号尚未确认。
-//
-//
-// kernel:
-// 修改 SSBS 后执行要求的上下文同步；基线方案使用 ISB，避免额外要求 SB 指令支持。
-// 核对上下文切换、异常返回及缓解设置接口；不得向用户承诺单独 MSR SSBS 即可可靠完成状态改变。
-// 用户可直接操作 SSBS 时还须满足用户侧序列约束；隐藏能力通告本身不会禁止原始指令。
-//
-//
-// user:
-// 用户直接修改 SSBS 的受控实现须在 MSR 后执行 ISB；函数库和内联汇编均须审计。
-// 通过内核接口设置策略时由内核完成对应同步；不能仅靠全局 target-feature 自动补齐屏障。
+// Affected  The following CPUs cover all revisions in the reference matching. The numbers after the
+//           model are errata numbers for similar issues on the corresponding product: Cortex-A76
+//           3324349, A77 3324348, A78 3324344, A78C 3324346/3324347. A710 3324338, A715 3456084,
+//           A720 3456091, A725 3456106. Cortex-X1 3324344, X1C 3324346, X2 3324338, X3 3324335, X4
+//           3194386, X925 3324334. Neoverse-N1 3324349, N2 3324339, N3 3456111, V1 3324341, V2
+//           3324336, V3/V3AE 3312417. Microsoft Azure Cobalt 100 3324339. The reference matching
+//           also includes Cortex-A720AE, whose individual number has not yet been confirmed.
+// Kernel    Modify SSBS requires context synchronization. The baseline approach uses ISB to avoid
+//           the need for SB instruction support. Verify context switch, exception return, and
+//           mitigation setting interfaces. Do not promise to users that setting MSR SSBS alone
+//           reliably achieves state change. When users directly manipulate SSBS, they must also
+//           satisfy user-side sequence constraints. The hidden capability advertise itself does not
+//           prohibit the original instruction.
+// User      User direct modification of SSBS controlled implementation must follow MSR with ISB.
+//           Library functions and inline assembly must be audited. The kernel performs the required
+//           synchronization when setting policy through its interfaces. A global target-feature
+//           setting alone cannot supply the necessary barriers.
 Erratum3194386 => CapabilityDef { id: "errata.3194386", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_3194386"), user: Implementation::constant("ERRATUM_3194386") },
 
-// affected:
-// Arm SI L1 系统互连及非一致 DMA 代理；不是仅凭 CPU MIDR 判定。
-//
-// kernel:
-// 在向非一致 DMA 代理交接前，对相应区域执行要求的第二轮 CMO 与完成屏障。
-// 统一 DMA 所有权交接接口；维护工作随区域大小增长，须纳入设备传输准备与完成的延迟预算。
+// Affected  Arm SI L1 system interconnect and non-coherent DMA proxy. Not determined solely by CPU
+//           MIDR.
+// Kernel    Before handing over to a non-coherent DMA proxy, perform the required second round of
+//           CMO on the respective region and complete the barrier. Unify the DMA ownership transfer
+//           interface. Maintenance overhead scales with region size and must be accounted for
+//           within device transfer preparation and completion latency budgets.
 Erratum4311569 => CapabilityDef { id: "errata.4311569", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_4311569"), user: Implementation::NONE },
 
-// affected:
-// ThunderX ITS；按 ITS IIDR 及平台确认，涉及 22375/24313 两个编号。
-//
-// kernel:
-// 分别落实 #22375 的 DeviceID/设备表 20 位/8 MiB 约束和 #24313 的 BASER nCnB 属性。
-// 不能只缩小表尺寸而继续采用硬件报告的缓存属性；表内存预先规划，避免中断路径临时分配。
+// Affected  ThunderX ITS. Based on ITS IIDR and platform verification, involves two identifiers:
+//           22375 and 24313.
+// Kernel    Respectively implement #22375's DeviceID/device table 20-bit/8 MiB constraint and
+//           #24313's BASER nCnB attribute. Cannot simply reduce table size while continuing to use
+//           hardware-reported cache attributes. Table memory is pre-planned to avoid temporary
+//           allocations in interrupt paths.
 ErratumCaviumErratum22375 => CapabilityDef { id: "errata.cavium_erratum_22375", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_22375"), user: Implementation::NONE },
 
-// affected:
-// ThunderX 多节点 ITS；IO 来源、collection/CPU 位于不同节点时。
-//
-// kernel:
-// 按平台的多节点拓扑约束 ITS/LPI 路由、collection/CPU 绑定及表分配，避免错误的跨节点 SYNC。
-// 规避须在配置路由时落实，不能以无限等待或重发 SYNC 替代；可能限制中断亲和性选择。
+// Affected  ThunderX multi-node ITS. IO source, collection/CPU on different nodes.
+// Kernel    Enforce platform-specific multi-node topology constraints for ITS/LPI routing,
+//           collection/CPU binding, and table allocation to prevent erroneous cross-node SYNC.
+//           Avoidance must be implemented during route configuration. It should not be replaced by
+//           infinite waiting or retransmitting SYNC. It may limit interrupt affinity selection.
 ErratumCaviumErratum23144 => CapabilityDef { id: "errata.cavium_erratum_23144", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_23144"), user: Implementation::NONE },
 
-// affected:
-// ThunderX #23154 与 #38545 相关的 GICv3 CPU-interface 问题。
-// 参考 CPU 匹配覆盖全部修订：THUNDERX、THUNDERX_81XX、THUNDERX_83XX，
-// OCTX2_98XX、OCTX2_96XX、OCTX2_95XX、OCTX2_95XXN、OCTX2_95XXMM、OCTX2_95XXO。
-// 这是组合规避的型号集合，各型号对应哪个编号仍须按芯片资料分别确认。
-//
-//
-// kernel:
-// 在 ICC_IAR1_EL1 确认序列中加入要求的同步，并处理已经去激活却再次呈现的伪中断。
-// 按型号核定两项规避的适用性；额外同步和过滤进入中断处理成本。
+// Affected  ThunderX #23154 and #38545 related to GICv3 CPU-interface issues. Reference CPU
+//           matching covers all revisions: THUNDERX, THUNDERX_81XX, THUNDERX_83XX, OCTX2_98XX,
+//           OCTX2_96XX, OCTX2_95XX, OCTX2_95XXN, OCTX2_95XXMM, OCTX2_95XXO. This is a set of models
+//           for combination avoidance. The model number corresponding to each type must be
+//           confirmed separately according to the chip documentation.
+// Kernel    Add required synchronization in the ICC_IAR1_EL1 acknowledgment sequence, and handle
+//           spurious interrupts that occur after deactivation but are re-asserted. Determine
+//           applicability of two avoidance mechanisms by model. Additionally synchronize and filter
+//           entry costs into interrupt handling.
 ErratumCaviumErratum23154 => CapabilityDef { id: "errata.cavium_erratum_23154", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_23154"), user: Implementation::NONE },
 
-// affected:
-// ThunderX T88 pass1.x–2.1（MIDR r0p0–r1p1）；T81 pass1.0（r0p0）。
-//
-// kernel:
-// 在切换内存地址空间的上下文路径执行要求的 I-cache 失效及屏障，覆盖非当前 ASID 的缓存状态。
-// 不能仅在普通 TLBI 调用后随意补一次维护；地址空间切换额外承担指令缓存失效与回填成本。
+// Affected  ThunderX T88 pass1.x–2.1 (MIDR r0p0–r1p1). T81 pass1.0 (r0p0).
+// Kernel    On the context switch path during address space transition, perform I-cache
+//           invalidations and barriers to override cache state for non-current ASID. It is not
+//           sufficient to arbitrarily perform a maintenance update after a regular TLBI call. A
+//           context switch additionally incurs instruction cache invalidation and refill overhead.
 ErratumCaviumErratum27456 => CapabilityDef { id: "errata.cavium_erratum_27456", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_27456"), user: Implementation::NONE },
 
-// affected:
-// ThunderX2 / Broadcom Vulcan 家族，Linux 匹配全部修订；SMT 下可能影响同核另一硬件线程。
-//
-// kernel:
-// TTBR 写入至对应 ISB 之间禁止 load/store/PRFM，放在一个受控汇编块内。
-// 覆盖全部 TTBR 切换与初始化入口，避免编译器在两个独立汇编块间插入栈访问或预取。
+// Affected  ThunderX2 / Broadcom Vulcan family: Linux supports all revisions. Under SMT, may affect
+//           another hardware thread in the same core.
+// Kernel    Load/store/PRFM operations are disallowed between TTBR writing to the corresponding ISB
+//           and placement within a controlled assembly block. Cover all TTBR switch and
+//           initialization entry points to prevent the compiler from inserting stack accesses or
+//           prefetches between two separate assembly blocks.
 ErratumCaviumTx2Erratum219 => CapabilityDef { id: "errata.cavium_tx2_erratum_219", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_TX2_219"), user: Implementation::NONE },
 
-// affected:
-// Fujitsu A64FX 的部分 ver1.0/1.1 实现；使用 TCR.NFD0/NFD1 的对应 TTBR 翻译时。
-//
-// kernel:
-// 初始化与后续更新 TCR 时保持 NFD0/NFD1 清零，不继承固件遗留值。
-// 其他页表与地址翻译控制位仍按各自约束配置。
+// Affected  Partial implementation of Fujitsu A64FX for versions 1.0/1.1. When corresponding TTBR
+//           translates using TCR.NFD0/NFD1.
+// Kernel    Keep NFD0/NFD1 cleared during initialization and subsequent TCR updates, without
+//           inheriting firmware-residual values. Other page table and address translation control
+//           bits remain configured according to their respective constraints.
 ErratumFujitsuErratum010001 => CapabilityDef { id: "errata.fujitsu_erratum_010001", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_FUJITSU_010001"), user: Implementation::NONE },
 
-// affected:
-// Falkor v1 r0p0 及 Kryo family 匹配；TTBRx_EL1 的 ASID 与 BADDR 一起变化时。
-//
-// kernel:
-// 逐一审计 TTBR 的 ASID 与 BADDR 同时改变的路径，按 Moana 的地址空间布局排除错误 walk-cache 翻译。
-// 参考 KPTI trampoline 在 TTBR 写后执行 ISB、对覆盖向量的 2 MiB 区域执行 TLBI VAE1，
-// 再执行 DSB NSH。
-// 该地址与范围不能直接移植；落实自身序列后测量额外 TLB 维护的切换成本。
+// Affected  Falkor v1 r0p0 and Kryo family matching. When TTBRx_EL1's ASID changes together with
+//           BADDR.
+// Kernel    Audit the path where both TTBR's ASID and BADDR change, and exclude erroneous
+//           walk-cache translation by leveraging Moana's address space layout. Reference KPTI
+//           trampoline: write TTBR with execute-after-write, issue ISB. Perform TLBI VAE1 on the 2
+//           MiB region covering the vector. Then execute DSB NSH. The address and range cannot be
+//           directly ported. Measure the switching cost of additional TLB maintenance after
+//           implementing its own sequence.
 ErratumQcomFalkorErratum1003 => CapabilityDef { id: "errata.qcom_falkor_erratum_1003", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_QCOM_FALKOR_1003"), user: Implementation::NONE },
 
-// affected:
-// Falkor v1 r0p0 及 Kryo family 匹配；执行 TLBI xxIS 后接 DSB 时。
-//
-// kernel:
-// 在受影响的失效序列中执行规定的重复 TLBI 与 DSB；将规避集中到 TLB 维护接口。
-// 逐一核对本地、广播、范围失效、解除映射和权限改变的适用序列；不能只修改单个 unmap 调用。
-// 重复失效及完成屏障增加页表更新和跨核 TLB 同步延迟。
+// Affected  Falkor v1 r0p0 and Kryo family matching. When executing TLBI xxIS followed by DSB.
+// Kernel    Execute specified repeated TLBI and DSB in the affected failure sequence. Defer
+//           avoidance to the TLB maintenance interface. Verify individually the applicability
+//           sequences for local, broadcast, range invalidation, unmap, and permission changes. Do
+//           not modify only a single unmap call. Repetitive invalidation and completion barriers
+//           increase page table update and cross-core TLB synchronization latency.
 ErratumQcomFalkorErratum1009 => CapabilityDef { id: "errata.qcom_falkor_erratum_1009", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_QCOM_FALKOR_1009"), user: Implementation::NONE },
 
-// affected:
-// Qualcomm QDF2400 ITS，按 SoC/ITS 身份确认。
-//
-// kernel:
-// 将实际 ITT entry size 固定为 16 字节，所有表分配、索引和对齐据此计算。
-// 不依赖原始 TYPER 的 8 字节报告；表内存预算按真实尺寸预留。
+// Affected  Qualcomm QDF2400 ITS, identity verification by SoC/ITS.
+// Kernel    Fix the actual ITT entry size to 16 bytes, and all table allocations, indexing, and
+//           alignment are calculated based on this. No dependency on the original TYPER's 8-byte
+//           report. Table memory budget is reserved based on actual size.
 ErratumQcomQdf2400Erratum0065 => CapabilityDef { id: "errata.qcom_qdf2400_erratum_0065", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_QCOM_QDF2400_0065"), user: Implementation::NONE },
 
-// affected:
-// Falkor v1/v2；SCTLR_ELn.M 从 1 清为 0 的 MMU-off 过渡。
-//
-// kernel:
-// 在 SCTLR.M 从 1 清为 0 的规定过渡序列前插入 ISB。
-// 覆盖重启、低功耗和其他 MMU-off 入口；不能以写 SCTLR 之后原有的 ISB 代替。
+// Affected  Falkor v1/v2. SCTLR_ELn.M bit transition from 1 to 0 for MMU-off.
+// Kernel    Insert an ISB before the specified transition sequence where SCTLR.M clears from 1 to
+//           0. Cover reset, low-power, and other MMU-off entry points. Cannot replace with an ISB
+//           after writing SCTLR.
 ErratumQcomFalkorErratumE1041 => CapabilityDef { id: "errata.qcom_falkor_erratum_e1041", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_QCOM_FALKOR_E1041"), user: Implementation::NONE },
 
-// affected:
-// NVIDIA Carmel，Linux 匹配全部修订。
-//
-// kernel:
-// 所有 TTBR 初始化及更新路径保持 CnP=0，不因 ID 声明支持而启用通用 CnP。
-// 不能继承固件设置；可能失去共享翻译结构带来的收益。
+// Affected  NVIDIA Carmel, Linux matches all revisions.
+// Kernel    All TTBR initialization and update paths retain CnP=0, and general CnP is not enabled
+//           due to ID declaration support. Cannot inherit firmware settings. May lose benefits from
+//           shared translation structures.
 ErratumNvidiaCarmelCnpErratum => CapabilityDef { id: "errata.nvidia_carmel_cnp_erratum", status: Status::Unimplemented,
  requires: &[], conflicts: &[Capability::Cnp], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_NVIDIA_CARMEL_CNP"), user: Implementation::NONE },
 
-// affected:
-// Rockchip RK3566/RK3568 的 GIC600 集成；不应仅根据 Cortex CPU 型号判定。
-//
-// kernel:
-// GIC/ITS 访问的表和数据必须分配在 4 GiB 以下，建立 32 位 DMA 地址及低地址分配约束。
-// 启动时预留所需区域并检查可达性；此约束不限制 CPU 使用高地址内存。
+// Affected  GIC600 integration on Rockchip RK3566/RK3568. Determination should not be based solely
+//           on Cortex CPU model.
+// Kernel    The tables and data accessed by GIC/ITS must be allocated below 4 GiB, subject to
+//           32-bit DMA address and low-address allocation constraints. Reserve required regions
+//           during boot and verify reachability. This constraint does not limit CPU usage of
+//           high-address memory.
 ErratumRockchipErratum3568002 => CapabilityDef { id: "errata.rockchip_erratum_3568002", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ROCKCHIP_3568002"), user: Implementation::NONE },
 
-// affected:
-// Rockchip RK3588 的 GIC600 集成。
-//
-// kernel:
-// 对相关 ITS/redistributor 表使用 non-shareable 属性，更新后执行设备可见所需的显式缓存维护。
-// 按设备路径判断 DMA 一致性。维护成本由表更新与中断路由配置路径承担。
+// Affected  Integration of GIC600 on Rockchip RK3588.
+// Kernel    Use non-shareable attributes for relevant ITS/redistributor tables and perform explicit
+//           cache maintenance required for device visibility after updates. Determine DMA coherency
+//           by device path. Maintenance cost is borne by table updates and interrupt routing
+//           configuration paths.
 ErratumRockchipErratum3588001 => CapabilityDef { id: "errata.rockchip_erratum_3588001", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ROCKCHIP_3588001"), user: Implementation::NONE },
 
-// affected:
-// Arm 公告 112137 的受影响核心包括 Cortex-A76。即便只有一类核心受影响，
-// 整个平台仍须满足规避要求。TF-A 为 RK3588 启用了 EL3 的规避。
-//
-// kernel:
-// 目标选择该项后，仍须核验实际启动固件及内核的规避契约。
+// Affected  The affected cores listed in Arm announcement 112137 include Cortex-A76. Even if only
+//           one core type is affected, the entire platform must comply with mitigation
+//           requirements. TF-A has enabled EL3 mitigation for RK3588.
+// Kernel    After selecting this option, the actual boot firmware and kernel must still be verified
+//           against the evasion covenant.
 ErratumCve202510263 => CapabilityDef { id: "errata.cve_2025_10263", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// affected:
-// NXP LS2080A/LS1043A；Linux 使用 timer 节点 fsl,erratum-a008585 属性识别。
-// 具体修订须由平台资料确认。
-//
-// kernel:
-// 连续读计数器，直到相邻两次读值相等才接受；读时钟和计算 deadline 共用规避实现。
-// 按平台的时钟条件确定重试上界，耗尽时报告失败。重试增加执行时间波动。
-//
-//
-// user:
-// moana_std 等直接读 CNTVCT 的时间接口采用相同筛选和有界失败规则。
-// 也可统一通过内核时间服务读取，但必须关闭未修复的直接读取路径；第三方运行库同样受约束。
+// Affected  NXP LS2080A/LS1043A. Linux uses timer node fsl with erratum-a008585 attribute to
+//           identify. Specific revisions must be confirmed by platform documentation.
+// Kernel    Counter read in a continuous manner until two consecutive reads yield equal values.
+//           Shared clock reading and deadline computation use avoidance mechanism. Determine retry
+//           upper bound based on platform clock conditions, report failure upon exhaustion. Retry
+//           execution increases execution time jitter.
+// User      The time interface for moana_std and similar components that directly reads the CNTVCT
+//           uses the same filtering and bounded failure rules. It can also be uniformly obtained
+//           via the kernel time service, but the uncorrected direct read paths must be disabled.
+//           Third-party runtimes are similarly constrained.
 ErratumFslErratumA008585 => CapabilityDef { id: "errata.fsl_erratum_a008585", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_FSL_A008585"), user: Implementation::constant("ERRATUM_FSL_A008585") },
 
-// affected:
-// HiP05/06/07；Linux 按 timer 的 hisilicon,erratum-161010101 或对应 ACPI OEM 信息识别。
-//
-// kernel:
-// 连续读取并按相邻读值的无符号差小于 32 筛选有效计数；内核计时与定时器编程共用实现。
-// 按平台条件确定重试上界，并在耗尽且读值仍不稳定时报告失败。
-//
-//
-// user:
-// 直接读取 CNTVCT 的用户时间接口采用相同筛选、重试上界和失败规则。
-// 使用内核时间服务时不再自行直读；不能只修复内核而保留未修复的用户快速路径。
+// Affected  HiP05/06/07. Linux detects HiSilicon timer, erratum-161010101 or corresponding ACPI OEM
+//           information.
+// Kernel    Read consecutively and filter valid counts where the unsigned difference between
+//           adjacent reads is less than 32. Kernel timing and timer programming share the same
+//           implementation. Determine the retry upper bound based on platform conditions, and
+//           report failure if exhaustion occurs and the read value remains unstable.
+// User      The user-time interface for direct reading of CNTVCT uses the same filtering, retry
+//           upper bound, and failure rules. When using the kernel time service, do not read
+//           directly. Cannot fix only the kernel while retaining an uncorrected user fast path.
 ErratumHisiliconErratum161010101 => CapabilityDef { id: "errata.hisilicon_erratum_161010101", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISILICON_161010101"), user: Implementation::constant("ERRATUM_HISILICON_161010101") },
 
-// affected:
-// Cortex-A73，参考匹配覆盖全部修订；影响 CNTVCT/CNTPCT 在 bit32 翻转附近的读取。
-//
-// kernel:
-// 连续读取 old、new；若 ((old ^ new) >> 32) & 1 非零则取 old，否则取 new。
-// 时钟读取和 deadline 计算共用该序列，保留调用点要求的 ISB 及编译器排序；固定两次读取，无重试循环。
-//
-//
-// user:
-// moana_std 及其他直接读取 CNTVCT 的用户库使用同样的双读选择序列及排序约束。
-// 通过内核时间服务时由内核完成；全局 target-feature 不会自动修复原始 MRS。
+// Affected  Cortex-A73, reference matching covers all revisions. Affects reads near bit32 flip of
+//           CNTVCT/CNTPCT.
+// Kernel    Read sequentially old and new. If ((old ^ new) >> 32) & 1 is non-zero, select old.
+//           Otherwise, select new. Clock reading and deadline computation share this sequence,
+//           preserving the ISB and compiler ordering required by the call site. Fixed for two
+//           reads, no retry loop.
+// User      The moana_std and other user libraries that directly read CNTVCT use the same dual-read
+//           selection sequence and sorting constraints. The kernel time service is handled by the
+//           kernel. The global target-feature does not automatically correct the original MRS.
 Erratum858921 => CapabilityDef { id: "errata.858921", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_858921"), user: Implementation::constant("ERRATUM_858921") },
 
-// affected:
-// Allwinner A64/R18；Linux 使用 allwinner,erratum-unknown1 timer 属性；
-// 不是全部 Cortex-A53 都有此问题。
-//
-// kernel:
-// 若 ((value + 1) & 0x1ff) <= 1 则丢弃本次读值并重试；运算采用计数器宽度的回卷语义。
-// 参考实现上限为 150 次。Moana 须按平台的计数器和 CPU 频率关系证明重试上界。
-// 耗尽时返回明确错误或进入故障处理，不把异常值用作时间或 deadline。
-//
-//
-// user:
-// 直接读计数器的用户时间库采用相同过滤及有界失败规则；也可经内核时间服务读取。
-// 重试造成的最大延迟须进入时间接口预算，不能使用无限循环追求看似稳定的读数。
+// Affected  Allwinner A64/R18. Linux uses allwinner,erratum-unknown1 timer property. Not all
+//           Cortex-A53 cores are affected.
+// Kernel    If ((value + 1) & 0x1ff) <= 1, discard the current read value and retry. The operation
+//           uses wraparound semantics based on the counter width. The reference implementation
+//           allows at most 150 attempts. Moana must establish a retry bound from the platform's
+//           counter and CPU frequencies. Return explicit errors or enter fault handling on
+//           exhaustion, without using exceptional values as time or deadline.
+// User      A user-space library that directly reads counter uses the same filtering and bounded
+//           failure rules. It can also read via the kernel time service. The maximum latency caused
+//           by retries must be accounted for in the time interface budget. Infinite loops should
+//           not be used to achieve seemingly stable readings.
 ErratumSun50iErratumUnknown1 => CapabilityDef { id: "errata.sun50i_erratum_unknown1", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_SUN50I_UNKNOWN1"), user: Implementation::constant("ERRATUM_SUN50I_UNKNOWN1") },
 
-// affected:
-// Arm MMU-500 的 #841119、#826419、#562869、#1047329；各编号的具体受影响版本须按器件核验。
-// r2p0 起清 CPRE 前还需解除 ACR.CACHE_LOCK，并要求 Secure SACR 已解锁。
-//
-//
-// kernel:
-// SMMU reset/init 时禁用每个 context bank 的 next-page prefetch/CPRE。
-// r2p0 起还须先解除 ACR.CACHE_LOCK，并确认 Secure SACR 已允许修改；写入后读回核验，
-// 失败时不能继续使用该配置。
-// 禁用预取可能降低设备地址翻译性能，不改变 CPU target-feature。
+// Affected  Arm MMU-500 issues #841119, #826419, #562869, #1047329. Specific affected versions for
+//           each number must be verified by die revision. Before clearing CPRE in r2p0,
+//           ACR.CACHE_LOCK must be unlocked, and Secure SACR must be unlocked.
+// Kernel    Disable next-page prefetch/CPRE for each context bank during SMMU reset/init. After
+//           r2p0, the ACR.CACHE_LOCK must first be unlocked and the Secure SACR must be confirmed
+//           to allow modifications. After writing, a read-back validation must be performed. If the
+//           validation fails, the configuration cannot be used. Disabling prefetching may reduce
+//           device address translation performance, without affecting CPU target-feature.
 ErratumArmSmmuMmu500CpreErrata => CapabilityDef { id: "errata.arm_smmu_mmu_500_cpre_errata", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ARM_SMMU_MMU_500_CPRE"), user: Implementation::NONE },
 
-// affected:
-// Neoverse-N1 的 EL1 SError 路径；该项采用统一 fatal 处理，不需要单独的 MIDR 选择。
-//
-// kernel:
-// EL1 RAS SError 处理中，对报告为 Uncorrected Unrecoverable（UEU）的此类错误进入 fatal 路径。
-// 不能据该分类尝试隔离后继续执行；其他 syndrome 按各自 RAS 规则处理，
-// 不能把本勘误扩展为所有错误都同类。
-// 若统一错误策略已经对 UEU 与 Uncontainable 都停止执行，则直接复用，
-// 不必另设勘误 cfg 或按 CPU 分派。
+// Affected  Neoverse-N1 EL1 SError path. Uses a unified fatal handling mechanism, without requiring
+//           separate MIDR selection.
+// Kernel    In EL1 RAS SError handling, errors reported as Uncorrected Unrecoverable (UEU) enter
+//           the fatal path. This classification does not justify isolating the error and resuming
+//           execution. Apply the relevant RAS rules to other syndromes. Do not generalize this
+//           erratum to all errors. If the unified error strategy has already halted execution for
+//           both UEU and Uncontainable, directly reuse it without needing a separate errata cfg or
+//           CPU-specific assignment.
 ErratumN11349291 => CapabilityDef { id: "errata.n1_1349291", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// affected:
-// Arm MMU-600，IIDR variant=0 且 revision<=2。
-//
-// kernel:
-// 关闭对 SMMU SEV 完成通知的依赖，采用可靠的命令完成协议。
-// 轮询或其他等待必须有上界和失败出口；测量额外等待成本，不以无限 WFE/轮询替代规避。
+// Affected  Arm MMU-600, IIDR variant=0 and revision <= 2.
+// Kernel    Remove dependency on SMMU SEV completion notification. Use a reliable command
+//           completion protocol instead. Polling or other waiting must have an upper bound and a
+//           failure exit. Measure the cost of additional waiting, and do not replace with infinite
+//           WFE/polling to avoid.
 ErratumMmu6001076982 => CapabilityDef { id: "errata.mmu600_1076982", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_MMU600_1076982"), user: Implementation::NONE },
 
-// affected:
-// Arm MMU-700，参考驱动对该 product ID 不再细分修订。
-//
-// kernel:
-// 禁用 BTM，并对需要的命令队列操作强制 CMDQ 同步，确保设备不再使用旧翻译。
-// 同步等待须有上界和失败处理；显式维护及同步增加 IOMMU 映射更新延迟。
+// Affected  Arm MMU-700: Reference driver does not further differentiate revisions for this product
+//           ID.
+// Kernel    Disable BTM, and enforce CMDQ synchronization for required command queue operations to
+//           ensure the device stops using old translations. Synchronous waiting must have an upper
+//           bound and failure handling. Explicitly maintain and synchronize the IOMMU mapping
+//           update delay.
 ErratumMmu7002812531 => CapabilityDef { id: "errata.mmu700_2812531", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_MMU700_2812531"), user: Implementation::NONE },
 
-// affected:
-// GIC-700 variant 0/1/2，涉及跨 CPU 路由的 SPI/ESPI。
-// 参考 IIDR 匹配：(IIDR & 0xff0e0fff) == 0x0400043b，或 (IIDR & 0xff0f0fff) == 0x0402043b。
-// 还须根据中断有效亲和性判断是否正在非目标 CPU 上去激活，不能对所有中断套用。
-//
-//
-// kernel:
-// 对目标 CPU 不包含当前 CPU 的 SPI/ESPI，通过 distributor ICACTIVER 完成去激活。
-// 结合所用 EOI 模式安排顺序；EOIR 同时去激活的路径须先等待其完成（DSB SY），再写 ICACTIVER。
-// 中断类型与有效目标 CPU 仍须运行时判断；额外 MMIO/屏障进入中断完成延迟。
+// Affected  GIC-700 variant 0/1/2, involving SPI/ESPI routing across CPUs. Reference IIDR match:
+//           (IIDR & 0xff0e0fff) == 0x0400043b, or (IIDR & 0xff0f0fff) == 0x0402043b. Must also
+//           determine whether deactivation is occurring on a non-target CPU based on interrupt
+//           affinity, and this cannot be applied universally.
+// Kernel    For an SPI or ESPI whose targets exclude the current CPU, deactivate the interrupt
+//           through the distributor's ICACTIVER register. Order operations according to the EOI
+//           mode. If EOIR also deactivates the interrupt, wait for it to complete with DSB SY
+//           before writing ICACTIVER. Interrupt type and valid target CPU must still determine
+//           whether to run at interrupt completion. Additional MMIO/barrier entry introduces
+//           latency.
 ErratumGic7002941627 => CapabilityDef { id: "errata.gic700_2941627", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_GIC700_2941627"), user: Implementation::NONE },
 
-// affected:
-// ThunderX CN88xx、OcteonTX CN83xx/CN81xx、OcteonTX2 CN93xx/CN96xx/CN98xx/CNF95xx。
-// 参考 GIC IIDR 匹配：(IIDR & 0xe8f00fff) == 0xa000034c。
-//
-//
-// kernel:
-// 初始化时避免读取 GICD_TYPER2，按平台已知能力约束后续流程。
-// 不能先尝试读取再假定保留位返回零；探测本身就可能产生同步 External Abort。
+// Affected  ThunderX CN88xx, OcteonTX CN83xx/CN81xx, OcteonTX2 CN93xx/CN96xx/CN98xx/CNF95xx.
+//           Reference GIC IIDR match: (IIDR & 0xe8f00fff) == 0xa000034c.
+// Kernel    Avoid reading GICD_TYPER2 during initialization, and constrain subsequent flow based on
+//           platform-known capability. It is not valid to first attempt a read and then assume that
+//           the reserved bit returns zero. The probe itself may generate a synchronized External
+//           Abort.
 ErratumCavium38539 => CapabilityDef { id: "errata.cavium_38539", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_38539"), user: Implementation::NONE },
 
-// affected:
-// Cavium CN88xx，多 SMMU 系统；每个 SMMU 的 context-bank 数量决定分配区间。
-//
-// kernel:
-// 为系统内各 SMMU 固定互不重叠的 ASID/VMID 区间，依据 context-bank 数量在初始化时检查总容量。
-// 所有上下文分配遵守该划分；不能只保证单个 SMMU 内唯一。
+// Affected  Cavium CN88xx, multi-SMMU system. The number of context-banks per SMMU determines the
+//           allocated address range.
+// Kernel    For SMMU instances within the system, enforce non-overlapping ASID/VMID ranges. At
+//           initialization, verify total capacity based on context-bank count. All context
+//           allocations adhere to this partitioning. Uniqueness across a single SMMU is not
+//           guaranteed.
 ErratumCavium27704 => CapabilityDef { id: "errata.cavium_27704", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_CAVIUM_27704"), user: Implementation::NONE },
 
-// affected:
-// ThunderX2 SMMUv3；登记表有 #74，但就近实现未可靠标明编号与共享中断 quirk 的一对一关系，
-// 需厂商资料复核。
-//
-// kernel:
-// 先用厂商资料确认 #74 的触发条件及完整规避，再定义具体 cfg。
-// 已知 ThunderX2 存在共享 IRQ 的实现差异，驱动须处理所有中断来源，但尚不能把该处理等同于 #74 修复。
+// Affected  ThunderX2 SMMUv3. The registration table has #74, but the near-implementation does not
+//           reliably establish a one-to-one correspondence between interrupt quirk numbers and
+//           shared interrupts, requiring verification with vendor documentation.
+// Kernel    First, verify the trigger conditions and complete workarounds for issue #74 using
+//           vendor documentation, then define the specific cfg. It is known that ThunderX2 has
+//           implementation differences in shared IRQ handling. Drivers must handle all interrupt
+//           sources, but cannot yet equate this handling to the fix in #74.
 ErratumTx274 => CapabilityDef { id: "errata.tx2_74", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// affected:
-// ThunderX2 SMMUv3；登记表有 #126，PAGE0_REGS_ONLY 与编号的对应仍需厂商资料复核。
-//
-// kernel:
-// 先用厂商资料确认 #126 与寄存器空间约束的对应关系，再定义具体 cfg。
-// 已知 cn9900 有 PAGE0_REGS_ONLY 处理，使用 page0 偏移访问相关队列寄存器；
-// 不能据此宣称 #126 已有完整规避。
+// Affected  ThunderX2 SMMUv3. The registration table has #126, the mapping between PAGE0_REGS_ONLY
+//           and the number still requires verification from the manufacturer.
+// Kernel    First, verify the mapping between #126 and register space constraints using vendor
+//           documentation, then define the specific cfg. It is known that cn9900 has
+//           PAGE0_REGS_ONLY handling, allowing access to relevant queue registers via page0 offset.
+//           This does not justify claiming that #126 has complete mitigation.
 ErratumTx2126 => CapabilityDef { id: "errata.tx2_126", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// affected:
-// Marvell Armada-AP806 的 MMU-500 集成。
-//
-// kernel:
-// 将相关 64 位寄存器访问拆为规定顺序的两次 32 位访问，并选用该平台兼容的页表格式。
-// 统一 MMIO 封装覆盖初始化与后续维护；双次访问的顺序及中间状态必须符合硬件约定。
+// Affected  MMU-500 integration on Marvell Armada-AP806.
+// Kernel    Split the access to relevant 64-bit registers into two 32-bit accesses in specified
+//           order, and use a page table format compatible with the platform. Unified MMIO
+//           encapsulation covers initialization and subsequent maintenance. The order of double
+//           accesses and the intermediate state must conform to hardware specifications.
 ErratumMmu500582743 => CapabilityDef { id: "errata.mmu500_582743", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_MMU500_582743"), user: Implementation::NONE },
 
-// affected:
-// NVIDIA T241 多芯片平台；参考识别同时要求 GIC IIDR=0x0402043b 与 SMCCC SoC ID=0x036b0241。
-//
-// kernel:
-// 按 SPI/ESPI 所属芯片计算 GICD alias，集中处理受影响的 distributor 寄存器访问。
-// 别名布局由平台拓扑决定，初始化时须核验各芯片的 GICD 基址。
+// Affected  NVIDIA T241 multi-chip platform. Reference identification requires GIC IIDR =
+//           0x0402043b and SMCCC SoC ID = 0x036b0241.
+// Kernel    Calculate GICD alias based on the chip owning the SPI/ESPI, centralizing handling of
+//           affected distributor register accesses. Alias layout is determined by platform topology
+//           and must be validated at initialization against the GICD base addresses of each chip.
 ErratumT241Fabric4 => CapabilityDef { id: "errata.t241_fabric_4", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_T241_FABRIC_4"), user: Implementation::NONE },
 
-// affected:
-// HiP06/07 SMMUv3；Linux 用 hisilicon,broken-prefetch-cmd 或平台模型选择。
-//
-// kernel:
-// 跳过有问题的 CMD_PREFETCH_CONFIG 预取，保留真正的配置、翻译失效与完成同步。
-// 可能失去预取的性能收益，但不能用缺陷预取命令代替必要的同步。
+// Affected  HiP06/07 SMMUv3. Linux uses hisilicon, broken-prefetch-cmd, or platform model
+//           selection.
+// Kernel    Skip faulty CMD_PREFETCH_CONFIG prefetches, retain actual configuration, translation
+//           failure, and completion synchronization. May lose the performance benefit of
+//           prefetching, but cannot replace necessary synchronization with defective prefetch
+//           commands.
 ErratumHisi161010701 => CapabilityDef { id: "errata.hisi_161010701", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISI_161010701"), user: Implementation::NONE },
 
-// affected:
-// HiP06/07 GIC；Linux 分别匹配 IIDR 0x0204043b 和 0x00000000。
-//
-// kernel:
-// 修正 GICD_TYPER 的 ESPI 与相邻 RES0 字段解码，不为不存在的中断建立资源或访问寄存器。
-// 修正规则仅用于匹配设备，不改变其他 GIC 的能力解析。
+// Affected  HiP06/07 GIC. Linux matches IIDR 0x0204043b and 0x00000000 respectively.
+// Kernel    Fix ESPI and adjacent RES0 field decoding in GICD_TYPER to avoid allocating resources
+//           or accessing registers for non-existent interrupts. The fix rule is applied only for
+//           device matching and does not alter the capability parsing of other GICs.
 ErratumHisi161010803 => CapabilityDef { id: "errata.hisi_161010803", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISI_161010803"), user: Implementation::NONE },
 
-// affected:
-// HiP08 SMMU PMCG；Linux 由平台/ACPI IORT 模型选择。
-//
-// kernel:
-// 不写入计数器初值，通过只读采样的差值及回卷计算事件数量。
-// 采样周期须防止无法辨认的多次回卷；停用时还须采用 hisi_162001900 的完整规避。
+// Affected  HiP08 SMMU PMCG. Linux selects via platform/ACPI IORT model.
+// Kernel    Do not write the counter initial value. Instead, compute event count from the
+//           difference of read-only samples and rollover. The sampling period must prevent
+//           undetectable multiple wrap-arounds. When disabled, it must also employ hisi_162001900's
+//           full mitigation.
 ErratumHisi162001800 => CapabilityDef { id: "errata.hisi_162001800", status: Status::Unimplemented,
  requires: &[Capability::ErratumHisi162001900], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISI_162001800"), user: Implementation::NONE },
 
-// affected:
-// HiP08/09/09A/10/10C/11 PMCG；具体模型由平台数据/固件确认。
-//
-// kernel:
-// 采用 HARDEN_DISABLE 对应的完整停用顺序与寄存器编程，确保计数器实际停止。
-// 重新启用时恢复所需设置；不能只写通用 PMU disable 后假定统计和中断来源均已停止。
+// Affected  HiP08/09/09A/10/10C/11 PMCG. Specific model confirmed by platform data/firmware.
+// Kernel    Use the complete disable sequence corresponding to HARDEN_DISABLE with register
+//           programming to ensure the counter is actually stopped. Restore required settings upon
+//           re-enable. Cannot assume statistics and interrupt sources have stopped merely by
+//           writing a generic PMU disable.
 ErratumHisi162001900 => CapabilityDef { id: "errata.hisi_162001900", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_HISI_162001900"), user: Implementation::NONE },
 
-// affected:
-// ASR8601 GICv3 集成；Linux compatible 为 asr,asr8601-gic-v3。
-//
-// kernel:
-// 按 ASR8601 集成要求下移 MPIDR affinity 层级，再编码 GIC SGI/SPI 路由。
-// 统一路由转换接口，在初始化时核验 CPU 到 GIC affinity 的映射，避免中断发给错误 CPU。
+// Affected  ASR8601 GICv3 integration. Linux compatible for asr,asr8601-gic-v3.
+// Kernel    Lower the MPIDR affinity level according to ASR8601 integration requirements, then
+//           encode GIC SGI/SPI routing. Unified routing conversion interface. During
+//           initialization, verify the CPU to GIC affinity mapping to prevent interrupts from being
+//           delivered to the wrong CPU.
 ErratumAsr8601001 => CapabilityDef { id: "errata.asr_8601001", status: Status::Unimplemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::constant("ERRATUM_ASR_8601001"), user: Implementation::NONE },
 
-// affected:
-// Rockchip RK3399；Linux 同时检查对应 GIC IIDR/mask 和 rockchip,rk3399 compatible。
-//
-// loader:
-// 按 Linux 探测 Group 0 的访问权限，有权限时尝试设置 GICD_CTLR.DS。
-// DS 保持为零时，使用安全视图的非安全 Group 1 控制位继续初始化。
+// Affected  Rockchip RK3399. Linux shall simultaneously verify the corresponding GIC IIDR/mask and
+//           rockchip,rk3399 compatible.
+// Loader    Following Linux's probing of Group 0 access permissions, if access is granted, attempt
+//           to set GICD_CTLR.DS. When DS is zero, the non-secure Group 1 control bits using a
+//           secure view continue to initialize.
 ErratumRk3399Gic => CapabilityDef { id: "errata.rk3399_gic", status: Status::Implemented,
  requires: &[Capability::Gicv3], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// affected:
-// TF-A 匹配 Cortex-A53 r0p0–r0p4，其中 r0p2–r0p4 且 REVIDR bit7 置位者已修复。
-//
-// compiler:
-// 根据内置目标生成 Rust 目标规范，在 features 中启用 LLVM 的 835769 规避。
-// LLVM 在受影响的访存与 64 位整数乘加之间插入 NOP。
-// 该特性适用于加载器、内核、用户镜像及用同一目标编译的依赖。
-// 手写汇编和预编译代码仍须满足勘误的指令序列约束。
+// Affected  TF-A matches Cortex-A53 r0p0–r0p4, where r0p2–r0p4 with REVIDR bit7 set is fixed.
+// Compiler  Generate Rust target specs from built-in target, enabling LLVM's 835769 workarounds in
+//           features. LLVM inserts NOPs between affected memory accesses and 64-bit integer
+//           multiply-accumulate operations. This feature applies to loaders, kernels, user images,
+//           and dependencies compiled with the same target. Handwritten assembly and precompiled
+//           code must still satisfy the instruction sequence constraints imposed by the errata.
 ErratumA53835769 => CapabilityDef { id: "errata.a53_835769", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { target_spec_features: &["+fix-cortex-a53-835769"], ..Implementation::NONE }, user: Implementation { target_spec_features: &["+fix-cortex-a53-835769"], ..Implementation::NONE } },
 
-// kernel:
-// 对寄存器区间、IPC 复制长度及受控索引使用数据依赖与 CSDB。
-// 一级 CSpace 用数据依赖与 CSDB 约束最终槽地址。
-// CSpace 逐级查找、IPC 缓冲区权限、消息长度及 Untyped 区间校验后使用 DSB NSH 和 ISB。
-// 通过 moa_harden_v1 随内核镜像启用。重屏障的等待成本计入相关系统调用的时延预算。
-//
-// user:
-// 应用在同一地址空间处理不可信输入时，须自行保护其敏感访问路径。
+// Kernel    Enable moa_harden_v1. Use data dependencies and CSDB for register ranges, IPC copy
+//           lengths, checked indices and the final slot address in the root CSpace. Follow
+//           hierarchical CSpace lookup and checks of IPC buffer rights, message lengths and
+//           untyped memory ranges with DSB NSH and ISB. Include barrier latency in the budget
+//           for each affected syscall.
+// User      Applications that handle untrusted input must protect sensitive accesses within
+//           their own address space.
 MitigationV1 => CapabilityDef { id: "mitigations.v1", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { compile_cfgs: &["moa_harden_v1"], ..Implementation::NONE }, user: Implementation::NONE },
 
-// kernel:
-// 切换用户地址空间时执行 WA1。EL0 异常涉及内核地址时也可执行 WA1。
-// 支持 CSV2 或固件报告本核不受影响时可跳过 WA1。
-// 否则须确认固件支持 WA1。启用 BHB 时也可回退到同时缓解两者的 WA3。
+// Kernel    Execute WA1 when switching user address space. WA1 is also executed when EL0 exceptions
+//           involve kernel addresses. Supports CSV2 or firmware report. This core is unaffected, so
+//           WA1 can be skipped. Otherwise, verify firmware supports WA1. When BHB is enabled, a
+//           rollback to simultaneously mitigating both WA1 and WA3 is also possible.
 MitigationV2 => CapabilityDef { id: "mitigations.v2", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// kernel:
-// Cortex-A72 的 v3a 涉及特权系统寄存器值的推测泄漏。
-// Linux 为 KVM 的 VBAR_EL2 使用间接向量以保护 hypervisor 的随机化布局。
-// Moana 常驻在 EL1，VBAR_EL1 指向公开的固定链接地址，内核无须隐藏该地址。
-// EL2 和 EL3 的寄存器保护由各自的固件或监控程序负责。
+// Kernel    The Cortex-A72 v3a involves speculative leakage of privileged system register values.
+//           Linux uses indirect vectors for VBAR_EL2 in KVM to protect the hypervisor's randomized
+//           layout. Moana resides in EL1, and VBAR_EL1 points to a publicly accessible fixed-linked
+//           address, so the kernel does not need to hide that address. Register protection for EL2
+//           and EL3 is handled by their respective firmware or monitor software.
 MitigationV3a => CapabilityDef { id: "mitigations.v3a", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// kernel:
-// 当前实现适用于由固件管理缓解的核心，例如 RK3399 的 Cortex-A72。
-// 启动和掉电恢复时查询 ARCH_WORKAROUND_2，接受由固件持续缓解或不受影响的核心，
-// 或调用固件启用并保持缓解。体系结构 SSBS 需单独实现 PSTATE 和返回状态的维护。
-// 任务切换保持该缓解，板型须在掉电退出时延中计入固件调用。
+// Kernel    The current implementation is suitable for cores managed by firmware, such as the
+//           Cortex-A72 on RK3399. During boot and power-down recovery, query ARCH_WORKAROUND_2.
+//           Accept cores that are continuously mitigated or unaffected by firmware, or invoke
+//           firmware-enabled and sustained mitigation. The architecture SSBS must implement PSTATE
+//           and return state maintenance separately. Context switch maintains this mitigation. The
+//           board type must include firmware calls in the power-down exit latency.
 MitigationV4 => CapabilityDef { id: "mitigations.v4", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// kernel:
-// Cortex-A72 在现有 EL0 异常入口内联八次分支循环和同步屏障。
-// 本核需要固件缓解 v2 且缺少 WA1 时，使用同时缓解两者的 WA3。
-// 循环、屏障及可能的固件调用成本计入异常入口的时延预算。
+// Kernel    The Cortex-A72 inserts eight branch loops and a memory barrier inline within the
+//           existing EL0 exception entry point. This core requires firmware mitigation v2 and is
+//           missing WA1. Use WA3 to simultaneously mitigate both. The cost of loops, barriers, and
+//           potential firmware calls is included in the latency budget of an exception entry.
 MitigationBhb => CapabilityDef { id: "mitigations.bhb", status: Status::Implemented,
  requires: &[Capability::MitigationV2], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation::NONE, user: Implementation::NONE },
 
-// kernel:
-// 通过 moa_harden_sls 在返回 EL0 的 ERET 后放置 DSB NSH 和 ISB。
-// 正常异常返回直接跳过屏障，覆盖普通返回与快速 IPC 返回。
+// Kernel    Place DSB NSH and ISB after ERET to EL0 via moa_harden_sls. Normal and exception
+//           returns directly bypass the barrier, overriding regular returns and fast IPC returns.
 MitigationSls => CapabilityDef { id: "mitigations.sls", status: Status::Implemented,
  requires: &[], conflicts: &[], parameters: &[], parameters_pending: false, kernel: Implementation { compile_cfgs: &["moa_harden_sls"], ..Implementation::NONE }, user: Implementation::NONE },
 }

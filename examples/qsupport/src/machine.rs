@@ -1,13 +1,13 @@
-//! 从用户态读取 `AArch64` 的虚拟计数器。
+//! Read the virtual counter of `AArch64` from user space.
 
 use moana_std::moa::time::{Tick, TickRate};
 
-/// 读取虚拟计数器。
+/// Read the virtual counter.
 pub fn counter() -> Tick {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             let value: u64;
-            // SAFETY: Moana 允许用户态读取虚拟计数器。
+            // SAFETY: Moana allows user space to read virtual counters.
             unsafe {
                 core::arch::asm!("mrs {value}, cntvct_el0", value = out(reg) value,
                     options(nostack, preserves_flags));
@@ -20,10 +20,12 @@ pub fn counter() -> Tick {
     }
 }
 
-/// 读取计数器频率并构造换算比例。
+/// Read the counter frequency and construct the conversion ratio.
 ///
 /// # Panics
-/// 目标不是 `AArch64` 裸机用户态，或计数器频率为零时触发。
+///
+/// The goal is not the `AArch64` bare metal user space, or triggering when the
+/// counter frequency is zero.
 pub fn tick_rate() -> TickRate {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {

@@ -1,4 +1,4 @@
-//! 为重复执行相同入口保留一份线程现场配置。
+//! Keep a thread context configuration for reusing the same entry point.
 
 use moana_std::boot::InitialCap;
 use moana_std::cap::{self, Cap, ObjectType, Priority, SchedContext, Tcb, TcbConfig};
@@ -6,23 +6,25 @@ use moana_std::moa::barrier::cpu_relax;
 
 use super::Setup;
 
-/// 由根线程始终持有的工作线程。
+/// Worker threads held by the root thread.
 #[derive(Debug)]
 pub struct Worker {
-    /// 线程能力。
+    /// Thread capability.
     pub tcb: Cap<Tcb>,
-    /// 所绑定的调度上下文。
+    /// The bound scheduling context.
     pub sc: Cap<SchedContext>,
     config: TcbConfig,
 }
 
 impl Worker {
-    /// 建立普通线程和执行它所需的资源。
+    /// Establish resources for a regular thread and its execution.
     ///
     /// # Safety
-    /// 根线程独占目标栈地址，入口遵循 Rust ABI。运行前须确保其参数有效。
+    ///
+    /// The root thread exclusively owns the target stack address, with entry following the Rust
+    /// ABI. Parameters must be valid prior to execution.
     pub unsafe fn new(setup: &mut Setup, stack: u64, entry: fn(u64) -> !) -> Self {
-        // SAFETY: 调用者为新线程保留了栈页及有效入口。
+        // SAFETY: The caller retains the stack pages and valid entry point for the new thread.
         unsafe {
             let tcb = setup.object(ObjectType::Tcb, 0);
             let config = setup.thread_config(stack, 1, entry as *const () as u64, 0);
@@ -32,31 +34,39 @@ impl Worker {
         }
     }
 
-    /// 配置入口参数后恢复一个已挂起的线程。
+    /// Restore a suspended thread after configuring entry parameters.
     ///
     /// # Panics
-    /// 配置或恢复失败时触发。
+    ///
+    /// Panics if configuration or resume fails.
     ///
     /// # Safety
-    /// 参数须在工作线程挂起前保持有效，目标线程不得仍在执行或持有回复。
+    ///
+    /// Parameters must remain valid before the worker thread is suspended, and the target thread
+    /// must not be still executing or holding a reply.
     pub unsafe fn start(&mut self, arg: u64) {
         self.config.arg0 = arg;
-        // SAFETY: 调用者保证目标线程挂起，工作线程的栈和入口保持有效。
+        // SAFETY: The caller guarantees that the target thread is suspended, and the worker
+        // thread's stack and entry point remain valid.
         unsafe {
             cap::tcb_configure(self.tcb, &self.config).expect("configure worker");
             cap::tcb_resume(self.tcb).expect("resume worker");
         }
     }
 
-    /// 让工作线程先运行，直到阻塞或用尽时间片。
+    /// Let the worker thread run first, until it blocks or exhausts its time slice.
     ///
     /// # Panics
-    /// 无法设置优先级或让出预算时触发。
+    ///
+    /// Triggers when priority cannot be set or budget cannot be yielded.
     ///
     /// # Safety
-    /// 根线程须保活工作线程的参数和映射，目标线程的入口应及时进入阻塞调用。
+    ///
+    /// The root thread must keep the worker's arguments and mappings alive. The target entry point
+    /// should promptly make a blocking call.
     pub unsafe fn run_until_blocked(&self) {
-        // SAFETY: 根线程持有授权 TCB，目标线程已配置并恢复。
+        // SAFETY: The root thread holds the authorized TCB. The target thread
+        // is configured and resumed.
         unsafe {
             cap::tcb_set_priority(self.tcb, Cap::from(InitialCap::RootTcb.value()), Priority::MAX)
                 .expect("raise worker priority");
@@ -65,7 +75,7 @@ impl Worker {
     }
 }
 
-/// 等待根线程挂起本线程。
+/// Wait for the root thread to suspend this thread.
 pub fn park() -> ! {
     loop {
         cpu_relax();

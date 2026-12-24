@@ -1,4 +1,4 @@
-//! 外部同步下的访问、资源释放及共享约束。
+//! Access, resource release, and sharing constraints under external synchronization.
 
 use core::cell::Cell;
 use std::panic::{self, AssertUnwindSafe};
@@ -29,7 +29,7 @@ fn uninitialized_storage_can_be_dropped() {
 fn initialized_storage_releases_its_value() {
     let dropped = Arc::new(AtomicUsize::new(0));
     let slot = InitOnce::uninit();
-    // SAFETY: 本线程独占，尚无任何引用。
+    // SAFETY: This thread is exclusive, with no references yet.
     unsafe { slot.set(Value { dropped: dropped.clone(), panic_on_drop: false }) };
     drop(slot);
     assert_eq!(dropped.load(Ordering::Relaxed), 1);
@@ -39,7 +39,7 @@ fn initialized_storage_releases_its_value() {
 fn replacing_initial_value_releases_both_owners() {
     let dropped = Arc::new(AtomicUsize::new(0));
     let slot = InitOnce::new(Value { dropped: dropped.clone(), panic_on_drop: false });
-    // SAFETY: 本线程独占且未借用旧值。
+    // SAFETY: This thread is exclusive and does not borrow the old value.
     unsafe { slot.set(Value { dropped: dropped.clone(), panic_on_drop: false }) };
     assert_eq!(dropped.load(Ordering::Relaxed), 1);
     drop(slot);
@@ -51,11 +51,11 @@ fn panicking_old_destructor_leaves_the_new_value_owned() {
     let dropped = Arc::new(AtomicUsize::new(0));
     let slot = InitOnce::new(Value { dropped: dropped.clone(), panic_on_drop: true });
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: 本线程独占且未借用旧值。
+        // SAFETY: This thread is exclusive and does not borrow the old value.
         unsafe { slot.set(Value { dropped: dropped.clone(), panic_on_drop: false }) };
     }));
     assert!(result.is_err());
-    // SAFETY: set 在析构旧值前已经保存有效的新值。
+    // SAFETY: Set stores a valid new value before the old value is destroyed.
     assert!(!unsafe { slot.get_ref() }.panic_on_drop);
     drop(slot);
     assert_eq!(dropped.load(Ordering::Relaxed), 2);
@@ -65,14 +65,14 @@ fn panicking_old_destructor_leaves_the_new_value_owned() {
 fn published_values_support_concurrent_readers() {
     let text = InitOnce::uninit();
     let number = InitOnce::new(42u64);
-    // SAFETY: 在线程创建前串行初始化。
+    // SAFETY: Serially initialized before thread creation.
     unsafe { text.set(String::from("published")) };
     thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
-                // SAFETY: 创建线程发布先前写入，join 前不再修改或析构。
+                // SAFETY: Publish threads previously written, do not modify or destruct after join.
                 assert_eq!(unsafe { text.get_ref() }, "published");
-                // SAFETY: 同上。
+                // SAFETY: Same as above.
                 assert_eq!(unsafe { *number.get_ref() }, 42);
             });
         }
@@ -83,7 +83,8 @@ fn published_values_support_concurrent_readers() {
 fn scalar_value_remains_at_offset_zero_for_boot_assembly() {
     let slot = InitOnce::new(0x0123_4567_89ab_cdefu64);
     let ptr = (&raw const slot).cast::<u64>();
-    // SAFETY: 公开的 repr(C) 布局把已初始化的 u64 放在偏移 0，生命周期及对齐有效。
+    // SAFETY: The public repr(C) layout places the initialized u64 at offset 0, with
+    // valid lifetime and alignment.
     assert_eq!(unsafe { ptr.read() }, 0x0123_4567_89ab_cdef);
 }
 
@@ -91,14 +92,15 @@ fn scalar_value_remains_at_offset_zero_for_boot_assembly() {
 fn fake_lock_supports_serial_writes_and_shared_frozen_reads() {
     let data = FakeLock::new(vec![1, 2]);
     {
-        // SAFETY: 尚无线程和其他借用。
+        // SAFETY: No threads or other borrowing yet.
         let mut guard = unsafe { data.fake_lock() };
         guard.push(3);
     }
     thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
-                // SAFETY: 线程创建发布先前写入；所有线程只读，结束前不再修改。
+                // SAFETY: Thread creation publishes prior writes. All threads are read-only and no
+                // modifications occur before termination.
                 assert_eq!(unsafe { data.get() }, &[1, 2, 3]);
             });
         }
@@ -114,13 +116,14 @@ fn fake_lock_can_use_external_mutual_exclusion() {
             scope.spawn(|| {
                 for _ in 0..1_000 {
                     let _held = lock.lock().unwrap();
-                    // SAFETY: 外部 mutex 串行化全部访问，guard 先于 mutex 释放。
+                    // SAFETY: External mutex serializes all accesses, and guard is
+                    // released before the mutex.
                     *unsafe { data.fake_lock() } += 1;
                 }
             });
         }
     });
-    // SAFETY: 所有写者已 join，无并发访问。
+    // SAFETY: All writers have joined. No concurrent access.
     assert_eq!(*unsafe { data.get() }, 4_000);
 }
 
@@ -131,7 +134,8 @@ fn non_sync_contents_cannot_be_shared_through_the_containers() {
     }
     impl<T: ?Sized> Ambiguous<()> for T {}
     impl<T: ?Sized + Sync> Ambiguous<u8> for T {}
-    // 若容器错误实现 Sync，这两个调用会因类型参数歧义而编译失败。
+    // If the container incorrectly implements Sync, these calls will fail to compile due to
+    // ambiguity in the type parameters.
     let _ = <InitOnce<Cell<u32>> as Ambiguous<_>>::marker;
     let _ = <FakeLock<Cell<u32>> as Ambiguous<_>>::marker;
 }

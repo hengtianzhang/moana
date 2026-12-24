@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 惰性 FP 所有者切换；内核自身使用 softfloat。
+//! Lazy FP owner switch. Kernel uses softfloat internally.
 
 use core::ptr;
 
@@ -31,10 +31,11 @@ impl FpRegisterState {
         Self { owner: ptr::null_mut(), access: FPEN_DISABLED }
     }
 
-    /// 启动时只启用 EL1 的 FP 访问，供内核保存和恢复现场。
+    /// Enable FP access only for EL1 during startup, for the kernel to save and restore context.
     #[moa_sec_macros::init]
     pub(crate) unsafe fn init_fp(&mut self) {
-        // SAFETY: 本核独占初始化，内核使用 softfloat，在 ISB 后才允许访问 Q 寄存器。
+        // SAFETY: This core performs exclusive initialization. The kernel uses softfloat, and Q
+        // registers are only accessible after an ISB.
         unsafe {
             write_access(FPEN_EL1_ONLY);
             moa_barrier::context_sync();
@@ -43,23 +44,27 @@ impl FpRegisterState {
     }
 
     unsafe fn set_access(&mut self, access: u64) {
-        // SAFETY: 本核 IRQ 关闭，CPACR 只在此处和初始化路径修改。
+        // SAFETY: This core IRQ is disabled, CPACR is modified only here and
+        // in the initialization path.
         unsafe {
             if self.access != access {
-                // 两种状态都允许 EL1 访问 FP。EL0 权限变化由 ERET 的上下文同步生效。
+                // Both states allow EL1 access to FP. EL0 permission changes take effect through
+                // context synchronization of ERET.
                 write_access(access);
                 self.access = access;
             }
         }
     }
 
-    /// 释放此上下文的硬件所有权。整份现场即将被覆盖时可省略写回。
-    /// 本次释放了所有权时返回 true。
+    /// Release the hardware ownership of this context. The writeback can be omitted when the entire
+    /// context is about to be overwritten.
+    /// Returns true when ownership is dropped.
     pub(crate) unsafe fn detach(&mut self, context: *mut FpContext, writeback: bool) -> bool {
         if self.owner != context {
             return false;
         }
-        // SAFETY: 调用者保活上下文，省略写回时会完整覆盖现场。
+        // SAFETY: The caller keeps the context alive. Skipping writeback requires overwriting the
+        // entire register state.
         unsafe {
             if writeback {
                 save(&raw mut (*context).user);
@@ -72,14 +77,15 @@ impl FpRegisterState {
 
     pub(crate) unsafe fn snapshot(&self, context: *mut FpContext) {
         if self.owner == context {
-            // SAFETY: 调用者保活上下文，内核独占本核，保存现场不改变硬件所有权。
+            // SAFETY: The caller keeps the context alive. The kernel has exclusive use of this
+            // core. Saving the register state preserves hardware ownership.
             unsafe { save(&raw mut (*context).user) };
         }
     }
 
     #[inline(always)]
     unsafe fn acquire(&mut self, context: *mut FpContext) {
-        // SAFETY: 目标上下文已绑定，EL1 始终可以访问寄存器。
+        // SAFETY: The target context is bound, and EL1 always has access to the registers.
         unsafe {
             self.set_access(FPEN_EL0_AND_EL1);
             if self.owner != context {
@@ -90,7 +96,7 @@ impl FpRegisterState {
 
     #[inline(never)]
     unsafe fn switch_owner(&mut self, context: *mut FpContext) {
-        // SAFETY: 本核屏蔽异常，保存旧现场后才登记并装载新所有者。
+        // SAFETY: This core masks exceptions, loads the new owner after saving the old context.
         unsafe {
             self.save_owner();
             self.owner = context;
@@ -98,10 +104,12 @@ impl FpRegisterState {
         }
     }
 
-    /// 将硬件寄存器写回其所属的 FP 上下文，释放本核硬件所有权。
+    /// Write hardware registers back to their respective FP context to release this
+    /// core's hardware ownership.
     pub(crate) unsafe fn save_owner(&mut self) {
         if !self.owner.is_null() {
-            // SAFETY: 硬件所有者非空且仍存活，内核以 softfloat 运行。
+            // SAFETY: Hardware owner is non-empty and still alive. The
+            // kernel runs in softfloat mode.
             unsafe { save(&raw mut (*self.owner).user) };
         }
         self.owner = ptr::null_mut();
@@ -109,7 +117,7 @@ impl FpRegisterState {
 
     #[inline(always)]
     pub(crate) unsafe fn restore(&mut self, thread: *mut Tcb) {
-        // SAFETY: IRQ 关闭，线程地址稳定。仅硬件所有者可直接使用 FP。
+        // SAFETY: IRQ disabled, thread address stable. Only hardware owner can directly use FP.
         unsafe {
             if (*thread).fp_used {
                 self.acquire((*thread).fp);
@@ -122,7 +130,8 @@ impl FpRegisterState {
 
 #[inline(always)]
 pub(crate) unsafe fn fp_exception(thread: *mut Tcb) -> bool {
-    // SAFETY: FP 异常来自当前 EL0 线程，绑定只在本核修改。
+    // SAFETY: FP exceptions originate from the current EL0 thread and are bound only
+    // when modified on this core.
     unsafe {
         let context = (*thread).fp;
         if context.is_null() {
@@ -138,7 +147,8 @@ pub(crate) unsafe fn fp_exception(thread: *mut Tcb) -> bool {
 unsafe fn write_access(access: u64) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 调用者独占本核 FP 状态，access 是 CPACR_EL1 的 FPEN 字段值。
+            // SAFETY: The caller has exclusive access to this core's FP state. The value of access
+            // is the FPEN field of CPACR_EL1.
             unsafe {
                 core::arch::asm!("msr cpacr_el1, {}", in(reg) access << 20, options(nostack, preserves_flags));
             }
@@ -154,7 +164,8 @@ unsafe fn write_access(access: u64) {
 unsafe fn load(context: *const UserFpContext) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 调用者已保存旧所有者，目标上下文在恢复期间可读。
+            // SAFETY: The caller has preserved the old owner. The target context is
+            // readable during recovery.
             unsafe {
                 core::arch::asm!(
                     ".arch armv8-a",
@@ -197,7 +208,8 @@ unsafe fn load(context: *const UserFpContext) {
 unsafe fn save(context: *mut UserFpContext) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 调用者保活当前硬件所有者的上下文并保证独占写入。
+            // SAFETY: The caller keeps the current hardware owner's context alive and guarantees
+            // exclusive write access.
             unsafe {
                 core::arch::asm!(
                     ".arch armv8-a",

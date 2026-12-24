@@ -1,4 +1,5 @@
-//! `CNode` 方法编号、权限掩码与能力附加数据的公开接口测试。
+//! Test the public interface of `CNode` method indices, permission masks,
+//! and capability annex data.
 
 use core::mem::{align_of, size_of};
 

@@ -1,4 +1,4 @@
-//! 能力地址的公开类型、转换与表示测试。
+//! Test of capability address exposure types, translation, and representation.
 
 use core::fmt::Debug;
 use core::hash::Hash;
@@ -8,7 +8,7 @@ use moa_uapi::{
     AnyObject, CNode, Cap, Endpoint, Notification, Reply, SchedBindable, Tcb, Waitable,
 };
 
-// 类型标记的对齐与 trait 实现不应影响能力地址。
+// Alignment of type tags and trait implementations should not affect capability addresses.
 #[repr(align(256))]
 struct Marker;
 

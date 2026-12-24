@@ -1,48 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 调试上下文的绑定、断点、观察点及单步操作。
+//! Binding, breakpoints, watches, and single-stepping in debugging context.
 
 use moa_types::{newtype, repr_enum};
 
 repr_enum! {
-    /// 断点或调试故障的种类。
+    /// Types of breakpoints or debugging faults.
     pub enum BreakpointType: u64, start = 0, step = 1 {
-        /// 数据观察点。
+        /// Data watchpoint.
         Data,
-        /// 指令断点。用户态执行 `BRK` 时也以此种类报告故障。
+        /// Breakpoint indication. Reports faults when user space executes
+        /// `BRK`, also using this type.
         Instruction,
-        /// 按指令条数停止的单步调试。
+        /// Single-stepping debug with stop on instruction count.
         SingleStep,
     }
 }
 
 repr_enum! {
-    /// 数据观察点匹配的访问类型。
+    /// Type of access that triggers the watchpoint.
     pub enum BreakpointAccess: u64, start = 0, step = 1 {
-        /// 读取。
+        /// Read.
         Read,
-        /// 写入。
+        /// Write.
         Write,
-        /// 读取或写入。
+        /// Read or write.
         ReadWrite,
     }
 }
 
-/// 数据观察点监视的字节数。
+/// Number of bytes monitored by a data watchpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct BreakpointSize(u64);
 
 impl BreakpointSize {
-    /// 监视 1 字节。
+    /// Monitor 1 byte.
     pub const BYTES_1: Self = Self(1);
-    /// 监视 2 字节。
+    /// Monitor 2 bytes.
     pub const BYTES_2: Self = Self(2);
-    /// 监视 4 字节。
+    /// Monitor 4 bytes.
     pub const BYTES_4: Self = Self(4);
-    /// 监视 8 字节。
+    /// Monitor 8 bytes.
     pub const BYTES_8: Self = Self(8);
 
-    /// 解析数据观察点支持的字节数。
+    /// Parse the supported size of a data watchpoint in bytes.
     #[inline(always)]
     pub const fn from_bytes(bytes: u64) -> Option<Self> {
         let size = Self(bytes);
@@ -52,7 +53,7 @@ impl BreakpointSize {
         }
     }
 
-    /// 返回消息中的字节数。
+    /// Return the number of bytes in the message.
     #[inline(always)]
     pub const fn value(self) -> u64 {
         self.0
@@ -60,113 +61,119 @@ impl BreakpointSize {
 }
 
 newtype! {
-    /// 一个调试上下文内的断点标识，由 `SetBreakpoint` 返回。
+    /// A breakpoint identifier within a debug context, returned by `SetBreakpoint`.
     pub struct BreakpointId(u64);
 }
 
 impl BreakpointId {
-    /// 调试故障没有对应的断点配置，消息字为零。
+    /// No breakpoint configuration for debugging faults, message word is zero.
     pub const NONE: Self = Self::from(0);
 
-    /// 是否没有对应的断点配置。
+    /// No corresponding breakpoint configuration exists.
     #[inline]
     pub const fn is_none(self) -> bool {
         self.value() == Self::NONE.value()
     }
 }
 
-/// 向调试上下文配置的一个断点、观察点或单步请求。
+/// Set a breakpoint, watchpoint, or step request in a debug context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BreakpointSpec {
-    /// 硬件指令断点。
+    /// Hardware breakpoint.
     Instruction {
-        /// 指令地址。
+        /// Instruction address.
         addr: u64,
     },
-    /// 硬件数据观察点。
+    /// Hardware data watchpoint.
     Data {
-        /// 数据起始地址。
+        /// Start address of data.
         addr: u64,
-        /// 监视的字节数。
+        /// Number of bytes to monitor.
         size: BreakpointSize,
-        /// 匹配的访问类型。
+        /// The matched access type.
         access: BreakpointAccess,
     },
-    /// 执行指定条数指令后触发调试故障。
+    /// Trigger a debug fault after executing a specified number of instructions.
     SingleStep {
-        /// 恢复后要执行的指令条数。
+        /// Number of instructions to execute after resuming.
         count: u64,
     },
 }
 
-/// 通过 `GetBreakpoint` 读取的配置和启用状态。
+/// Configuration and enable state read via `GetBreakpoint`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BreakpointState {
-    /// 已安装的硬件指令断点。
+    /// Installed hardware instruction breakpoints.
     Instruction {
-        /// 指令地址。
+        /// Instruction address.
         addr: u64,
     },
-    /// 已安装的数据观察点。
+    /// Installed data watchpoints.
     Data {
-        /// 数据起始地址。
+        /// Start address of data.
         addr: u64,
-        /// 监视的字节数。
+        /// Number of bytes to monitor.
         size: BreakpointSize,
-        /// 匹配的访问类型。
+        /// The matched access type.
         access: BreakpointAccess,
     },
-    /// 单步状态。
+    /// Step state.
     SingleStep {
-        /// 剩余指令数，零表示已停止单步。
+        /// Remaining instruction count, zero indicates single-step has stopped.
         remaining: u64,
     },
 }
 
 repr_enum! {
-    /// [`DebugContext`](crate::DebugContext) 的方法。未绑定时也可配置调试状态。
+    /// Methods of [`DebugContext`](crate::DebugContext). Debug state can also be
+    /// configured even when not bound.
     pub enum DebugContextOp: u64, start = 1, step = 1 {
         /// `pub fn debug_bind(debug: Cap<DebugContext>, tcb: Cap<Tcb>) -> ErrorCode;`
         ///
-        /// Cap0 为目标 TCB，无消息字。双方都须尚未绑定，否则返回 `IllegalOperation`。
+        /// Cap0 is the target TCB with no message word. Both parties must not be bound. Otherwise,
+        /// return `IllegalOperation`.
         Bind,
         /// `pub fn debug_unbind(debug: Cap<DebugContext>) -> ErrorCode;`
         ///
-        /// 无参数。解除绑定，保留硬件配置和单步设置。
-        /// 未绑定时返回 `IllegalOperation`。
+        /// No parameters. Unbind, retain hardware configuration and single-step settings.
+        /// Returns `IllegalOperation` when not bound.
         Unbind,
-        /// 设置硬件指令断点、数据观察点或单步。
+        /// Set hardware breakpoint, data watchpoint, or step.
         ///
         /// ```text
         /// pub fn debug_set_breakpoint(debug: Cap<DebugContext>,
         ///     spec: &BreakpointSpec) -> (ErrorCode, BreakpointId);
         /// ```
         ///
-        /// 标签为 3，MR0 为 [`BreakpointType`]。指令断点的 MR1 为指令地址。
-        /// 数据观察点的 MR1–MR3 为地址、大小、访问类型，支持 1、2、4 或 8 字节。
-        /// 单步的 MR1 为非零指令条数。重复设置单步会用原 ID 重新计数。
-        /// 成功回复 MR0 为非零断点 ID。硬件槽用完时返回 `ResourceBusy`。
-        /// 指令地址须按 4 字节对齐，观察点地址须按大小对齐。
+        /// Labeled 3, MR0 is [`BreakpointType`]. The MR1 specifies the instruction address. For a
+        /// data watchpoint, MR1–MR3 hold the address, size and access type. Supported sizes are 1,
+        /// 2, 4 and 8 bytes. Step MR1 indicates the number of non-zero instruction entries.
+        /// Repeating the step uses the original ID for re-counting. Successfully replies to MR0
+        /// with a non-zero breakpoint ID. Returns `ResourceBusy` when hardware slot is exhausted.
+        /// Instruction addresses must be 4-byte aligned. Align watchpoint
+        /// addresses to the watchpoint size.
         SetBreakpoint,
-        /// 读取断点、观察点或单步的当前设置。
+        /// Read the current settings for breakpoints, watches, or single-stepping.
         ///
         /// ```text
         /// pub fn debug_get_breakpoint(debug: Cap<DebugContext>,
         ///     id: BreakpointId) -> (ErrorCode, BreakpointState);
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(4, 1)`，MR0 为 ID。无效 ID 返回 `InvalidArgument`。
-        /// 回复 MR0–MR4 为种类、地址或剩余步数、大小、访问类型、启用状态。
-        /// 大小和访问类型仅适用于数据观察点，其余情况为零。
-        /// 启用状态编码为 0 或 1，须有可写 IPC buffer 才能取得 MR4。
+        /// Use `MessageInfo::new(4, 1)`, where MR0 holds the ID. Invalid ID returns
+        /// `InvalidArgument`. Reply MR0–MR4 with type, address or remaining steps, size, access
+        /// type, enable status. Size and access type apply only to data watchpoints. All other
+        /// cases are zero. Enable state coded as 0 or 1 requires a writable
+        /// IPC buffer to obtain MR4.
         GetBreakpoint,
-        /// 停用并清除配置，释放该 ID。
+        /// Disable and clear configuration, release the ID.
         ///
         /// ```text
         /// pub fn debug_unset_breakpoint(debug: Cap<DebugContext>, id: BreakpointId) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(5, 1)`，MR0 为 ID。无效 ID 返回 `InvalidArgument`。
+        /// Use `MessageInfo::new(5, 1)`, where MR0 holds the ID. An invalid ID returns
+        /// `InvalidArgument`.
         UnsetBreakpoint,
     }
 }

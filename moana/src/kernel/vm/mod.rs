@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 每核地址空间、页表与缓存维护。
+//! Per-core address space, page table, and cache maintenance.
 
 mod address_space;
 mod cache;

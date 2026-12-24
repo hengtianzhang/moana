@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! memblock 物理区间表。
+//! Memory block physical address range table.
 
 use moa_uapi::{PhysAddr, PhysRange};
 
@@ -7,7 +7,7 @@ use super::error::{MemBlockError, Result};
 
 const INIT_MEMBLOCK_REGIONS: usize = 32;
 
-/// 按物理地址升序排列的区间表。
+/// A table of intervals ordered by physical address ascending.
 #[derive(Debug)]
 pub(crate) struct MemBlockType {
     cnt: usize,
@@ -16,12 +16,12 @@ pub(crate) struct MemBlockType {
 }
 
 impl MemBlockType {
-    /// 创建空区间表。
+    /// Create an empty interval table.
     pub(super) const fn new() -> Self {
         Self { cnt: 0, total_size: 0, regions: [PhysRange::new(0, 0); INIT_MEMBLOCK_REGIONS] }
     }
 
-    /// 已登记的区间数。
+    /// Number of registered intervals.
     pub(crate) const fn cnt(&self) -> usize {
         self.cnt
     }
@@ -30,12 +30,13 @@ impl MemBlockType {
         self.cnt == self.regions.len()
     }
 
-    /// 已登记的区间，按物理起始地址升序排列。
+    /// Registered intervals, sorted by physical start address in ascending order.
     pub(crate) const fn regions(&self) -> &[PhysRange] {
         self.regions.split_at(self.cnt).0
     }
 
-    /// 二分查找包含物理地址的区间，返回它在 `regions()` 中的下标。
+    /// Binary search for the interval containing a physical address, returning
+    /// its index in `regions()`.
     pub(crate) const fn find(&self, addr: PhysAddr) -> Option<usize> {
         let addr = addr.value();
         let mut lo = 0;
@@ -54,7 +55,8 @@ impl MemBlockType {
         None
     }
 
-    /// 判断给定物理区间是否与已登记区间相交。空区间和仅端点相接的区间返回 `false`。
+    /// Determine if a given physical interval overlaps with any registered interval. Return `false`
+    /// for empty intervals and intervals that touch only at endpoints.
     #[moa_sec_macros::init]
     pub(crate) fn overlaps(&self, range: &PhysRange) -> bool {
         if range.is_empty() {
@@ -65,10 +67,13 @@ impl MemBlockType {
         regions.get(first).is_some_and(|r| r.start < range.end)
     }
 
-    /// 登记物理区间，合并相邻或重叠的区间，重叠字节只计一次。
+    /// Register physical regions, merge adjacent or overlapping regions, counting
+    /// overlapping bytes only once.
     ///
     /// # Errors
-    /// 区间为空或需要新增表项且表已满时返回错误。
+    ///
+    /// Return an error when the interval is empty or a new table entry is
+    /// needed and the table is full.
     #[moa_sec_macros::init]
     pub(super) fn add_range(&mut self, range: &PhysRange) -> Result<()> {
         if range.is_empty() {
@@ -103,10 +108,13 @@ impl MemBlockType {
         Ok(())
     }
 
-    /// 移除与给定区间重叠的部分，保留两侧的剩余区间。没有交集时直接成功。
+    /// Remove the portion overlapping with the given interval, retaining the remaining intervals on
+    /// either side. Succeed directly if no intersection exists.
     ///
     /// # Errors
-    /// 区间为空，或表已满且需要把一个区间拆成两段时返回错误。
+    ///
+    /// Return an error if the interval is empty, or if the table is full and a split is needed to
+    /// divide an interval into two parts.
     #[moa_sec_macros::init]
     pub(super) fn remove_range(&mut self, range: &PhysRange) -> Result<()> {
         if range.is_empty() {
@@ -132,7 +140,8 @@ impl MemBlockType {
 
         let left = PhysRange { start: regions[first].start, end: range.start };
         let right = PhysRange { start: range.end, end: regions[next - 1].end };
-        // 用两侧非空的剩余区间替换已命中的表项，然后接上原表尾部。
+        // Replace the hit entry with the remaining intervals from both sides, then append the
+        // original table tail.
         let tail = first + usize::from(!left.is_empty()) + usize::from(!right.is_empty());
         let new_cnt = tail + (self.cnt - next);
         if new_cnt > self.regions.len() {

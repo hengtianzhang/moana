@@ -1,7 +1,8 @@
-//! `Runner` 公开接口测试：步骤计数、首个失败即停止、日志落盘。
+//! `Runner` public interface testing: step counting, stop on first failure, log persistence.
 //!
-//! 每个用例在捕获输出的子进程中运行，标准错误经管道连接，走纯文本输出路径。
-//! 避免终端绘制和子命令输出绕过 libtest 捕获，把预期失败显示为测试错误。
+//! Each use case runs in a sub-process that captures output. Stderr is piped through, following a
+//! pure text output path. Avoid terminal drawing and subcommand output bypassing libtest capture,
+//! treat expected failures as test errors.
 
 use std::io::Error;
 use std::path::PathBuf;
@@ -13,8 +14,9 @@ use moaterm::{Report, Runner, Step};
 
 static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
 
-/// 从 libtest 线程获取用例名，重新运行并捕获两路输出。
-/// 子进程通过全部断言后写入完成标记，避免未执行用例也被判为成功。
+/// Get test case name from the libtest thread, re-run it, and capture both output streams.
+/// The child process writes a completion marker after all assertions, preventing unexecuted test
+/// cases from being considered successful.
 fn isolated(test: impl FnOnce()) {
     const CHILD: &str = "MOATERM_RUNNER_TEST_CHILD";
     if let Some(marker) = env::var_os(CHILD) {
@@ -25,7 +27,8 @@ fn isolated(test: impl FnOnce()) {
     let current = thread::current();
     let name = current.name().expect("libtest must name the test thread");
     let dir = log_dir();
-    // 目录必须新建成功，防止 PID 复用时把残留标记当成本次成功。
+    // The directory must be created successfully to prevent reusing a PID while treating residual
+    // flags as success from the current operation.
     fs::create_dir(&dir).unwrap();
     let marker = dir.join("complete");
     let output = Command::new(env::current_exe().unwrap())
@@ -44,7 +47,7 @@ fn isolated(test: impl FnOnce()) {
     );
 }
 
-/// 每个测试独占的日志目录。
+/// Each test has its own dedicated log directory.
 fn log_dir() -> PathBuf {
     let sequence = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
     env::temp_dir().join(format!("moaterm-runner-{}-{sequence}", process::id()))

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 非零 badge 的等待发送者索引，只占用端点和已阻塞 TCB 的存储。
+//! Waiting sender index with non-zero badge, occupies only endpoint and blocked TCB storage.
 
 use core::ptr;
 
@@ -8,30 +8,31 @@ use crate::config::KernelConfig;
 use crate::kernel::{Badge, Cap, CapabilityKind, KernelState, Ring, WaitQueue};
 use crate::syscall::Result;
 
-/// 同步会合点，一条按优先级排列的双向等待队列。
+/// Synchronization meeting point: a bidirectional waiting queue ordered by priority.
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct Endpoint {
     pub(crate) waiters: WaitQueue,
-    /// 有发送者排队时为 true，空队列时为 false。
+    /// True if a sender is queued, false if the queue is empty.
     pub(crate) sending: bool,
     pub(super) badges: *mut Tcb,
 }
 
 impl Endpoint {
-    /// 发送线程从队列指针找回 badge 索引，保留完整端点指针的来源。
+    /// The send thread retrieves the badge index from the queue pointer, preserving the origin of
+    /// the complete endpoint pointer.
     #[inline(always)]
     pub(crate) const fn wait_queue(endpoint: *mut Self) -> *mut WaitQueue {
         const { assert!(core::mem::offset_of!(Endpoint, waiters) == 0) };
         endpoint.cast()
     }
 
-    /// 构造空端点。
+    /// Construct an empty endpoint.
     pub(crate) const fn new() -> Self {
         Self { waiters: WaitQueue::EMPTY, sending: false, badges: ptr::null_mut() }
     }
 
-    /// 发送者进入等待队列后，更新端点的发送状态和 badge 索引。
+    /// After the sender enters the wait queue, update the endpoint's send state and badge index.
     #[inline(always)]
     pub(crate) unsafe fn sender_enqueued(
         queue: *mut WaitQueue,
@@ -39,8 +40,8 @@ impl Endpoint {
         badge: u64,
         before: *mut Tcb,
     ) {
-        // SAFETY: queue 来自 Endpoint::wait_queue，thread 已进入队列。
-        // before 是排在 thread 之后的首个同 badge 发送者，或为空。
+        // SAFETY: Queue comes from Endpoint::wait_queue, thread has entered the queue.
+        // Before is the first sender with the same badge that comes after thread, or null.
         unsafe {
             let endpoint = queue.cast::<Self>();
             (*endpoint).sending = true;
@@ -50,10 +51,12 @@ impl Endpoint {
         }
     }
 
-    /// 发送者离开等待队列后，移除索引并在队列为空时清除发送状态。
+    /// After the sender leaves the wait queue, remove the index and clear the send
+    /// state when the queue is empty.
     #[inline(always)]
     pub(crate) unsafe fn sender_dequeued(queue: *mut WaitQueue, thread: *mut Tcb) {
-        // SAFETY: queue 来自 Endpoint::wait_queue，thread 已从主队列摘下。
+        // SAFETY: Queue comes from Endpoint::wait_queue, thread has been
+        // removed from the main queue.
         unsafe {
             let endpoint = queue.cast::<Self>();
             let badge = (*thread).pending_send.badge;
@@ -66,11 +69,12 @@ impl Endpoint {
         }
     }
 
-    /// 每层消耗 badge 的一位，最多走 64 条边。返回命中节点或插入位置。
+    /// Each layer consumes one bit of badge, with a maximum of 64 edges traversed. Returns the hit
+    /// node or insertion position.
     unsafe fn badge_slot(&mut self, badge: u64) -> *mut *mut Tcb {
         let mut slot = &raw mut self.badges;
         let mut bits = badge;
-        // SAFETY: 树中每个代表均为此端点的存活发送者。
+        // SAFETY: Each node in the tree represents a live sender for this endpoint.
         unsafe {
             while !(*slot).is_null() && (**slot).pending_send.badge != badge {
                 slot = &raw mut (**slot).badge_children[(bits & 1) as usize];
@@ -81,7 +85,8 @@ impl Endpoint {
     }
 
     unsafe fn index_sender(&mut self, thread: *mut Tcb, badge: u64, before: *mut Tcb) {
-        // SAFETY: 主队列中间插入时，before 指向其后首个同 badge 发送者或为空。
+        // SAFETY: When inserting into the main queue, before points to the first subsequent sender
+        // with the same badge or is null.
         unsafe {
             let slot = self.badge_slot(badge);
             let head = *slot;
@@ -94,7 +99,8 @@ impl Endpoint {
             }
             let next = if before.is_null() { head } else { before };
             Badge::insert_before(next, thread);
-            // 插到端点队首时，thread 也位于同 badge 的所有发送者之前。
+            // When inserted at the head of the endpoint queue, the thread also appears before all
+            // senders of the same badge.
             if before == head || (*thread).wait_links.previous.is_null() {
                 Self::replace_badge_leader(slot, head, thread);
             }
@@ -102,7 +108,8 @@ impl Endpoint {
     }
 
     unsafe fn unindex_sender(&mut self, thread: *mut Tcb, badge: u64) {
-        // SAFETY: thread 正在此端点等待，树和同 badge 的环均由本核独占。
+        // SAFETY: The thread is waiting at this endpoint, and both the tree and the ring with the
+        // same badge are exclusively owned by this core.
         unsafe {
             let next = Badge::remove(thread);
             if !(*thread).pending_send.badge_leader {
@@ -119,7 +126,7 @@ impl Endpoint {
 
     #[inline(always)]
     unsafe fn replace_badge_leader(slot: *mut *mut Tcb, previous: *mut Tcb, next: *mut Tcb) {
-        // SAFETY: slot 指向 previous，next 是同 badge 的新环首。
+        // SAFETY: Slot points to previous, next is the new ring head for the same badge.
         unsafe {
             (*previous).pending_send.badge_leader = false;
             (*next).pending_send.badge_leader = true;
@@ -129,7 +136,8 @@ impl Endpoint {
     }
 
     unsafe fn remove_badge(slot: *mut *mut Tcb, head: *mut Tcb) {
-        // SAFETY: slot 指向 head。从该子树摘叶节点替代组首，公共位前缀仍然有效。
+        // SAFETY: Slot points to head. Removing a leaf node from the subtree replaces the group
+        // head. The common prefix remains valid.
         unsafe {
             (*head).pending_send.badge_leader = false;
             let mut leaf = slot;
@@ -152,7 +160,7 @@ impl Endpoint {
     }
 }
 
-// Retype 以清零的存储建立空端点。
+// Retype to establish an empty endpoint using a storage cleared to zero.
 const _: () = {
     let endpoint = Endpoint::new();
     assert!(endpoint.waiters.head.is_null() && endpoint.waiters.tail.is_null());
@@ -183,7 +191,8 @@ impl KernelState {
         if badge == 0 {
             return Ok(());
         }
-        // SAFETY: 端点能力及本批线程均保活，提交同 badge 的剩余环首后才能让出内核。
+        // SAFETY: The endpoint capability and all threads in this batch are live. Commit the head
+        // of the remaining same-badge ring before yielding.
         unsafe {
             let slot = (*endpoint).badge_slot(badge);
             let mut first = *slot;
@@ -239,7 +248,8 @@ mod tests {
             let mut endpoint = Endpoint::new();
             let mut threads: [Tcb; 7] = array::from_fn(|_| Tcb::new());
             let entries = [(100, 2), (40, 1), (130, 1), (130, 1), (115, 2), (10, 1), (130, 2)];
-            // SAFETY: 端点和线程均由本测试独占，队列清空前地址稳定。
+            // SAFETY: Endpoints and threads are exclusively owned by this test, and queue address
+            // stability is guaranteed prior to clearing.
             unsafe {
                 for (thread, (priority, badge)) in threads.iter_mut().zip(entries) {
                     thread.state = state;
@@ -265,7 +275,8 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         let mut endpoint = Endpoint::new();
         let mut threads: [Tcb; 32] = array::from_fn(|_| Tcb::new());
-        // SAFETY: 两条队列及所有线程在本测试内地址稳定，线程没有可捐出的 SC。
+        // SAFETY: Two queues and all threads have stable addresses within this test. No threads
+        // have SCs to donate.
         unsafe {
             for (i, thread) in threads.iter_mut().enumerate() {
                 thread.pending_send.badge = if i % 2 == 0 { 1 } else { 1 << (i / 2) | 2 };
@@ -316,7 +327,8 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         let mut endpoint = Endpoint::new();
         let mut threads: [Tcb; 65] = array::from_fn(|_| Tcb::new());
-        // SAFETY: 相同低位前缀形成深树，逐个摘除内部节点后重新核对所有存活链接。
+        // SAFETY: Deep tree formed by identical low-order prefixes, iteratively removing internal
+        // nodes and revalidating all surviving links.
         unsafe {
             for (i, thread) in threads.iter_mut().enumerate() {
                 thread.pending_send.badge = if i == 64 { 0 } else { 1 << i };

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核的 PSCI 固件版本校验。
+//! PSCI firmware version validation for this core.
 
 use moa_boot::{KernelBootStatus, PsciFunction, Result};
 
@@ -18,10 +18,11 @@ const EXTENDED_STATE_ID_MASK: u32 = 0x0fff_ffff;
 const EXTENDED_POWERDOWN: u32 = 1 << 30;
 const EXTENDED_STATE_MASK: u32 = EXTENDED_STATE_ID_MASK | EXTENDED_POWERDOWN;
 
-/// 通过板型指定的通道查询固件版本，内核要求 PSCI 版本至少为 0.2。
+/// Query firmware version via channel specified by board, kernel requires
+/// PSCI version at least 0.2.
 #[moa_sec_macros::init]
 pub(super) fn check<C: KernelConfig>() -> Result<()> {
-    // SAFETY: 内核在 EL1 使用板型指定的固件通道。
+    // SAFETY: The kernel uses the firmware channel specified by the board at EL1.
     let version = unsafe { C::PSCI_CONDUIT.validate_version() }
         .map_err(|_| KernelBootStatus::UNSUPPORTED_PSCI_VERSION)?;
     let suspend = &C::SUSPEND;

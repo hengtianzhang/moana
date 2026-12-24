@@ -1,4 +1,5 @@
-//! 子进程执行：管道读取 stdout 与 stderr，逐行写入同一个日志文件，并把最新一行交给 spinner。
+//! Capture a child process's stdout and stderr through pipes. Write both streams to one log file
+//! line by line and pass the latest line to the spinner.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Error, Read, Write};
@@ -10,10 +11,11 @@ use indicatif::ProgressBar;
 
 use crate::summary::Summary;
 
-/// 运行命令直到退出，返回退出状态和两路输出中更能说明失败原因的那一路摘要。
+/// Run a command to completion and return its exit status and a summary of whichever stream best
+/// explains the failure.
 ///
-/// 两个读线程分别排空 stdout 与 stderr，避免管道写满阻塞子进程；
-/// 日志写入失败只记录错误，仍继续读完输出，确保子进程能正常退出。
+/// Drain stdout and stderr on separate threads to keep full pipes from blocking the child. Record
+/// log write errors and continue draining both pipes so the child can exit normally.
 pub(crate) fn capture(
     command: &mut Command,
     log: &Mutex<File>,
@@ -35,16 +37,17 @@ pub(crate) fn capture(
     });
     let status = status?;
     let (out, err) = (out?, err?);
-    // 两路同样说明不了原因时以 stderr 为准：失败信息通常写在 stderr。
+    // Prefer stderr when neither stream explains the failure. Diagnostics usually go to stderr.
     Ok((status, err.preferred(out)))
 }
 
-/// 读线程的结果；线程 panic 视为读取失败。
+/// Reading thread result. Thread panic is considered a read failure.
 fn join(result: thread::Result<io::Result<Summary>>) -> io::Result<Summary> {
     result.unwrap_or_else(|_| Err(Error::other("output reader panicked")))
 }
 
-/// 逐行读取一路输出：原样写入日志，清洗后送入摘要并刷新 spinner。
+/// Read one line at a time from output: write it verbatim to log, pass cleaned data to
+/// digest and refresh spinner.
 fn pump(stream: impl Read, log: &Mutex<File>, spinner: &ProgressBar) -> io::Result<Summary> {
     let mut summary = Summary::default();
     let mut reader = BufReader::new(stream);
@@ -60,7 +63,7 @@ fn pump(stream: impl Read, log: &Mutex<File>, spinner: &ProgressBar) -> io::Resu
                 Ok(mut file) => file.write_all(&line),
                 Err(_) => Err(Error::other("log file lock is poisoned")),
             };
-            // 注明是日志写入失败，避免被误读为子进程自身的错误。
+            // Note that this is a log write failure, not an error from the child process itself.
             failure = written
                 .err()
                 .map(|error| Error::new(error.kind(), format!("cannot write log: {error}")));

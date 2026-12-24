@@ -1,4 +1,4 @@
-//! 16550 板级配置公开接口的寄存器窗口测试。
+//! Register window test for the 16550 board-level configuration public interface.
 
 #![feature(const_trait_impl)]
 

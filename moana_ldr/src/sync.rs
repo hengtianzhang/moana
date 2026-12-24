@@ -1,4 +1,4 @@
-//! 加载器的原子自旋锁。
+//! Loader's atomic spinlock.
 
 use core::cell::UnsafeCell;
 use core::marker::PhantomData;
@@ -7,7 +7,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use moa_barrier::cpu_relax;
 
-/// 保护共享值的自旋锁。
+/// A spinlock for protecting shared values.
 #[derive(Debug)]
 pub struct Spinlock<T> {
     locked: AtomicBool,
@@ -15,17 +15,19 @@ pub struct Spinlock<T> {
 }
 
 impl<T> Spinlock<T> {
-    /// 创建未上锁的自旋锁。
+    /// Create an unlocked spinlock.
     pub const fn new(value: T) -> Self {
         Self { locked: AtomicBool::new(false), value: UnsafeCell::new(value) }
     }
 
-    /// 获取锁，争用时自旋等待。
+    /// Acquire the lock, spin-waiting during contention.
     ///
-    /// 中断或 panic 路径若可能重入同一把锁，应使用 [`Self::try_lock`]。
+    /// On interrupt or panic paths, if reacquiring the same lock is possible, use
+    /// [`Self::try_lock`].
     ///
     /// # Panics
-    /// 在非 `AArch64` 裸机目标上遇到争用时触发。
+    ///
+    /// Triggered when a race condition occurs on targets other than bare-metal `AArch64`.
     #[inline]
     pub fn lock(&self) -> SpinlockGuard<'_, T> {
         loop {
@@ -38,7 +40,7 @@ impl<T> Spinlock<T> {
         }
     }
 
-    /// 尝试一次获取锁，获取失败立即返回 `None`。
+    /// Attempt to acquire the lock once. If acquisition fails, immediately return `None`.
     #[inline]
     pub fn try_lock(&self) -> Option<SpinlockGuard<'_, T>> {
         if self
@@ -53,15 +55,16 @@ impl<T> Spinlock<T> {
     }
 }
 
-// SAFETY: 只有持有 guard 的一方能访问 value。Acquire/Release 在多个持锁者之间交接数据。
+// SAFETY: Only the party holding the guard can access the value. Acquire/Release transfers data
+// among multiple holders of the lock.
 unsafe impl<T: Send> Sync for Spinlock<T> {}
 
-/// 自旋锁的独占访问凭证，离开作用域时释放锁。
+/// A spinlock's exclusive access token, released when exiting scope.
 #[derive(Debug)]
 #[must_use = "dropping the guard releases the spinlock"]
 pub struct SpinlockGuard<'a, T> {
     lock: &'a Spinlock<T>,
-    // 共享 guard 会暴露 &T，因此其 Sync 条件也须包括 T: Sync。
+    // A shared guard exposes &T, so its Sync requirement must also include T: Sync.
     borrow: PhantomData<&'a mut T>,
 }
 
@@ -70,7 +73,8 @@ impl<T> Deref for SpinlockGuard<'_, T> {
 
     #[inline]
     fn deref(&self) -> &Self::Target {
-        // SAFETY: guard 持有锁，且共享借用期间无法取得同一 guard 的可变借用。
+        // SAFETY: The guard holds a lock, and during shared borrowing, a mutable borrow of the same
+        // guard cannot be obtained.
         unsafe { &*self.lock.value.get() }
     }
 }
@@ -78,7 +82,8 @@ impl<T> Deref for SpinlockGuard<'_, T> {
 impl<T> DerefMut for SpinlockGuard<'_, T> {
     #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
-        // SAFETY: guard 持有锁，对 guard 的可变借用保证此值被独占访问。
+        // SAFETY: The guard holds the lock. A mutable borrow of the guard guarantees exclusive
+        // access to this value.
         unsafe { &mut *self.lock.value.get() }
     }
 }

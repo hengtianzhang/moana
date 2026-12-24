@@ -1,7 +1,8 @@
-//! TCB 线程配置、调度及寄存器操作。
+//! Thread configuration, scheduling, and register access through a thread control block (TCB).
 //!
-//! MR0–MR3 直接通过寄存器传递，其余参数及附带能力通过 IPC buffer 传递。
-//! 成功结果按各操作的布局提取。
+//! MR0–MR3 travel in registers. The IPC buffer carries the remaining arguments and attached
+//! capabilities.
+//! Each operation defines the layout of its successful result.
 
 use moa_uapi::{
     CNode, Cap, CapData, Endpoint, Frame, IpcBuffer, MessageInfo, Notification, TcbOp, VSpace,
@@ -13,41 +14,41 @@ pub use moa_uapi::{
 use super::error::{Result, decode_status};
 use crate::ipc::{self, call0_0, call0_1, call1_1, call1_2, call4_1};
 
-/// 挂起线程的运行环境和入口参数。
+/// Execution environment and entry parameters for a suspended thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TcbConfig {
-    /// 作为能力空间根的 `CNode`。
+    /// The `CNode` at the root of the capability space.
     pub cnode: Cap<CNode>,
-    /// 根能力的 guard 数据。零表示使用源能力的 guard。
+    /// Guard data of the root capability. Zero indicates the guard from the source capability.
     pub cnode_data: CapData,
-    /// 已分配 ASID 的 `VSpace` 根。
+    /// Root `VSpace` with assigned ASID.
     pub vspace: Cap<VSpace>,
-    /// 目标线程的 IPC buffer 虚拟地址。零表示停用。
+    /// Virtual address of the IPC buffer for the target thread. Zero indicates disabled.
     pub ipc_buffer: u64,
-    /// IPC buffer 的后备内存。
+    /// Frame backing the IPC buffer.
     pub buffer_frame: Cap<Frame>,
-    /// 初始栈指针。
+    /// Initial stack pointer.
     pub sp: u64,
-    /// 入口指令地址。
+    /// Entry instruction address.
     pub pc: u64,
-    /// 通过 x0 传入的入口参数。
+    /// Entry parameter passed through x0.
     pub arg0: u64,
 }
 
-/// 一次设置挂起线程的运行环境和入口寄存器。
+/// Set up the runtime environment and entry registers for a suspended thread.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::Configure`]。
+/// See [`TcbOp::Configure`].
 ///
 /// # Safety
 ///
-/// 同 [`tcb_set_cnode`] 的目标能力和缓冲区要求。
-/// 目标地址空间须支持入口的代码、栈及 IPC buffer 映射。
-/// 调用者须初始化已启用的 IPC buffer，并在使用前设置目标线程的用户态指针。
+/// Follow the capability and buffer requirements of [`tcb_set_cnode`]. The target address space
+/// must support mapping of entry code, stack, and IPC buffer. The caller must initialize IPC
+/// buffers that are enabled and set the target thread's user space pointer before usage.
 #[inline]
 pub unsafe fn tcb_configure(tcb: Cap<Tcb>, config: &TcbConfig) -> Result<()> {
-    // SAFETY: 调用者独占有效的缓冲区，系统调用前结束借用。
+    // SAFETY: Caller exclusively owns the valid buffer. The borrow ends before the system call.
     unsafe {
         let buffer = IpcBuffer::from_ptr(ipc::ipc_buffer());
         buffer.set_cap(0, config.cnode);
@@ -56,7 +57,8 @@ pub unsafe fn tcb_configure(tcb: Cap<Tcb>, config: &TcbConfig) -> Result<()> {
         buffer.set_mr(4, config.arg0);
     }
     let info = MessageInfo::with_caps(TcbOp::Configure.value(), 3, 5);
-    // SAFETY: 调用者保证能力操作和内存有效，寄存器参数占 MR0–MR3。
+    // SAFETY: The caller guarantees that capability operations and memory are valid. Register
+    // parameters occupy MR0–MR3.
     let (_, info, mr0) = unsafe {
         call4_1(
             tcb.erase(),
@@ -70,175 +72,184 @@ pub unsafe fn tcb_configure(tcb: Cap<Tcb>, config: &TcbConfig) -> Result<()> {
     decode_status!(info, mr0)
 }
 
-/// 设置作为目标线程能力空间根的 `CNode`。
+/// Set the `CNode` as the root of the capability space for the target thread.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::SetCNode`]。
+/// See [`TcbOp::SetCNode`].
 ///
 /// # Safety
 ///
-/// 调用期间，若 `tcb` 解析到非空槽，该槽须持有 `Tcb` 能力。
-/// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
-/// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
-/// 配置不得破坏存活的 Rust 内存、引用和线程上下文；返回后上述缓冲区仍须有效。
+/// During invocation, if the `tcb` resolves to a non-empty slot, that slot must hold a `Tcb`
+/// capability. Initialize the caller's TLS and IPC buffer. The TLS pointer and kernel binding must
+/// refer to the same buffer. Keep the buffer readable, writable and exclusively accessible
+/// throughout the call. Avoid conflicting references and aliasing mappings. Configuration must not
+/// corrupt live Rust memory, references, or thread contexts. Keep the buffers valid through return.
 #[inline]
 pub unsafe fn tcb_set_cnode(tcb: Cap<Tcb>, cnode: Cap<CNode>, cnode_data: CapData) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, cnode) };
     let info = MessageInfo::with_caps(TcbOp::SetCNode.value(), 1, 1);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0) = unsafe { call1_1(tcb.erase(), info, cnode_data.value()) };
     decode_status!(info, mr0)
 }
 
-/// 设置目标线程的 `VSpace` 根能力。
+/// Set the target thread's `VSpace` root capability.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::SetVSpace`]。
+/// See [`TcbOp::SetVSpace`].
 ///
 /// # Safety
 ///
-/// 同 [`tcb_set_cnode`] 的目标能力和缓冲区要求。
-/// 新地址空间须支持目标线程下一次执行所需的映射及已有 IPC buffer 的绑定。
+/// Follow the capability and buffer requirements of [`tcb_set_cnode`]. The new address space must
+/// support mappings required for the next execution of the target thread and
+/// binding to existing IPC buffers.
 #[inline]
 pub unsafe fn tcb_set_vspace(tcb: Cap<Tcb>, vspace: Cap<VSpace>) -> Result<()> {
-    // SAFETY: 调用者满足地址空间切换及缓冲区要求。
+    // SAFETY: Caller satisfies address space switching and buffer requirements.
     unsafe { set_tcb_cap(tcb, vspace, TcbOp::SetVSpace) }
 }
 
-/// 设置内核访问 IPC buffer 所需的 Frame 与用户虚拟地址。
+/// Set the IPC buffer's backing frame and user virtual address.
 ///
-/// 不初始化目标缓冲区，也不设置目标线程 TLS 中保存的 IPC buffer 指针。
+/// This call leaves the buffer contents and the target thread's TLS pointer unchanged.
+/// The caller must initialize the buffer and set its pointer in TLS.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::SetIpcBuffer`]。
+/// See [`TcbOp::SetIpcBuffer`].
 ///
 /// # Safety
 ///
-/// 同 [`tcb_set_cnode`] 的目标能力和缓冲区要求。
-/// 设置当前线程时，返回后的内核绑定须与用户缓冲区指针对应。
+/// Follow the capability and buffer requirements of [`tcb_set_cnode`]. When setting the current
+/// thread, the kernel binding returned must correspond to the user buffer pointer.
 #[inline]
 pub unsafe fn tcb_set_ipc_buffer(
     tcb: Cap<Tcb>,
     ipc_buffer: u64,
     buffer_frame: Cap<Frame>,
 ) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, buffer_frame) };
     let info = MessageInfo::with_caps(TcbOp::SetIpcBuffer.value(), 1, 1);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0) = unsafe { call1_1(tcb.erase(), info, ipc_buffer) };
     decode_status!(info, mr0)
 }
 
-/// 设置线程优先级。
+/// Set thread priority.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::SetPriority`]。
+/// See [`TcbOp::SetPriority`].
 ///
 /// # Safety
 ///
-/// 同 [`tcb_set_cnode`] 的目标能力和缓冲区要求。
+/// Follow the capability and buffer requirements of [`tcb_set_cnode`].
 #[inline]
 pub unsafe fn tcb_set_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>, prio: Priority) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, authority) };
     let info = MessageInfo::with_caps(TcbOp::SetPriority.value(), 1, 1);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1) = unsafe { call1_2(tcb.erase(), info, prio.value()) };
     decode_status!(info, mr0, mr1)
 }
 
-/// 设置线程的最大可控优先级 MCP。
+/// Set the thread's maximum controlled priority (MCP).
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::SetMcPriority`]。
+/// See [`TcbOp::SetMcPriority`].
 ///
 /// # Safety
 ///
-/// 同 [`tcb_set_cnode`] 的目标能力和缓冲区要求。
+/// Follow the capability and buffer requirements of [`tcb_set_cnode`].
 #[inline]
 pub unsafe fn tcb_set_mc_priority(tcb: Cap<Tcb>, authority: Cap<Tcb>, mcp: Priority) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, authority) };
     let info = MessageInfo::with_caps(TcbOp::SetMcPriority.value(), 1, 1);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1) = unsafe { call1_2(tcb.erase(), info, mcp.value()) };
     decode_status!(info, mr0, mr1)
 }
 
-/// 设置普通故障端点。
+/// Set the default fault endpoint.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::SetFaultEndpoint`]。
+/// See [`TcbOp::SetFaultEndpoint`].
 ///
 /// # Safety
 ///
-/// 同 [`tcb_set_cnode`] 的目标能力和缓冲区要求。
+/// Follow the capability and buffer requirements of [`tcb_set_cnode`].
 #[inline]
 pub unsafe fn tcb_set_fault_endpoint(tcb: Cap<Tcb>, fault_ep: Cap<Endpoint>) -> Result<()> {
-    // SAFETY: 调用者满足故障端点配置的能力和缓冲区要求。
+    // SAFETY: The caller satisfies the capability and buffer requirements of the fault injection
+    // endpoint configuration.
     unsafe { set_tcb_cap(tcb, fault_ep, TcbOp::SetFaultEndpoint) }
 }
 
-/// 设置超时故障端点。
+/// Set the endpoint for budget timeout faults.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::SetTimeoutEndpoint`]。
+/// See [`TcbOp::SetTimeoutEndpoint`].
 ///
 /// # Safety
 ///
-/// 同 [`tcb_set_cnode`] 的目标能力和缓冲区要求。
+/// Follow the capability and buffer requirements of [`tcb_set_cnode`].
 #[inline]
 pub unsafe fn tcb_set_timeout_endpoint(tcb: Cap<Tcb>, timeout_ep: Cap<Endpoint>) -> Result<()> {
-    // SAFETY: 调用者满足故障端点配置的能力和缓冲区要求。
+    // SAFETY: The caller satisfies the capability and buffer requirements of the fault injection
+    // endpoint configuration.
     unsafe { set_tcb_cap(tcb, timeout_ep, TcbOp::SetTimeoutEndpoint) }
 }
 
-/// 设置调试故障端点。
+/// Set the endpoint for debug faults.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::SetDebugEndpoint`]。
+/// See [`TcbOp::SetDebugEndpoint`].
 ///
 /// # Safety
 ///
-/// 同 [`tcb_set_timeout_endpoint`]。
+/// Same as [`tcb_set_timeout_endpoint`].
 #[inline]
 pub unsafe fn tcb_set_debug_endpoint(tcb: Cap<Tcb>, debug_ep: Cap<Endpoint>) -> Result<()> {
-    // SAFETY: 调用者满足故障端点配置的能力和缓冲区要求。
+    // SAFETY: The caller satisfies the capability and buffer requirements of the fault injection
+    // endpoint configuration.
     unsafe { set_tcb_cap(tcb, debug_ep, TcbOp::SetDebugEndpoint) }
 }
 
 #[inline]
 unsafe fn set_tcb_cap<T>(tcb: Cap<Tcb>, cap: Cap<T>, op: TcbOp) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, cap) };
     let info = MessageInfo::with_caps(op.value(), 1, 0);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0) = unsafe { call0_1(tcb.erase(), info) };
     decode_status!(info, mr0)
 }
 
-/// 将目标现场的指定范围读到 IPC buffer 的 `msg[start..start + count]`，成功返回 `count`。
+/// Read the specified range of the target context into the IPC buffer at
+/// `msg[start..start + count]`, returning `count` on success.
 ///
-/// 请求参数、权限及行为见 [`TcbOp::ReadRegisters`]。
+/// Request parameters, permissions, and behavior are as specified in [`TcbOp::ReadRegisters`].
 ///
 /// # Errors
 ///
-/// 范围无效、目标是当前线程或缺少可写 IPC buffer 时返回错误。
+/// Returns an error if the range is invalid, the target is the current thread, or a writable IPC
+/// buffer is missing.
 ///
 /// # Safety
 ///
-/// `tcb` 须指向有效的 `Tcb` 能力，当前线程须独占已初始化的 IPC buffer。
-/// 调用前须结束对缓冲区的借用，内核须能写入该缓冲区。
+/// The `tcb` must point to a valid `Tcb` capability, and the current thread must exclusively hold
+/// an initialized IPC buffer. A borrow of the buffer must be dropped prior to the call, and the
+/// kernel must be able to write to the buffer.
 #[inline]
 pub unsafe fn tcb_read_registers(
     tcb: Cap<Tcb>,
@@ -247,24 +258,27 @@ pub unsafe fn tcb_read_registers(
     count: u64,
 ) -> Result<u64> {
     let info = MessageInfo::new(TcbOp::ReadRegisters.value(), 3);
-    // SAFETY: 调用者保证目标能力和 IPC buffer 有效。
+    // SAFETY: The caller guarantees that the target capability and IPC buffer are valid.
     let (_, info, mr0) = unsafe { ipc::call3_1(tcb.erase(), info, flags.value(), start, count) };
     decode_status!(info, mr0 => Ok(count))
 }
 
-/// 将 IPC buffer 的 `msg[start..start + count]` 写入目标现场的相同范围。
+/// Write the IPC buffer's `msg[start..start + count]` into the corresponding
+/// range of the target context.
 ///
-/// 请求参数、权限及行为见 [`TcbOp::WriteRegisters`]。
+/// Request parameters, permissions, and behavior are as specified in [`TcbOp::WriteRegisters`].
 ///
 /// # Errors
 ///
-/// 范围无效、目标是当前线程或非空写入缺少可读 IPC buffer 时返回错误。
+/// Returns an error if the range is invalid, the target is the current thread, or a non-empty write
+/// lacks a readable IPC buffer.
 ///
 /// # Safety
 ///
-/// `tcb` 须指向有效的 `Tcb` 能力，写入后的现场须适合恢复执行。
-/// 目标线程使用原生 TLS 后，调用者须保持其 TP 有效。
-/// 非空请求须独占已初始化且内核可读的 IPC buffer，调用前须结束对它的借用。
+/// The `tcb` must point to a valid `Tcb` capability. The written context must be suitable for
+/// restoring execution. Keep the thread pointer valid once the target starts using native TLS.
+/// Non-empty requests must exclusively hold an initialized and kernel-readable IPC buffer. A borrow
+/// of the buffer must be dropped prior to the call.
 #[inline]
 pub unsafe fn tcb_write_registers(
     tcb: Cap<Tcb>,
@@ -273,20 +287,21 @@ pub unsafe fn tcb_write_registers(
     count: u64,
 ) -> Result<()> {
     let info = MessageInfo::new(TcbOp::WriteRegisters.value(), 3);
-    // SAFETY: 调用者保证目标能力、输入数据及缓冲区绑定有效。
+    // SAFETY: The caller guarantees that the target capability, input data, and
+    // buffer binding are valid.
     let (_, info, mr0) = unsafe { ipc::call3_1(tcb.erase(), info, flags.value(), start, count) };
     decode_status!(info, mr0)
 }
 
-/// 在内核内复制两个线程从 `start` 起的 `count` 个寄存器字。
+/// Copy `count` register words between threads, starting at word `start`.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::CopyRegisters`]。
+/// See [`TcbOp::CopyRegisters`].
 ///
 /// # Safety
 ///
-/// 同 [`tcb_set_cnode`] 的目标能力和缓冲区要求。
+/// Follow the capability and buffer requirements of [`tcb_set_cnode`].
 #[inline]
 pub unsafe fn tcb_copy_registers(
     tcb: Cap<Tcb>,
@@ -295,80 +310,83 @@ pub unsafe fn tcb_copy_registers(
     start: u64,
     count: u64,
 ) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, source) };
     let info = MessageInfo::with_caps(TcbOp::CopyRegisters.value(), 1, 3);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0) = unsafe { ipc::call3_1(tcb.erase(), info, flags.value(), start, count) };
     decode_status!(info, mr0)
 }
 
-/// 挂起线程并取消它当前的 IPC 等待。
+/// Suspend the thread and cancel its current IPC wait.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::Suspend`]。
+/// See [`TcbOp::Suspend`].
 ///
 /// # Safety
 ///
-/// `tcb` 须指向有效的 `Tcb` 能力，挂起操作不得破坏存活的内存与线程上下文。
+/// The `tcb` must point to a valid `Tcb` capability. The suspension operation must not corrupt live
+/// memory or thread context.
 #[inline]
 pub unsafe fn tcb_suspend(tcb: Cap<Tcb>) -> Result<()> {
     let info = MessageInfo::new(TcbOp::Suspend.value(), 0);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    // SAFETY: The caller guarantees that the target supports this ABI operation.
     let (_, info) = unsafe { call0_0(tcb.erase(), info) };
     decode_status!(info)
 }
 
-/// 取消线程的阻塞并使其进入可运行状态。
+/// Unblock the thread and put it into a runnable state.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::Resume`]。
+/// See [`TcbOp::Resume`].
 ///
 /// # Safety
 ///
-/// `tcb` 须指向有效的 `Tcb` 能力，被恢复线程的上下文须适合继续执行。
+/// The `tcb` must point to a valid `Tcb` capability, and the restored thread context must be
+/// suitable for continued execution.
 #[inline]
 pub unsafe fn tcb_resume(tcb: Cap<Tcb>) -> Result<()> {
     let info = MessageInfo::new(TcbOp::Resume.value(), 0);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    // SAFETY: The caller guarantees that the target supports this ABI operation.
     let (_, info) = unsafe { call0_0(tcb.erase(), info) };
     decode_status!(info)
 }
 
-/// 把通知对象绑定到线程，以便唤醒它的 Endpoint 接收等待。
+/// Let a notification wake a thread waiting to receive on an endpoint.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::BindNotification`]。
+/// See [`TcbOp::BindNotification`].
 ///
 /// # Safety
 ///
-/// 同 [`tcb_set_cnode`] 的目标能力和缓冲区要求。
+/// Follow the capability and buffer requirements of [`tcb_set_cnode`].
 #[inline]
 pub unsafe fn tcb_bind_notification(tcb: Cap<Tcb>, ntfn: Cap<Notification>) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, ntfn) };
     let info = MessageInfo::with_caps(TcbOp::BindNotification.value(), 1, 0);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0) = unsafe { call0_1(tcb.erase(), info) };
     decode_status!(info, mr0)
 }
 
-/// 解除线程的通知对象绑定。
+/// Unbind the notification object from the thread.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`TcbOp::UnbindNotification`]。
+/// See [`TcbOp::UnbindNotification`].
 ///
 /// # Safety
 ///
-/// `tcb` 须指向有效的 `Tcb` 能力，调用者须维护线程与通知对象的同步。
+/// The `tcb` must point to a valid `Tcb` capability. The caller must maintain synchronization
+/// between threads and notification objects.
 #[inline]
 pub unsafe fn tcb_unbind_notification(tcb: Cap<Tcb>) -> Result<()> {
     let info = MessageInfo::new(TcbOp::UnbindNotification.value(), 0);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    // SAFETY: The caller guarantees that the target supports this ABI operation.
     let (_, info) = unsafe { call0_0(tcb.erase(), info) };
     decode_status!(info)
 }

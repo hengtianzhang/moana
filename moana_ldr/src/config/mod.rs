@@ -1,4 +1,4 @@
-//! 加载器的编译期配置。
+//! Loader's compile-time configuration.
 
 mod cpu;
 mod irqchip;

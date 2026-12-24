@@ -1,4 +1,4 @@
-//! 通过公开接口校验启动配置的计数器频率。
+//! Verify the counter frequency of the boot configuration via public interfaces.
 
 use moa_boot::{BootConfig, GicV2Config, IrqchipConfig, PsciConduit, validate_boot_config};
 use moa_cpucap::CpuCap;

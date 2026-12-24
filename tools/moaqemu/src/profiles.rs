@@ -1,4 +1,4 @@
-//! 内置目标的 `QEMU` `virt` 运行参数。
+//! Built-in target's QEMU `virt` run arguments.
 
 use moa_sizes::Sizes;
 use moatargets::TargetId;
@@ -62,7 +62,7 @@ pub(super) const A76: Qemu = Qemu {
     machine: "virt-10.2",
     accelerator: "tcg",
     tcg_thread: "multi",
-    // QEMU 从最高异常级启动 ELF，加载器从 EL2 进入。
+    // QEMU starts an ELF from the highest exception level, with the loader entering from EL2.
     secure: Switch::Off,
     virtualization: Switch::On,
     highmem: Switch::On,

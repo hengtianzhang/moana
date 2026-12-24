@@ -1,6 +1,7 @@
-//! 演示解除页表映射后，在同一段虚拟地址上安装新页表并读取新内容。
+//! Replace a 2 MiB page table subtree at the same virtual address.
 //!
-//! 先读写原映射，再替换 2 MiB 页表子树，验证范围两端读到新页的数据。
+//! Read and write the original mapping, replace the subtree and check that both ends of the range
+//! now return data from the new pages.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -18,13 +19,15 @@ const ADDRESSES: [u64; 2] = [BASE, SCRATCH - u64::SZ_4K];
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 每核根任务独占自己的示例虚拟地址、帧和页表。
+        // SAFETY: Each per-core root task exclusively owns its own example virtual
+        // address, frame, and page table.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 根任务启动块有效，示例独占新槽并在空的高位用户地址区安装映射。
+    // SAFETY: Root task boot block is valid. Example exclusively claims a new slot and installs a
+    // mapping in the empty high-user address region.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let space = Setup::vspace();

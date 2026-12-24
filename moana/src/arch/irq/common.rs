@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `GICv2` 和 `GICv3` 共用的寄存器偏移及访问操作。
+//! Shared register offsets and access operations between `GICv2` and `GICv3`.
 
 use moa_boot::FIRST_PPI;
 use moa_mmio::{readl_relaxed, writel_relaxed};
@@ -17,7 +17,8 @@ pub(super) const ICFGR: usize = 0xc00;
 
 #[inline(always)]
 pub(super) unsafe fn wait_rwp(status: usize, rwp: u32, timeout: Tick) {
-    // SAFETY: 寄存器写已发出，状态窗口在等待期间仍然有效。
+    // SAFETY: The register write has been issued. The status window remains valid
+    // during the waiting period.
     if !unsafe { wait_bits(status, rwp, 0, timeout) } {
         __halt();
     }
@@ -38,7 +39,7 @@ pub(super) unsafe fn set_masked(base: usize, intid: u32, masked: bool) {
     if !masked && intid as usize >= FIRST_PPI {
         moa_barrier::system_complete();
     }
-    // SAFETY: 调用方已验证当前寄存器窗口和中断号。
+    // SAFETY: The caller has verified the current register window and interrupt number.
     unsafe {
         writel_relaxed(
             base + (if masked { ICENABLER } else { ISENABLER }) + (intid / 32) as usize * 4,
@@ -49,7 +50,7 @@ pub(super) unsafe fn set_masked(base: usize, intid: u32, masked: bool) {
 
 #[inline(always)]
 pub(super) unsafe fn wait_bits(address: usize, mask: u32, value: u32, timeout: Tick) -> bool {
-    // SAFETY: 调用方保证该状态寄存器持续可读。
+    // SAFETY: The caller guarantees that this status register remains readable throughout.
     unsafe { readl_relaxed(address) & mask == value || poll_bits(address, mask, value, timeout) }
 }
 
@@ -59,7 +60,7 @@ unsafe fn poll_bits(address: usize, mask: u32, value: u32, timeout: Tick) -> boo
     let start = timer::counter();
     loop {
         moa_barrier::cpu_relax();
-        // SAFETY: 等待期间调用方保活状态寄存器窗口。
+        // SAFETY: The caller keeps the status register window mapped throughout the wait.
         if unsafe { readl_relaxed(address) } & mask == value {
             return true;
         }

@@ -1,6 +1,7 @@
-//! 演示一次 IPC 先尝试发送，再等待消息或调用。
+//! Try a send and then receive in one syscall.
 //!
-//! 发送端点没有接收者，第二阶段仍可收取消息，并对调用建立回复关系。
+//! The send finds no receiver. The receive phase can still accept a message or establish a reply
+//! relationship for a call.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -31,13 +32,14 @@ struct Exchange {
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根任务独占本示例建立的对象。
+        // SAFETY: The root task owns all objects used here exclusively.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: sender 与 incoming 指向同一端点，dropped 始终无接收线程。
+    // SAFETY: Sender and incoming point to the same endpoint. Dropped
+    // always has no receiving thread.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let mut args = Exchange {
@@ -51,7 +53,8 @@ unsafe fn demonstrate() {
         };
         let incoming = setup.badge(args.incoming, CapRights::ALL, BADGE);
         let outgoing = setup.badge(args.dropped, CapRights::WRITE | CapRights::GRANT_REPLY, 0x90);
-        // 发往无人接收的端点，另一端点专门用来验证接收阶段。
+        // Sent to a destination with no receiver. The other endpoint is dedicated to
+        // verifying the reception phase.
         let empty_test = args.dropped;
         args.dropped = outgoing;
         let mut worker = Worker::new(&mut setup, u64::SZ_16M, exchange);
@@ -114,7 +117,8 @@ unsafe fn demonstrate() {
 }
 
 fn exchange(arg: u64) -> ! {
-    // SAFETY: 根线程保活参数，回复对象只用于需要回复的分支。
+    // SAFETY: The root thread keeps the arguments alive. Only branches that require a
+    // reply use the reply object.
     unsafe {
         let args = &*(arg as *const Exchange);
         let header = MessageInfo::new(0, args.sent as u64);

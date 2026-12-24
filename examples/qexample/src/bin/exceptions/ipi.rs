@@ -1,6 +1,6 @@
-//! 演示配置和使用 `IpiSignal`，按逻辑核掩码发送核间通知。
+//! Send interprocessor interrupts with an `IpiSignal` CPU mask.
 //!
-//! 每核向自身和全体发送核间通知。多核配置还会定向通知另一个核。
+//! Signal the current core, broadcast to all cores and, on multicore systems, target a single peer.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -20,12 +20,13 @@ const BADGE: u64 = 0x04;
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 启动配置为本例保留 SGI 13 和初始为零的协调页。
+    // SAFETY: Boot configuration reserves SGI 13 and the initial zero-coordinated page.
     unsafe { demonstrate() };
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 每核独占本地处理器和通知，全体核通过单调的轮次计数协调。
+    // SAFETY: Per-core exclusive local processor and notification, coordinated across all cores via
+    // a monotonically increasing round-number.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let online = &shared_page(&mut setup, usize::SZ_32M)[0];
@@ -47,7 +48,8 @@ unsafe fn demonstrate() {
         let bits = u64::from(u64::BITS);
         let count = usize::try_from(cpus.div_ceil(bits)).unwrap();
         let mut mask = [0; MessageInfo::MAX_MRS.truncate::<u16>() as usize - 1];
-        // 为单核目标只置一位，随后构造覆盖全部参与核的掩码。
+        // Set only one bit for a single-core target, then construct a mask covering all
+        // participating cores.
         for (signal, target) in [(own, cpu), (remote, next)] {
             let word = usize::try_from(target / bits).unwrap();
             mask[word] = 1 << (target % bits);
@@ -60,10 +62,10 @@ unsafe fn demonstrate() {
         cap::irq_control_configure_ipi_signal(irq, all, number, &mask[..count])
             .expect("configure group mask");
 
-        // 按发送核依次执行每种掩码，以便区分预期接收者。
+        // Execute each mask in sequence on the sending core to distinguish the expected receiver.
         let mut arrived = 0;
         sync(online, &mut arrived, cpus);
-        // 展示 CPU0 的发送，其余核执行相同的检查。
+        // Show transmit from CPU0. All other cores perform the same check.
         if cpu == 0 {
             qruntime::println!("CPU0: Send interrupt {SGI} to itself");
         }
@@ -120,7 +122,8 @@ unsafe fn check_round(
     notification: Cap<Notification>,
     expected: bool,
 ) {
-    // SAFETY: 本核独占中断通知和 handler；第二次会合前没有下一轮发送。
+    // SAFETY: This core has exclusive access to the interrupt notification and handler. The next
+    // send round starts only after the second rendezvous.
     unsafe {
         if expected {
             assert_eq!(cap::wait(notification).value(), BADGE);

@@ -1,4 +1,4 @@
-//! 中断处理和核间中断发送能力的配置。
+//! Configuration of interrupt handling and interprocessor interrupt sending capability.
 
 use moa_uapi::{Cap, IpcBuffer, IpiSignal, IrqHandler, MessageInfo};
 pub use moa_uapi::{IpiNumber, IrqControl, IrqControlOp};
@@ -6,45 +6,49 @@ pub use moa_uapi::{IpiNumber, IrqControl, IrqControlOp};
 use super::error::{Error, Result, decode_status};
 use crate::ipc::{call1_2, call4_2, ipc_buffer};
 
-/// 为通过 `Retype` 创建的 handler 领取普通中断或已路由到本核的 LPI。
+/// To claim a regular interrupt or an LPI routed to this core via a `Retype`-created handler.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`IrqControlOp::ConfigureHandler`]。
+/// See [`IrqControlOp::ConfigureHandler`].
 ///
 /// # Safety
 ///
-/// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
-/// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
-/// 调用者还须维护设备协议和中断处理所需的同步。
-/// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
+/// Initialize the caller's TLS and IPC buffer. The TLS pointer and kernel binding must refer to the
+/// same buffer. Keep the buffer readable, writable and exclusively accessible throughout the call.
+/// Avoid conflicting references and aliasing mappings. The caller must also maintain
+/// synchronization required for device protocols and interrupt handling. Capability operations must
+/// not corrupt live Rust memory, references, or thread execution context.
 #[inline]
 pub unsafe fn irq_control_configure_handler(
     ctl: Cap<IrqControl>,
     handler: Cap<IrqHandler>,
     irq: u64,
 ) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc_buffer()).set_cap(0, handler) };
     let info = MessageInfo::with_caps(IrqControlOp::ConfigureHandler.value(), 1, 1);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1) = unsafe { call1_2(ctl.erase(), info, irq) };
     decode_status!(info, mr0, mr1)
 }
 
-/// 为通过 `Retype` 创建的 `IpiSignal` 设定编号和逻辑 CPU 掩码。
+/// Set up a number and logical CPU mask for an `IpiSignal` created via `Retype`.
 ///
-/// 请求参数、权限及行为见 [`IrqControlOp::ConfigureIpiSignal`]。
+/// Request parameters, permissions, and behaviors are as specified in
+/// [`IrqControlOp::ConfigureIpiSignal`].
 ///
 /// # Errors
 ///
-/// 掩码切片为空时返回 `TruncatedMessage`，无法装入 IPC 消息时返回 `InvalidArgument`。
-/// 内核校验目标集合，失败时返回携带详情的能力错误。
+/// Return `TruncatedMessage` when the mask slice is empty, return `InvalidArgument` when the
+/// message cannot be packed into an IPC message.
+/// Kernel validates the target set. Returns a capability error with details on failure.
 ///
 /// # Safety
 ///
-/// 掩码有效时，调用者须遵守 [`irq_control_configure_handler`] 的缓冲区要求。
-/// 掩码切片不得与 IPC buffer 的物理内存重叠。
+/// When the mask is valid, the caller must adhere to the buffer requirements specified by
+/// [`irq_control_configure_handler`].
+/// Mask slicing must not overlap with the physical memory of the IPC buffer.
 #[inline]
 pub unsafe fn irq_control_configure_ipi_signal(
     ctl: Cap<IrqControl>,
@@ -62,14 +66,14 @@ pub unsafe fn irq_control_configure_ipi_signal(
     let (head, tail) = cpumask.split_at(cpumask.len().min(3));
     let mut mask = [0; 3];
     mask[..head.len()].copy_from_slice(head);
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe {
         let buffer = IpcBuffer::from_ptr(ipc_buffer());
         buffer.set_cap(0, signal);
         buffer.msg[4..4 + tail.len()].copy_from_slice(tail);
     }
     let info = MessageInfo::with_caps(IrqControlOp::ConfigureIpiSignal.value(), 1, nr_mrs);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1) =
         unsafe { call4_2(ctl.erase(), info, number.value(), mask[0], mask[1], mask[2]) };
     decode_status!(info, mr0, mr1)

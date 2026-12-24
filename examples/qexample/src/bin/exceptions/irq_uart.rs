@@ -1,7 +1,7 @@
-//! 演示把 QEMU 的 PL011 中断绑定到带 badge 的 Notification。
+//! Bind the PL011 interrupt to a badged notification on CPU0.
 //!
-//! 第二次发送中断在 Ack 后才交付，清除绑定后停止交付。
-//! 本例直接使用 CPU0 的 UART 和 SPI。
+//! Acknowledge the first interrupt to allow a second delivery, then clear the binding to stop
+//! delivery. The example uses the UART and its SPI directly.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -33,7 +33,7 @@ struct Uart(usize);
 
 impl Uart {
     fn transmit(&self, byte: u8) {
-        // SAFETY: CPU0 独占已经映射的 UART。
+        // SAFETY: CPU0 exclusively owns the already-mapped UART.
         unsafe {
             while mmio::readl(self.0 + FR) & TX_FULL != 0 {
                 cpu_relax();
@@ -57,17 +57,19 @@ impl Write for Uart {
 
 #[moana_std::main]
 fn main() -> ! {
-    // SAFETY: 根任务入口提供启动信息，只有 CPU0 分得 PL011 和 SPI。
+    // SAFETY: The root task entry provides boot information. Only CPU0 is
+    // assigned the PL011 and SPI.
     let info = unsafe { boot_info() };
     if info.cpuid == 0 {
-        // SAFETY: QEMU 把 UART 和 SPI 独占授予 CPU0，其他核保持空闲。
+        // SAFETY: QEMU grants UART and SPI exclusively to CPU0. Other cores remain idle.
         unsafe { demonstrate(info) };
     }
     park()
 }
 
 unsafe fn demonstrate(info: &'static RootBootInfo) {
-    // SAFETY: 根线程独占这些授权、空槽、页表与外设寄存器。
+    // SAFETY: The root thread exclusively holds these grants, empty slots, page tables, and
+    // peripheral registers.
     unsafe {
         ipc::set_ipc_buffer(info.ipc_buffer);
         let base = info.ipc_buffer.addr() + usize::SZ_4K;
@@ -106,7 +108,8 @@ unsafe fn demonstrate(info: &'static RootBootInfo) {
         uart.transmit(b'1');
         assert_eq!(cap::wait(notification).value(), BADGE);
         mmio::writel(base + ICR, TX_INTERRUPT);
-        // 设备再次挂起发送中断，先确认没有通知，再 Ack 上一次交付。
+        // Device resuming sends interrupt: first verify no notification is pending, then Ack the
+        // previous delivery.
         uart.transmit(b'2');
         assert_ne!(mmio::readl(base + RIS) & TX_INTERRUPT, 0);
         assert_eq!(cap::try_wait(notification).value(), 0);
@@ -114,14 +117,16 @@ unsafe fn demonstrate(info: &'static RootBootInfo) {
         assert_eq!(cap::wait(notification).value(), BADGE);
 
         mmio::writel(base + ICR, TX_INTERRUPT);
-        // 解除绑定后再触发一次，区分设备挂起与内核通知。
+        // Trigger once after unbinding, distinguishing between device
+        // suspend and kernel notification.
         cap::irq_handler_clear(handler).expect("clear IRQ binding");
         uart.transmit(b'3');
         assert_ne!(mmio::readl(base + RIS) & TX_INTERRUPT, 0);
         assert_eq!(cap::try_wait(notification).value(), 0);
         mmio::writel(base + IMSC, 0);
         mmio::writel(base + ICR, TX_INTERRUPT);
-        // 中断开启时只发送探测字节，阶段说明会额外触发发送中断。
+        // Interrupts are enabled only for probe byte transmission. Stage indications trigger
+        // additional interrupt-driven transmissions.
         writeln!(uart, "\n  Sent '1': received notification badge {BADGE:#x}")
             .expect("write first interrupt report");
         writeln!(uart, "  Sent '2': delivery waited for Ack, then returned badge {BADGE:#x}")

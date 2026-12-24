@@ -1,18 +1,21 @@
-//! `QEMU` `virt` 的宿主运行配置。
+//! Host runtime configuration for QEMU `virt`.
 //!
-//! [`Qemu::for_target`] 通过 [`moatargets::TargetId`] 查找目标的运行配置。
-//! `virt` 支持一个核心组，`-cpu` 取自 [`moatargets::CoreGroup::model`]。
-//! 运行 CPU 数上限受目标处理器数约束，GICv2 最多支持 8 个 CPU。
+//! [`Qemu::for_target`] looks up the target's runtime configuration via [`moatargets::TargetId`].
+//! `virt` supports a core group, `-cpu` is derived from [`moatargets::CoreGroup::model`].
+//! CPU execution limit is constrained by the target processor count. `GICv2` supports up to 8 CPUs.
 //!
-//! CPU 和内存范围包含端点，合法值为 `min + n * step`。
-//! [`Qemu::args`] 接受整数内存值和可选的 `K`/`M`/`G`/`T` 后缀，
-//! 采用二进制单位，无后缀时按 MiB 解释。
-//! `-smp` 输出固定的插槽、簇及线程拓扑，`maxcpus` 等于本次运行的 CPU 数。
+//! CPU and memory ranges include endpoints, with valid values being `min + n * step`.
+//! [`Qemu::args`] accepts integer memory values with optional `K`/`M`/`G`/`T` suffixes indicating
+//! binary units. Without a suffix, it is interpreted in MiB. `-smp` outputs a fixed slot, cluster,
+//! and thread topology; `maxcpus` equals the number of CPUs available in the current run.
 //!
-//! [`Qemu::minimum_version`] 记录支持的最低版本，机器版本由 [`Qemu::machine`] 固定。
-//! `secure` 和 `virtualization` 控制扩展是否可用，固件与加载方式决定实际入口。
-//! Moana 示例通过 `-kernel` 装载加载器 ELF，默认链接地址为 [`Qemu::KERNEL_LOAD_ADDRESS`]。
-//! 加载器再装载内核和根任务。
+//! [`Qemu::minimum_version`] records the minimum supported version. The machine version is fixed by
+//! [`Qemu::machine`].
+//! The `secure` and `virtualization` controls enable the availability of the extensions. The
+//! firmware and loading method determine the actual entry point.
+//! The Moana example loads the loader ELF via the `-kernel` flag, with a default linking address of
+//! [`Qemu::KERNEL_LOAD_ADDRESS`].
+//! The loader reloads the kernel and root task.
 
 mod config;
 mod error;

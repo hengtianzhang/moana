@@ -1,5 +1,5 @@
-//! 调度预算的配置。
-//! 所有时间参数和结果均以纳秒表示。
+//! Configuration of scheduling budget.
+//! All time parameters and results are specified in nanoseconds.
 
 use moa_time::TimeNs;
 use moa_uapi::{Badge, Cap, IpcBuffer, MessageInfo, SchedContext, SchedControlOp};
@@ -8,47 +8,49 @@ pub use moa_uapi::{SchedContextFlags, SchedControl};
 use super::error::{Result, decode_status};
 use crate::ipc::{self, call4_2};
 
-/// 调度上下文的预算配置，所有时间均以纳秒表示。
+/// Scheduling context budget configuration, all times expressed in nanoseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SchedParams {
-    /// 每周期预算。
+    /// Per-cycle budget.
     pub budget: TimeNs,
-    /// 补充周期。
+    /// Refill period.
     pub period: TimeNs,
-    /// 两个基础项之外启用的补充记录数，总数不能超过创建时分配的容量。
+    /// Number of enabled refill records beyond the two base entries. The total cannot exceed the
+    /// capacity allocated at creation.
     pub extra_refills: u64,
-    /// 超时故障的标识。
+    /// Indication of timeout failure.
     pub badge: Badge,
-    /// 调度标志。
+    /// Scheduling flag.
     pub flags: SchedContextFlags,
 }
 
-/// 配置调度上下文的预算、周期、补充项容量和超时标识。
+/// Configure the scheduling context's budget, period, refill capacity and timeout identifier.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`SchedControlOp::Configure`]。
+/// See [`SchedControlOp::Configure`].
 ///
 /// # Safety
 ///
-/// 调用期间，若 `ctl` 解析到非空槽，该槽须持有 `SchedControl` 能力。
-/// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
-/// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
-/// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
+/// During invocation, if `ctl` resolves to a non-empty slot, that slot must hold the `SchedControl`
+/// capability. Initialize the caller's TLS and IPC buffer. The TLS pointer and kernel binding must
+/// refer to the same buffer. Keep the buffer readable, writable and exclusively accessible
+/// throughout the call. Avoid conflicting references and aliasing mappings. Capability operations
+/// must not corrupt live Rust memory, references, or thread execution context.
 #[inline]
 pub unsafe fn sched_control_configure(
     ctl: Cap<SchedControl>,
     sc: Cap<SchedContext>,
     params: &SchedParams,
 ) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe {
         let buffer = IpcBuffer::from_ptr(ipc::ipc_buffer());
         buffer.set_mr(4, params.flags.value());
         buffer.set_cap(0, sc);
     }
     let info = MessageInfo::with_caps(SchedControlOp::Configure.value(), 1, 5);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1) = unsafe {
         call4_2(
             ctl.erase(),

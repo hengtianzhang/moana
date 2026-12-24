@@ -1,16 +1,16 @@
-//! 将程序入口的返回值转换为退出状态。
+//! Convert the return value of the program entry point to an exit status.
 
 use moa_types::newtype;
 
 newtype! {
-    /// 传给退出回调的有符号 32 位退出状态。
+    /// A signed 32-bit exit status is passed to the exit callback.
     pub struct ExitCode(i32);
 }
 
 impl ExitCode {
-    /// 程序失败退出。
+    /// Program exits with failure.
     pub const FAILURE: Self = Self::from(1);
-    /// 程序成功退出。
+    /// Program exits successfully.
     pub const SUCCESS: Self = Self::from(0);
 }
 
@@ -26,12 +26,12 @@ impl Termination for ExitCode {
     }
 }
 
-/// 可从程序入口返回并转换为退出状态的类型。
+/// A type that can be returned from the program entry point and converted to an exit status.
 ///
-/// `Result<T, ExitCode>` 在 `T: Termination` 时可作为入口返回类型。
-/// 成功值调用自身的 `report`，错误分支直接使用其中的退出状态。
+/// `Result<T, ExitCode>` can serve as an entry return type when `T: Termination`. On success,
+/// invoke the `report` method recursively. On error, directly use the exit status from it.
 pub trait Termination {
-    /// 将程序入口的返回值转换为退出状态。
+    /// Convert the return value of the program entry point to an exit status.
     fn report(self) -> ExitCode;
 }
 

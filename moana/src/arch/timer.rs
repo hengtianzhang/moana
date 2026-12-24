@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核虚拟定时器。
+//! This core's virtual timer.
 
 use moa_boot::{KernelBootStatus, Result};
 use moa_time::Tick;
@@ -17,7 +17,8 @@ const fn event_trigger_bit<C: KernelConfig>() -> u32 {
     if bit > 0 && divider & (1 << (bit - 1)) != 0 { bit + 1 } else { bit }
 }
 
-/// 配置本核用户计数器访问。选中事件流时，一并开放用户态 `WFE`。
+/// Configure this core's user counter access. When the event stream is enabled,
+/// also enable user space `WFE`.
 #[moa_sec_macros::init]
 pub(crate) fn check_user_counter<C: KernelConfig>() -> Result<()> {
     const USER_COUNTERS: u64 = 0b11;
@@ -45,7 +46,8 @@ pub(crate) fn check_user_counter<C: KernelConfig>() -> Result<()> {
     };
     let control = (regs::cntkctl_el1() & !EVENT_MASK) | USER_COUNTERS | events;
     write_user_counter::<C>(control);
-    // 基础事件流没有独立的 ID 字段。回读控制位确认本核接受了配置。
+    // The base event stream lacks a dedicated ID field. Reading the control bits confirms that this
+    // core has accepted the configuration.
     if C::CPU_CAP.has_evtstrm
         && (regs::cntkctl_el1() & EVENT_MASK != events || regs::sctlr_el1() & SCTLR_N_TWE == 0)
     {
@@ -58,7 +60,7 @@ pub(crate) fn check_user_counter<C: KernelConfig>() -> Result<()> {
 fn write_user_counter<C: KernelConfig>(control: u64) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 启动在 EL1 屏蔽异常，尚未运行本核用户线程。
+            // SAFETY: Boot at EL1 masks exceptions, no user thread is running on this core.
             unsafe {
                 core::arch::asm!("msr cntkctl_el1, {}", in(reg) control,
                     options(nostack, preserves_flags));
@@ -76,13 +78,13 @@ fn write_user_counter<C: KernelConfig>(control: u64) {
     }
 }
 
-/// 当前虚拟计数器的读数。
+/// Current virtual counter read value.
 #[inline]
 pub(crate) fn counter() -> Tick {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             let value: u64;
-            // SAFETY: 内核在 EL1 读取本核虚拟计数器。
+            // SAFETY: The kernel reads this core's virtual counter in EL1.
             unsafe {
                 core::arch::asm!(
                     "mrs {}, cntvct_el0",
@@ -96,7 +98,8 @@ pub(crate) fn counter() -> Tick {
     }
 }
 
-/// 最近写入本核比较器的截止点，`Tick::MAX` 表示定时器已关闭。
+/// Recent write to this core's comparator indicates that `Tick::MAX`
+/// signifies the timer is disabled.
 #[derive(Debug)]
 #[repr(transparent)]
 pub(crate) struct Timer(Tick);
@@ -106,21 +109,24 @@ impl Timer {
         Self(Tick::MAX)
     }
 
-    /// 本核已经装载的截止点。仅在调度状态尚未修改时用它判断预算到期。
+    /// This core has already loaded the deadline. It is used only to determine budget expiry when
+    /// the scheduling state has not been modified.
     #[inline(always)]
     pub(crate) const fn deadline(&self) -> Tick {
         self.0
     }
 
-    /// 将定时器重置为已关闭状态，用于启动或固件返回后。
+    /// Reset the timer to a disabled state for startup or after firmware return.
     ///
     /// # Safety
-    /// 调用方须屏蔽异常并独占本核虚拟定时器。
+    ///
+    /// The caller must mask exceptions and have exclusive access to the local virtual timer.
     pub(super) unsafe fn reset(&mut self) {
         *self = Self::new();
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                // SAFETY: 调用方独占 CNTV，屏障使关闭操作在继续调度前生效。
+                // SAFETY: The caller holds exclusive access to CNTV. The barrier ensures that the
+                // close operation takes effect before further scheduling continues.
                 unsafe {
                     core::arch::asm!(
                         "msr cntv_ctl_el0, xzr",
@@ -133,10 +139,12 @@ impl Timer {
         }
     }
 
-    /// 安装绝对截止点，传入 `Tick::MAX` 时关闭定时器。
+    /// Install an absolute deadline. Disable the timer when `Tick::MAX` is provided.
     ///
     /// # Safety
-    /// 调用方须屏蔽异常并独占本核虚拟定时器。软件记录须与硬件一致。
+    ///
+    /// The caller must mask exceptions and have exclusive access to the local virtual timer.
+    /// Software state must match the hardware.
     #[inline(always)]
     pub(super) unsafe fn update(&mut self, deadline: Tick) {
         let previous = self.0;
@@ -144,13 +152,14 @@ impl Timer {
             return;
         }
         if deadline == Tick::MAX {
-            // SAFETY: 调用方独占 CNTV。
+            // SAFETY: Caller exclusively owns CNTV.
             unsafe { self.reset() };
             return;
         }
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                // SAFETY: 先更新比较值，仅在原先关闭时重新启用定时器。
+                // SAFETY: First update the comparison value. Enable the timer only if it was
+                // previously disabled.
                 unsafe {
                     core::arch::asm!(
                         "msr cntv_cval_el0, {deadline}",

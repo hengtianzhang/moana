@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核调度、预算和调度域。
+//! This core handles scheduling, budgeting, and scheduling domains.
 
 mod budget;
 mod dispatch;

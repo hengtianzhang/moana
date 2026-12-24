@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核启动时校验的中断配置。
+//! Interrupt configuration verified at this core's startup.
 
 use moa_align::is_aligned;
 use moa_boot::{
@@ -12,10 +12,11 @@ use crate::arch;
 use crate::config::KernelConfig;
 
 /// # Safety
-/// 启动块及 SPI 尾表须符合加载器交接协议。
+///
+/// The boot block and SPI trailing table must conform to the loader handoff protocol.
 #[moa_sec_macros::init]
 pub(super) unsafe fn check<C: KernelConfig>(bootinfo: &BootInfo) -> Result<()> {
-    // SAFETY: 调用方保证 SPI 尾表有效。
+    // SAFETY: The caller guarantees the SPI trailing table is valid.
     let spis = unsafe { bootinfo.spi_intids() };
     let count = bootinfo.irq_count as usize;
     let valid_count = (FIRST_SPI..MAX_GIC_IRQS as usize).contains(&count)
@@ -47,7 +48,7 @@ fn valid_its<C: KernelConfig>(boot: &BootInfo) -> bool {
     {
         return false;
     }
-    // SAFETY: 起点、长度及对齐符合交接记录布局。
+    // SAFETY: Start, length, and alignment match the handoff record layout.
     let instances = unsafe { boot.its() };
     let base = C::PHYS_BASE.value();
     let device_end = base + arch::DEVICE_WINDOW_SIZE;

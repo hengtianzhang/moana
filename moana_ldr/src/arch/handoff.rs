@@ -1,12 +1,16 @@
-//! 从加载器的异常级和地址空间切换到本核内核入口。
+//! Switch from the loader's exception level and address space to this core's kernel entry point.
 
 use crate::packages::KernelLaunch;
 
-/// 安装本核临时高地址页表，以 `x0` 传入 `BootInfo` 的内核虚拟地址并跳转。
-/// 跳转沿用加载器的 `TTBR0`，内核接管高地址栈和异常向量后再切换低地址页表。
+/// Install this core's temporary high-address page table, passing the kernel virtual address from
+/// `BootInfo` via `x0`, then jump.
+/// Jump retains the loader's `TTBR0`. The kernel takes over the high-address stack and exception
+/// vectors before switching to the low-address page table.
 /// # Safety
-/// 须在裸机 `EL1` 调用。目标页表、映像和 `BootInfo` 须已准备和发布。
-/// 内核入口接管栈、异常向量及页表，并最终停止使用加载器资源。
+///
+/// Must be called from bare metal EL1. The target page table, image, and `BootInfo` must be
+/// prepared and published. The kernel entry takes over the stack, exception vectors, and page
+/// table, and ultimately stops using loader resources.
 pub(crate) unsafe fn enter_kernel(launch: &KernelLaunch) -> ! {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
@@ -17,7 +21,8 @@ pub(crate) unsafe fn enter_kernel(launch: &KernelLaunch) -> ! {
             use super::trap::disable_exceptions;
 
             disable_exceptions();
-            // SAFETY: TTBR0 保持跳转指令可达，调用者提供的 TTBR1 覆盖入口和 BootInfo。
+            // SAFETY: TTBR0 keeps jump instructions accessible, with the caller-provided TTBR1
+            // covering entry and BootInfo.
             unsafe {
                 asm!(
                     "dsb ishst",

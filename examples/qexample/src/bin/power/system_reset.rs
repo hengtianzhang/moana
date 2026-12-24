@@ -1,7 +1,7 @@
-//! 演示通过 `PowerControl` 发起整机复位。
+//! Request a system reset with `PowerControl`.
 //!
-//! 所有根任务完成协调后，由 CPU0 请求复位。
-//! 可用 QEMU 的 `-no-reboot` 观察复位请求使本次运行结束。
+//! CPU0 requests reset once all root tasks have synchronized. With
+//! `-no-reboot`, QEMU exits on reset.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -13,14 +13,15 @@ use qsupport::park;
 #[moana_std::main]
 fn main() -> ! {
     let cpu = qruntime::cpuid();
-    // 先让所有根任务报告就绪，再由 CPU0 发出整机命令。
+    // First, have all root tasks report readiness, then CPU0 issues a system-wide command.
     qruntime::print_in_cpu_order(|| qruntime::println!("CPU{cpu}: Root task ready for reset"));
     qruntime::print_in_cpu_order(|| {
         if cpu == 0 {
             qruntime::println!("CPU0: Call system_reset (QEMU exits with -no-reboot)");
         }
     });
-    // SAFETY: 第二次会合确认各核工作均已结束，CPU0 持整机操作权限。
+    // SAFETY: Second rendezvous confirms all core operations are complete. CPU0 holds full machine
+    // operation privileges.
     unsafe {
         if cpu == 0 {
             cap::system_reset(Cap::from(InitialCap::PowerControl.value())).expect("power command");

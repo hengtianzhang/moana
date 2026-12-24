@@ -1,11 +1,12 @@
-//! 计算和输出加载器使用的物理区间。
+//! Calculate and output the physical address ranges used by the loader.
 
 use core::{fmt, iter};
 
 use moa_sizes::Sizes;
 use moa_uapi::{PhysAddr, PhysRange};
 
-/// 从起点开始，返回一组物理区间可连续覆盖的最远地址。
+/// Starting from the origin, return the farthest address that can be covered by a set of physical
+/// address intervals that are contiguous.
 pub(crate) const fn contiguous_end(ranges: &[PhysRange], start: PhysAddr) -> PhysAddr {
     let mut end = start.value();
     loop {
@@ -24,7 +25,7 @@ pub(crate) const fn contiguous_end(ranges: &[PhysRange], start: PhysAddr) -> Phy
     }
 }
 
-/// 输出启动布局中的左闭右开物理区间和大小。
+/// Output the left-closed, right-open physical address range and its size in the boot layout.
 pub(crate) fn phys_ranges<'a>(label: &str, ranges: impl IntoIterator<Item = &'a PhysRange>) {
     const LABEL_WIDTH: usize = 18;
 

@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "零拷贝的 CPIO newc 归档读取器"
+description = "Zero-copy reader for CPIO newc archives"
 
 [dependencies]
 moa_align.workspace = true

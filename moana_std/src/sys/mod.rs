@@ -1,4 +1,4 @@
-//! 内部系统调用层，不访问 IPC buffer 或解释对象协议。
+//! Raw syscalls without IPC buffer access or object-specific decoding.
 
 mod arch;
 mod ipc;

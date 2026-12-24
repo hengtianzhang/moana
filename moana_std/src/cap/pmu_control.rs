@@ -1,4 +1,4 @@
-//! 本核 PMU 测量的授权和配置。
+//! This core PMU's authorization and configuration.
 
 use moa_uapi::{Cap, IpcBuffer, MessageInfo, PmuContext, PmuContextOp, PmuControlOp, PmuEvent};
 pub use moa_uapi::{PmuControl, PmuScope};
@@ -6,20 +6,26 @@ pub use moa_uapi::{PmuControl, PmuScope};
 use super::error::{Error, Result, decode_status};
 use crate::ipc::{call4_2, ipc_buffer};
 
-/// 授权并配置线程或整核测量，成功后清零计数。
+/// Authorize and configure thread or full-core measurement. Clear the counter after success.
 ///
-/// 停止计数后可重复配置，事件数须在 1 至 Retype 分配的容量之间。
-/// 已经持有此上下文副本的调用者也能访问新配置的测量。
-/// 通用事件从 [`RootBootInfo::pmu_events`](crate::boot::RootBootInfo::pmu_events) 获取。
-/// 位图范围之外的编号须依据实际 CPU 的手册确认支持情况。
+/// After counting stops, reconfiguration is allowed. The event count must be between 1 and the
+/// capacity allocated by Retype.
+/// The caller already holding a copy of this context can also access the newly configured
+/// measurements.
+/// General events are obtained from
+/// [`RootBootInfo::pmu_events`](crate::boot::RootBootInfo::pmu_events).
+/// Indices outside bitmap range must be verified for support according to the actual CPU handbook.
 ///
 /// # Errors
-/// 权限、目标或事件不合法，或上下文正在计数时返回错误。
-/// 事件数超出范围时返回 [`Error::OutOfRange`]。
-/// 本核未启用 PMU 时返回 [`Error::IllegalOperation`]。
+///
+/// Invalid permissions, target, or event, or error returned when context is being counted.
+/// Returns [`Error::OutOfRange`] when the event count is out of range.
+/// This core returns [`Error::IllegalOperation`] when PMU is not enabled.
 ///
 /// # Safety
-/// 调用线程须独占有效的 IPC buffer，内核须能读取。事件切片须独立于缓冲区。
+///
+/// The calling thread must exclusively hold a valid IPC buffer that the kernel can read. The event
+/// slice must be independent of the buffer.
 #[inline]
 pub unsafe fn pmu_configure(
     control: Cap<PmuControl>,
@@ -34,7 +40,8 @@ pub unsafe fn pmu_configure(
     for (dst, event) in mr[1..].iter_mut().zip(events) {
         *dst = u64::from(event.value());
     }
-    // SAFETY: 调用方独占缓冲区，附带能力和后续消息字按 ABI 写入。
+    // SAFETY: Caller exclusively owns the buffer, writing capability and subsequent message words
+    // according to the ABI.
     let buffer = unsafe { IpcBuffer::from_ptr(ipc_buffer()) };
     buffer.set_cap(0, pmu);
     let caps = match *scope {

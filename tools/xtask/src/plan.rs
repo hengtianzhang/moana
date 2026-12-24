@@ -1,7 +1,7 @@
-//! 把子命令展开为按顺序执行的步骤，便于审查构建覆盖范围。
+//! Expand each subcommand into an ordered list of build steps.
 //!
-//! 编译类任务统一由 [`CargoTask`] 表描述，展开为各平台的步骤只有一套规则；
-//! `verify` 依次组合其他子命令的任务。编译类命令只使用 release profile。
+//! Each [`CargoTask`] selects its platforms and arguments. The `verify` command runs the same steps
+//! as the individual subcommands, in order. All builds use Release.
 
 use std::iter;
 use std::process::Command;
@@ -13,10 +13,10 @@ use crate::error::Result;
 use crate::workspace::Workspace;
 use crate::{cargo, config, sources};
 
-/// 所有编译类命令统一使用的 profile 参数。
+/// Profile flag shared by every compilation step.
 const RELEASE: &str = "--release";
 
-/// 编译平台：宿主，或某个交叉目标。
+/// Build platform: host, or a cross-target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Platform {
     Host,
@@ -24,7 +24,7 @@ enum Platform {
 }
 
 impl Platform {
-    /// 步骤展示用的目标名。
+    /// Target name shown in the progress display.
     const fn name(self) -> &'static str {
         match self {
             Self::Host => "host",
@@ -33,20 +33,20 @@ impl Platform {
     }
 }
 
-/// 一个 cargo 编译类任务。
+/// A Cargo command and its platform-specific arguments.
 struct CargoTask {
-    /// cargo 子命令，同时作为步骤的分组名。
+    /// Cargo subcommand, also serving as the group name for a step.
     sub: &'static str,
-    /// 每一步都加的参数。
+    /// Arguments for every platform.
     common: &'static [&'static str],
-    /// 只加在宿主那一步的参数。
+    /// Additional host arguments.
     host: &'static [&'static str],
-    /// 是否覆盖交叉目标；测试需要运行产物，只在宿主执行。
+    /// Include bare-metal targets. Tests run on the host only.
     cross: bool,
 }
 
 impl CargoTask {
-    /// 每个适用平台一步：宿主在前，随后是各交叉目标。
+    /// One step per applicable platform: host first, then each cross-target.
     fn steps(&self, ws: &Workspace) -> impl Iterator<Item = Step> {
         self.platforms().map(|platform| {
             let mut command = cargo::command();
@@ -55,13 +55,14 @@ impl CargoTask {
         })
     }
 
-    /// 本任务适用的平台。
+    /// Platform applicable to this task.
     fn platforms(&self) -> impl Iterator<Item = Platform> {
         let cross = config::CROSS_TARGETS.iter().copied().map(Platform::Cross);
         iter::once(Platform::Host).chain(cross.filter(|_| self.cross))
     }
 
-    /// 某个平台上的 cargo 参数；交叉目标排除只在宿主编译的 crate。
+    /// Cargo argument for a platform. Cross-target exclusion applies only to
+    /// crates compiled on the host.
     fn args<'a>(&self, platform: Platform, host_only: &'a [String]) -> Vec<&'a str> {
         let mut args = vec![self.sub, "--workspace", RELEASE];
         args.extend_from_slice(self.common);
@@ -76,18 +77,19 @@ impl CargoTask {
     }
 }
 
-/// 宿主编译全部 target（含测试代码）；裸机目标没有 libtest，只编译 lib 与 bin。
+/// Build all host targets, including tests. Bare-metal targets lack libtest, so build only
+/// libraries and binaries there.
 const BUILD: CargoTask =
     CargoTask { sub: "build", common: &[], host: &["--all-targets"], cross: true };
 
-/// 覆盖范围与 [`BUILD`] 相同。
+/// Scope is the same as [`BUILD`].
 const CLIPPY: CargoTask =
     CargoTask { sub: "clippy", common: &[], host: &["--all-targets"], cross: true };
 
-/// 不加 `--all-targets`：它会跳过文档测试。
+/// Omit `--all-targets` so Cargo runs doctests.
 const TEST: CargoTask = CargoTask { sub: "test", common: &[], host: &[], cross: false };
 
-/// 只生成本仓库 crate 的文档，私有项一并生成和检查。
+/// Document workspace crates and check their private items. Skip external dependencies.
 const DOC: CargoTask = CargoTask {
     sub: "doc",
     common: &["--no-deps", "--document-private-items"],
@@ -95,14 +97,14 @@ const DOC: CargoTask = CargoTask {
     cross: true,
 };
 
-/// `verify` 在格式化之后依次执行的编译类任务。
+/// Checks that `verify` runs after formatting, in order.
 const CHECKS: [&CargoTask; 4] = [&BUILD, &CLIPPY, &TEST, &DOC];
 
-/// 子命令对应的全部步骤，按执行顺序排列。
+/// All steps corresponding to the subcommand, ordered by execution sequence.
 ///
 /// # Errors
 ///
-/// 收集源文件失败时返回 I/O 错误。
+/// Returns an I/O error when source file collection fails.
 pub(crate) fn steps(cmd: &Cmd, ws: &Workspace) -> Result<Vec<Step>> {
     let (fmt_args, cargo) = tasks(cmd);
     let mut steps = Vec::new();
@@ -113,9 +115,9 @@ pub(crate) fn steps(cmd: &Cmd, ws: &Workspace) -> Result<Vec<Step>> {
     Ok(steps)
 }
 
-/// 子命令的组成：可选的格式化，随后依次执行的编译类任务。
+/// Command composition: optional formatting, followed by sequentially executed compilation tasks.
 ///
-/// `verify` 由其他子命令的任务依次组成。
+/// `verify` is composed of tasks from other subcommands in sequence.
 const fn tasks(cmd: &Cmd) -> (Option<FmtArgs>, &'static [&'static CargoTask]) {
     match cmd {
         Cmd::Fmt(args) => (Some(*args), &[]),
@@ -128,11 +130,13 @@ const fn tasks(cmd: &Cmd) -> (Option<FmtArgs>, &'static [&'static CargoTask]) {
     }
 }
 
-/// 格式化：直接改写文件；它不编译，因此不区分目标。
+/// Formatting: directly modifies the file. It does not compile, hence no
+/// distinction between targets.
 ///
-/// 默认由 `cargo fmt` 沿模块树发现源码。
-/// `--all-files` 时把仓库中全部 `.rs` 文件交给一条 rustfmt 命令，
-/// 覆盖宏体内声明的模块等模块树之外的源码；`skip_children` 避免同一文件经子模块被重复处理。
+/// By default, `cargo fmt` discovers source code along the module tree.
+/// When `--all-files` is used, it passes all `.rs` files in the repository to a single rustfmt
+/// command, overriding module-level declarations inside macros beyond the module tree;
+/// `skip_children` prevents the same file from being processed repeatedly through child modules.
 fn fmt(ws: &Workspace, args: FmtArgs) -> Result<Step> {
     if !args.all_files {
         let mut command = cargo::command();
@@ -144,7 +148,7 @@ fn fmt(ws: &Workspace, args: FmtArgs) -> Result<Step> {
     Ok(step(ws, "fmt", "all files", command))
 }
 
-/// 在 workspace 根目录执行的步骤，按“分组 + 目标”展示。
+/// Steps executed in the workspace root directory are displayed by group + target.
 fn step(ws: &Workspace, group: &str, target: &str, mut command: Command) -> Step {
     command.current_dir(&ws.root);
     Step::new(group, target, command)
@@ -155,7 +159,7 @@ mod tests {
     use super::{BUILD, DOC, Platform, TEST, tasks};
     use crate::cli::{Cmd, FmtArgs};
 
-    /// 任务的可读名，便于断言顺序。
+    /// Human-readable name for the task, for easier assertion of order.
     fn names(cmd: &Cmd) -> Vec<String> {
         let (fmt, cargo) = tasks(cmd);
         let fmt = fmt.map(|args| format!("fmt all_files={}", args.all_files));

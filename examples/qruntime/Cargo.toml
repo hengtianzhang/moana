@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Moana QEMU 根任务的共享串口运行时"
+description = "Shared console runtime for Moana root tasks in QEMU"
 publish = false
 
 [dependencies]

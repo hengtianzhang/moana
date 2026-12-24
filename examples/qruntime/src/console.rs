@@ -1,4 +1,4 @@
-//! 根任务的构造与析构函数，以及本核输出接口。
+//! Root task constructors and destructors and the output interface for this core.
 
 use core::fmt;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -50,31 +50,36 @@ struct Client {
     first_free_slot: u64,
 }
 
-/// 供启动构造表调用。
+/// Called by the startup construction table.
 ///
 /// # Safety
-/// 由本核根线程在启动时调用一次。入口参数和启动能力须满足 crate 文档中的配置契约。
+///
+/// Called once by this core's root thread at startup. The entry parameters and startup capability
+/// must satisfy the configuration contract specified in the crate documentation.
 unsafe extern "C" fn initialize() {
-    // SAFETY: 本核根任务的入口参数指向有效的 RootBootInfo。
+    // SAFETY: The entry parameter of the core root task points to a valid RootBootInfo.
     let info = unsafe { boot_info() };
     let cpu_count = u32::try_from(info.cpu_count).expect("QEMU CPU count");
     assert!(info.cpuid < cpu_count, "QEMU logical CPU index");
-    // SAFETY: 构造函数在根线程上执行，独占初始能力及 IPC buffer。
+    // SAFETY: The constructor runs on the root thread, exclusively holding the initial
+    // capability and IPC buffer.
     let mut resources = unsafe {
         ipc::set_ipc_buffer(info.ipc_buffer);
         Setup::new(info, info.first_free_slot)
     };
-    // SAFETY: 启动配置保留了输出缓冲区、窗口和串口运行时的 SGI。
+    // SAFETY: The boot configuration reserves the output buffer, window and
+    // SGI for the serial runtime.
     let sender = unsafe {
         setup::map_shared(&mut resources, info.cpuid as usize, cpu_count as usize);
         setup::sender(&mut resources, cpu_count as usize)
     };
-    // SAFETY: 共享区已映射，共享控制区和各环初始为零，依靠原子操作协作。
+    // SAFETY: The shared region is mapped, and the shared control region and each ring are
+    // initially zero, coordinated via atomic operations.
     let (control, ring) = unsafe {
         (&*(CONSOLE_BASE as *const Control), &*(ring_address(info.cpuid as usize) as *const Ring))
     };
     if info.cpuid == 0 {
-        // SAFETY: CPU0 已映射所有记录环，并独占串口和接收端。
+        // SAFETY: CPU0 has mapped all record rings and exclusively claims the UART and receive end.
         unsafe { server::start(&mut resources, cpu_count as usize, sender) };
         control.ready.store(true, Ordering::Release);
     } else {
@@ -82,7 +87,8 @@ unsafe extern "C" fn initialize() {
             sched::yield_budget();
         }
     }
-    // SAFETY: 本核只执行一次构造函数，初始客户端对象仍未发布。
+    // SAFETY: This core executes the constructor once, and the initial client object
+    // has not yet been published.
     unsafe {
         CLIENT.set(Client {
             control,
@@ -98,26 +104,27 @@ unsafe extern "C" fn initialize() {
 
 fn client() -> &'static Client {
     assert!(INITIALIZED.load(Ordering::Acquire), "QEMU runtime constructor has not run");
-    // SAFETY: Acquire 看到初始化发布后，CLIENT 保持有效且不再修改。
+    // SAFETY: On acquisition, after the initialization publication, the CLIENT remains valid and is
+    // no longer modified.
     unsafe { CLIENT.get_ref() }
 }
 
-/// 返回本核的逻辑 CPU 编号。
+/// Returns the logical CPU number of this core.
 pub fn cpuid() -> u32 {
     client().cpuid
 }
 
-/// 返回运行时占用初始空槽之后的首个槽位。
+/// Return the first slot after the initial empty slot occupied by the runtime.
 pub fn first_free_slot() -> u64 {
     client().first_free_slot
 }
 
-/// 返回本核因缓冲区满或写者竞争而丢弃的记录数。
+/// Returns the number of records discarded by this core due to buffer full or writer contention.
 pub fn dropped() -> u32 {
     client().ring.dropped()
 }
 
-/// 等待调用前本核提交的记录写进 UART。
+/// Wait for the UART to write the records submitted by this core prior to the call.
 pub fn flush() {
     let ring = client().ring;
     let wanted = ring.head();
@@ -126,9 +133,10 @@ pub fn flush() {
     }
 }
 
-/// 等所有根任务到达后，按逻辑核号执行各核的打印回调。
-/// 每核的回调输出写入 UART 后才轮到下一核。
-/// 各核的根线程须按相同顺序调用。
+/// After all root tasks have arrived, execute the print callbacks per logical core according to
+/// logical core ID.
+/// The callback output on per-core is written to UART before the next core is scheduled.
+/// The root thread on each core must be invoked in the same order.
 pub fn print_in_cpu_order(print: impl FnOnce()) {
     let client = client();
     let control = client.control;
@@ -149,20 +157,23 @@ pub fn print_in_cpu_order(print: impl FnOnce()) {
     control.print_turn.store(turn.wrapping_add(1), Ordering::Release);
 }
 
-/// 关闭本次运行的自动关机。任一核在根任务返回前调用即可。
-/// 各核的析构仍刷完本核输出，随后进入各自的退出回调。
+/// Shut down the current run. A call from any core before the root task returns is sufficient. Each
+/// core's destructor still completes before this core outputs, then proceeds
+/// to its own exit callback.
 pub fn skip_auto_shutdown() {
     client().control.skip_shutdown.store(true, Ordering::Release);
 }
 
-/// 运行库的析构在应用析构之后执行，CPU0 等所有核刷完输出再关机。
+/// The runtime library destructor runs after the application destructor, and CPU0 and all other
+/// cores finish output before shutdown.
 extern "C" fn finish() {
     let client = client();
     flush();
     let control = client.control;
     control.finished.fetch_add(1, Ordering::AcqRel);
     loop {
-        // 先读取会合进度，使各核在进入析构前发布的设置均可见。
+        // First read the convergence progress to ensure all cores see the settings
+        // posted before destruction.
         let finished = control.finished.load(Ordering::Acquire);
         if control.skip_shutdown.load(Ordering::Acquire) {
             return;
@@ -173,26 +184,28 @@ extern "C" fn finish() {
         sched::yield_budget();
     }
     if client.cpuid == 0 {
-        // SAFETY: CPU0 的构造函数已启动串口服务。
+        // SAFETY: The constructor of CPU0 has started the serial port service.
         unsafe { server::flush_uart() };
-        // SAFETY: 各核均已提交输出并进入结束流程，CPU0 持有启动电源能力。
+        // SAFETY: All cores have submitted outputs and entered termination flow. CPU0 holds the
+        // startup power capability.
         unsafe { cap::system_off(Cap::from(InitialCap::PowerControl.value())) }
             .expect("power off QEMU");
     }
-    // SAFETY: 当前根任务已完成，由 CPU0 关机。
+    // SAFETY: The root task has completed and CPU0 is shutting down.
     unsafe { cap::tcb_suspend(Cap::from(InitialCap::RootTcb.value())) }
         .expect("suspend QEMU root task");
     unreachable!("the completed QEMU root task was resumed")
 }
 
-/// 向本核环提交一条格式化记录，超出记录长度时按 UTF-8 边界截断。
+/// Submit a formatted record to this core's ring, truncating at UTF-8 boundaries if the record
+/// length exceeds the limit.
 #[doc(hidden)]
 pub fn __write(args: fmt::Arguments<'_>) {
     let client = client();
     let mut buffer = Buffer::new();
     let _ = fmt::write(&mut buffer, args);
     if client.ring.push(buffer.bytes()) {
-        // SAFETY: 构造函数配置了只发往 CPU0 的 SGI 能力。
+        // SAFETY: The constructor configures the SGI capability to be sent only to CPU0.
         unsafe { cap::ipi_signal(client.sender) };
     }
 }

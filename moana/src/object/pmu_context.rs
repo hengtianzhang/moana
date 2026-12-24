@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! PMU 计数上下文、线程关联和计数调用。
+//! PMU counter context, thread association, and counter invocation.
 
 use core::mem::size_of;
 use core::{ptr, slice};
@@ -37,7 +37,8 @@ impl PmuContext {
 
     pub(super) const unsafe fn init(address: *mut Self, bytes: usize) {
         let count = (bytes - size_of::<Self>()) / size_of::<PmuCounter>();
-        // SAFETY: Retype 已清零独占存储，计数项的所有字段都允许零值。
+        // SAFETY: Retype has zeroed exclusive storage. All fields of the
+        // counter are permit zero values.
         unsafe {
             let slots = address.add(1).cast::<PmuCounter>();
             (&raw mut (*address).counters).write(slice::from_raw_parts_mut(slots, count));
@@ -59,9 +60,12 @@ impl PmuContext {
     }
 
     /// # Safety
-    /// 上下文须已停止，事件组须通过校验。调用方须保活并独占上下文和关联线程。
+    ///
+    /// The context must be stopped and the event group validated. The caller must keep the context
+    /// and associated thread alive with exclusive access to both.
     pub(super) unsafe fn configure(context: *mut Self, thread: *mut Tcb, events: &[PmuEvent]) {
-        // SAFETY: 调用方保证新旧线程及上下文有效，目标线程可建立关联。
+        // SAFETY: The caller guarantees that the new and old threads and contexts are valid, and
+        // the target thread can establish association.
         unsafe {
             unlink_thread(context);
             (*context).set_events(thread, events);
@@ -108,7 +112,8 @@ impl PmuContextCap {
 
 impl KernelState {
     pub(crate) unsafe fn detach_pmu(&mut self, context: *mut PmuContext) {
-        // SAFETY: 本核在销毁任一对象前停止计数、解除双方链接。
+        // SAFETY: This core stops counting and removes the mutual linkage
+        // before destroying any object.
         unsafe {
             self.context.pmu.stop(context);
             unlink_thread(context);
@@ -130,7 +135,8 @@ impl KernelState {
         if request.length() != words || request.extra_count() != 0 {
             return Err(illegal);
         }
-        // SAFETY: 分发已匹配 PmuContext 类型，本核保活所有关联对象。
+        // SAFETY: Dispatch matched the PmuContext type. This core keeps all
+        // associated objects alive.
         unsafe {
             let cap = PmuContextCap::unchecked_from(&(*request.slot).cap);
             if !cap.rights().contains(right) {
@@ -164,7 +170,7 @@ impl KernelState {
 }
 
 unsafe fn unlink_thread(context: *mut PmuContext) {
-    // SAFETY: 两端对象由本核保活且独占。
+    // SAFETY: This core keeps both objects alive and exclusively owns them.
     unsafe {
         let thread = (*context).thread;
         if !thread.is_null() {

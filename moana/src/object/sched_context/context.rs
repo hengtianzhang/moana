@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 调度上下文和补充存储。
+//! Scheduling context and refill storage.
 
 use core::ptr;
 
@@ -12,37 +12,39 @@ use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::object::{Notification, NotificationCap, Reply, Tcb, ThreadState};
 use crate::syscall::{Invocation, InvocationError, Result};
 
-/// 单核心 MCS 调度上下文。
+/// Single-core MCS scheduling context.
 ///
-/// 补充数组来自 SC 对象自己的存储，不在 syscall 中申请堆内存。
+/// The refill array resides in the SC object's own storage. The syscall does
+/// not allocate heap memory.
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct SchedContext {
-    /// 当前持有预算的线程，可随 IPC 交接改变。
+    /// The thread holding the budget may change via IPC transfer.
     pub(crate) owner: *mut Tcb,
-    /// 可把此 SC 借给被唤醒线程的通知对象。
+    /// Can pass this SC to the notification object of the awakened thread.
     pub(crate) notification: *mut Notification,
-    /// IPC 预算借用链的链顶。
+    /// Top of the IPC budget borrowing chain.
     pub(crate) reply: *mut Reply,
-    /// 当前预算及补充计划。
+    /// Current budget and refill schedule.
     pub(crate) refills: RefillQueue,
-    /// 尚未结算给用户的实际执行时间，单位为 tick。
+    /// The actual execution time settled to the user, measured in ticks.
     pub(crate) consumed: Tick,
-    /// 随超时故障上报的用户标识。
+    /// User identifier associated with timeout fault reporting.
     pub(crate) badge: u64,
-    /// 等待本次 `YieldTo` 结算的线程。
+    /// Wait for the thread scheduled by this `YieldTo`.
     pub(crate) yield_from: *mut Tcb,
 }
 
 impl SchedContext {
     pub(crate) const MIN_REFILLS: u64 = 2;
 
-    /// 在调用方提供的补充数组上构造未配置的 SC。
+    /// Construct an unconfigured SC over the caller's refill array.
     ///
     /// # Safety
     ///
-    /// 数组至少包含两个有效项，并在 SC 的整个使用期间保持独占且地址稳定。
-    /// SC 和数组只能由同一内核实例访问。
+    /// The array contains at least two valid entries and maintains exclusive, address-stable access
+    /// throughout the entire duration of SC usage.
+    /// SC and arrays can be accessed by only one real-time kernel instance.
     pub(crate) const unsafe fn new(refills: *mut Refill, capacity: usize) -> Self {
         Self {
             owner: ptr::null_mut(),
@@ -55,22 +57,26 @@ impl SchedContext {
         }
     }
 
-    /// 初始化已清零的 SC 及其尾部补充数组。
+    /// Initialize a zeroed SC and its trailing refill array.
     ///
     /// # Safety
-    /// `context` 须指向已对齐、清零且独占的存储，尾部须容纳 `capacity` 个补充项。
+    ///
+    /// `context` must point to aligned, zeroed, exclusively held storage with room for `capacity`
+    /// trailing refill entries.
     pub(crate) const unsafe fn init_zeroed(context: *mut Self, capacity: usize) {
-        // SAFETY: Retype 已清零头部和尾部，补充环只需写入数组地址与容量。
+        // SAFETY: Retype zeroed the header and tail. The refill ring only needs the
+        // array address and capacity.
         unsafe {
             let entries = context.add(1).cast::<Refill>();
             RefillQueue::init_zeroed(&raw mut (*context).refills, entries, capacity);
         }
     }
 
-    /// 将 SC 的线程绑定交给接收者。尚未绑定线程时，原所有者为空。
+    /// Bind the SC thread to the receiver. When no thread is bound, the original owner is null.
     #[inline(always)]
     pub(crate) unsafe fn handoff(sc: *mut Self, from: *mut Tcb, to: *mut Tcb) {
-        // SAFETY: 调用方已处理原线程的排队状态，接收者尚未持有 SC。
+        // SAFETY: The caller has already handled the original thread's queuing state, and the
+        // receiver still does not hold SC.
         unsafe {
             if !from.is_null() {
                 (*from).sc = ptr::null_mut();
@@ -80,17 +86,20 @@ impl SchedContext {
         }
     }
 
-    /// 累计实际运行时间，并从补充环扣除本次用量。
+    /// Accumulate actual execution time and debit the refill ring for this interval.
     ///
     /// # Safety
-    /// `usage` 须大于零。调用方须保证 SC 和补充数组有效且独占。
+    ///
+    /// `usage` must be positive. The caller must have exclusive access to a
+    /// valid SC and refill array.
     #[inline(always)]
     pub(crate) unsafe fn charge(&mut self, usage: Tick) -> bool {
         if !self.refills.is_configured() {
             return false;
         }
         self.consumed += usage;
-        // SAFETY: 补充环已配置，调用方保证用量非零和存储有效且独占。
+        // SAFETY: The refill ring is configured. The caller guarantees nonzero usage and exclusive
+        // access to valid storage.
         unsafe { self.refills.charge(usage) }
     }
 }
@@ -99,9 +108,11 @@ pub(crate) type SchedContextCap = Cap<{ CapabilityKind::SchedContext }>;
 
 impl SchedContextCap {
     /// # Safety
-    /// 地址须指向存活的 SC，`capacity` 须等于后备存储可容纳的补充项数。
+    ///
+    /// The address must refer to a live SC. `capacity` must equal the number of refill entries that
+    /// fit in the backing storage.
     pub(crate) const unsafe fn new_sched_context(physical: PhysAddr, capacity: u64) -> Self {
-        // SAFETY: 调用方保证对象和容量有效。
+        // SAFETY: The caller guarantees that the object and capacity are valid.
         unsafe { Self::new(CapRights::ALL, 0, physical, capacity) }
     }
 
@@ -123,7 +134,8 @@ impl KernelState {
     ) -> Result<()> {
         let operation = SchedContextOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
-        // SAFETY: 目标种类由外层分发保证，附带能力在使用前检查。
+        // SAFETY: Target types are guaranteed by outer distribution, with capability checks
+        // performed prior to usage.
         unsafe {
             let sc = SchedContextCap::unchecked_from(&(*request.slot).cap).context::<C>();
             match operation {
@@ -196,7 +208,7 @@ impl KernelState {
     }
 
     unsafe fn check_sc_bind(&self, sc: *mut SchedContext, thread: *mut Tcb) -> Result<()> {
-        // SAFETY: 验证阶段只读两个已解析的对象。
+        // SAFETY: Validation only reads the two resolved objects.
         unsafe {
             if !(*sc).owner.is_null()
                 || !(*thread).sc.is_null()
@@ -215,7 +227,8 @@ impl KernelState {
         request: &Invocation,
         sc: *mut SchedContext,
     ) -> Result<()> {
-        // SAFETY: 调用者与 SC 均保活，SC 与等待线程互相记录延期引用。
+        // SAFETY: Both the caller and SC are live. The SC and waiting thread hold reciprocal
+        // deferred references.
         unsafe {
             let target = (*sc).owner;
             let caller = request.thread;
@@ -265,7 +278,8 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         let mut threads: [Tcb; 5] = array::from_fn(|_| Tcb::new());
         let mut refills = [[Refill::EMPTY; 2]; 2];
-        // SAFETY: 两个 SC 和全部调用者在延期读取完成前保持地址稳定。
+        // SAFETY: Two SCs and all callers maintain address stability until the
+        // deferred read completion.
         unsafe {
             let mut contexts = refills.each_mut().map(|r| SchedContext::new(r.as_mut_ptr(), 2));
             for i in 0..2 {

@@ -1,4 +1,4 @@
-//! 透明包装宏的公开接口和卫生性测试。
+//! Public interface and hygiene testing of transparent packaging macros.
 
 use core::mem::{align_of, size_of};
 
@@ -11,12 +11,12 @@ mod constants {
 use constants::VALUE as value;
 
 newtype! {
-    /// 保存原始寄存器字。
+    /// Save the original register word.
     struct Word(u64);
 }
 
 newtype! {
-    /// 调用方的常量在类型中仍按原作用域解析。
+    /// Constants from the caller are still resolved within their original scope in the type.
     struct Bytes([u8; value]);
 }
 
@@ -52,7 +52,7 @@ fn forwarded_declarations_keep_their_public_method_names() {
     macro_rules! declaration {
         ($name:ident) => {
             newtype! {
-                /// 经外层宏转发的类型。
+                /// Types forwarded via the outer macro.
                 struct $name(u64);
             }
         };

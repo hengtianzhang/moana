@@ -1,8 +1,8 @@
-//! 演示用 `PmuControl` 授权线程及整核性能计数。
+//! Measure per-thread and core-wide events with `PmuControl`.
 //!
-//! 每轮在 2 MiB 区域内分散读取数据，输出计数、IPC 和每千条退休指令的事件数。
-//! 本核未通告的事件标为 `<not supported>`。
-//! Retype 按每批测量需要的事件数量分配上下文。
+//! Each iteration reads scattered locations in a 2 MiB region. Report raw counts, instructions per
+//! cycle and events per thousand retired instructions. Mark unavailable events as
+//! `<not supported>`. Size each PMU context for the events in its batch.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -38,7 +38,8 @@ const EVENTS: [PmuEvent; 7] = [
     PmuEvent::DTLB_WALK,
 ];
 
-// 加载器为每核根任务分配独立的 BSS。示例只读取这片数据。
+// The loader allocates a separate BSS for the per-core root task. The example
+// only reads from this data.
 static mut DATA: [u64; DATA_BYTES / size_of::<u64>()] = [0; DATA_BYTES / size_of::<u64>()];
 
 struct WorkerArgs {
@@ -49,13 +50,14 @@ struct WorkerArgs {
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根线程独占 IPC buffer 及本示例的能力槽。
+        // SAFETY: The root thread exclusively owns the IPC buffer and the
+        // capability slot for this example.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 根线程保活本示例对象和线程的入口参数。
+    // SAFETY: Root thread keeps alive this example object and the thread entry parameters.
     unsafe {
         let cpu = qruntime::cpuid();
         let boot = boot_info();
@@ -106,7 +108,7 @@ unsafe fn demonstrate() {
 
 unsafe fn allocate_contexts(setup: &Setup, slot: u64, requested: usize) -> usize {
     let capacity = requested as u64;
-    // SAFETY: 调用者独占源 Untyped、IPC buffer 和两个目标空槽。
+    // SAFETY: Caller holds exclusive access to the untyped, IPC buffer, and two target empty slots.
     unsafe {
         match cap::untyped_retype(
             setup.private,
@@ -139,7 +141,8 @@ unsafe fn allocate_contexts(setup: &Setup, slot: u64, requested: usize) -> usize
 }
 
 unsafe fn check_authority(setup: &mut Setup, control: Cap<PmuControl>, pmu: Cap<PmuContext>) {
-    // SAFETY: 根线程独占能力槽及 IPC buffer，目标上下文尚未配置。
+    // SAFETY: Root thread exclusively holds the capability slot and IPC buffer. Target context is
+    // not yet configured.
     unsafe {
         let mut result = [EMPTY; 1];
         assert_eq!(cap::pmu_start(pmu), Err(Error::IllegalOperation));
@@ -165,7 +168,8 @@ unsafe fn measure_thread(
     supported: &[PmuEvent],
     capacity: usize,
 ) {
-    // SAFETY: 工作线程在本函数内运行并挂起，入口参数在此期间有效。
+    // SAFETY: The worker thread runs within this function and suspends, with the entry parameter
+    // valid during this period.
     unsafe {
         let args = WorkerArgs {
             endpoint: setup.object(ObjectType::Endpoint, 0),
@@ -262,7 +266,8 @@ unsafe fn measure_core(
     port: Cap<Endpoint>,
     count: usize,
 ) {
-    // SAFETY: 根线程独占两个上下文及 IPC buffer，工作线程保持活跃。
+    // SAFETY: The root thread exclusively holds two contexts and an IPC buffer.
+    // Worker threads remain active.
     unsafe {
         cap::pmu_start(core).expect("start core counters");
         assert_eq!(cap::pmu_start(thread), Err(Error::ResourceBusy));
@@ -281,7 +286,7 @@ unsafe fn measure_core(
     }
 }
 
-// 可编程计数器槽位不足时，分批重跑同一工作负载。
+// When programmable counter slots are insufficient, retry the same workload in batches.
 unsafe fn report_remaining(
     control: Cap<PmuControl>,
     thread: Cap<PmuContext>,
@@ -292,7 +297,8 @@ unsafe fn report_remaining(
     capacity: usize,
 ) {
     let mut group = [CYCLES; EVENTS.len()];
-    // 有额外槽位时，在同一次测量中保留退休指令作为分母。
+    // When there are extra slots, retain retired instructions as the denominator
+    // within the same measurement.
     let include_instructions = capacity > 2 && supported.contains(&INSTRUCTIONS);
     let prefix = if include_instructions {
         group[1] = INSTRUCTIONS;
@@ -305,7 +311,8 @@ unsafe fn report_remaining(
         let len = prefix + batch.len();
         group[prefix..len].copy_from_slice(batch);
         let mut counts = [EMPTY; EVENTS.len()];
-        // SAFETY: 两个上下文均已停止，根线程拥有控制能力和工作线程的入口资源。
+        // SAFETY: Both contexts have stopped. The root thread holds the control capability and the
+        // worker thread's entry resource.
         unsafe {
             cap::pmu_configure(control, thread, scope, &group[..len])
                 .expect("configure next thread event group");
@@ -384,7 +391,8 @@ fn report_unavailable(boot: &RootBootInfo) {
 }
 
 fn serve(argument: u64) -> ! {
-    // SAFETY: 根线程保活参数及能力，每次测量请求都带回复关系。
+    // SAFETY: The root thread keeps arguments and capabilities alive. Each measurement
+    // request has a reply path.
     unsafe {
         let args = &*(argument as *const WorkerArgs);
         let endpoint = args.endpoint.into();
@@ -404,7 +412,7 @@ fn work(iterations: u64) {
     for _ in 0..iterations {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let index = (state & (LINES - 1)) * (LINE_BYTES / size_of::<u64>());
-        // SAFETY: 下标落在本核 BSS 数组内，用户线程只读该数组。
+        // SAFETY: The index lies within this core's BSS array. User threads only read the array.
         let value = unsafe { data.add(index).read_volatile() };
         if state & (1 << 31) != 0 {
             sum = black_box(sum.wrapping_add(value));

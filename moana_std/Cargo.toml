@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "moana 用户态运行库"
+description = "Moana user-space runtime"
 
 [dependencies]
 moa_align.workspace = true

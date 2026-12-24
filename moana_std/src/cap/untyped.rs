@@ -1,4 +1,4 @@
-//! 从无类型内存派生内核对象。
+//! Derive kernel objects from untyped memory.
 
 use moa_uapi::{Cap, IpcBuffer, MessageInfo};
 pub use moa_uapi::{ObjectType, Untyped, UntypedOp};
@@ -7,21 +7,26 @@ use super::cnode::CapPath;
 use super::error::{Error, Result, decode_status};
 use crate::ipc::{self, call4_4};
 
-/// 从 `Untyped` 创建对象，并把新能力放入目标 `CNode` 的连续空槽。
+/// Create an object from `Untyped` and place the new capability into the consecutive empty slots of
+/// the target `CNode`.
 ///
-/// `dest` 定位接收能力的 `CNode`，`offset` 和 `count` 指定连续槽的起点与数量。
-/// 成功返回本批对象末尾相对源 Untyped 物理起点的字节偏移，包含对齐填充。
+/// `dest` locates the `CNode` of the receiving capability, `offset` and `count` specify the start
+/// and number of consecutive slots.
+/// Successfully returns the byte offset from the source untyped physical start to the end of this
+/// batch object, including alignment padding.
 ///
 /// # Errors
 ///
-/// 参数、空槽或内存不满足 [`UntypedOp::Retype`] 的要求时返回能力错误。
-/// 成功回复没有恰好一个消息字时返回 [`Error::InvalidReply`]。
+/// Returns a capability error when parameters, empty slots, or memory do not satisfy the
+/// requirements of [`UntypedOp::Retype`].
+/// Returns [`Error::InvalidReply`] if the reply does not contain exactly one message word.
 ///
 /// # Safety
 ///
-/// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
-/// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
-/// 对象创建和内存重用不得破坏存活的 Rust 内存、引用和线程执行上下文。
+/// Initialize the caller's TLS and IPC buffer. The TLS pointer and kernel binding must refer to the
+/// same buffer. Keep the buffer readable, writable and exclusively accessible throughout the call.
+/// Avoid conflicting references and aliasing mappings. Object creation and memory reuse must not
+/// corrupt live Rust memory, references, or thread execution contexts.
 #[inline]
 pub unsafe fn untyped_retype(
     untyped: Cap<Untyped>,
@@ -32,7 +37,7 @@ pub unsafe fn untyped_retype(
     count: u64,
     alignment: u64,
 ) -> Result<u64> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe {
         let buffer = IpcBuffer::from_ptr(ipc::ipc_buffer());
         buffer.set_mr(4, offset);
@@ -41,10 +46,10 @@ pub unsafe fn untyped_retype(
         buffer.set_cap(0, dest.root);
     }
     let info = MessageInfo::with_caps(UntypedOp::Retype.value(), 1, 7);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(untyped.erase(), info, ty.value(), object_arg, dest.index, dest.depth) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe {
         decode_status!(info, mr0, mr1, mr2, mr3 => {
             if info.nr_mrs() == 1 {

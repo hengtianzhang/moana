@@ -1,6 +1,6 @@
-//! 演示发送、等待和尝试接收 Notification。
+//! Signal, wait for and poll a notification.
 //!
-//! 两个 badge 按位合并，绑定与解绑会改变等待中的线程如何收到通知。
+//! Observe how signals combine badge bits and how binding changes which thread wakes up.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -23,19 +23,20 @@ struct Receiver {
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根任务独占本示例建立的对象。
+        // SAFETY: The root task owns all objects used here exclusively.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 参数存活到线程挂起；通知及接收路径由根线程协调。
+    // SAFETY: Parameters live until thread suspension. Notification and reception paths are
+    // coordinated by the root thread.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let notification = setup.object(ObjectType::Notification, 0);
         let first = setup.badge(notification, CapRights::WRITE, 1);
         let second = setup.badge(notification, CapRights::WRITE, 2);
-        // 读取前先发送两次通知，观察 badge 是否合并。
+        // Send two notifications before reading, observe if badge is merged.
         qruntime::println!("CPU{}: Send badges 0x1 and 0x2 before waiting", qruntime::cpuid());
         cap::signal(first);
         cap::signal(second);
@@ -63,7 +64,8 @@ unsafe fn demonstrate() {
         assert_eq!(bound, 1);
         qruntime::println!("  Worker woke with badge {bound:#x}. Unbind and send again");
 
-        // 解除绑定后，直接等待通知，同时核对端点接收者仍在等待消息。
+        // After unbinding, directly wait for a notification while verifying that the endpoint
+        // receiver is still waiting for a message.
         cap::tcb_unbind_notification(worker.tcb).expect("unbind notification");
         cap::signal(second);
         let pending = cap::wait(notification).value();
@@ -80,7 +82,8 @@ unsafe fn demonstrate() {
 }
 
 fn receive(arg: u64) -> ! {
-    // SAFETY: 根线程保活参数，接收短消息不访问 IPC buffer。
+    // SAFETY: The root thread keeps the arguments alive. Receiving a short message does
+    // not access the IPC buffer.
     unsafe {
         let args = &*(arg as *const Receiver);
         let empty = MessageInfo::new(0, 0);

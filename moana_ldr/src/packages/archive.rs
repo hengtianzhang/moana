@@ -1,4 +1,4 @@
-//! 根据逻辑 CPU 编号解析内核包中的映像绑定。
+//! Parse image bindings in the kernel package based on logical CPU number.
 
 use moa_cpio::{CpioArchive, CpioEntry};
 

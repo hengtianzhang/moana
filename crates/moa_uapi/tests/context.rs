@@ -1,4 +1,4 @@
-//! `AArch64` 用户寄存器传输布局。
+//! `AArch64` user register transfer layout.
 
 use core::mem::{align_of, offset_of, size_of};
 

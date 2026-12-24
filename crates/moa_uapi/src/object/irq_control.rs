@@ -1,56 +1,60 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 中断处理与核间中断发送对象的配置。
+//! Configure interrupt handlers and interprocessor signals.
 
 use moa_types::{newtype, repr_enum};
 
 newtype! {
-    /// 核间中断编号，对应 GIC 的 SGI 号，范围为 `0..=15`。
+    /// GIC software-generated interrupt number in `0..=15`.
     pub struct IpiNumber(u64), range = 0..=15;
 }
 
 repr_enum! {
-    /// [`IrqControl`](crate::IrqControl) 能力接受的方法编号。
+    /// Methods on an [`IrqControl`](crate::IrqControl) capability.
     ///
-    /// 通过 [`Syscall::Call`](crate::Syscall::Call) 调用，目标能力位于 `x0`。
-    /// 原型描述语义参数。回复 label 为 [`ErrorCode`](crate::ErrorCode)，
-    /// 成功时原地配置附带能力，回复不含 MR 或能力。
-    /// 未知 label 或对象已配置返回 `IllegalOperation`。
-    /// 消息字或附带能力不足返回 `TruncatedMessage`。
-    /// 附带对象类型错误返回 `InvalidCapability`，参数序号为 0。
+    /// Pass the target capability in `x0` to [`Syscall::Call`](crate::Syscall::Call). The reply
+    /// label carries an [`ErrorCode`](crate::ErrorCode). On success, the capability is configured
+    /// in place. The reply contains no words or capabilities. An unknown label or an already
+    /// configured object returns `IllegalOperation`. Return `TruncatedMessage` if the message word
+    /// or attached capability is insufficient. Returns an `InvalidCapability` error for object type
+    /// mismatch with parameter index 0.
     pub enum IrqControlOp: u64, start = 1, step = 1 {
-        /// 为未配置的 `IrqHandler` 领取指定 INTID，沿用硬件触发方式。
+        /// Claim an INTID for an unconfigured `IrqHandler` and preserve its trigger mode.
         ///
         /// ```text
         /// pub fn irq_control_configure_handler(ctl: Cap<IrqControl>, handler: Cap<IrqHandler>,
         ///     irq: u64) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(1, 1, 1)`，MR0 为 `irq`，
-        /// 附带能力 0 为通过 [`Retype`](crate::UntypedOp::Retype) 创建的 `handler`。
-        /// 普通中断超出平台范围，或 LPI 超出本核分配范围时返回 `RangeError`。
-        /// 已领取、被内核占用或 SPI 未路由到本核时返回 `RevokeFirst`。
+        /// Use `MessageInfo::with_caps(1, 1, 1)`, MR0 is `irq`, and capability 0 is a `handler`
+        /// created via [`Retype`](crate::UntypedOp::Retype). Returns a `RangeError` when a regular
+        /// interrupt is out of platform range, or when an LPI is out of range for this core. Return
+        /// `RevokeFirst` when already claimed, held by the kernel, or SPI not routed to this core.
         ConfigureHandler,
-        /// 为未配置的 `IpiSignal` 设定编号和目标核集合。
+        /// Assign a number and target core set to unconfigured `IpiSignal`.
         ///
         /// ```text
         /// pub fn irq_control_configure_ipi_signal(ctl: Cap<IrqControl>, signal: Cap<IpiSignal>,
         ///     number: IpiNumber, cpumask: &[u64]) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(2, 1, 1 + cpumask.len() as u64)`。
-        /// MR0 为 `number`，MR1 起为 `cpumask`。
-        /// 附带能力 0 为通过 [`Retype`](crate::UntypedOp::Retype) 创建的 `signal`。
-        /// 请求字数上限为 [`MessageInfo::MAX_MRS`](crate::MessageInfo::MAX_MRS)。
+        /// Use `MessageInfo::with_caps(2, 1, 1 + cpumask.len() as u64)`. Pass `number` in MR0 and
+        /// the mask in MR1 onward. Attach the `signal` created by
+        /// [`Retype`](crate::UntypedOp::Retype) at index 0. The request must fit in
+        /// [`MessageInfo::MAX_MRS`](crate::MessageInfo::MAX_MRS).
         ///
-        /// 掩码使用逻辑 `cpuid`。核 `n` 对应第 `n / 64` 个字的第 `n % 64` 位。
-        /// 字数为启动核数除以 64 向上取整。内核按启动 CPU 映射表解析选中的目标。
-        /// 缺少掩码字时返回 `TruncatedMessage`。
-        /// 掩码过长、未选择任何核或置位超出启动核数时返回 `InvalidArgument`，参数序号为 1。
-        /// 中断号越界返回 `RangeError`，平台不支持 IPI 发送时返回 `IllegalOperation`。
+        /// Index the mask by logical CPU ID. Core `n` uses bit `n % 64` in word `n / 64`. Supply
+        /// one word per 64 boot CPUs, rounding up. The kernel resolves targets
+        /// through the boot CPU map.
         ///
-        /// 成功时将内核校验过的目标集合编码到 `IpiSignal`。
-        /// 同一编号可以配置多个对象，各对象的目标集合可以相同或不同。
-        /// 接收端的 handler 通过 [`ConfigureHandler`](Self::ConfigureHandler) 单独启用。
+        /// A short mask returns `TruncatedMessage`. An oversized mask, an empty target set or a bit
+        /// beyond the last CPU returns `InvalidArgument` at argument 1. An out-of-range interrupt
+        /// number returns `RangeError`. Platforms without IPI support return `IllegalOperation`.
+        ///
+        /// Encode the kernel-validated target set into `IpiSignal` on success.
+        /// Multiple objects can be configured for the same number, with each object's target set
+        /// being identical or distinct.
+        /// The receiver's handler is enabled individually via
+        /// [`ConfigureHandler`](Self::ConfigureHandler).
         ConfigureIpiSignal,
     }
 }

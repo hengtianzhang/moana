@@ -1,21 +1,26 @@
-//! 加载器的 Device 地址转换。
+//! Device address translation in the loader.
 
 use moa_uapi::PhysAddr;
 
 pub(crate) static mut BOOT_MMIO_OFFSET: u64 = 0;
 
-/// 将设备物理地址转换到加载器的 Device 映射。
+/// Convert device physical address to loader's Device mapping.
 ///
-/// `phys` 须位于串口或中断控制器驱动声明的物理区间内。
+/// `phys` must lie within the physical address range declared by the UART or
+/// interrupt controller driver.
 ///
 /// # Safety
-/// 须在启动主核写入偏移后调用。其他核须先与该写入同步。
+///
+/// Call after the primary core writes the offset. Other cores must first
+/// synchronize with that write.
 ///
 /// # Panics
-/// 转换后的地址超出 `usize` 的取值范围时触发。
+///
+/// A translation overflow occurs when the converted address exceeds the value range of `usize`.
 #[inline]
 pub(crate) unsafe fn phys_to_device_virt(phys: PhysAddr) -> usize {
-    // SAFETY: 启动主核在进入 Rust 前写入偏移，调用期间只读。
+    // SAFETY: The primary core writes the offset before entering Rust. It remains
+    // read-only during this call.
     let offset = unsafe { BOOT_MMIO_OFFSET };
     let virt = phys.value().wrapping_add(offset);
     usize::try_from(virt).expect("loader Device virtual address exceeds usize")

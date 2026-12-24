@@ -1,6 +1,7 @@
-//! 演示构造两级 `CNode`，移动能力并改变 guard。
+//! Move capabilities and change guards in a two-level `CNode` hierarchy.
 //!
-//! 通过复制和发送通知观察权限衰减与 badge，最后撤销派生能力。
+//! Derive a notification capability with reduced rights, check the delivered badge and revoke the
+//! derived capability.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -14,19 +15,21 @@ use qsupport::{Setup, boot_info};
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根任务独占本示例建立的对象。
+        // SAFETY: The root task owns all objects used here exclusively.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 每个目标槽均由本根线程保留；路径明确编码 2 位 radix 和 2 位 guard。
+    // SAFETY: Each target slot is retained by the root thread. The path explicitly encodes 2-bit
+    // radix and 2-bit guard.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let top: Cap<CNode> = setup.object(ObjectType::CNode, 2);
         let leaf: Cap<CNode> = setup.object(ObjectType::CNode, 2);
         let notification: Cap<Notification> = setup.object(ObjectType::Notification, 0);
-        // 两层 CNode 各用两位索引，第二层索引前还有两位 guard。
+        // Each CNode uses two index bits at the second level, with two additional guard bits
+        // preceding the second-level index.
         let top_slot = |index| CapPath { root: top, index, depth: 2 };
         let leaf_slot = |parent: u64, guard: u64, index: u64| CapPath {
             root: top,
@@ -58,7 +61,8 @@ unsafe fn demonstrate() {
         qruntime::println!("  Move leaf table to top slot 2 and set guard to 3");
         cap::cnode_mutate(&top_slot(2), &top_slot(1), CapData::cnode(3, 2))
             .expect("move leaf and change guard");
-        // 用原 guard 和错误深度分别发起查询，再用正确路径复制能力。
+        // Issue queries using the original guard and error depth, then copy the capability along
+        // the correct path.
         let from_leaf = leaf_slot(2, 3, 1);
         assert!(matches!(
             cap::cnode_copy(&setup.path(temp), &leaf_slot(2, 2, 1), CapRights::ALL),
@@ -73,7 +77,8 @@ unsafe fn demonstrate() {
             Err(Error::FailedLookup { is_source: true, reason: LookupError::DepthMismatch { .. } })
         ));
         qruntime::println!("  Lookup 2/2/1: wrong guard. A one-bit path: too short");
-        // 用更宽的掩码复制只读能力，观察写权限能否恢复。
+        // Copy read-only capability with a wider mask and observe if write
+        // permission can be restored.
         cap::cnode_copy(&setup.path(temp), &from_leaf, CapRights::READ).expect("remove Write");
         qruntime::println!("  Lookup 2/3/1: found. Try signaling with a read-only copy");
         cap::cnode_copy(&setup.path(temp + 1), &setup.path(temp), CapRights::ALL)
@@ -90,7 +95,7 @@ unsafe fn demonstrate() {
         qruntime::println!("  Receiver got badge {badge:#x}");
         cap::cnode_delete(&setup.path(temp + 2)).expect("delete sender copy");
 
-        // 使用 CNode 轮换，保留两份 leaf 能力并分别设置 guard。
+        // Use CNode rotation to retain two copies of the leaf capability and set guards for each.
         cap::cnode_copy(&top_slot(3), &top_slot(2), CapRights::ALL).expect("copy leaf");
         qruntime::println!("  Rotate leaf capabilities, then look up 2/1/1");
         cap::cnode_rotate(

@@ -1,6 +1,6 @@
-//! 演示为应用类型实现 `Termination`，把返回值转换为退出码。
+//! Implement `Termination` for a custom result type.
 //!
-//! 返回 `Status(9)` 后，退出回调收到 9。
+//! Returning `Status(9)` from `main` passes 9 to the exit callback.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]

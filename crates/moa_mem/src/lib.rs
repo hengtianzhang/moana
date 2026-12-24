@@ -1,7 +1,8 @@
-//! 为 `AArch64` 裸机镜像提供内存操作的 C ABI 符号。
+//! Provide C ABI symbols for memory operations in `AArch64` bare-metal images.
 //!
-//! `memcpy`、`memmove`、`memset`、`memcmp`、`bcmp` 和 `strlen` 均只使用通用寄存器。
-//! 汇编实现来自 `Arm` 的 `optimized-routines`，适用于允许非对齐访问的普通内存。
+//! `memcpy`, `memmove`, `memset`, `memcmp`, `bcmp`, and `strlen` all use only general-purpose
+//! registers. Assembly implementation from `Arm`'s `optimized-routines`, for ordinary memory
+//! allowing unaligned accesses.
 
 #![no_std]
 

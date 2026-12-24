@@ -1,39 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 透明整数标志类型的声明宏。
+//! A macro declaring a transparent integer capability type.
 //!
-//! [`bitflags!`] 生成关联常量、位运算及对应的常量方法。
-//! 每个值只保存一个底层整数，位操作直接作用于该整数。
+//! [`bitflags!`] generates associated constants, bit operations, and corresponding constant
+//! methods. Each value stores a single underlying integer, with bit operations applied
+//! directly to that integer.
 //!
-//! # 声明
+//! # Declaration
 //!
-//! 使用 `pub struct Flags: u64 { const READ = 1; const WRITE = 2; }` 声明标志，
-//! 按需附加 `#[derive(Clone, Copy, Debug, PartialEq, Eq)]` 等属性。
-//! 组合常量用底层整数表达，例如 `const RW = Self::READ.value() | Self::WRITE.value();`。
+//! Use `pub struct Flags: u64 { const READ = 1. Const WRITE = 2; }` to declare flags, and
+//! optionally add attributes like `#[derive(Clone, Copy, Debug, PartialEq, Eq)]` as needed.
+//! Composed constants are expressed using underlying integers, for example
+//! `const RW = Self::READ.value() | Self::WRITE.value();`.
 //!
-//! # 转换与未知位
+//! # Conversion and unknown bits
 //!
-//! - `value` 返回完整整数。
-//! - `from` 从整数构造，原样保留未知位。
-//! - `try_from` 检查已知位范围，包含未知位时返回 `None`。
-//! - `from_truncated` 从整数构造，丢弃未知位。
+//! - `value` returns a full integer.
+//! - `from` Construct from an integer, preserving unknown bits unchanged.
+//! - `try_from` checks known bit ranges and returns `None` if unknown bits are present.
+//! - `from_truncated` constructs from an integer, discarding unknown bits.
 //!
-//! `empty` 返回空集，`all` 返回所有已声明位的并集，`is_all` 只检查已声明的位。
-//! `contains` 检查包含关系，`intersects` 检查是否存在交集，`is_empty` 检查完整整数是否为零。
+//! `empty` returns an empty set, `all` returns the union of all declared bits, `is_all` checks only
+//! the declared bits.
+//! `contains` checks containment relationship, `intersects` checks for existence of overlap,
+//! `is_empty` checks whether the entire integer is zero.
 //!
-//! # 位运算
+//! # Bitwise operations
 //!
-//! `|`、`&`、`^`、`-`、`!` 分别对应以下常量方法：
-//! `union`、`intersection`、`symmetric_difference`、`difference`、`complement`。
-//! 除 `!` 外还提供相应的赋值运算符；原地修改使用 `insert`、`remove`、`toggle` 和 `set`。
+//! `|`, `&`, `^`, `-`, `!` correspond to the following constant methods:
+//! `union`, `intersection`, `symmetric_difference`, `difference`, `complement`.
+//! Provides corresponding assignment operators in addition to `!`. In-place modifications use
+//! `insert`, `remove`, `toggle`, and `set`.
 //!
-//! 普通集合运算保留参与运算的未知位，补集 `!` 与 `complement` 则截断到已声明的位。
-//! 因此 `flags & !mask` 会清除未知位；只清除指定掩码应使用 `flags - mask` 或 `remove`。
+//! Standard set operations preserve unknown bits from operands. Complement `!` and `complement`
+//! truncate to the declared bits. Thus `flags & !mask` clears unknown bits. To clear only specified
+//! bits, use `flags - mask` or `remove`.
 
 #![no_std]
-// 声明宏为参数名提供完全卫生的绑定，避免解析成调用方的同名常量。
+// Declares a macro to provide hygienic parameter names, avoiding parsing into the
+// caller's named constants.
 #![feature(decl_macro)]
 
-// 宏展开用两段 $crate 路径定位标准库项，避免局部导入遮蔽调用方的类型名。
+// The macro expands using two segments of $crate paths to locate standard library items, avoiding
+// local imports that could obscure the type names used by callers.
 #[doc(hidden)]
 pub use core::ops::{
     BitAnd as __BitAnd, BitAndAssign as __BitAndAssign, BitOr as __BitOr,
@@ -43,21 +51,24 @@ pub use core::ops::{
 #[doc(hidden)]
 pub use core::option::Option as __Option;
 
-// 只传递绑定标识符，方法名和调用方表达式保留原有的解析上下文。
+// Pass only the bound identifier, method name, and call site expression retain their
+// original parsing context.
 #[doc(hidden)]
 pub macro __with_bindings($callback:path, [$($args:tt)*]) {
     $callback!($($args)* [bits other rhs value]);
 }
 
-/// 定义一个或多个透明的整数标志类型。
+/// Define one or more transparent integer flag types.
 ///
-/// 语法为 `struct Name: Integer { const FLAG = expression; ... }`，
-/// 类型及标志均可带属性，支持 `cfg` 和嵌套的 `cfg_attr`。
-/// 禁用的标志不参与已知位掩码，也不会求值其表达式。
+/// Syntax is `struct Name: Integer { const FLAG = expression; ... }`, where both types and flags
+/// can have attributes, supporting `cfg` and nested `cfg_attr`.
+/// Disabled flags do not participate in known bit masks and are not evaluated in their expressions.
 ///
-/// 派生由调用方显式声明，宏不自动添加 `Copy`、`Debug` 等 trait。
-/// 生成的方法都可在常量上下文使用，运算符用于普通表达式。
-/// 完整的方法与未知位规则见 crate 文档。
+/// Derivation is explicitly declared by the caller. Macros do not automatically add traits such as
+/// `Copy` or `Debug`.
+/// All generated methods can be used in constant context, and operators are usable in regular
+/// expressions.
+/// The method and undefined bit rules are detailed in the crate documentation.
 #[macro_export]
 macro_rules! bitflags {
     (
@@ -71,7 +82,8 @@ macro_rules! bitflags {
             }
         )*
     ) => {
-        // 方法名在进入完全卫生的内部宏前捕获，保留调用方可见的名字。
+        // The method name is captured before entering the hygienic internal macro, preserving the
+        // name visible to the caller.
         $crate::__with_bindings!($crate::bitflags, [@__emit [
             empty all value try_from from_truncated from is_empty is_all
             contains intersects union intersection difference symmetric_difference
@@ -118,33 +130,34 @@ macro_rules! bitflags {
                         pub const $Flag: Self = Self($value);
                     )*
 
-                    // 已知位掩码在编译期求值，供方法和运算符共用。
+                    // Bitmask values are evaluated at compile time and shared
+                    // among methods and operators.
                     const __MOA_ALL: $T = 0 $(|
                         $crate::bitflags!(@__value [$($($inner)*,)*] { $value })
                     )*;
 
-                    /// 空集（所有位清零）。
+                    /// Empty set (all bits cleared).
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_empty() -> Self {
                         Self(0)
                     }
 
-                    /// 所有已声明 flag 的并集。
+                    /// The bitwise OR of all declared flags.
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_all() -> Self {
                         Self(Self::__MOA_ALL)
                     }
 
-                    /// 取底层整型位值。
+                    /// Get the underlying integer bit value.
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_value(self) -> $T {
                         self.0
                     }
 
-                    /// 从整型构造；若含未知位返回 `None`。
+                    /// From a integer construction. Returns `None` if unknown bits are present.
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_try_from($bits: $T) -> $crate::__Option<Self> {
@@ -157,102 +170,105 @@ macro_rules! bitflags {
                         }
                     }
 
-                    /// 从整型构造，丢弃未知位。
+                    /// From integer construction, discard unknown bits.
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_from_truncated($bits: $T) -> Self {
                         Self($bits & Self::__MOA_ALL)
                     }
 
-                    /// 从整型构造，原样保留所有位（含未知位）。
+                    /// From a integer construction, preserve all bits (including unknown bits).
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_from($bits: $T) -> Self {
                         Self($bits)
                     }
 
-                    /// 是否为空集。
+                    /// Is empty set.
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_is_empty(self) -> bool {
                         self.0 == 0
                     }
 
-                    /// 是否包含全部已声明的位；未知位不影响结果。
+                    /// Whether all declared bits are included. Undefined bits
+                    /// do not affect the result.
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_is_all(self) -> bool {
                         self.0 & Self::__MOA_ALL == Self::__MOA_ALL
                     }
 
-                    /// 是否包含 `other` 的全部位。
+                    /// Whether all bits of `other` are included.
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_contains(self, $other: Self) -> bool {
                         self.0 & $other.0 == $other.0
                     }
 
-                    /// 是否与 `other` 有任一交集位。
+                    /// Return whether any bit is set in both this value and `other`.
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_intersects(self, $other: Self) -> bool {
                         self.0 & $other.0 != 0
                     }
 
-                    /// 并集（`self | other`）。
+                    /// Union (`self | other`).
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_union(self, $other: Self) -> Self {
                         Self(self.0 | $other.0)
                     }
 
-                    /// 交集（`self & other`）。
+                    /// Intersection (`self & other`).
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_intersection(self, $other: Self) -> Self {
                         Self(self.0 & $other.0)
                     }
 
-                    /// 差集（`self - other`，即 `self & !other.value()`），保留 `self` 的未知位。
+                    /// Set difference (`self - other`, i.e. `self & !other.value()`), retains
+                    /// unknown bits of `self`.
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_difference(self, $other: Self) -> Self {
                         Self(self.0 & !$other.0)
                     }
 
-                    /// 对称差（`self ^ other`），未知位按普通位参与运算。
+                    /// Symmetric difference (`self ^ other`), unknown bits participate in the
+                    /// operation as normal bits.
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_symmetric_difference(self, $other: Self) -> Self {
                         Self(self.0 ^ $other.0)
                     }
 
-                    /// 补集（`!self`），结果截断到已声明的位。
+                    /// Complement (`!self`), result truncated to declared bits.
                     #[inline(always)]
                     #[must_use]
                     pub const fn $fn_complement(self) -> Self {
                         Self(!self.0 & Self::__MOA_ALL)
                     }
 
-                    /// 原地置入 `other` 的位。
+                    /// In-place bitwise OR with `other`.
                     #[inline(always)]
                     pub const fn $fn_insert(&mut self, $other: Self) {
                         self.0 |= $other.0;
                     }
 
-                    /// 原地清除 `other` 的位。
+                    /// Clear the bits of `other` in place.
                     #[inline(always)]
                     pub const fn $fn_remove(&mut self, $other: Self) {
                         self.0 &= !$other.0;
                     }
 
-                    /// 原地翻转 `other` 的位。
+                    /// In-place flip of `other` bits.
                     #[inline(always)]
                     pub const fn $fn_toggle(&mut self, $other: Self) {
                         self.0 ^= $other.0;
                     }
 
-                    /// 按 `value` 置位或清位。
+                    /// Set or clear based on `value`.
                     #[inline(always)]
                     pub const fn $fn_set(&mut self, $other: Self, $enabled: bool) {
                         if $enabled {
@@ -339,7 +355,8 @@ macro_rules! bitflags {
         )*
     };
 
-    // 仅把条件属性应用于整组展开；derive、repr、doc 等仍留在原声明上。
+    // Apply field attributes only to the expanded group. Derive, repr, doc, etc. remain on the
+    // original declaration.
     (@__cfg [] { $($body:tt)* }) => {
         $($body)*
     };
@@ -360,7 +377,8 @@ macro_rules! bitflags {
         $crate::bitflags!(@__cfg [$($rest)*] { $($body)* });
     };
 
-    // 表达式位置的禁用标志贡献零；不引入可能被调用方常量解析为模式的局部绑定。
+    // The disabled flag at expression position contributes zero. It does not introduce local
+    // bindings that could be resolved by the caller into patterns.
     (@__value [] { $value:expr }) => {
         $value
     };

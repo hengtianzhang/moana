@@ -1,7 +1,7 @@
-//! 演示由 CPU0 管理 CPU1 的下线和上线。
+//! Take CPU1 offline and use CPU0 to bring it back online.
 //!
-//! CPU1 上线后从 `offline` 调用返回，并通过共享页回报结果。
-//! 运行配置须启动至少两个核，并提供 CPU 热插拔能力。
+//! CPU1 resumes inside `offline` and reports its result through a shared page. Enable CPU hotplug
+//! and start at least two cores.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -20,12 +20,14 @@ const TARGET: u64 = 1;
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 启动配置为各核提供独立的协调页，示例只对 CPU1 发起下线和上线。
+    // SAFETY: Boot configuration provides each core with a dedicated coordination page. The example
+    // only initiates offline and online operations for CPU1.
     unsafe { demonstrate() };
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 各核协调后 CPU1 才下线，期间没有设备和其他线程使用 CPU1。
+    // SAFETY: After coordination among cores, CPU1 is shut down, and during this period, no device
+    // or other thread uses CPU1.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         assert!(setup.info.cpu_count > TARGET, "cpu_hotplug requires CPU1");
@@ -37,7 +39,7 @@ unsafe fn demonstrate() {
         match u64::from(setup.info.cpuid) {
             0 => manage(control, phase, result, timeout),
             TARGET => {
-                // 先告诉 CPU0 自己已进入示例，再等待下线许可。
+                // Tell CPU0 we are ready and wait for permission to go offline.
                 phase.store(1, Ordering::Release);
                 wait_phase(phase, 2, timeout);
                 let before = black_box(21);
@@ -51,7 +53,7 @@ unsafe fn demonstrate() {
                         Err(error) => panic!("offline CPU1: {error}"),
                     }
                 }
-                // 恢复后继续使用下线前的局部值，并发布计算结果。
+                // Use the value saved before going offline to check that CPU1 resumed in place.
                 qruntime::println!(
                     "CPU1: Offline call returned after power-on; resumed with local value {before}"
                 );
@@ -65,7 +67,8 @@ unsafe fn demonstrate() {
 
 unsafe fn manage(control: Cap<PowerControl>, phase: &AtomicU64, result: &AtomicU64, timeout: Tick) {
     wait_phase(phase, 1, timeout);
-    // SAFETY: CPU1 已在共享页发布准备状态，由 CPU0 独占本轮上线操作。
+    // SAFETY: CPU1 is in shared page preparation state, with CPU0 exclusively performing the
+    // current online operation.
     unsafe {
         assert_eq!(cap::cpu_state(control, TARGET).expect("initial CPU1 state"), CpuState::Online);
         qruntime::println!("CPU0: CPU1 is online. Ask it to power itself off");
@@ -76,7 +79,8 @@ unsafe fn manage(control: Cap<PowerControl>, phase: &AtomicU64, result: &AtomicU
         }
         qruntime::println!("CPU0: CPU1 is off. Request power-on");
         cap::online(control, TARGET).expect("request CPU1 online");
-        // 固件接受请求后仍可能短暂报告 Off，等待电源状态转为 Online。
+        // After receiving a request, firmware may temporarily report Off, waiting for the power
+        // state to transition to Online.
         let mut state = cap::cpu_state(control, TARGET).expect("query after CPU_ON");
         while state != CpuState::Online {
             assert!(counter() < timeout, "CPU1 did not come online");

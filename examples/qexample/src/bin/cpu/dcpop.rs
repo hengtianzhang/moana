@@ -1,6 +1,7 @@
-//! 演示用户态查询 `DCPoP` 并直接执行 `DC CVAP`。
+//! Check whether user space can execute `DC CVAP` on ordinary memory.
 //!
-//! 示例在普通内存上检验指令访问权限。掉电后的数据保留由平台持久化域决定。
+//! The test checks access to `DCPoP`. Whether data survives power loss depends on the platform's
+//! persistence domain.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -12,14 +13,15 @@ use qsupport::boot_info;
 fn main() {
     qruntime::print_in_cpu_order(|| {
         let cpu = qruntime::cpuid();
-        // SAFETY: 根任务入口接收内核交付的启动块。
+        // SAFETY: Root task entry receives the kernel-delivered boot block.
         if !unsafe { boot_info() }.has_hwcap(HwCap::Dcpop) {
             qruntime::println!("CPU{cpu}: DCPOP is unavailable");
             return;
         }
 
         let data = 42u64;
-        // SAFETY: 本核已通告 DCPOP，data 位于当前地址空间的普通内存中。
+        // SAFETY: This core has advertised DCPOP. Data resides in ordinary memory within the
+        // current address space.
         unsafe { clean_to_pop(&raw const data) };
         qruntime::println!("CPU{cpu}: EL0 DC CVAP completed");
     });
@@ -30,7 +32,8 @@ unsafe fn clean_to_pop(data: *const u64) {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             use moana_std::moa::barrier;
 
-            // SAFETY: 调用方已核验指令可用，data 指向有效的普通内存。
+            // SAFETY: Caller has verified instruction availability, and data points
+            // to valid ordinary memory.
             unsafe {
                 core::arch::asm!(
                     ".arch_extension ccpp",

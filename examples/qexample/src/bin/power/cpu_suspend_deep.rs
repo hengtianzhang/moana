@@ -1,6 +1,7 @@
-//! 演示用 `PowerControl` 请求 PSCI powerdown。
+//! Request PSCI powerdown with `PowerControl`.
 //!
-//! 在支持深睡的单核配置上，PL031 闹钟唤醒 CPU 并交付通知。
+//! On a single-core configuration with deep sleep, the PL031 timer wakes up the CPU
+//! and delivers a notification.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -10,7 +11,8 @@ use qsupport::{Setup, boot_info};
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 本例的单核配置独占 RTC、SPI 和根任务启动资源。
+    // SAFETY: This example's single-core configuration exclusively occupies RTC, SPI, and root task
+    // startup resources.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         qsupport::suspend_with_rtc(

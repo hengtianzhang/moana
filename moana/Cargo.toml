@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "moana 内核"
+description = "Moana microkernel for AArch64"
 
 [dependencies]
 moa_align.workspace = true

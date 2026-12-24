@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "时间单位、计数器 tick 与纳秒的精确换算"
+description = "Precise conversions between time units, counter ticks and nanoseconds"
 
 [dependencies]
 moa_types.workspace = true

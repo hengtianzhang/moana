@@ -1,56 +1,58 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `PSCI` 固件接口的共享定义。
+//! Shared definitions for the PSCI firmware interface.
 
 use moa_types::repr_enum;
 
-/// PSCI 0.2 的版本查询结果。
+/// PSCI 0.2 version query result.
 pub const PSCI_0_2: i32 = 2;
 
 repr_enum! {
-    /// PSCI 的必选操作。涉及物理地址的操作使用 64 位调用约定。
+    /// Mandatory operations of PSCI. Operations involving physical addresses use a
+    /// 64-bit calling convention.
     pub enum PsciFunction: u32 {
-        /// 查询固件版本。
+        /// Query firmware version.
         Version = 0x8400_0000,
-        /// 请求本核挂起。
+        /// Request this core to suspend.
         Suspend = 0xc400_0001,
-        /// 本核下线。
+        /// This core is being shutdown.
         Off = 0x8400_0002,
-        /// 启动目标核。
+        /// Start the target core.
         On = 0xc400_0003,
-        /// 查询目标核逻辑电源状态。
+        /// Query the target core's logical power state.
         Affinity = 0xc400_0004,
-        /// 关闭整机。
+        /// Shut down the entire system.
         SystemOff = 0x8400_0008,
-        /// 冷复位整机。
+        /// Cold reset of the entire system.
         SystemReset = 0x8400_0009,
-        /// PSCI 1.0 起必选，用于识别 `CPU_SUSPEND` 的参数格式。
+        /// Required since PSCI 1.0 to identify the `CPU_SUSPEND` parameter format.
         Features = 0x8400_000a,
     }
 }
 
 repr_enum! {
-    /// SMCCC 体系结构缓解调用，查询时用作 `ARCH_FEATURES` 的参数。
+    /// `SMCCC` architecture-aware mitigation calls, used as parameters to
+    /// `ARCH_FEATURES` during query.
     pub enum SmcccWorkaround: u32 {
-        /// 清理分支预测器。
+        /// Clear the branch predictor.
         BranchPredictor = 0x8000_8000,
-        /// 控制推测存储绕过。
+        /// Control speculative store bypass.
         StoreBypass = 0x8000_7fff,
-        /// 清理分支历史及分支预测器。
+        /// Clean branch history and branch predictor.
         BranchHistory = 0x8000_3fff,
     }
 }
 
-/// 固件约定的 `PSCI` 调用通道。
+/// The firmware-conventioned PSCI conduit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PsciConduit {
-    /// 通过 `SMC` 调用。
+    /// Via `SMC` call.
     Smc,
-    /// 通过 `HVC` 调用。
+    /// Via `HVC` call.
     Hvc,
 }
 
 impl PsciConduit {
-    /// 返回设备树 `method` 属性使用的名称。
+    /// Returns the name of the device tree `method` property used.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Smc => "smc",
@@ -58,54 +60,62 @@ impl PsciConduit {
         }
     }
 
-    /// 查询并校验固件版本，返回 PSCI 主次版本的原始编码。
+    /// Query and validate firmware version, return the raw encoding of PSCI
+    /// major and minor versions.
     ///
     /// # Errors
     ///
-    /// 查询失败或版本低于 0.2 时返回固件的原始结果。
+    /// Return the firmware's raw result if the query fails or the version is below 0.2.
     ///
     /// # Safety
     ///
-    /// 调用者须在固件支持的特权态使用平台指定的通道。
+    /// The caller must use the platform-specified channel from firmware-supported privileged state.
     #[inline(always)]
     pub unsafe fn validate_version(self) -> Result<u32, i32> {
-        // SAFETY: 调用方已选择有效通道，PSCI_VERSION 无参数。
+        // SAFETY: Caller has selected a valid channel. PSCI_VERSION has no parameters.
         let version = unsafe { self.invoke(PsciFunction::Version, 0, 0, 0) };
         if version >= PSCI_0_2 { Ok(version.cast_unsigned()) } else { Err(version) }
     }
 
-    /// 通过板型指定的通道执行 PSCI 操作。
+    /// Execute PSCI operation on the channel specified by the board type.
     ///
     /// # Safety
-    /// 调用者须在相应特权态满足该功能的电源、内存和入口约定。
+    ///
+    /// The caller must satisfy the power, memory, and entry conventions for the feature at the
+    /// appropriate privilege level.
     #[inline]
     pub unsafe fn invoke(self, function: PsciFunction, a: u64, b: u64, c: u64) -> i32 {
         if matches!(function, PsciFunction::On | PsciFunction::Off | PsciFunction::Suspend) {
             moa_barrier::system_complete();
         }
-        // SAFETY: 调用方满足该 PSCI 功能的调用约定。
+        // SAFETY: The caller satisfies the PSCI function calling convention.
         unsafe { self.call(function.value(), a, b, c) }
     }
 
-    /// 通过 SMCCC `ARCH_FEATURES` 查询本核的体系结构缓解。
+    /// Query the architecture mitigations via `SMCCC` `ARCH_FEATURES` for this core.
     ///
     /// # Safety
-    /// 调用者须在特权态使用平台指定的 SMCCC 通道。
+    ///
+    /// The caller must use the platform-specified `SMCCC` channel from privileged mode.
     pub unsafe fn workaround_status(self, workaround: SmcccWorkaround) -> i32 {
         const ARCH_FEATURES: u32 = 0x8000_0001;
 
-        // SAFETY: 调用者已选择有效固件通道，参数是定义过的体系结构调用编号。
+        // SAFETY: The caller has selected a valid firmware channel, with parameters defined by the
+        // architecture-specific call number.
         unsafe { self.call(ARCH_FEATURES, u64::from(workaround.value()), 0, 0) }
     }
 
-    /// 执行已确认可用的体系结构缓解。
+    /// Execute architecture mitigations confirmed as available.
     ///
     /// # Safety
-    /// 调用者须先确认本核支持该固件调用，并使用平台指定的通道。
+    ///
+    /// The caller must first verify that this core supports the firmware call and use the
+    /// platform-specified channel.
     #[inline]
     pub unsafe fn apply_workaround(self, workaround: SmcccWorkaround) {
         let enable = u64::from(matches!(workaround, SmcccWorkaround::StoreBypass));
-        // SAFETY: 调用方已核验该缓解的固件接口，WA2 使用参数 1 启用缓解。
+        // SAFETY: The caller has verified the firmware interface for this mitigation, and WA2
+        // enables the mitigation using parameter 1.
         unsafe { self.call(workaround.value(), enable, 0, 0) };
     }
 

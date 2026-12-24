@@ -19,7 +19,7 @@ pub(super) const fn qemu_gicv3<const N: usize>() -> IrqchipConfig {
 
 const CPU_COUNT: usize = 8;
 
-/// QEMU virt 的 Cortex-A72 配置，使用 `GICv3`。
+/// QEMU virt configuration for Cortex-A72 using `GICv3`.
 pub(crate) const A72: TargetSpec = TargetSpec {
     name: "qemu-virt-cortex-a72",
     build: AARCH64,

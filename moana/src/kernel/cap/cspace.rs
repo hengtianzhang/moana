@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 能力槽布局和 `CSpace` 查找。
+//! Capability slot layout and `CSpace` lookup.
 
 use core::marker::PhantomData;
 use core::mem::{align_of, offset_of, size_of};
@@ -14,7 +14,8 @@ use crate::config::KernelConfig;
 use crate::object::CNodeCap;
 use crate::syscall::{InvocationError, Result};
 
-/// 能力派生链节点。后继槽指针的低两位存放派生标志。
+/// Capability derivation chain node. The low two bits of the successor
+/// pointer store derivation flags.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MdbNode {
@@ -87,10 +88,12 @@ impl MdbNode {
     }
 }
 
-/// 能力槽，能力与派生关系各占两个机器字。
+/// Capability slot, each capability and its derived relationship occupies two machine words.
 ///
-/// 槽地址在移动能力时保持不变。槽内存由所属内核对象持有。
-/// 空槽仅以能力头部为零来表示，此时能力数据和派生链接均无效。
+/// Slot addresses remain unchanged when moving a capability. Slot memory is held by the owning
+/// kernel object.
+/// The empty slot is represented solely by a zeroed capability header, at which point both the
+/// capability data and derived links are invalid.
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct CapabilitySlot {
@@ -99,14 +102,15 @@ pub(crate) struct CapabilitySlot {
 }
 
 impl CapabilitySlot {
-    /// 构造没有派生关系的槽；非空能力用于初始能力授予。
+    /// Construct a slot without inheritance relationship. A non-empty capability is used for
+    /// initial capability assignment.
     #[inline(always)]
     pub(crate) const fn new(cap: RawCap) -> Self {
         Self { cap, mdb: MdbNode::unlinked(!cap.is_empty()) }
     }
 }
 
-/// 供同一个 `CSpace` 内的多次查找复用根节点解码。
+/// Reuse root node decoding for multiple lookups within the same `CSpace`.
 pub(crate) struct CSpaceLookup<'a, C> {
     root: &'a RawCap,
     base: *mut CapabilitySlot,
@@ -130,32 +134,37 @@ impl<'a, C: KernelConfig> CSpaceLookup<'a, C> {
     #[inline(always)]
     fn root_slot(&self, index: u64, guard_mismatch: u64) -> *mut CapabilitySlot {
         let mismatch = guard_mismatch | u64::from(!self.single_level);
-        // 先约束候选槽的最终地址。索引未经校验时，候选地址可能跨越槽表边界。
+        // Constrain the final address of candidate slots first. Without index validation, the
+        // candidate address might cross slot table boundaries.
         let slot = self.base.wrapping_add(arch::word_to_usize(index));
         arch::mask_pointer_for_speculation(slot, mismatch)
     }
 
-    /// 快路径查找。失败时返回空指针。
+    /// Fast path lookup. Returns a null pointer on failure.
     ///
     /// # Safety
-    /// 查找期间须保活根及其可达的槽表，并保持布局有效。
+    ///
+    /// Keep the root and all reachable slot tables alive with a valid layout throughout the lookup.
     #[inline(always)]
     pub(crate) unsafe fn find_slot(&self, path: u64) -> *mut CapabilitySlot {
         let index = path ^ (self.guard << self.radix);
         let guard_mismatch = index >> self.radix;
         let slot = self.root_slot(index, guard_mismatch);
         if !self.single_level {
-            // SAFETY: 调用方保活可达节点，一级和逐层查找使用同一个根。
+            // SAFETY: The caller keeps reachable nodes alive. Single-level and multilevel lookups
+            // use the same root.
             return unsafe { find_nested_slot::<C>(self.root, path) };
         }
         if guard_mismatch != 0 { ptr::null_mut() } else { slot }
     }
 
-    /// 查找同一根节点下的两条能力路径，共用一级或多级的判断。
-    /// 任一路径查找失败时，返回两个空指针。
+    /// Look up two capability paths under the same node, sharing a primary or multiple-level
+    /// judgment.
+    /// Return two null pointers if any path lookup fails.
     ///
     /// # Safety
-    /// 查找期间须保活根及其可达的槽表，并保持布局有效。
+    ///
+    /// Keep the root and all reachable slot tables alive with a valid layout throughout the lookup.
     #[inline(always)]
     pub(crate) unsafe fn find_slot_pair(
         &self,
@@ -174,7 +183,7 @@ impl<'a, C: KernelConfig> CSpaceLookup<'a, C> {
             }
             return (first_slot, second_slot);
         }
-        // SAFETY: 调用方保活根及可达的节点。
+        // SAFETY: The caller keeps the root and reachable nodes alive.
         unsafe {
             let first_slot = find_nested_slot::<C>(self.root, first);
             if first_slot.is_null() {
@@ -189,10 +198,11 @@ impl<'a, C: KernelConfig> CSpaceLookup<'a, C> {
         }
     }
 
-    /// 解析完整的能力地址，保留详细的查找错误。
+    /// Parse the complete capability address, retaining detailed lookup errors.
     ///
     /// # Safety
-    /// 查找期间须保活根及其可达的槽表，并保持布局有效。
+    ///
+    /// Keep the root and all reachable slot tables alive with a valid layout throughout the lookup.
     #[inline(always)]
     pub(crate) unsafe fn resolve_cptr(
         &self,
@@ -203,7 +213,7 @@ impl<'a, C: KernelConfig> CSpaceLookup<'a, C> {
         let guard_mismatch = index >> self.radix;
         let slot = self.root_slot(index, guard_mismatch);
         if !self.single_level {
-            // SAFETY: 一级查找和逐层查找使用同一个有效根。
+            // SAFETY: Level-1 lookup and layered lookup use the same effective root.
             return unsafe {
                 walk_cspace::<C, _>(self.root, path, CAP_ADDRESS_BITS, exact, Ok, Err)
             };
@@ -223,21 +233,22 @@ impl<'a, C: KernelConfig> CSpaceLookup<'a, C> {
 
 #[inline(always)]
 unsafe fn find_nested_slot<C: KernelConfig>(root: &RawCap, path: u64) -> *mut CapabilitySlot {
-    // SAFETY: 调用方保活所有可达节点，成功时返回已验证的槽。
+    // SAFETY: The caller keeps all reachable nodes alive. Success returns a validated slot.
     unsafe {
         walk_cspace::<C, _>(root, path, CAP_ADDRESS_BITS, false, |slot| slot, |_| ptr::null_mut())
     }
 }
 
-/// 慢路径的 `CSpace` 寻址，支持 `CNode` 方法要求的精确深度。
+/// Slow-path `CSpace` addressing supporting exact depth as required by `CNode` methods.
 ///
 /// # Errors
 ///
-/// 返回完整的 guard、深度和缺失根节点错误。
+/// Return the full guard, depth, and missing root node error.
 ///
 /// # Safety
 ///
-/// root 及其可达 `CNode` 必须满足 [`CNodeCap::new_cnode`] 的槽表有效性要求。
+/// The root and all reachable `CNode` must satisfy the slot table validity requirements of
+/// [`CNodeCap::new_cnode`].
 #[inline(always)]
 pub(crate) unsafe fn resolve_slot_at_depth<C: KernelConfig>(
     root: &RawCap,
@@ -249,7 +260,7 @@ pub(crate) unsafe fn resolve_slot_at_depth<C: KernelConfig>(
     if !(1..=CAP_ADDRESS_BITS).contains(&depth) {
         return Err(InvocationError::range(1, CAP_ADDRESS_BITS));
     }
-    // SAFETY: 根和可达槽由调用方保活，深度已经校验。
+    // SAFETY: The caller keeps the root and reachable slots alive. The depth has been checked.
     let result = unsafe {
         if depth == CAP_ADDRESS_BITS {
             CSpaceLookup::<C>::new(root).resolve_cptr(path, exact)
@@ -292,16 +303,18 @@ unsafe fn walk_cspace<C: KernelConfig, T>(
                 required_bits: (guard_bits + radix).truncate(),
             });
         }
-        // 先确认节点类型、guard 和深度，再使用该能力的地址及用户提供的槽号。
+        // First verify node type, guard, and depth, then use the capability's address along with
+        // the user-provided slot number.
         arch::speculation_barrier();
         remaining -= guard_bits + radix;
         let index = arch::word_to_usize((path >> remaining) & mask(radix));
-        // SAFETY: radix 限制槽下标，CNode 存储的有效性由调用方保证。
+        // SAFETY: Radix limits slot indices. Validity of CNode stored is guaranteed by the caller.
         let slot = unsafe { cnode.slots::<C>().add(index) };
         if remaining == 0 {
             return found(slot);
         }
-        // SAFETY: slot 指向上一行已经检查范围的有效能力槽。
+        // SAFETY: Slot points to the valid capability slot of the previous row that
+        // has already been checked.
         let raw = unsafe { &(*slot).cap };
         let Some(next) = CNodeCap::checked_from(raw) else {
             if exact {
@@ -345,7 +358,8 @@ mod tests {
 
     #[test]
     fn full_root_guard_mismatch_and_guard_replacement() {
-        // SAFETY: 此测试只走 guard 失败分支，不会访问槽存储。
+        // SAFETY: This test only traverses the guard failure branch and
+        // does not access slot storage.
         unsafe {
             let root =
                 CNodeCap::new_cnode(PhysAddr::from(0), CapData::cnode(7, 60), CapRights::ALL, 4);

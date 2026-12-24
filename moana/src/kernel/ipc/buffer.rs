@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 计算 IPC buffer 的内核地址并验证后备能力。
+//! Compute the kernel address of the IPC buffer and validate the backing capability.
 
 use core::ptr;
 
@@ -11,7 +11,7 @@ use crate::kernel::CapabilityKind;
 use crate::object::{FrameCap, Tcb, TcbSlot};
 
 impl FrameCap {
-    /// 将 IPC buffer 的帧内偏移换算为内核线性地址。
+    /// Convert the frame-relative offset of an IPC buffer to a kernel linear address.
     pub(crate) const fn ipc_buffer_at<C: KernelConfig>(&self, address: u64) -> *mut IpcBuffer {
         let offset = address & ((1 << self.size_bits()) - 1);
         arch::phys_to_virt_ptr::<C, _>(PhysAddr::from(self.physical() + offset))

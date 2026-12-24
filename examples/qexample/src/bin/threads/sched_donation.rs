@@ -1,6 +1,7 @@
-//! 演示被动线程从调用者或 Notification 借用调度预算。
+//! Lend a scheduling budget to a passive thread.
 //!
-//! 服务线程回复后归还调用者预算，等待线程则在再次阻塞时归还预算。
+//! A service thread returns the caller's budget when it replies. A thread borrowing from a
+//! notification returns the budget when it next blocks.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -33,13 +34,13 @@ struct WaiterArgs {
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根任务独占本示例建立的对象。
+        // SAFETY: The root task owns all objects used here exclusively.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 本核独占示例的 IPC 对象、线程及调度能力。
+    // SAFETY: This core's exclusive example IPC objects, threads, and scheduling capability.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         qruntime::println!("CPU{}: Run workers with borrowed CPU budget", qruntime::cpuid());
@@ -49,7 +50,7 @@ unsafe fn demonstrate() {
 }
 
 unsafe fn call_server(setup: &mut Setup) {
-    // SAFETY: 参数与对象保持有效，直至根线程停止服务线程。
+    // SAFETY: Parameters and objects remain valid until the root thread stops the service thread.
     unsafe {
         let args = ServerArgs {
             ready: setup.object(ObjectType::Notification, 0),
@@ -69,7 +70,8 @@ unsafe fn call_server(setup: &mut Setup) {
         let bootstrap = setup.bind_timeslice(server);
         cap::tcb_resume(server).expect("start server");
         cap::wait(args.ready);
-        // 用初始预算把服务线程启动到接收位置，然后解绑，使它成为被动线程。
+        // Start the service thread at the receive position using the initial budget, then unbind
+        // it, making it a passive thread.
         cap::sched_context_unbind(bootstrap).expect("make endpoint server passive");
 
         qruntime::println!(
@@ -86,7 +88,8 @@ unsafe fn call_server(setup: &mut Setup) {
 }
 
 fn serve(arg: u64) -> ! {
-    // SAFETY: 根线程独占对象的配置，服务线程只在已建立 Reply 时使用它。
+    // SAFETY: Configuration for the root thread to exclusively own the object. Service threads use
+    // it only when a Reply has been established.
     unsafe {
         let args = &*(arg as *const ServerArgs);
         let (_, mut header, mut value) =
@@ -101,7 +104,8 @@ fn serve(arg: u64) -> ! {
 }
 
 unsafe fn notify_waiter(setup: &mut Setup) {
-    // SAFETY: 新 SC 初期由工作线程启动使用，随后只从指定 Notification 借出。
+    // SAFETY: The new SC is initially started by the worker thread, and thereafter, it only borrows
+    // from a specified Notification.
     unsafe {
         let args = WaiterArgs {
             ready: setup.object(ObjectType::Notification, 0),
@@ -121,7 +125,8 @@ unsafe fn notify_waiter(setup: &mut Setup) {
         cap::sched_context_bind(sc, args.source.into()).expect("also bind SC to Notification");
         cap::tcb_resume(waiter).expect("start waiting thread");
         cap::wait(args.ready);
-        // 首次阻塞把 SC 还给 Notification，此时只保留通知绑定。
+        // On the first block, return the SC to Notification, retaining only
+        // the notification binding.
         assert_eq!(
             cap::sched_context_unbind_object(sc, waiter.into()),
             Err(Error::IllegalOperation)
@@ -144,7 +149,8 @@ unsafe fn notify_waiter(setup: &mut Setup) {
 }
 
 fn wait_twice(arg: u64) -> ! {
-    // SAFETY: 根线程保活参数，发送和接收对应同一组已分配的通知。
+    // SAFETY: The root thread keeps the arguments alive. Both sender and receiver use the same set
+    // of allocated notifications.
     unsafe {
         let args = &*(arg as *const WaiterArgs);
         ipc::try_send0_recv0(args.source.into(), READY, args.ready.erase());

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 故障投递与回复。故障现场留在原线程内，不创建完整寄存器快照。
+//! Fault delivery and reply. The fault context remains in the original thread. A complete register
+//! snapshot is not taken.
 
 use moa_time::TimeNs;
 use moa_uapi::{FaultLabel, LookupError, MessageInfo};
@@ -16,7 +17,7 @@ enum FaultPayload {
     Exception { label: FaultLabel, details: [u64; 3] },
 }
 
-/// 原线程保存的故障记录。不同故障的详情共用存储。
+/// Fault records saved by the original thread. Details for different faults share the same storage.
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct FaultState {
@@ -59,15 +60,17 @@ impl FaultState {
     }
 
     /// # Safety
-    /// `state` 须指向对齐、已清零且由本核独占的存储。
+    ///
+    /// `state` must point to aligned, zeroed, and exclusively owned storage by this core.
     pub(crate) const unsafe fn init_zeroed(state: *mut Self) {
-        // SAFETY: PC 已经清零，枚举通过原始指针初始化。
+        // SAFETY: PC has been zeroed. Enumeration is initialized via raw pointer.
         unsafe { (&raw mut (*state).payload).write(FaultPayload::None) };
     }
 }
 
 impl Tcb {
-    /// 超时只检查专用端点。调试端点不可用时，检查普通故障端点。
+    /// Timeout checks only dedicated endpoints. When the debug endpoint is unavailable, check
+    /// general fault endpoints.
     #[inline(always)]
     pub(super) fn fault_endpoint(&self, label: FaultLabel) -> Option<&RawCap> {
         if label == FaultLabel::Timeout {
@@ -88,7 +91,7 @@ impl Tcb {
 }
 
 impl KernelState {
-    /// 记录查找失败的能力地址和具体原因，并投递能力故障。
+    /// Log the failed capability address and specific reason, and deliver a capability fault.
     pub(crate) unsafe fn capability_fault<C: KernelConfig>(
         &mut self,
         thread: *mut Tcb,
@@ -96,7 +99,8 @@ impl KernelState {
         receive: bool,
         lookup: LookupError,
     ) {
-        // SAFETY: thread 是当前有效线程，故障元数据由本核独占修改。
+        // SAFETY: Thread is the current effective thread. Fault metadata is
+        // exclusively modified by this core.
         unsafe {
             (*thread).fault =
                 FaultState::capability((*thread).frame.syscall_pc(), address, receive, lookup);
@@ -104,11 +108,12 @@ impl KernelState {
         }
     }
 
-    /// 保存异常指令地址及详情，并投递用户态故障。
+    /// Save the exception instruction address and details, and deliver the fault to user space.
     ///
     /// # Safety
     ///
-    /// 当前线程和全部内核对象必须有效且独占，现场须已保存。
+    /// The current thread and all kernel objects must be valid and exclusively held, and the
+    /// context must have been saved.
     pub(crate) unsafe fn raise_exception<C: KernelConfig>(
         &mut self,
         thread: *mut Tcb,
@@ -116,14 +121,16 @@ impl KernelState {
         pc: u64,
         details: &[u64; 3],
     ) {
-        // SAFETY: 调用方保证当前线程有效，故障发送只使用已安装并保活的能力。
+        // SAFETY: The caller guarantees a valid current thread. Fault delivery uses only installed
+        // capabilities that remain live.
         unsafe {
             (*thread).fault = FaultState::exception(pc, label, details);
             self.send_fault::<C>(thread, label);
         }
     }
 
-    /// 记录预算耗尽时的 SC badge 和已消耗时间，并投递超时故障。
+    /// Log the SC badge when budget is exhausted and the elapsed time,
+    /// then deliver a timeout fault.
     pub(crate) unsafe fn raise_timeout<C: KernelConfig>(
         &mut self,
         thread: *mut Tcb,
@@ -131,7 +138,8 @@ impl KernelState {
         badge: u64,
         consumed_ns: TimeNs,
     ) {
-        // SAFETY: 调度器保活线程及端点能力，并已请求重新调度。
+        // SAFETY: The scheduler keeps the thread and endpoint capability alive and
+        // has requested rescheduling.
         unsafe {
             (*thread).fault =
                 FaultState::exception((*thread).frame.user.pc, FaultLabel::Timeout, &[
@@ -143,9 +151,10 @@ impl KernelState {
         }
     }
 
-    /// 按故障类型选择端点并发起故障 IPC。没有可调用的端点时停止故障线程。
+    /// Select endpoint based on fault type and initiate fault IPC. Terminate the fault thread if no
+    /// callable endpoint is available.
     unsafe fn send_fault<C: KernelConfig>(&mut self, thread: *mut Tcb, label: FaultLabel) {
-        // SAFETY: 内部端点能力已在能力派生链中保活。
+        // SAFETY: The derivation chain keeps the internal endpoint capability alive.
         unsafe {
             let Some(cap) = (*thread).fault_endpoint(label) else {
                 (*thread).state = ThreadState::Inactive;
@@ -157,9 +166,11 @@ impl KernelState {
         }
     }
 
-    /// 将故障记录编码为 IPC 消息，写入处理线程的接收现场。
+    /// Encode the fault record as an IPC message and write it to the reception context of the
+    /// processing thread.
     pub(crate) unsafe fn deliver_fault(sender: *mut Tcb, receiver: *mut Tcb, badge: u64) {
-        // SAFETY: 双方是不同的有效线程，后备 IPC buffer 由接收线程的能力保活。
+        // SAFETY: The threads are valid and distinct. The receiver's capability keeps the backing
+        // IPC buffer alive.
         unsafe {
             let sender = &*sender;
             let receiver = &mut *receiver;
@@ -195,7 +206,7 @@ impl KernelState {
         }
     }
 
-    /// 投递异常消息，并返回实际送达的消息字数。
+    /// Deliver the exception message and return the number of words actually delivered.
     #[inline]
     unsafe fn deliver_exception(
         sender: &Tcb,
@@ -220,7 +231,8 @@ impl KernelState {
                 if buffer.is_null() {
                     return 4;
                 }
-                // SAFETY: 接收者持有可写 buffer，MR4–MR10 均在消息数组内。
+                // SAFETY: The receiver holds a writable buffer. MR4–MR10 are all
+                // within the message array.
                 unsafe {
                     let message = &mut (*buffer).msg;
                     message[4..9].copy_from_slice(&source.x[4..9]);
@@ -235,13 +247,14 @@ impl KernelState {
         4
     }
 
-    /// 接受标签为零的故障回复，更新故障线程的现场并清除故障状态。
+    /// Accept fault reply with tag zero, update the fault thread's context,
+    /// and clear the fault state.
     pub(crate) unsafe fn reply_fault(
         sender: *mut Tcb,
         receiver: *mut Tcb,
         label: FaultLabel,
     ) -> bool {
-        // SAFETY: 双方是不同的有效线程，接收者正等待故障回复。
+        // SAFETY: Both threads are valid and distinct. The receiver is waiting for a fault reply.
         unsafe {
             let sender = &*sender;
             let receiver = &mut *receiver;
@@ -260,7 +273,8 @@ impl KernelState {
         }
     }
 
-    /// 按故障类型裁剪回复，只在使用 MR4 之后的消息字时读取 IPC buffer。
+    /// Limit the reply to the fields for this fault type. Read the IPC buffer
+    /// only for MR4 and later words.
     unsafe fn write_fault_reply(
         sender: &Tcb,
         receiver: &mut Tcb,
@@ -283,7 +297,8 @@ impl KernelState {
                 if count > 4 {
                     let buffer = sender.ipc_buffer(false);
                     if !buffer.is_null() {
-                        // SAFETY: 发送者持有可读 buffer，count 已限制在对应协议的范围内。
+                        // SAFETY: The sender holds a readable buffer, and count is constrained
+                        // within the range specified by the protocol.
                         tail = unsafe { &(&(*buffer).msg)[4..count] };
                     }
                 }

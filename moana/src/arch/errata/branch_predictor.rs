@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核的 Spectre v2 和 BHB 缓解。
+//! Spectre v2 and BHB mitigation for this core.
 
 use moa_boot::{KernelBootStatus, Result, SmcccWorkaround};
 
@@ -12,7 +12,7 @@ const MIDR_CORTEX_A72: u64 = 0x410f_d080;
 const SMCCC_SUCCESS: i32 = 0;
 const SMCCC_UNAFFECTED: i32 = 1;
 
-/// 本核在启动时选定的勘误策略。
+/// This core's errata strategy selected at boot time.
 #[derive(Debug)]
 pub(crate) struct ErrataState {
     needs_wa1: bool,
@@ -38,14 +38,14 @@ impl ErrataState {
             return Ok(());
         }
         let workaround = SmcccWorkaround::BranchPredictor;
-        // SAFETY: 本核启动时使用已经校验的板型固件通道。
+        // SAFETY: This core uses the pre-validated board firmware channel at startup.
         self.needs_wa1 = match unsafe { C::PSCI_CONDUIT.workaround_status(workaround) } {
             SMCCC_SUCCESS => true,
             SMCCC_UNAFFECTED => false,
             _ => {
                 if const { C::CPU_CAP.has_mitigation_bhb } {
                     let workaround = SmcccWorkaround::BranchHistory;
-                    // SAFETY: 使用与 WA1 查询相同的固件通道。
+                    // SAFETY: Use the same firmware channel as WA1 query.
                     if unsafe { C::PSCI_CONDUIT.workaround_status(workaround) } == SMCCC_SUCCESS {
                         self.needs_wa3 = true;
                         return Ok(());
@@ -57,20 +57,21 @@ impl ErrataState {
         Ok(())
     }
 
-    /// 切换用户地址空间或处理特定 EL0 异常时执行 WA1。
+    /// Executes WA1 when switching user address spaces or handling specific EL0 exceptions.
     #[inline(always)]
     pub(crate) fn harden_branch_predictor<C: KernelConfig>(&self) {
         if C::CPU_CAP.has_mitigation_v2 && self.needs_wa1 {
-            // SAFETY: 启动时已为本核确认固件支持 WA1。
+            // SAFETY: Firmware support for WA1 is confirmed for this core during startup.
             unsafe { C::PSCI_CONDUIT.apply_workaround(SmcccWorkaround::BranchPredictor) };
         }
     }
 
     /// # Safety
-    /// 启动时须已为本核确认固件支持 WA3。
+    ///
+    /// Firmware support for WA3 must be confirmed for this core at boot time.
     #[inline(never)]
     pub(crate) unsafe extern "C" fn apply_wa3<C: KernelConfig>() {
-        // SAFETY: 调用方已校验固件接口。
+        // SAFETY: The caller has validated the firmware interface.
         unsafe { C::PSCI_CONDUIT.apply_workaround(SmcccWorkaround::BranchHistory) };
     }
 }

@@ -1,6 +1,7 @@
-//! 为演示退出回调的程序登记生命周期钩子。
+//! Register a lifecycle hook for the program to demonstrate exit callbacks.
 
-/// 在使用 `qruntime` 的退出示例中登记构造和析构，生成私有的 `exit_lifecycle` 模块。
+/// Register construction and destruction callbacks in the `qruntime` exit example, generating a
+/// private `exit_lifecycle` module.
 #[macro_export]
 macro_rules! exit_lifecycle {
     () => {
@@ -48,15 +49,17 @@ macro_rules! exit_lifecycle {
                     ::qruntime::println!("CPU{cpu}: Exit callback received status {code}");
                 });
 
-                // SAFETY: 根任务的启动参数指向有效的 RootBootInfo。
+                // SAFETY: The startup parameters for the root task point to a valid RootBootInfo.
                 let info = unsafe { $crate::boot_info() };
                 if u64::from(cpu) + 1 == info.cpu_count {
-                    // SAFETY: 各核已提交退出消息，启动能力允许整机关机。
+                    // SAFETY: Each core has submitted exit messages. The capability to shut down
+                    // the entire machine is now enabled.
                     unsafe { cap::system_off(Cap::from(InitialCap::PowerControl.value())) }
                         .expect("power off QEMU");
                 }
 
-                // SAFETY: 本核的退出回调已结束，最后一个输出的核负责关机。
+                // SAFETY: The exit callback for this core has completed. The last-output core is
+                // responsible for shutdown.
                 unsafe { cap::tcb_suspend(Cap::from(InitialCap::RootTcb.value())) }
                     .expect("suspend completed root task");
                 unreachable!("the completed root task was resumed")

@@ -1,52 +1,56 @@
-//! 生成不同 MR 数量的 IPC 调用桩，供消息传输和能力调用复用。
+//! Generate IPC stubs for different MR counts, reusable for message transfer and capability calls.
 
-/// 在调用处生成一组公开的 IPC 函数。
+/// Generate a set of public IPC functions at the call site.
 ///
-/// 第一项选择 `send`、`recv` 或 `exchange`。
-/// 逗号前写函数名前缀，逗号后写 `Syscall` 枚举项。
-/// 方括号内按 `"寄存器" => 参数名: 类型` 列出固定参数。
-/// 固定参数按声明顺序进入签名，并通过 `value()` 取得写入寄存器的值。
-/// 发送的 MR 参数以 `u64` 追加在固定参数之后，依次使用 `x2`–`x5`。
+/// First choose `send`, `recv`, or `exchange`.
+/// Write the function name prefix before the comma, and the `Syscall` enum item after the comma.
+/// List fixed arguments in square brackets as `"register" => name: type`.
+/// Fixed arguments appear in the signature in declaration order. Each argument's `value()` supplies
+/// the value written to its register.
+/// Append outgoing MRs as `u64` arguments after the fixed arguments, using `x2`–`x5` in order.
 ///
-/// `send` 生成 `send0` 到 `send4`，数字表示传入的寄存器 MR 数量。
-/// 例如 `send2(dest, info, mr0, mr1)` 返回 `()`。
+/// `send` generates `send0` through `send4`. The number counts outgoing MRs passed in registers.
+/// For example, `send2(dest, info, mr0, mr1)` returns `()`.
 ///
 /// ```text
 /// define_ipc! {
 ///     send
-///     /// 发送消息。
+///     /// Send a message.
 ///     send, Send;
 ///     ["x0" => dest: Cap<AnyObject>, "x1" => info: MessageInfo]
 /// }
 /// ```
 ///
-/// `recv` 生成 `recv0` 到 `recv4`，数字表示保留的寄存器 MR 数量。
-/// 例如 `recv2(src)` 返回 `(badge, info, mr0, mr1)`。
+/// `recv` generates `recv0` through `recv4`. The number counts incoming MRs retained from
+/// registers.
+/// For example, `recv2(src)` returns `(badge, info, mr0, mr1)`.
 ///
 /// ```text
 /// define_ipc! {
 ///     recv
-///     /// 接收消息。
+///     /// Receive a message.
 ///     recv, Recv;
 ///     ["x0" => src: Cap<Waitable>]
 /// }
 /// ```
 ///
-/// `exchange` 为每对收发数量生成一个函数。前缀后的文字插在两个数字之间。
-/// 例如 `call2_1(dest, info, mr0, mr1)` 返回 `(badge, info, reply_mr0)`。
+/// `exchange` generates a function for each pair of receive and transmit counts. Text following the
+/// prefix is inserted between the two numbers.
+/// For example, `call2_1(dest, info, mr0, mr1)` returns `(badge, info, reply_mr0)`.
 ///
 /// ```text
 /// define_ipc! {
 ///     exchange
-///     /// 发送请求并接收回复。
+///     /// Send a request and receive a reply.
 ///     call _, Call;
 ///     ["x0" => dest: Cap<AnyObject>, "x1" => info: MessageInfo]
 /// }
 /// ```
 ///
-/// `exchange` 的拼接文字也可以是 `_recv_call`，例如生成 `reply2_recv_call1`。
-/// 可在固定参数列表后追加 `; full_input [#[属性]]`，
-/// 将属性加到所有传入四个 MR 的变体。声明中的文档应用到整个函数族。
+/// The concatenated string for `exchange` can also be `_recv_call`, for example generating
+/// `reply2_recv_call1`.
+/// Append `; full_input [#[attribute]]` after the fixed arguments to apply an attribute to every
+/// variant that passes all four MRs. Documentation on the declaration applies to the entire family.
 macro_rules! define_ipc {
     (send $(#[$doc:meta])* $name:ident, $op:ident; $fixed:tt) => {
         $crate::sys::define_ipc!(@counts [@send [$(#[$doc])*] $name $op $fixed]);
@@ -63,8 +67,9 @@ macro_rules! define_ipc {
         );
     };
 
-    // 收发各选一行。例如 "x2" => mr0 => out0 给出写入 x2 的参数和取回 x2 的变量。
-    // 末尾列出仍可能被内核改写的寄存器，交给 syscall! 的丢弃组。
+    // One entry per transmit or receive. For example, "x2" => mr0 => out0 specifies the parameters
+    // for writing to x2 and the variable for retrieving x2. Listed at the end are registers that
+    // may still be modified by the kernel, passed to the syscall! discard group.
     (@counts [$($context:tt)*] $($full_input:tt)?) => {
         $crate::sys::define_ipc!($($context)*; 0 [] ["x2", "x3", "x4", "x5"]);
         $crate::sys::define_ipc!($($context)*; 1 ["x2" => mr0 => out0] ["x3", "x4", "x5"]);

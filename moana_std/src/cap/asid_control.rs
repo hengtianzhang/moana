@@ -1,4 +1,4 @@
-//! ASID 池的配置。
+//! ASID pool configuration.
 
 pub use moa_uapi::AsidControl;
 use moa_uapi::{AsidControlOp, AsidPool, Cap, IpcBuffer, MessageInfo};
@@ -6,26 +6,28 @@ use moa_uapi::{AsidControlOp, AsidPool, Cap, IpcBuffer, MessageInfo};
 use super::error::{Result, decode_status};
 use crate::ipc::{call0_1, ipc_buffer};
 
-/// 给通过 `Retype` 创建的 ASID 池分配 ASID 范围。
+/// Allocate an ASID range for an ASID pool created via `Retype`.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`AsidControlOp::ConfigurePool`]。
+/// See [`AsidControlOp::ConfigurePool`].
 ///
 /// # Safety
 ///
-/// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
-/// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
-/// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
+/// Initialize the caller's TLS and IPC buffer. The TLS pointer and kernel binding must refer to the
+/// same buffer. Keep the buffer readable, writable and exclusively accessible throughout the call.
+/// Avoid conflicting references and aliasing mappings. Capability operations must not corrupt live
+/// Rust memory, references, or thread execution context.
 #[inline]
 pub unsafe fn asid_control_configure_pool(
     ctl: Cap<AsidControl>,
     pool: Cap<AsidPool>,
 ) -> Result<()> {
-    // SAFETY: IPC buffer 由调用者独占，借用在进入系统调用前结束。
+    // SAFETY: IPC buffer is exclusively owned by the caller and the borrow ends before
+    // entering the system call.
     unsafe { IpcBuffer::from_ptr(ipc_buffer()).set_cap(0, pool) };
     let info = MessageInfo::with_caps(AsidControlOp::ConfigurePool.value(), 1, 0);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0) = unsafe { call0_1(ctl.erase(), info) };
     decode_status!(info, mr0)
 }

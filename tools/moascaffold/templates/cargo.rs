@@ -1,4 +1,4 @@
-//! 从生成工程调用当前工具链的 Cargo。
+//! Invoke the current toolchain's Cargo from the generated project.
 
 use std::borrow::Borrow;
 use std::env;

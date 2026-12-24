@@ -1,22 +1,24 @@
-//! 静态 TLS 模板布局、原地初始化及只读线程寄存器访问。
+//! Static TLS template layout, in-place initialization, and read-only thread register access.
 
 use core::{ptr, slice};
 
 use crate::section;
 
 unsafe extern "C" {
-    // 绝对符号的地址数值分别表示 TLS 对齐和数据区大小。
+    // The address values of the absolute symbol respectively indicate TLS
+    // alignment and data section size.
     static __tls_align: u8;
     static __tls_mem_size: u8;
 }
 
-/// 读取当前线程的只读自定义值，对应 `UserContext.tpidrro_el0`。
+/// Read the read-only custom value for the current thread, corresponding to
+/// `UserContext.tpidrro_el0`.
 #[inline(always)]
 pub fn thread_rodata() -> u64 {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             let value: u64;
-            // SAFETY: EL0 可以读取本线程的只读寄存器。
+            // SAFETY: EL0 has read access to this thread's read-only register.
             unsafe {
                 core::arch::asm!(
                     "mrs {}, tpidrro_el0",
@@ -32,7 +34,7 @@ pub fn thread_rodata() -> u64 {
     }
 }
 
-/// TLS 区域的有效对齐与总大小。
+/// TLS region's effective alignment and total size.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TlsLayout {
     pub(crate) align: usize,
@@ -41,21 +43,24 @@ pub(crate) struct TlsLayout {
 
 impl TlsLayout {
     const fn new(memory_size: usize, align: usize) -> Self {
-        // 链接器提供的对齐至少为 16，等于 ABI 头部对齐后的占用大小。
+        // The linker provides alignment of at least 16, equal to the size of the
+        // ABI header after alignment.
         Self { align, size: align + memory_size }
     }
 
-    /// 从当前镜像的 TLS 大小和对齐计算区域布局。
+    /// Calculate the region layout from the current image's TLS size and alignment.
     pub(crate) fn current() -> Self {
         let memory_size = &raw const __tls_mem_size as usize;
         let align = &raw const __tls_align as usize;
         Self::new(memory_size, align)
     }
 
-    /// area 须满足该布局的容量和对齐要求，且独占可写，与模板分离。
-    /// 模板长度不得超过该布局的 TLS 数据区大小。
+    /// Area must satisfy the layout's capacity and alignment requirements, be exclusively writable,
+    /// and be separated from the template.
+    /// Template length must not exceed the size of the TLS data section in this layout.
     const unsafe fn init(&self, data: &[u8], area: *mut u8) -> *mut u8 {
-        // SAFETY: 调用者保证存储与模板有效、互不重叠且满足布局边界。
+        // SAFETY: The caller guarantees that the storage is valid, non-overlapping, and satisfies
+        // layout boundaries.
         unsafe {
             ptr::write_bytes(area, 0, self.align);
             let block = area.add(self.align);
@@ -66,15 +71,20 @@ impl TlsLayout {
     }
 }
 
-/// 已初始化模板及线程私有区域布局，不分配内存。
+/// Template and thread-private region layout initialized. No memory allocated.
 ///
-/// TP 指向 16 字节的 ABI 头部，TLS 数据位于按整体对齐上取整的 TP + 16。
-/// 支持高于 16 字节的 TLS 对齐；每个线程分别复制模板并清零剩余区域。
-/// 同镜像的线程使用 [`current`](Self::current) 取得模板布局。
-/// 创建者用 [`init`](Self::init) 准备存储，再配置目标线程的寄存器。
-/// 目标线程恢复前，通过 [`tcb_write_registers`](crate::cap::tcb_write_registers) 写入 TP。
-/// TLS 区域、PC、SP 和 TP 全部就绪后才能启动目标线程。
-/// 线程开始使用原生 TLS 后保持 TP 不变，调度切换只保存、恢复该线程的同一个 TP。
+/// TP points to a 16-byte ABI header. TLS data is located at the ceiling of TP + 16, aligned to a
+/// word boundary.
+/// Supports TLS alignment beyond 16 bytes. Each thread copies the template and zero-initializes the
+/// remaining region.
+/// Threads using the same image obtain the template layout via [`current`](Self::current).
+/// The creator uses [`init`](Self::init) to prepare the storage, then configures the target
+/// thread's registers.
+/// Before the target thread is restored, write TP via
+/// [`tcb_write_registers`](crate::cap::tcb_write_registers).
+/// The target thread can only be started after the TLS area, PC, SP, and TP are all ready.
+/// After a thread starts using native TLS, the TP remains unchanged. During context switch, only
+/// the same TP for that thread is saved and restored.
 #[derive(Clone, Copy, Debug)]
 pub struct TlsImage {
     data: &'static [u8],
@@ -82,47 +92,56 @@ pub struct TlsImage {
 }
 
 impl TlsImage {
-    /// 整块区域的字节数，包含 ABI 头部和对齐间隙。
+    /// Number of bytes in the entire region, including ABI header and alignment padding.
     pub const fn size(&self) -> usize {
         self.layout.size
     }
 
-    /// 区域首地址和 TP 的对齐要求。
+    /// Alignment requirements for the base address of the region and the TP.
     pub const fn align(&self) -> usize {
         self.layout.align
     }
 
-    /// 初始化指定区域并返回 TP，不修改当前线程指针，供创建者准备目标线程的 TLS。
-    /// 返回值使用调用者的虚拟地址；跨地址空间传递时，须换成目标线程的映射地址。
-    /// 创建者用返回的 TP 配置目标线程的 `TPIDR_EL0`，对应 TCB 现场的槽 35。
+    /// Initialize a specified region and return TP, without modifying the current thread pointer,
+    /// for the creator to prepare the target thread's TLS.
+    /// The return value uses the caller's virtual address. When crossing address spaces, it must be
+    /// converted to the mapping address of the target thread.
+    /// The creator uses the returned TP configuration to set the `TPIDR_EL0` for the target thread,
+    /// corresponding to slot 35 in the TCB context.
     ///
     /// # Safety
     ///
-    /// area 须按 `align()` 对齐，指向至少 `size()` 字节的独占可写区域，
-    /// 且不与模板重叠；初始化完成后区域由目标线程独占。
-    /// 目标线程停止访问 TLS 前，该区域须保持有效，不能借用创建者随后会退出的栈帧。
-    /// 初始化写入须在目标线程开始使用 TLS 前对其可见。
+    /// The area must be aligned via `align()`, pointing to a exclusive, writable region of at least
+    /// `size()` bytes that does not overlap with the template. After initialization, the region is
+    /// exclusively owned by the target thread.
+    /// The region must remain valid until the target thread stops accessing TLS and must not borrow
+    /// stack frames that the creator will subsequently exit.
+    /// Initialization writes must be visible to the target thread before it begins using TLS.
     pub const unsafe fn init(&self, area: *mut u8) -> *mut u8 {
-        // SAFETY: 调用者保证区域有效且与模板分离，链接器保证模板长度。
+        // SAFETY: The caller guarantees the region is valid and disjoint from the template, and the
+        // linker guarantees the template length.
         unsafe { self.layout.init(self.data, area) }
     }
 
-    /// 查询当前镜像的 TLS 区域大小，含 ABI 头部，不构造模板切片。
-    /// 与 [`current`](Self::current) 返回布局的 [`size`](Self::size) 相同。
-    /// 此接口用于由 `moalinker_std` 链接的 `AArch64` 裸机用户镜像。
+    /// Query the TLS region size of the current image, including ABI header, without constructing a
+    /// template slice. Has the same [`size`](Self::size) as the layout returned by
+    /// [`current`](Self::current). This interface is used by `AArch64` bare metal user images
+    /// linked with `moalinker_std`.
     pub fn current_size() -> usize {
         TlsLayout::current().size
     }
 
-    /// 从当前镜像的链接边界取得 TLS 模板布局，不初始化线程存储。
-    /// 可在首线程安装 TP 前调用，也可供创建者准备同镜像的新线程。
-    /// 模板位于 `moalinker_std` 提供的静态只读映射中，不依赖当前线程的 TP。
-    /// 此接口用于 `AArch64` 裸机用户镜像。
+    /// Fetch the TLS template layout from the link-time boundary of the current image, without
+    /// initializing thread storage. Can be called before TP installation in the first thread, or
+    /// provided to creators for preparing new threads with the same image. The template is located
+    /// in a static read-only mapping provided by `moalinker_std` and does not depend on the current
+    /// thread's TP. This interface is used by `AArch64` bare metal user images.
     pub fn current() -> Self {
         let layout = TlsLayout::current();
         let start = section::tdata_start();
         let data_len = section::tdata_end() - start;
-        // SAFETY: 两个链接符号给出已映射的只读模板范围，且模板完全位于 TLS 数据区内。
+        // SAFETY: Two linkage symbols provide the mapped read-only template range, and the template
+        // is entirely within the TLS data region.
         let data = unsafe { slice::from_raw_parts(start as *const u8, data_len) };
         Self { data, layout }
     }
@@ -148,7 +167,8 @@ mod tests {
         let mut second = Area([0x5a; usize::SZ_256]);
         let first_ptr = first.0.as_mut_ptr();
         let second_ptr = second.0.as_mut_ptr();
-        // SAFETY: 两块区域均独立、对齐、容量充足，且不与模板重叠。
+        // SAFETY: Both regions are independent, aligned, sufficiently sized, and do not overlap
+        // with the template.
         unsafe {
             assert_eq!(layout.init(&template, first_ptr), first_ptr);
             assert_eq!(layout.init(&template, second_ptr), second_ptr);

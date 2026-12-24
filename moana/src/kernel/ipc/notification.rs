@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Notification 信号合并、接收与绑定 SC 的借还。
+//! Merge notification signals, wake receivers and lend or reclaim scheduling contexts.
 
 use core::ptr;
 
@@ -8,7 +8,8 @@ use crate::object::{Notification, Tcb, ThreadState};
 
 impl KernelState {
     pub(crate) unsafe fn send_signal(&mut self, notification: *mut Notification, badge: u64) {
-        // SAFETY: notification 及其线程链接有效，调用方已经验证发送能力。
+        // SAFETY: Notifications and their thread links are valid, and the caller has
+        // verified the send capability.
         unsafe {
             if (*notification).pending {
                 (*notification).badge |= badge;
@@ -47,7 +48,8 @@ impl KernelState {
         notification: *mut Notification,
         blocking: bool,
     ) {
-        // SAFETY: 接收能力和绑定归属已验证，通知及其队列由本核独占。
+        // SAFETY: Capability and binding ownership are verified, and notification along with its
+        // queue are exclusive to this core.
         unsafe {
             if (*notification).pending {
                 self.take_signal(receiver, notification);
@@ -66,7 +68,8 @@ impl KernelState {
         receiver: *mut Tcb,
         notification: *mut Notification,
     ) {
-        // SAFETY: 调用方保证通知已有信号，接收者和通知均有效。
+        // SAFETY: The caller guarantees that the notification signal is already present, and both
+        // the receiver and the notification are valid.
         unsafe {
             (*receiver).frame.user.x[0] = (*notification).badge;
             (*notification).pending = false;
@@ -79,7 +82,8 @@ impl KernelState {
         receiver: *mut Tcb,
         notification: *mut Notification,
     ) {
-        // SAFETY: 通知与其可选 SC 绑定有效，线程链接由本核独占。
+        // SAFETY: Notification is valid with its optional SC binding, and thread linkage is
+        // exclusive to this core.
         unsafe {
             let sc = (*notification).sc;
             if (*receiver).sc.is_null()
@@ -94,7 +98,8 @@ impl KernelState {
     }
 
     pub(super) unsafe fn return_notification_sc(&mut self, thread: *mut Tcb) {
-        // SAFETY: 线程及其 SC 由本核独占，不访问不存在的绑定。
+        // SAFETY: The thread and its SC are exclusively owned by this core and do not access
+        // nonexistent bindings.
         unsafe {
             let sc = (*thread).sc;
             if !sc.is_null() && !(*sc).notification.is_null() && (*(*sc).notification).sc == sc {
@@ -118,7 +123,8 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         let mut notification = Notification::new();
         let mut threads: [Tcb; 3] = array::from_fn(|_| Tcb::new());
-        // SAFETY: 本测试独占通知和等待线程，直至最后一个等待者出队。
+        // SAFETY: This test has exclusive access to notification and waiting threads until the last
+        // waiter is dequeued.
         unsafe {
             for thread in &mut threads {
                 kernel.receive_signal(thread, &raw mut notification, true);

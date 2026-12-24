@@ -1,4 +1,4 @@
-//! 通过公开宏验证判别值、常量求值和宏卫生性。
+//! Verify discriminant values, constant evaluation, and macro hygiene via public macros.
 
 use moa_types::repr_enum;
 
@@ -9,25 +9,25 @@ mod constants {
 use constants::VALUE as value;
 
 repr_enum! {
-    /// 覆盖有符号边界和稀疏判别值。
+    /// Cover signed boundary and sparse discriminant values.
     enum Signed: i8 {
-        /// 最小值。
+        /// Minimum.
         Minimum = -128,
-        /// 负值。
+        /// Negative.
         Negative = -1,
-        /// 最大值。
+        /// Maximum.
         Maximum = 127,
     }
 }
 
 repr_enum! {
-    /// 覆盖完整的无符号寄存器字。
+    /// Cover the entire unsigned register word.
     enum Unsigned: u64 {
-        /// 零。
+        /// Zero.
         Zero = 0,
-        /// 最高位为一。
+        /// Most significant bit is set.
         HighBit = 0x8000_0000_0000_0000,
-        /// 最大值。
+        /// Maximum.
         Maximum = 0xffff_ffff_ffff_ffff,
     }
 }
@@ -87,7 +87,7 @@ fn from_panics_for_an_undeclared_unsigned_discriminant() {
 #[test]
 fn positive_steps_cross_zero_and_reject_gaps() {
     repr_enum! {
-        /// 按固定步长跨越零。
+        /// Step across zero with fixed step size.
         enum Increasing: i8, start = -3, step = 2 {
             First,
             Second,
@@ -119,7 +119,7 @@ fn positive_steps_cross_zero_and_reject_gaps() {
 #[test]
 fn negative_steps_work_with_unsigned_representations() {
     repr_enum! {
-        /// 无符号数按步长递减到零。
+        /// Unsigned numbers decremented by step size to zero.
         enum Decreasing: u8, start = 9, step = -3 {
             First,
             Second,
@@ -146,7 +146,7 @@ fn negative_steps_work_with_unsigned_representations() {
 #[test]
 fn automatic_numbering_reaches_representation_limits() {
     repr_enum! {
-        /// 递增到无符号上限。
+        /// Increment to unsigned upper limit.
         enum UnsignedMaximum: u128,
         start = 0xffff_ffff_ffff_ffff_ffff_ffff_ffff_fffe, step = 1 {
             First,
@@ -155,7 +155,7 @@ fn automatic_numbering_reaches_representation_limits() {
     }
 
     repr_enum! {
-        /// 递减到有符号下限。
+        /// Decrement to signed lower bound.
         enum SignedMinimum: i128,
         start = -0x7fff_ffff_ffff_ffff_ffff_ffff_ffff_ffff, step = -1 {
             First,
@@ -164,7 +164,7 @@ fn automatic_numbering_reaches_representation_limits() {
     }
 
     repr_enum! {
-        /// 递增到有符号上限。
+        /// Increment to signed upper limit.
         enum SignedMaximum: i8, start = 126, step = 1 {
             First,
             Last,
@@ -172,7 +172,7 @@ fn automatic_numbering_reaches_representation_limits() {
     }
 
     repr_enum! {
-        /// 单个变体无需计算下一个编号。
+        /// A single variant does not need to compute the next number.
         enum Single: u8, start = 255, step = 1 {
             Only,
         }
@@ -200,7 +200,8 @@ fn automatic_numbering_reaches_representation_limits() {
 
 #[test]
 fn automatic_numbering_ignores_the_callers_assert_macro() {
-    // 调用方的同名宏故意反转条件，内部步长检查必须使用 core 的断言。
+    // The caller's named macro intentionally inverts the condition. Internal step length checking
+    // must use core's assertions.
     macro_rules! assert {
         ($condition:expr, $message:literal) => {
             ::core::assert!(!$condition, $message);
@@ -237,15 +238,15 @@ fn forwarding_macros_preserve_public_method_names() {
     macro_rules! declaration {
         ($name:ident, $stepped:ident) => {
             repr_enum! {
-                /// 经外层宏转发的声明。
+                /// Declarations forwarded via outer macro.
                 enum $name: u8 {
-                    /// 唯一变体。
+                    /// The only variant.
                     Item = 3,
                 }
             }
 
             repr_enum! {
-                /// 经外层宏转发的自动编号声明。
+                /// Automatically numbered declarations forwarded via outer macro.
                 enum $stepped: i64, start = -1, step = -1 {
                     First,
                     Last,

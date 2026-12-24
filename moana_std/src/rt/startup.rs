@@ -1,4 +1,4 @@
-//! 初始化 TLS，依次执行构造、用户入口、析构和退出处理。
+//! Initialize TLS, executing construction, user entry, destruction, and exit handling in sequence.
 
 use super::termination::ExitCode;
 use crate::boot;
@@ -10,8 +10,9 @@ unsafe extern "Rust" {
     fn __moana_user_exit(code: i32) -> !;
 }
 
-/// 供入口汇编计算初始 SP 下方的 TLS 基址，不读取初始 TP。
-/// 按镜像对齐向下取整后，该地址也满足 SP 的 16 字节对齐要求。
+/// Compute the TLS base address below the initial SP in entry assembly, without reading the initial
+/// TP. After rounding down to image alignment, the address also satisfies the SP's 16-byte
+/// alignment requirement.
 #[doc(hidden)]
 #[inline(always)]
 pub extern "C" fn __tls_base(sp: usize) -> usize {
@@ -19,36 +20,44 @@ pub extern "C" fn __tls_base(sp: usize) -> usize {
     moa_align::align_down(sp - layout.size, layout.align)
 }
 
-/// 为入口汇编初始化首线程的 TLS，返回待安装的 TP。
-/// 本函数只初始化内存，不修改当前线程指针，也不访问线程局部变量。
+/// Initialize the TLS for the first thread in entry assembly, returning the TP to be installed.
+/// This function only initializes memory, does not modify the current thread pointer, and does not
+/// access thread-local variables.
 ///
 /// # Safety
 ///
-/// area 须为 [`__tls_base`] 返回的地址，入口汇编须已将 SP 调整到此处。
-/// 初始 SP 下方须有足够的可写空间，容纳 TLS 区域、对齐填充与运行时栈帧。
-/// 区域须与执行栈、模板分离，并在线程停止访问 TLS 前保持有效。
+/// The area must be at the address returned by [`__tls_base`], and the entry assembly must have
+/// adjusted SP to this location.
+/// Sufficient writable space must be available below the initial SP to accommodate the TLS region,
+/// alignment padding, and runtime stack frame.
+/// The region must be separate from the execution stack and template, and must remain valid until
+/// the thread stops accessing TLS.
 #[doc(hidden)]
 #[inline(always)]
 pub unsafe extern "C" fn __prepare_tls(area: usize) -> *mut u8 {
     let image = TlsImage::current();
-    // SAFETY: 调用者保证入口汇编预留了完整区域，且与执行栈、模板不重叠。
+    // SAFETY: The caller guarantees that the entry assembly reserves a complete region that does
+    // not overlap with the execution stack or template.
     unsafe { image.init(area as *mut u8) }
 }
 
 type ArrayFn = unsafe extern "C" fn();
 
 unsafe extern "C" {
-    // 两个表的末端都是排他边界，空表的起止地址相等。
+    // Both tables have exclusive boundaries at the ends. The start and end addresses of
+    // an empty table are equal.
     static __init_array_start: ArrayFn;
     static __init_array_end: ArrayFn;
     static __fini_array_start: ArrayFn;
     static __fini_array_end: ArrayFn;
 }
 
-/// 正序执行构造表，或逆序执行析构表。
+/// Execute the construction table in forward order, or the destruction table in reverse order.
 ///
 /// # Safety
-/// 镜像和 TLS 须已就绪；执行析构表时，用户入口须已正常返回。
+///
+/// Image and TLS must be ready. Upon execution of the destructor table, the user entry point must
+/// have returned normally.
 #[inline(always)]
 unsafe fn run_array<const REVERSE: bool>() {
     let (mut start, mut end) = if REVERSE {
@@ -57,7 +66,8 @@ unsafe fn run_array<const REVERSE: bool>() {
         (&raw const __init_array_start, &raw const __init_array_end)
     };
     while start < end {
-        // SAFETY: 非空区间的两个游标均在表内或排他末端，取出的表项有效且可调用。
+        // SAFETY: Both cursors in a non-empty interval are within the table or at exclusive ends.
+        // The retrieved table entry is valid and callable.
         unsafe {
             let slot = if REVERSE {
                 end = end.sub(1);
@@ -72,27 +82,34 @@ unsafe fn run_array<const REVERSE: bool>() {
     }
 }
 
-/// TLS 安装后运行构造、用户入口、析构与退出处理。
-/// 每个程序实例只进入一次，普通线程不重复执行全局构造与析构。
+/// Run construction, user entry, destruction, and exit handlers after TLS is installed. Each
+/// program instance enters once. Ordinary threads do not re-execute global
+/// constructors and destructors.
 ///
 /// # Safety
 ///
-/// 入口汇编须已安装本线程的完整 TLS，启动状态须满足 [`main`](macro@crate::main) 的契约。
-/// 从进入本函数起，线程须保持 TP 不变。
+/// The entry assembly must have installed the full TLS for this thread, and the startup state must
+/// satisfy the contract of [`main`](macro@crate::main).
+/// From entry into this function, the thread must maintain TP unchanged.
 #[doc(hidden)]
 pub unsafe extern "C" fn __start(argument: usize) -> ! {
     boot::set_bootarg(argument);
-    // SAFETY: 构造表已由链接器排好序，镜像和 TLS 已就绪。
+    // SAFETY: The construction table has been sorted by the linker, and
+    // the image and TLS are ready.
     unsafe { run_array::<false>() };
-    // SAFETY: main 宏生成了正确签名的入口包装，运行时初始化已完成。
+    // SAFETY: The main macro generates a correctly signed entry wrapper, and runtime
+    // initialization is complete.
     let code = unsafe { __moana_user_main() }.value();
-    // SAFETY: 用户入口已正常返回，镜像中的析构表和 TLS 仍有效。
+    // SAFETY: User entry returned normally. The destructor table and TLS
+    // within the image remain valid.
     unsafe { run_array::<true>() };
-    // SAFETY: 退出宏导出的强符号或下方默认弱符号均遵循此 ABI，且不返回。
+    // SAFETY: Strong symbols exported by the macro or default weak symbols below follow this ABI
+    // and do not return.
     unsafe { __moana_user_exit(code) }
 }
 
-/// 默认退出时携带退出码进入 panic；用户镜像可通过 exit 属性宏在链接时替换。
+/// The default exit handler panics with the exit code. A user image can override it at link time
+/// with the exit attribute macro.
 #[linkage = "weak"]
 #[unsafe(export_name = "__moana_user_exit")]
 fn default_exit(code: i32) -> ! {

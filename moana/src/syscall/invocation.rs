@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 对象调用的慢路径描述；消息字仍保留在线程现场中。
+//! Description of the slow path for object calls. The message word remains in the thread context.
 
 use core::{ptr, result};
 
@@ -28,7 +28,8 @@ impl Invocation {
         thread: *mut Tcb,
         slot: *mut CapabilitySlot,
     ) -> result::Result<Self, (u64, LookupError)> {
-        // SAFETY: 分发入口保活调用线程及服务槽，用户消息经可读 Frame 能力访问。
+        // SAFETY: Dispatch keeps the calling thread and service slot alive. User messages are
+        // accessed via a readable Frame capability.
         unsafe {
             let info = MessageInfo::from((*thread).frame.user.x[1]);
             let requested = arch::word_to_usize(info.nr_mrs());
@@ -59,13 +60,16 @@ impl Invocation {
     }
 
     /// # Safety
-    /// 线程的 `CSpace` 和 IPC buffer 须有效，槽数须在消息头限制内。
+    ///
+    /// The thread's `CSpace` and IPC buffer must be valid, and the slot count must be within the
+    /// limit specified in the message header.
     pub(super) unsafe fn resolve_caps<C: KernelConfig>(
         thread: *mut Tcb,
         buffer: *mut IpcBuffer,
         slots: &mut [*mut CapabilitySlot],
     ) -> result::Result<(), (u64, LookupError)> {
-        // SAFETY: 调用方保活槽表和 IPC buffer，并校验了附带能力数量。
+        // SAFETY: The caller keeps the slot table and IPC buffer alive and has checked the extra
+        // capability count.
         unsafe {
             let cspace = CSpaceLookup::<C>::new((*thread).cap(TcbSlot::CSpace));
             for (index, dest) in slots.iter_mut().enumerate() {
@@ -89,15 +93,16 @@ impl Invocation {
         if self.length() < words || self.extra_count() < caps {
             Err(InvocationError::new(ErrorCode::TruncatedMessage))
         } else {
-            // 一次校验覆盖后续读取的消息字及附带能力。
+            // One check covers all subsequent reads of message words and extra capabilities.
             arch::speculation_barrier();
             Ok(())
         }
     }
 
-    /// 非空寄存器传输要求调用线程已绑定具备相应权限的缓冲区。
+    /// Non-empty register transfer requirements call for the calling thread to be bound to a buffer
+    /// with the appropriate privileges.
     pub(crate) unsafe fn register_buffer(&self, write: bool) -> Result<*mut IpcBuffer> {
-        // SAFETY: 调用方保活发起对象调用的线程。
+        // SAFETY: The caller keeps the thread invoking the object method alive.
         let buffer = unsafe { (*self.thread).ipc_buffer(write) };
         if buffer.is_null() {
             Err(InvocationError::new(ErrorCode::TruncatedMessage))
@@ -107,7 +112,8 @@ impl Invocation {
     }
 
     pub(crate) unsafe fn word(&self, index: usize) -> u64 {
-        // SAFETY: 调用方先用 require 验证消息长度，线程及后备 Frame 由内核保活。
+        // SAFETY: The caller checked the message length with require. The kernel keeps the thread
+        // and backing Frame alive.
         unsafe {
             if index < 4 {
                 (*self.thread).frame.user.x[index + 2]
@@ -118,16 +124,17 @@ impl Invocation {
     }
 
     pub(crate) unsafe fn cap(&self, index: usize) -> &RawCap {
-        // SAFETY: 调用方先用 require 验证能力数量，附带槽已完成 CSpace 查找。
+        // SAFETY: The caller first uses require to verify capability count, with slot lookup
+        // completed in CSpace.
         unsafe { &(*self.extra[index]).cap }
     }
 
-    /// 按指定类型借用附带能力。
+    /// Borrow with specified type carries a capability.
     pub(crate) unsafe fn typed_cap<const KIND: CapabilityKind>(
         &self,
         index: usize,
     ) -> Result<&Cap<KIND>> {
-        // SAFETY: 调用方已验证附带能力数量。
+        // SAFETY: The caller has verified the number of attached capabilities.
         let cap = unsafe { self.cap(index) };
         Cap::checked_from(cap)
             .ok_or_else(|| InvocationError::argument(ErrorCode::InvalidCapability, index as u64))

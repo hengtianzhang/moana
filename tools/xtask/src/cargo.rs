@@ -1,13 +1,14 @@
-//! 下游 Cargo 命令的创建。
+//! Creation of downstream Cargo commands.
 
 use std::env;
 use std::process::Command;
 
-/// 创建一条调用当前工具链 Cargo 的命令。
+/// Create a command that invokes the current toolchain's Cargo.
 ///
-/// 优先使用环境变量 `CARGO`（由 Cargo 启动时注入），否则使用编译本 crate 的 Cargo。
-/// 由 `cargo run` 启动的工具会继承上层包的身份变量（`CARGO_PKG_*` 等），这里一并清除，
-/// 避免下游构建因启动方式不同而失效重编。
+/// Prefer the environment variable `CARGO` (injected when Cargo is launched), otherwise use the
+/// Cargo used to compile this crate. The tool started by `cargo run` inherits environment variables
+/// from the upper-level package (e.g., `CARGO_PKG_*`), so we clear them here to prevent downstream
+/// builds from failing due to different startup methods.
 pub(crate) fn command() -> Command {
     let program = env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into());
     let mut command = Command::new(program);
@@ -19,7 +20,7 @@ pub(crate) fn command() -> Command {
     command
 }
 
-/// 是否为 Cargo 为“当前包”注入的身份变量。
+/// Whether Cargo injects identity variables for the "current package".
 fn is_package_identity(key: &str) -> bool {
     key.starts_with("CARGO_PKG_")
         || key.starts_with("CARGO_MANIFEST_")

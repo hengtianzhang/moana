@@ -1,9 +1,10 @@
-//! 生成链接脚本收集的启动包输入节。
+//! Generate the startup package input sections collected by the linker script.
 
-/// 把构建产出的内核包和应用包链接进加载器。
+/// Link the built kernel image and application image into the loader.
 ///
-/// 第一个路径指向 CPIO `newc` 内核包，第二个路径指向应用包。
-/// 路径表达式由 `include_bytes!` 解析。每个加载器镜像至多调用一次。
+/// The first path points to the CPIO `newc` kernel package, the second path points to the
+/// application package.
+/// Path expressions are parsed by `include_bytes!`. Each loader invokes it at most once.
 ///
 /// ```text
 /// moana_ldr::embed_boot_packages!(

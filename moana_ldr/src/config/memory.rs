@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 加载器页表的编译期布局计算和校验。
+//! Compile-time layout calculation and validation of the loader's page table.
 
 use moa_align::{align_up, is_aligned};
 use moa_boot::{PAGE_SIZE, PT_ENTRIES, PUD_SIZE};
@@ -9,17 +9,18 @@ use super::loader::LoaderConfig;
 use crate::drivers;
 use crate::mmap::{contiguous_end, count_pud_tables};
 
-/// 启动资源区配置。
+/// Startup resource zone configuration.
 #[derive(Debug)]
 pub struct BootResourceRam {
-    /// 按页对齐的物理 RAM 区间，须与私有 RAM、共享 RAM 和设备区间互不重叠。
+    /// Aligned physical RAM regions must not overlap with private RAM,
+    /// shared RAM, or device regions.
     pub ram: PhysRange,
-    /// 剩余完整页归属的逻辑核号。
+    /// Logical core number for the remaining complete page.
     pub remaining_cpu: usize,
 }
 
 impl BootResourceRam {
-    /// 板型未配置启动资源区。
+    /// Boot resource area not configured for board type.
     pub const NONE: Self = Self { ram: PhysRange::new(0, 0), remaining_cpu: 0 };
 }
 
@@ -72,7 +73,8 @@ impl LoaderLayout {
     }
 }
 
-/// 校验各区间并返回最高物理末端。检查 MMIO 时排除板型 RAM。
+/// Validate each interval and return the highest physical endpoint. When checking
+/// MMIO, exclude board-type RAM.
 const fn checked_end(
     mut ranges: &[PhysRange],
     physical_base: u64,
@@ -94,7 +96,8 @@ const fn checked_end(
     end
 }
 
-/// 校验 RAM 和设备区间的归属，返回页表分配区归属核的逻辑编号。
+/// Validate RAM and device region ownership, return the logical index of the page table allocation
+/// region owned by the core.
 const fn validate_assignments<C: LoaderConfig>() -> usize {
     let board_ram = C::LOADER_RAM;
     let shared_ram = C::SHARED_RAM;

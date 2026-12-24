@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 建立根任务的页表并枚举初始映射。
+//! Set up the page table for the root task and enumerate initial mappings.
 
 use moa_boot::{BootInfo, PAGE_SIZE, PGD_SIZE, PT_ENTRIES, SegmentFlags};
 use moa_uapi::{CapRights, PhysAddr, VmAttributes};
@@ -17,16 +17,20 @@ pub(crate) struct RootPages {
 }
 
 impl RootPages {
-    /// 按起始虚拟地址遍历根表以下的页表和 Frame，同地址的父表先于子表。
+    /// Traverse page tables and frames below the page table root starting from the virtual address,
+    /// with parent tables preceding child tables at the same address.
     ///
     /// # Safety
-    /// 内核 RAM 窗口须覆盖所有页表页，遍历期间根任务页表须保持有效且不变。
+    ///
+    /// The kernel RAM window must cover all page table pages, and during traversal, the root task
+    /// page table must remain valid and unchanged.
     #[moa_sec_macros::init]
     pub(crate) unsafe fn visit_mappings<C: KernelConfig>(
         &self,
         mut visit: impl FnMut(PhysAddr, u64, u32),
     ) {
-        // SAFETY: 根表来自已完成的建表，调用者保证其页表可经 RAM 窗口读取。
+        // SAFETY: The root table comes from a completed table setup. The caller guarantees that the
+        // page table can be read through the RAM window.
         unsafe { visit_user_table::<C>(self.pgd, 0, PGD_SIZE.ilog2(), &mut visit) }
     }
 }
@@ -38,7 +42,8 @@ unsafe fn visit_user_table<C: KernelConfig>(
     bits: u32,
     visit: &mut impl FnMut(PhysAddr, u64, u32),
 ) {
-    // SAFETY: 表页已初始化并由启动代码独占，下一级地址来自建表时写入的描述符。
+    // SAFETY: The page table has been initialized and is exclusively held by the boot code. The
+    // next-level address comes from the descriptor written during table creation.
     unsafe {
         let entries = arch::phys_to_virt::<C>(table) as *const u64;
         for index in 0..PT_ENTRIES {
@@ -60,10 +65,13 @@ unsafe fn visit_user_table<C: KernelConfig>(
     }
 }
 
-/// 建立根任务页表，分别映射用户栈与 IPC buffer 后备页。
+/// Set up the root task's page table. Map the user stack and the page backing
+/// the IPC buffer separately.
 ///
 /// # Safety
-/// 内核 RAM 窗口覆盖本核私有 RAM，所有镜像和在用页表都已预留。
+///
+/// The kernel RAM window covers this core's private RAM. All image and in-use
+/// page tables are reserved.
 #[moa_sec_macros::init]
 pub(crate) unsafe fn init_root_vspace<C: KernelConfig>(
     memblock: &mut Memblock,
@@ -82,12 +90,14 @@ pub(crate) unsafe fn init_root_vspace<C: KernelConfig>(
     let root = &boot.root_task;
     let mut segments =
         [(&root.text, TEXT), (&root.rodata, RODATA), (&root.data, DATA), (&root.bss, DATA)];
-    // SAFETY: 本次启动分配均只使用已由 RAM 窗口映射的空闲物理页。
+    // SAFETY: All allocations during this boot use only physically idle pages already
+    // mapped into the RAM window.
     let pgd = unsafe { alloc_table::<C>(memblock)? };
     let mut tables = PageTables::<C>::new(pgd, memblock);
-    // 从零页之后选取第一张空闲虚拟页作为 IPC buffer。
+    // Select the first available virtual page after the zero page as an IPC buffer.
     let mut ipc_address = PAGE_SIZE;
-    // 段表固定四项，直接排序使代码随根任务建表一并回收。
+    // Page table has four fixed entries. Sort directly to allow code to be collected along with the
+    // root task's table creation.
     for index in 1..segments.len() {
         let mut slot = index;
         while slot > 0 && segments[slot - 1].0.vaddr > segments[slot].0.vaddr {
@@ -105,7 +115,8 @@ pub(crate) unsafe fn init_root_vspace<C: KernelConfig>(
     if ipc_address >= root.stack.base {
         return Err(MemBlockError::NoMemory);
     }
-    // SAFETY: IPC 页由本核独占，映射给用户前清零。
+    // SAFETY: IPC pages are exclusively owned by this core and are zeroed before
+    // being mapped to userspace.
     let ipc_page = unsafe { alloc_table::<C>(tables.memblock)? };
     tables.user_page(ipc_address, ipc_page, DATA)?;
     let stack =
@@ -113,12 +124,13 @@ pub(crate) unsafe fn init_root_vspace<C: KernelConfig>(
     let mut va = root.stack.base;
     let last_page = root.stack.top - PAGE_SIZE;
     while va < last_page {
-        // SAFETY: 新的栈页清零后仅映射给本核根任务。
+        // SAFETY: After zeroing the new stack page, it is mapped only to this core's root task.
         let pa = unsafe { alloc_table::<C>(tables.memblock)? };
         tables.user_page(va, pa, stack)?;
         va += PAGE_SIZE;
     }
-    // SAFETY: 最高页来自本核独占分配，启动信息发布前保持清零。
+    // SAFETY: The highest page is exclusively allocated by this core and remains zeroed before
+    // startup information is published.
     let stack_page = unsafe { alloc_table::<C>(tables.memblock)? };
     tables.user_page(last_page, stack_page, DATA)?;
     Ok(RootPages { pgd, stack_page, ipc_page, ipc_address })

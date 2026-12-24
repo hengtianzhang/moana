@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 内核 `AArch64` 阶段一地址翻译的页表描述符。
+//! Kernel `AArch64` stage-1 address translation page table descriptors.
 
 use moa_boot::{
     DESC_AF, DESC_BLOCK, DESC_DEVICE_NGNRE, DESC_INNER_SHAREABLE, DESC_NORMAL, DESC_NORMAL_NC,
@@ -9,17 +9,17 @@ use moa_types::newtype;
 use moa_uapi::{CapRights, VmAttributes};
 
 newtype! {
-    /// `AArch64` 阶段一页表中的一个 64 位描述符。
+    /// A 64-bit descriptor in the stage-1 page table of `AArch64`.
     pub(crate) struct Descriptor(u64);
 }
 
 impl Descriptor {
-    /// EL1 可读、可写、可执行的内核镜像块。
+    /// EL1 kernel image block that is readable, writable, and executable.
     pub(crate) const KERNEL_BLOCK: Self =
         Self::from(DESC_BLOCK | DESC_AF | DESC_INNER_SHAREABLE | DESC_NORMAL | DESC_UXN);
-    /// EL1 可读写的 RAM 线性映射块。
+    /// EL1 readable and writable RAM linear mapping region.
     pub(crate) const RAM_BLOCK: Self = Self::from(Self::KERNEL_BLOCK.value() | DESC_PXN);
-    /// EL1 可读写的设备块。
+    /// EL1 readable and writable device blocks.
     pub(crate) const DEVICE_BLOCK: Self =
         Self::from(DESC_BLOCK | DESC_AF | DESC_DEVICE_NGNRE | DESC_PXN | DESC_UXN);
 
@@ -36,7 +36,7 @@ impl Descriptor {
         Self::from((self.value() & !Self::OUTPUT_MASK) | physical)
     }
 
-    /// 构造用户页或块。Device 与 Normal Non-cacheable 使用不同的 MAIR 槽。
+    /// Construct user pages or blocks. Device and Normal Non-cacheable use different MAIR slots.
     pub(crate) const fn user(
         physical: u64,
         bits: u32,

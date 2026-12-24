@@ -1,7 +1,7 @@
-//! 演示配置两个调度域的循环表，并切换到指定表项。
+//! Rotate between two scheduling domains and switch to a selected schedule entry.
 //!
-//! 通过工作线程留下的计数器读数确认它在自己的窗口内运行。
-//! 启动配置须向本核提供至少两个调度域。
+//! Check the worker's counter to verify that it runs in its assigned window. Configure at least two
+//! domains on this core.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -23,13 +23,14 @@ static VISITED: AtomicU64 = AtomicU64::new(0);
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根任务独占本示例建立的对象。
+        // SAFETY: The root task owns all objects used here exclusively.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 工作线程使用独占栈，跨域记录通过原子字发布。
+    // SAFETY: Worker threads use exclusive stacks, and cross-domain record publication is
+    // performed via atomic word.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         assert!(setup.info.domain_count >= 2, "sched_domains requires two boot domains");
@@ -40,7 +41,8 @@ unsafe fn demonstrate() {
         setup.bind_timeslice(thread);
         setup.bind_fp(thread);
         cap::domain_set(control, thread, 1).expect("move worker to domain 1");
-        // 工作线程先进入域 1 的就绪队列，此时仍在运行域 0。
+        // The worker thread first enters the ready queue of domain 1, at which point it is still
+        // running in domain 0.
         cap::tcb_resume(thread).expect("enqueue worker in domain 1");
         assert_eq!(VISITED.load(Ordering::Acquire), 0);
 
@@ -62,7 +64,8 @@ unsafe fn demonstrate() {
         check_window(before, after);
 
         qruntime::println!("  Worker ran in the first domain 1 window. Wait for the next window");
-        // 回到域 0 后发出新标记，等域 1 的下一窗口再观察。
+        // After returning to domain 0, issue a new mark and wait for domain
+        // 1's next window to observe.
         let between = counter();
         REQUESTED.store(2, Ordering::Release);
         while VISITED.load(Ordering::Acquire) < 2 {

@@ -16,25 +16,29 @@ const CPUS: &[Cpu] = &[
     Cpu { mpidr_affinity: 0x101, core_group: 1 },
 ];
 
-/// Rockchip RK3399 的六核配置。
-/// CPU 拓扑、缓存行、GICv3、PSCI 通道、定时器及 PMU 中断参考 [Linux 设备树]。
-/// 系统计数器频率参考 [TF-A 平台定义]。
-/// Cortex-A72 默认使用本地 BHB 清理循环。若本核无 CSV2，
-/// 固件须提供 SMCCC `ARCH_WORKAROUND_1` 或报告本核不受 Spectre-v2 影响。
-/// 缺少 WA1 时可以使用同时缓解 Spectre-v2 和 BHB 的 `ARCH_WORKAROUND_3`。
-/// A72 的固件须通过 SMCCC 报告 Spectre-v4 已受保护，或提供 `ARCH_WORKAROUND_2`。
-/// Cortex-A53 r0p3 及更新修订依赖固件在复位时应用 855873 规避。
-/// [TF-A RK3399 构建配置]默认启用该规避。
+/// Six-core configuration for the Rockchip RK3399.
+/// See the [Linux device tree] for CPU topology, cache lines, `GICv3`, the PSCI conduit and timer
+/// and PMU interrupts.
+/// See the [TF-A platform definitions] for the system counter frequency.
+/// The Cortex-A72 defaults to using a local BHB cleanup loop. If this core lacks CSV2, firmware
+/// must provide `SMCCC` `ARCH_WORKAROUND_1` or indicate that this core is not affected by
+/// Spectre-v2.
+/// Without WA1, `ARCH_WORKAROUND_3` can be used to simultaneously mitigate Spectre-v2 and BHB.
+/// The firmware for A72 must report Spectre-v4 protected via `SMCCC`, or provide
+/// `ARCH_WORKAROUND_2`.
+/// Cortex-A53 r0p3 and later revisions require firmware with patch 855873 applied at reset.
+/// The [TF-A RK3399 build configuration] enables this workaround by default.
 ///
-/// [RK3399 的 GIC 集成]向非安全 EL1 暴露了安全寄存器视图。
-/// 加载器按 Linux 的方式探测 Group 0 权限，有权限时尝试切到单安全状态。
-/// 保持双安全状态时，使用非安全 Group 1 交付中断。
-/// 通用初始化会重设中断分组，固件须允许加载器接管常规中断。
+/// The [RK3399 GIC integration] exposes the secure register view to non-secure EL1. The loader
+/// probes Group 0 privileges in the Linux fashion, and attempts to switch to a single secure state
+/// if privileges are granted. When maintaining dual-secure state, use non-secure Group 1 to deliver
+/// interrupts. The generic initialization resets the interrupt groups. Firmware must allow the
+/// loader to take over regular interrupts.
 ///
-/// [Linux 设备树]: https://github.com/torvalds/linux/blob/v7.0/arch/arm64/boot/dts/rockchip/rk3399-base.dtsi
-/// [RK3399 的 GIC 集成]: https://github.com/torvalds/linux/blob/v7.0/drivers/irqchip/irq-gic-v3.c#L168-L190
-/// [TF-A 平台定义]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/plat/rockchip/rk3399/rk3399_def.h
-/// [TF-A RK3399 构建配置]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/plat/rockchip/rk3399/platform.mk
+/// [Linux device tree]: https://github.com/torvalds/linux/blob/v7.0/arch/arm64/boot/dts/rockchip/rk3399-base.dtsi
+/// [RK3399 GIC integration]: https://github.com/torvalds/linux/blob/v7.0/drivers/irqchip/irq-gic-v3.c#L168-L190
+/// [TF-A platform definitions]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/plat/rockchip/rk3399/rk3399_def.h
+/// [TF-A RK3399 build configuration]: https://github.com/ARM-software/arm-trusted-firmware/blob/master/plat/rockchip/rk3399/platform.mk
 pub(crate) const RK3399: TargetSpec = TargetSpec {
     name: "rk3399",
     build: AARCH64,
@@ -45,7 +49,7 @@ pub(crate) const RK3399: TargetSpec = TargetSpec {
         translation_mode: TranslationMode::Standard,
         counter_frequency_hz: 24_000_000,
         psci_conduit: PsciConduit::Smc,
-        // 非一致 DMA 采用 Linux arm64 的保守分配对齐。
+        // Use the conservative Linux arm64 allocation alignment for non-coherent DMA.
         dma_cache_alignment_bytes: Some(u32::SZ_128),
     },
     irqchip: IrqchipConfig::GicV3(GicV3Config::new(
@@ -72,7 +76,7 @@ pub(crate) const RK3399: TargetSpec = TargetSpec {
                 Capability::Sha2,
                 Capability::Crc32,
                 Capability::Pmuv3,
-                // 保守覆盖仍受 843419 和 835769 影响的修订。
+                // The conservative coverage is still affected by revisions 843419 and 835769.
                 Capability::Erratum843419,
                 Capability::ErratumA53835769,
                 Capability::MitigationV1,

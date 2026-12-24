@@ -1,22 +1,23 @@
-//! 加载器的缓存维护。
+//! Cache maintenance for the loader.
 
 use moa_uapi::PhysRange;
 
 use crate::config::LoaderConfig;
 
-/// 将新写入的可执行内存清理到一致点，供其他核取指。
+/// Evict newly written executable memory to a consistent point for
+/// out-of-order fetch by other cores.
 pub(crate) fn clean_kernel_code<C: LoaderConfig>(range: &PhysRange) {
     clean_to_poc::<C>(range);
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 等待缓存清理在内共享域完成。
+            // SAFETY: Wait for cache cleanup in the same shareability domain to complete.
             unsafe { core::arch::asm!("dsb ish", options(nostack, preserves_flags)) };
         },
         _ => unreachable!(),
     }
 }
 
-/// 将加载器初始化的硬件表写回一致点。
+/// Write back the hardware table initialized by the loader to a consistent point.
 pub(crate) fn clean_device_tables<C: LoaderConfig>(range: &PhysRange) {
     clean_to_poc::<C>(range);
     moa_barrier::system_complete();
@@ -32,7 +33,7 @@ fn clean_to_poc<C: LoaderConfig>(range: &PhysRange) {
             let step = u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES);
             let mut line = align_down(range.start.value(), step);
             while line < range.end.value() {
-                // SAFETY: 调用方提供恒等映射的普通内存范围。
+                // SAFETY: The caller provides a regular memory range with an identity mapping.
                 unsafe {
                     asm!("dc cvac, {line}", line = in(reg) line, options(nostack, preserves_flags));
                 };

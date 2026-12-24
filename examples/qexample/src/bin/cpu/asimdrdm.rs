@@ -1,4 +1,4 @@
-//! 演示 `SQRDMLAH` 的定点舍入、倍乘累加和饱和。
+//! Use `SQRDMLAH` for saturating, rounding, doubling multiply-add on fixed-point values.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -10,7 +10,7 @@ use qsupport::boot_info;
 fn main() {
     qruntime::print_in_cpu_order(|| {
         let cpu = qruntime::cpuid();
-        // SAFETY: 根任务入口接收内核交付的启动块。
+        // SAFETY: Root task entry receives the kernel-delivered boot block.
         if !unsafe { boot_info() }.has_hwcap(HwCap::Asimdrdm) {
             qruntime::println!("CPU{cpu}: ASIMDRDM is unavailable");
             return;
@@ -19,7 +19,7 @@ fn main() {
         let accumulators = [1000, -1000, 30_000, 7];
         let left = [16_384, -16_384, 16_384, 1];
         let right = [16_384; 4];
-        // SAFETY: 本核已通告 ASIMDRDM，根任务已绑定 FP 上下文。
+        // SAFETY: This core advertises ASIMDRDM and the root task has a bound FP context.
         let result = unsafe { multiply_accumulate(accumulators, left, right) };
         assert_eq!(result, [9192, -9192, i16::MAX, 8]);
         qruntime::println!("CPU{cpu}: SQRDMLAH result {result:?}");
@@ -33,7 +33,8 @@ unsafe fn multiply_accumulate(
 ) -> [i16; 4] {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
-            // SAFETY: 调用者已核验 ASIMDRDM，三个指针各覆盖一个四元素数组。
+            // SAFETY: The caller has verified ASIMDRDM. Each of the three pointers covers a
+            // four-element array.
             unsafe {
                 core::arch::asm!(
                     ".arch_extension rdm",

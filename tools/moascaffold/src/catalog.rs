@@ -1,4 +1,4 @@
-//! 读取示例入口及其模块说明。
+//! Read the example entry point and module documentation.
 
 use std::io::{self, Error};
 
@@ -15,13 +15,13 @@ pub(crate) fn read(assets: &Assets<'_>) -> io::Result<Vec<ExampleGroup>> {
         .and_then(Value::as_array)
         .ok_or_else(|| Error::other("missing example binaries"))?;
     let mut categories = [
-        ("startup", "启动与运行时", Vec::new()),
-        ("cpu", "CPU 能力", Vec::new()),
-        ("memory", "能力空间与虚拟内存", Vec::new()),
-        ("threads", "线程与调度", Vec::new()),
-        ("ipc", "IPC 与通知", Vec::new()),
-        ("exceptions", "故障、调试与中断", Vec::new()),
-        ("power", "电源管理", Vec::new()),
+        ("startup", "Startup and runtime", Vec::new()),
+        ("cpu", "CPU capabilities", Vec::new()),
+        ("memory", "Capability spaces and virtual memory", Vec::new()),
+        ("threads", "Threads and scheduling", Vec::new()),
+        ("ipc", "IPC and notifications", Vec::new()),
+        ("exceptions", "Faults, debugging and interrupts", Vec::new()),
+        ("power", "Power management", Vec::new()),
     ];
     for bin in bins {
         let name = bin

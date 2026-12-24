@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 调度域分配和域时间窗口设置。
+//! Scheduling domain allocation and domain time window configuration.
 
 use moa_time::{Tick, TimeNs};
 use moa_uapi::{DomainControlOp, ErrorCode};
@@ -20,7 +20,7 @@ impl KernelState {
         let operation = DomainControlOp::try_from(request.label)
             .ok_or_else(|| InvocationError::new(ErrorCode::IllegalOperation))?;
         let domain_count = self.sched.domains.entries.len() as u64;
-        // SAFETY: 方法参数和对象种类在状态提交前完整验证。
+        // SAFETY: Method parameters and object types are fully validated before state submission.
         unsafe {
             match operation {
                 DomainControlOp::Set => {

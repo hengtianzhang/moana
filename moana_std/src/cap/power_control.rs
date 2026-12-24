@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 基于能力的本核及整机电源管理。
+//! Capability-based power management for this core and the system as a whole.
 
 use moa_uapi::{Cap, MessageInfo};
 pub use moa_uapi::{CpuState, PowerControl, PowerControlOp};
@@ -7,12 +7,12 @@ pub use moa_uapi::{CpuState, PowerControl, PowerControlOp};
 use super::error::{Error, Result, decode_status};
 use crate::ipc::{call0_0, call1_1};
 
-/// 本核请求的挂起深度。
+/// This core's suspend depth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuspendMode {
-    /// 保留本核现场并等待唤醒中断。
+    /// Preserve this core's context and wait for a wakeup interrupt.
     Light,
-    /// 其余核下线后请求板型定义的深睡。
+    /// Enter the board's deep sleep state once all other cores are offline.
     Deep,
 }
 
@@ -22,19 +22,23 @@ unsafe fn command(cap: Cap<PowerControl>, op: PowerControlOp) -> Result<()> {
     decode_status!(reply)
 }
 
-/// 挂起本核，遇到待处理中断或唤醒后返回。
-/// 浅睡需要 `WRITE` 权限。深睡需要 `GRANT` 权限，其他核须已下线。
-/// 已送达的绑定通知可以使本次调用提前成功返回，通知仍可领取。
+/// Suspend this core until an interrupt is pending or the core wakes up.
+///
+/// Light sleep requires `WRITE`. Deep sleep requires `GRANT` and all other cores offline. A pending
+/// bound notification can make this call succeed immediately. The caller can still
+/// collect the notification.
 ///
 /// # Errors
 ///
-/// 有就绪任务、无法保证调度截止点或深睡时仍有其他核在线，可返回 [`Error::ResourceBusy`]。
-/// 权限不足、板型未配置该模式或固件拒绝挂起时返回 [`Error::IllegalOperation`]。
+/// Returns [`Error::ResourceBusy`] if a task is ready, a scheduling deadline is at risk or another
+/// core is online when requesting deep sleep. Returns [`Error::IllegalOperation`] if the caller
+/// lacks permission, the board has no such state or firmware rejects the request.
 ///
 /// # Safety
 ///
-/// 能力槽须持有相应权限。调用者须准备好唤醒源。
-/// 深睡前须确保其余核下线、停发并排空 MSI，恢复后再启用 MSI。
+/// Provide a capability with the required rights and arrange a wake source. Before deep sleep, take
+/// the other cores offline, stop MSI generation and drain outstanding MSIs.
+/// Re-enable MSI after resume.
 pub unsafe fn suspend(cap: Cap<PowerControl>, mode: SuspendMode) -> Result<()> {
     let op = match mode {
         SuspendMode::Light => PowerControlOp::SuspendLight,
@@ -43,30 +47,34 @@ pub unsafe fn suspend(cap: Cap<PowerControl>, mode: SuspendMode) -> Result<()> {
     unsafe { command(cap, op) }
 }
 
-/// 以 `WRITE` 权限下线本核。其他核通过 [`online`] 将其重新上线，调用线程恢复后返回。
+/// Take this core offline with `WRITE` permission. Another core brings it back via [`online`]. This
+/// call returns when the calling thread resumes.
 ///
 /// # Errors
 ///
-/// 有待处理工作或查询时其余核均未在线时，返回 [`Error::ResourceBusy`]。
-/// 权限不足或固件拒绝下线时返回 [`Error::IllegalOperation`]。
+/// Returns [`Error::ResourceBusy`] if work is pending or if no other core is online at the time of
+/// the check. Returns [`Error::IllegalOperation`] when privileges are insufficient or
+/// firmware denies shutdown.
 ///
 /// # Safety
 ///
-/// 能力须允许本核下线。调用者须停止发往本核的设备中断和核间工作，并排空在途 MSI。
+/// The capability must permit taking this core offline. Stop device interrupts and inter-core work
+/// directed at this core and drain all in-flight MSIs.
 pub unsafe fn offline(cap: Cap<PowerControl>) -> Result<()> {
     unsafe { command(cap, PowerControlOp::Offline) }
 }
 
-/// 按逻辑核号读取处理器的 PSCI 电源状态。挂起中的核仍可报告 [`CpuState::Online`]。
+/// Read the processor's PSCI power state by logical core ID. Logical cores in suspend state may
+/// still report [`CpuState::Online`].
 ///
 /// # Errors
 ///
-/// 核号越界时返回参数序号为 0 的 [`Error::InvalidArgument`]。
-/// 权限不足或固件查询失败时返回 [`Error::IllegalOperation`]。
+/// Returns [`Error::InvalidArgument`] with parameter index 0 if the logical CPU ID is out of range.
+/// Returns [`Error::IllegalOperation`] when permission is insufficient or firmware query fails.
 ///
 /// # Safety
 ///
-/// 能力槽须持有 `READ` 权限。
+/// The capability slot must hold `READ` permission.
 pub unsafe fn cpu_state(cap: Cap<PowerControl>, cpu: u64) -> Result<CpuState> {
     let info = MessageInfo::new(PowerControlOp::CpuState.value(), 1);
     let (_, reply, state) = unsafe { call1_1(cap.erase(), info, cpu) };
@@ -76,46 +84,52 @@ pub unsafe fn cpu_state(cap: Cap<PowerControl>, cpu: u64) -> Result<CpuState> {
     })
 }
 
-/// 按逻辑核号请求上线。成功返回表示固件已接受请求。
-/// 需要等待应用恢复时，由目标应用在 [`offline`] 返回后通知发起者。
+/// Request that a core come online by logical core ID. Success means the firmware accepted the
+/// request. For confirmation that user code has resumed, have the target notify the caller after
+/// [`offline`] returns.
 ///
 /// # Errors
 ///
-/// 目标核已在线或正在上电时返回 [`Error::ResourceBusy`]。
-/// 核号越界时返回 [`Error::InvalidArgument`]。
-/// 权限不足或固件无法启动目标核时返回 [`Error::IllegalOperation`]。
+/// Returns [`Error::ResourceBusy`] when the target core is online or being powered on. Returns
+/// [`Error::InvalidArgument`] if the logical CPU ID is out of range. Returns
+/// [`Error::IllegalOperation`] when permissions are insufficient or the firmware
+/// cannot start the target core.
 ///
 /// # Safety
 ///
-/// 能力槽须持有 `GRANT` 权限，目标核须已完成本轮下线。
+/// The capability slot must grant `GRANT` permission. The target core must have finished going
+/// offline in this cycle.
 pub unsafe fn online(cap: Cap<PowerControl>, cpu: u64) -> Result<()> {
     let info = MessageInfo::new(PowerControlOp::Online.value(), 1);
     let (_, reply, word) = unsafe { call1_1(cap.erase(), info, cpu) };
     decode_status!(reply, word)
 }
 
-/// 请求关闭整机，成功时不返回。
+/// Request a system shutdown. This call never returns on success.
 ///
 /// # Errors
 ///
-/// 权限不足或固件未执行关机时返回 [`Error::IllegalOperation`]。
+/// Returns [`Error::IllegalOperation`] if permission is missing or firmware fails to shut down.
 ///
 /// # Safety
 ///
-/// 能力槽须持有 `GRANT_REPLY` 权限，调用者须已完成所有核和设备的关机准备。
+/// The capability must grant `GRANT_REPLY`, and the caller must have completed shutdown preparation
+/// for all cores and devices.
 pub unsafe fn system_off(cap: Cap<PowerControl>) -> Result<()> {
     unsafe { command(cap, PowerControlOp::SystemOff) }
 }
 
-/// 请求冷复位整机，成功时不返回。
+/// Request a cold reset of the entire system. This call never returns on success.
 ///
 /// # Errors
 ///
-/// 权限不足或固件未执行复位时返回 [`Error::IllegalOperation`]。
+/// Returns [`Error::IllegalOperation`] when permissions are insufficient or firmware
+/// does not perform a reset.
 ///
 /// # Safety
 ///
-/// 能力槽须持有 `GRANT_REPLY` 权限，调用者须已完成所有核和设备的复位准备。
+/// The capability must grant `GRANT_REPLY`, and the caller must have completed all core and device
+/// reset preparations.
 pub unsafe fn system_reset(cap: Cap<PowerControl>) -> Result<()> {
     unsafe { command(cap, PowerControlOp::SystemReset) }
 }

@@ -1,4 +1,4 @@
-//! `PCIe` 根总线枚举、内存 BAR 和 MSI 配置。
+//! `PCIe` root complex enumeration, memory BAR, and MSI configuration.
 
 use moana_std::boot::{BootMemoryKind, InitialCap};
 use moana_std::cap::{self, Cap, CapRights, Notification, ObjectType, Untyped, VmAttributes};
@@ -20,7 +20,7 @@ struct Bar {
 impl Bar {
     unsafe fn size(&self, config: usize) -> u64 {
         let low = config + self.offset;
-        // SAFETY: 调用方已关闭设备的内存和 DMA 访问。
+        // SAFETY: The caller has disabled memory and DMA access to the device.
         unsafe {
             writel(low, u32::MAX);
             if self.high.is_some() {
@@ -40,21 +40,24 @@ impl Bar {
     }
 }
 
-/// `PCIe` 根总线的 ECAM 映射。
+/// ECAM mapping for the `PCIe` root bus.
 #[derive(Debug)]
 pub struct PciRoot {
     config: usize,
 }
 
 impl PciRoot {
-    /// 映射根总线的 ECAM。
+    /// Map the ECAM of the root bus.
     /// # Panics
-    /// ECAM 未获授或无法映射时触发。
+    ///
+    /// Triggers when ECAM is not granted or cannot be mapped.
     /// # Safety
-    /// 调用者独占所授 ECAM、目标虚拟地址、启动槽和 IPC buffer。
+    ///
+    /// Caller exclusively owns the assigned ECAM, target virtual address,
+    /// launch slot, and IPC buffer.
     pub unsafe fn map(setup: &mut Setup, ecam: u64, address: usize) -> Self {
         let source = device_untyped(setup, ecam);
-        // SAFETY: 调用者独占此设备窗口与虚拟地址。
+        // SAFETY: The caller exclusively owns this device window and virtual address.
         unsafe {
             let slot = setup.retype(source, ObjectType::Page2M, 0, 1);
             setup.map(
@@ -68,20 +71,21 @@ impl PciRoot {
         Self { config: address }
     }
 
-    /// 枚举根总线上存在的功能。
+    /// Enumerate features present on the root bus.
     /// # Safety
-    /// ECAM 映射须在迭代期间保持有效。
+    ///
+    /// ECAM mappings must remain valid during iteration.
     pub unsafe fn functions(&self) -> impl Iterator<Item = PciFunction> + '_ {
         (0..=u8::MAX).filter_map(|requester| {
             let config = self.config + usize::from(requester) * FUNCTION_BYTES;
-            // SAFETY: 此范围完全位于已映射的根总线 ECAM 页中。
+            // SAFETY: This range is entirely within the already-mapped root bus ECAM page.
             let identity = unsafe { readl(config) };
             (identity & 0xffff != 0xffff).then_some(PciFunction { config, requester, identity })
         })
     }
 }
 
-/// 已枚举的 `PCIe` 功能。
+/// Enumerated `PCIe` functions.
 #[derive(Debug)]
 pub struct PciFunction {
     config: usize,
@@ -90,25 +94,28 @@ pub struct PciFunction {
 }
 
 impl PciFunction {
-    /// 根总线的 Requester ID。
+    /// Requester ID of the root bus.
     pub const fn requester(&self) -> u8 {
         self.requester
     }
 
-    /// 配置空间中的 Device ID 和 Vendor ID。
+    /// Device ID and Vendor ID in the configuration space.
     pub const fn identity(&self) -> u32 {
         self.identity
     }
 
-    /// 分配内存 BAR，并映射首个寄存器页。
+    /// Allocate memory BAR and map the first register page.
     /// # Panics
-    /// BAR 不可用、资源不足或无法映射时触发。
+    ///
+    /// Triggered when BAR is unavailable, resources are insufficient, or mapping fails.
     /// # Safety
-    /// 设备须处于空闲状态。调用者独占设备、PCI 内存窗口和目标虚拟地址。
+    ///
+    /// The device must be in an idle state. The caller holds exclusive access to the device, PCI
+    /// memory window, and target virtual address.
     pub unsafe fn map_bar(&self, setup: &mut Setup, aperture: u64, index: u8, address: usize) {
         assert!(index < 6);
         let offset = 0x10 + usize::from(index) * size_of::<u32>();
-        // SAFETY: 设备空闲，调用者持有配置空间和 PCI 内存窗口。
+        // SAFETY: Device idle, caller holds the configuration space and PCI memory window.
         unsafe {
             let command = readw(self.config + 4);
             writew(self.config + 4, command & !0x6);
@@ -147,14 +154,18 @@ impl PciFunction {
         }
     }
 
-    /// 配置单向量 MSI。
+    /// Configure unidirectional MSI.
     /// # Panics
-    /// MSI 能力缺失或消息地址超出设备支持的位宽时触发。
+    ///
+    /// Triggered when MSI capability is missing or the message address exceeds the device's
+    /// supported bit width.
     /// # Safety
-    /// 调用者须独占空闲设备，并绑定对应中断。
+    ///
+    /// The caller must exclusively hold an idle device and bind the corresponding interrupt.
     pub unsafe fn enable_msi(&self, address: u64, data: u16) {
         assert_eq!(address & 3, 0, "MSI address must be aligned");
-        // SAFETY: 调用者独占配置空间，已绑定消息对应的 IRQ。
+        // SAFETY: Caller exclusively owns the configuration space and has bound the IRQ
+        // corresponding to the message.
         unsafe {
             let base = self.capability(MSI);
             let control = readw(base + 2) & !0x71;
@@ -180,7 +191,8 @@ impl PciFunction {
     }
 
     unsafe fn capability(&self, id: u8) -> usize {
-        // SAFETY: 配置页有效，检查传统能力链表中每一项的偏移。
+        // SAFETY: Configuration page is valid. Check the offset of each entry in the traditional
+        // capability linked list.
         unsafe {
             assert_ne!(readw(self.config + 6) & (1 << 4), 0, "PCI capability list missing");
             let mut offset = readb(self.config + 0x34);
@@ -208,13 +220,15 @@ fn device_untyped(setup: &Setup, start: u64) -> Cap<Untyped> {
     Cap::from(region.slot)
 }
 
-/// 绑定本核的 LPI 到带 badge 的通知。
+/// Bind the LPI for this core to a notification with badge.
 /// # Panics
-/// 本核未获分配该 LPI 或能力操作失败时触发。
+///
+/// This core triggers a failure when the LPI or capability operation is not assigned.
 /// # Safety
-/// 调用者须独占启动槽和 IPC buffer。
+///
+/// The caller must exclusively own the startup slot and IPC buffer.
 pub unsafe fn bind_lpi(setup: &mut Setup, intid: u32, badge: u64) -> Cap<Notification> {
-    // SAFETY: 调用者独占能力、缓冲区和绑定状态。
+    // SAFETY: Caller owns the capability, buffer, and binding state.
     unsafe {
         let handler = setup.object(ObjectType::IrqHandler, 0);
         let notification = setup.object(ObjectType::Notification, 0);

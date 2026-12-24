@@ -1,50 +1,60 @@
-//! newtype 包装类型与整数判别值枚举的声明宏。
+//! Macro declarations for newtype wrapper types and integer discriminant enum values.
 //!
-//! [`repr_enum!`] 生成带 `#[repr]` 的枚举，以及 `COUNT`、`ALL`、`try_from`、`from` 和 `value`，
-//! 用于 ABI 编号和操作码等类型，支持逐项赋值或按固定步长自动编号。
-//! 判别值、转换和枚举列表由同一份声明生成。
-//! [`newtype!`] 生成透明包装类型及构造和读取方法，用于为原始值提供语义类型。
+//! [`repr_enum!`] generates enums with `#[repr]`, along with `COUNT`, `ALL`, `try_from`, `from`,
+//! and `value` methods, suitable for ABI numbering and opcode types, supporting either per-item
+//! assignment or automatically incremented numbering at fixed intervals.
+//! Discriminant values, conversions, and enum list are generated from the same declaration.
+//! [`newtype!`] generates transparent wrapper types along with construction and reading methods,
+//! providing semantic typing for raw values.
 
 #![no_std]
-// 声明宏为参数名提供完全卫生的绑定，避免解析成调用方的同名常量。
+// Declares a macro to provide hygienic parameter names, avoiding parsing into the
+// caller's named constants.
 #![feature(decl_macro)]
 
 #[doc(hidden)]
 pub use core::option::Option as __Option;
 
-// 只传递绑定标识符，解析与生成由各声明宏完成。
+// Pass only the bound identifier. Parsing and generation are handled by the
+// respective declaration macros.
 #[doc(hidden)]
 pub macro __with_binding($callback:path, [$($args:tt)*]) {
     $callback!($($args)* [value]);
 }
 
-/// 定义带整数判别值的 `#[repr]` 枚举，生成与底层整数之间的转换。
+/// Define a `#[repr]` enum with an integer discriminant, generating conversions between the enum
+/// and the underlying integer.
 ///
-/// 不指定步进时，语法为 `$vis enum Name: repr { Variant = literal, ... }`，
-/// 每个变体都必须显式赋值。自动编号时使用以下形式，变体只写名称：
+/// When step is not specified, the syntax is `$vis enum Name: repr { Variant = literal, ... }`, and
+/// each variant must be explicitly assigned. For auto-numbering, use the following form, where
+/// variants are only given names:
 ///
-/// - `enum Name: repr, start = 0, step = 2 { A, B, C, }`：依次编号为 `0`、`2`、`4`。
-/// - `enum Name: repr, start = -1, step = -1 { A, B, C, }`：依次编号为 `-1`、`-2`、`-3`。
+/// - `enum Name: repr, start = 0, step = 2 { A, B, C, }` assigns `0`, `2` and `4` in order.
+/// - `enum Name: repr, start = -1, step = -1 { A, B, C, }` assigns `-1`, `-2` and `-3` in order.
 ///
-/// `start` 和 `step` 必须同时指定；负步长也适用于无符号底层类型。
-/// 起始值和步长幅度须能用底层类型表示，步长不能为零，编号溢出在编译期报错。
-/// 自动编号按声明顺序生成，不允许为其中个别变体重新赋值。
+/// `start` and `step` must both be specified. Negative step lengths are also supported for unsigned
+/// underlying types. The initial value and step magnitude must be representable by the underlying
+/// type. The step must not be zero. Index overflow is reported at compile time. Auto-numbering is
+/// generated in declaration order and reassignment of individual variants is not allowed.
 ///
-/// 两种写法均生成以下内容：
+/// Both formulations generate the following content:
 ///
-/// - 枚举：附加 `#[repr(repr)]` 和 `Clone`、`Copy`、`Debug`、`PartialEq`、`Eq`、`Hash`，
-///   调用方可以通过属性追加其他派生。
-/// - `COUNT` 为已声明的变体数量，编号范围由各枚举声明决定。
-/// - `ALL`：按声明顺序列出全部变体。
-/// - `try_from`：解码已声明的判别值，未知值返回 `None`。
-/// - `from`：从判别值构造枚举，未知值触发 panic。
-/// - `value`：返回变体的判别值。
+/// - Enum: adds `#[repr(repr)]` and `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq`, `Hash`. Callers
+///   can append additional derivations via attributes.
+/// - `COUNT` is the number of declared variants, with index ranges determined by the respective
+///   enum declarations.
+/// - `ALL`: List all variants in declaration order.
+/// - `try_from`: Decodes the declared discriminant value. Returns `None` for unknown values.
+/// - `from`: Constructs an enum from a discriminant value. A panic is triggered for unknown values.
+/// - `value`: Returns the discriminant value of the variant.
 ///
-/// 三个方法均为安全的 `const fn`，可以在常量上下文调用。
+/// All three methods are safe `const fn` and can be called in constant context.
 ///
-/// 手写判别值、起始值和步长必须是整数字面量，可以带负号，重复值由编译器拒绝。
-/// 至少声明一个变体，每个变体后须带逗号。宏内不支持条件编译属性，
-/// 如需条件编译整个声明，应把条件放在宏调用或外围模块上。
+/// Manual discriminants, start values, and step sizes must be integer literals, possibly negative,
+/// and duplicate values are rejected by the compiler.
+/// At least one variant must be declared, each followed by a comma. The macro does not support
+/// conditional compilation attributes. For conditional compilation of a declaration, place the
+/// condition in the macro invocation or at the outer module level.
 #[macro_export]
 macro_rules! repr_enum {
     (@count $($variant:ident)+) => {
@@ -53,8 +63,9 @@ macro_rules! repr_enum {
     (@one $variant:ident) => { 1 };
     (@constructors $vis:vis $try_constructor:ident, $constructor:ident, $repr:ident;
      [$($variant:ident)+] [$binding:ident]) => {
-        /// 解码已声明的判别值；未知值返回 `None`。
-        // 由编译器决定是否内联，避免在每个调用点强制展开较大的匹配表。
+        /// Decode the declared discriminant value. Return `None` for unknown values.
+        // Inline decision is left to the compiler, avoiding forced expansion of large lookup tables
+        // at every call site.
         #[inline]
         $vis const fn $try_constructor($binding: $repr) -> $crate::__Option<Self> {
             use $crate::__Option;
@@ -65,11 +76,11 @@ macro_rules! repr_enum {
             }
         }
 
-        /// 从判别值构造枚举。
+        /// Construct an enumeration from a discriminant value.
         ///
         /// # Panics
         ///
-        /// 输入不是任何已声明的判别值时触发 panic。
+        /// Panics when input is not any of the declared discriminant values.
         #[inline]
         $vis const fn $constructor($binding: $repr) -> Self {
             use $crate::__Option;
@@ -133,17 +144,18 @@ macro_rules! repr_enum {
         }
 
         impl $name {
-            /// 已声明的变体数量。
+            /// Number of declared variants.
             $vis const COUNT: usize = $crate::repr_enum!(@count $($variant)+);
 
-            /// 按声明顺序列出全部变体。
+            /// List all variants in declaration order.
             $vis const ALL: [Self; Self::COUNT] = [$(Self::$variant,)+];
 
-            // 方法名在进入完全卫生的内部宏前捕获，保留调用方可见的名字。
+            // The method name is captured before entering the hygienic internal macro, preserving
+            // the name visible to the caller.
             $crate::__with_binding!($crate::repr_enum,
                 [@constructors $vis try_from, from, $repr; [$($variant)+]]);
 
-            /// 返回变体的判别值。
+            /// Returns the discriminant value of the variant.
             #[inline(always)]
             $vis const fn value(self) -> $repr {
                 self as $repr
@@ -152,17 +164,19 @@ macro_rules! repr_enum {
     };
 }
 
-/// 定义透明 newtype 包装类型，生成常用派生及常量构造、读取方法。
+/// Define a transparent newtype wrapper type, generating common derivations and constant
+/// constructors, as well as read methods.
 ///
-/// 语法为 `$vis struct Name(Inner);`。类型附加 `#[repr(transparent)]`，
-/// 以及 `Clone`、`Copy`、`Debug`、`PartialEq`、`Eq`、`Hash`、`PartialOrd`、`Ord` 派生。
-/// 直接声明生成 `from`，保留传入的原始值。
-/// 整数可使用 `$vis struct Name(Inner), range = Min..=Max;` 声明取值范围。
-/// 此写法生成 `try_from`，越界时返回 `None`。
-/// 构造函数和 `value` 均为安全的 `const fn`，可见性与类型相同。
+/// Syntax is `$vis struct Name(Inner);`. Type annotated with `#[repr(transparent)]`, and derives
+/// for `Clone`, `Copy`, `Debug`, `PartialEq`, `Eq`, `Hash`, `PartialOrd`, `Ord`.
+/// Directly declare generation `from`, preserve the original value passed in.
+/// Integers can be declared with a value range using `$vis struct Name(Inner), range = Min..=Max;`.
+/// This approach generates a `try_from`, returning `None` on overflow.
+/// The constructor and `value` are both safe `const fn`s with the same visibility and type.
 ///
-/// 调用方可以给类型追加属性。宏内不支持条件编译属性，
-/// 如需条件编译整个声明，应把条件放在宏调用或外围模块上。
+/// The caller can add attributes to a type. The macro does not support conditional compilation
+/// attributes. To achieve conditional compilation, place the condition in the macro invocation or
+/// in the outer module.
 #[macro_export]
 macro_rules! newtype {
     (
@@ -175,11 +189,12 @@ macro_rules! newtype {
         $vis struct $name($inner);
 
         impl $name {
-            // 构造函数名在进入卫生绑定前捕获，使调用方可以访问。
+            // The constructor name is captured before entering hygiene binding,
+            // allowing the caller to access it.
             $crate::__with_binding!($crate::newtype,
                 [@constructor $vis, $inner, from, try_from $(, $min, $max)?;]);
 
-            /// 获取原始值。
+            /// Get the raw value.
             #[inline(always)]
             $vis const fn value(self) -> $inner {
                 self.0
@@ -187,7 +202,7 @@ macro_rules! newtype {
         }
     };
     (@constructor $vis:vis, $inner:ty, $from:ident, $try_from:ident; [$value:ident]) => {
-        /// 从原始值构造，不校验内容。
+        /// Construct from raw value, without content validation.
         #[inline(always)]
         $vis const fn $from($value: $inner) -> Self {
             Self($value)
@@ -197,7 +212,7 @@ macro_rules! newtype {
         @constructor $vis:vis, $inner:ty, $from:ident, $try_from:ident,
         $min:literal, $max:literal; [$value:ident]
     ) => {
-        /// 构造范围内的值，越界时返回 `None`。
+        /// Construct a value within the range. Return `None` on overflow.
         #[inline(always)]
         $vis const fn $try_from($value: $inner) -> $crate::__Option<Self> {
             use $crate::__Option;

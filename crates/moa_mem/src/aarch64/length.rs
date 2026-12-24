@@ -1,7 +1,6 @@
 // strlen - calculate the length of a string
 //
-// Copyright (c) 2013, Arm Limited.
-// SPDX-License-Identifier: MIT
+// Copyright (c) 2013, Arm Limited. SPDX-License-Identifier: MIT
 //
 // Source: https://github.com/ARM-software/optimized-routines/blob/98e4d6a5c13c8e54/string/aarch64/strlen.S
 
@@ -17,7 +16,8 @@ core::arch::global_asm!(
 .global strlen
 .type strlen, %function
 strlen:
-    // x0 是源地址和返回长度，x1 是扫描游标，x2 和 x3 保存读出的字。
+    // x0 is the source address and return length, x1 is the scan cursor, x2
+    // and x3 hold the read word.
     and x4, x0, MIN_PAGE_SIZE - 1
     mov x8, STRLEN_REP8_01
     cmp x4, MIN_PAGE_SIZE - 16
@@ -49,7 +49,8 @@ strlen:
 .L_strlen_main_loop_entry:
     bic x1, x0, 15
     sub x1, x1, 16
-    // 快速 NUL 检测每轮扫描 32 字节，非 ASCII 字节由精确检测处理。
+    // Fast NUL detection scans 32 bytes per iteration, with non-ASCII bytes
+    // handled by precise detection.
 .L_strlen_main_loop:
     ldp x2, x3, [x1, 32]!
 .L_strlen_page_cross_entry:
@@ -74,7 +75,7 @@ strlen:
     ccmp x5, 0, 0, eq
     beq .L_strlen_nonascii_loop
 
-    // 结合两个字的检测结果，定位内存中的第一个 NUL。
+    // Combine the results for both words to locate the first NUL in memory.
 .L_strlen_tail:
 .if !{little_endian}
 
@@ -94,7 +95,7 @@ strlen:
     add x0, x0, x4, lsr 3
     ret
 
-    // 精确检测使用 (x - 0x01…) & ~(x | 0x7f…)。
+    // Precisely detect usage of (x - 0x01…) & ~(x | 0x7f…).
 .L_strlen_nonascii_loop:
     ldp x2, x3, [x1, 16]!
     sub x4, x2, x8
@@ -116,7 +117,8 @@ strlen:
     beq .L_strlen_nonascii_loop
     b .L_strlen_tail
 
-    // 先读当前页内的对齐块，屏蔽指针之前的字节。
+    // First read the aligned blocks within the current page, masking out the
+    // bytes before the pointer.
 .L_strlen_page_cross:
     bic x1, x0, 15
     ldp x2, x3, [x1]

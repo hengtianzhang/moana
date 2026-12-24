@@ -1,4 +1,4 @@
-//! 根据目标构建计划生成加载器和内核配置。
+//! Generate a loader and kernel configuration based on the target build plan.
 
 use std::fmt::Write as _;
 use std::io::{self, Error};
@@ -66,7 +66,7 @@ impl Board {
         let mut spec = qemu.target;
         let cpus = &spec.cpus[..qemu.cpus.default];
         spec.cpus = cpus;
-        // QEMU 的 CPU 索引、CPU_MAP 下标和 GICR 表项按相同顺序排列。
+        // The CPU index, CPU_MAP index, and GICR table entry are ordered identically.
         if let IrqchipConfig::GicV3(config) = &spec.irqchip {
             let ranges = config.redistributors().get(..cpus.len()).ok_or_else(|| {
                 Error::other("GICv3 redistributor table must cover every QEMU CPU")
@@ -165,7 +165,8 @@ impl Board {
         let (ram_base, ram_end) = self.layout.ram();
         let cpu_count = self.spec.cpus.len() as u64;
         let shared = if examples {
-            // 大页区从整 GiB 边界开始，前面保留私有 RAM 和其他共享区。
+            // The huge page region starts from an integer GiB boundary, with private RAM and other
+            // shared regions reserved beforehand.
             let (large_start, large_end, console_end) = if ram_end >= ram_base + u64::SZ_2G {
                 let end = align_down(ram_end, u64::SZ_1G);
                 let start = end - u64::SZ_1G;
@@ -174,7 +175,8 @@ impl Board {
                 (ram_end, ram_end, ram_end)
             };
             let console_start = console_end - u64::SZ_4K - cpu_count * u64::SZ_16K;
-            // 每段之间留一页，保持内核交付的共享 Untyped 区间独立。
+            // Leave one page between sections, ensuring the kernel's delivered shared untyped
+            // region remains isolated.
             let scratch_end = console_start - u64::SZ_4K;
             [
                 (scratch_end - u64::SZ_64K, scratch_end),
@@ -275,7 +277,7 @@ fn write_its(source: &mut String, pcie: &PcieMsi) {
 fn boot_imports(runtime: &str, gic: u8) -> String {
     let range = if gic == 3 || runtime == "moana_ldr" { ", PhysRange" } else { "" };
     format!(
-        "// 板型的启动参数。内核和加载器使用相同的中断控制器配置。\n\nuse {runtime}::config::{{BootConfig, CpuCap, GicV{gic}Config, IrqchipConfig, PhysAddr{range}, PsciConduit}};\n"
+        "// Board boot parameters. The kernel and loader share the interrupt controller configuration.\n\nuse {runtime}::config::{{BootConfig, CpuCap, GicV{gic}Config, IrqchipConfig, PhysAddr{range}, PsciConduit}};\n"
     )
 }
 

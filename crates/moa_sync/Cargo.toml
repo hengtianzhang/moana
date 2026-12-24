@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "共用初始化与序列计数基础类型"
+description = "Shared initialization and sequence counter primitives"
 
 [dependencies]
 moa_barrier.workspace = true

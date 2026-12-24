@@ -1,6 +1,6 @@
-//! 演示 `AArch64` 的 `PMULL` 指令，将两个 64 位多项式相乘得到 128 位结果。
+//! Check the 128-bit carryless product of two 64-bit polynomials.
 //!
-//! 从启动信息查询 `HwCap::Pmull`，再执行无进位乘法并校验乘积。
+//! Check `HwCap::Pmull` before executing `PMULL`.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -12,7 +12,8 @@ use qsupport::boot_info;
 fn main() {
     qruntime::print_in_cpu_order(|| {
         let cpu = qruntime::cpuid();
-        // SAFETY: 本示例的根任务入口接收内核交付的启动块。
+        // SAFETY: The root task entry in this example receives the boot
+        // block delivered by the kernel.
         if !unsafe { boot_info() }.has_hwcap(HwCap::Pmull) {
             qruntime::println!("CPU{cpu}: PMULL is unavailable");
             return;
@@ -20,9 +21,9 @@ fn main() {
 
         let left = (1 << 63) | 0b11;
         let right = 0b11;
-        // SAFETY: 本核已通告 PMULL，根任务已绑定 FP 上下文。
+        // SAFETY: This core advertises PMULL and the root task has a bound FP context.
         let product = unsafe { carryless_multiply(left, right) };
-        // (x⁶³ + x + 1)(x + 1) = x⁶⁴ + x⁶³ + x² + 1。
+        // (x⁶³ + x + 1)(x + 1) = x⁶⁴ + x⁶³ + x² + 1.
         assert_eq!(product, (1 << 64) | (1 << 63) | 0b101);
         qruntime::println!("CPU{cpu}: PMULL {left:#018x} * {right:#018x} = {product:#034x}");
     });
@@ -33,7 +34,8 @@ unsafe fn carryless_multiply(left: u64, right: u64) -> u128 {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             let low: u64;
             let high: u64;
-            // SAFETY: 调用者已核验 PMULL，操作数和乘积均通过寄存器传递。
+            // SAFETY: Caller has verified PMULL, both operands and product
+            // are passed via registers.
             unsafe {
                 core::arch::asm!(
                     ".arch_extension aes",

@@ -1,14 +1,20 @@
-//! QEMU virt 根任务的串口运行时。
+//! Serial console for QEMU virt root tasks.
 //!
-//! 使用本库的根任务在入口前执行构造函数。各核从启动信息读取逻辑核号和核数，
-//! 共同使用一页控制区和每核 16 KiB 的记录环。CPU0 运行唯一的串口服务线程。
-//! 各核根任务正常返回时，析构函数刷完输出，由 CPU0 关闭 QEMU。
-//! 调用 [`skip_auto_shutdown`] 后，析构返回并继续执行各核的退出回调。
+//! Before `main`, each core reads its logical ID and the core count from the boot information. All
+//! cores share a control page and each writes to a 16 KiB ring. A single service thread on CPU0
+//! drains the rings to the PL011.
 //!
-//! 启动配置须向每核授予同一块从零开始的共享 RAM，长度为 4 KiB 加每核 16 KiB。
-//! 只向 CPU0 授予 PL011 MMIO 页及其 SPI 33，并为运行时保留 SGI 15。
-//! 根任务须为共享映射预留从 1 GiB 起的虚拟地址窗口，并保留窗口前的 UART 页和服务栈。
-//! 构造函数占用的初始能力槽可通过 [`first_free_slot`] 跳过。
+//! On normal return, the destructors flush pending output and CPU0 shuts down QEMU. Call
+//! [`skip_auto_shutdown`] to let each core proceed to its exit callback instead.
+//!
+//! # Boot requirements
+//!
+//! Grant every core the same zero-initialized shared region of 4 KiB plus 16 KiB per core. Reserve
+//! SGI 15 for the console. Only CPU0 needs the PL011 MMIO page and SPI 33.
+//!
+//! Reserve a virtual window starting at 1 GiB for shared mappings. Leave room below it for the UART
+//! page and service stack. Use [`first_free_slot`] to skip the capability slots
+//! claimed by the constructor.
 
 #![no_std]
 #![feature(const_trait_impl, integer_widen_truncate)]

@@ -1,9 +1,11 @@
-//! 能力地址与 Rust 类型标记。
+//! Capability addresses and zero-sized Rust type markers.
 //!
-//! 标记不携带数据，也不表示已获得相应能力。
-//! 标记分为两类：对应实际内核对象的对象类型，以及描述接口接受范围的能力类别。
-//! [`Waitable`]、[`SchedBindable`] 和 [`AnyObject`] 属于能力类别，不对应独立内核对象。
-//! 改变能力类别标记不改变能力地址、实际对象类型或权限。
+//! A marker describes the expected object type or the set of types an interface accepts.
+//! [`Waitable`], [`SchedBindable`] and [`AnyObject`] represent sets of types. They have no kernel
+//! objects of their own.
+//!
+//! Changing a marker leaves the address, underlying object and access rights unchanged. The kernel
+//! checks the capability when the caller uses it.
 
 use core::fmt;
 use core::hash::{Hash, Hasher};
@@ -19,222 +21,280 @@ macro_rules! cap_markers {
     };
 }
 
-/// 供 UAPI 标记和内核枚举展开的能力清单。
-/// 声明顺序对应当前内核标签的编号。
+/// Shared definitions for the ABI marker types and kernel object tags. Declaration order
+/// corresponds to the numbering of the current kernel tag.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! object_capabilities {
     ($define:ident) => {
         $define! {
-            /// 尚未重类型化的物理内存。
+            /// Physical memory available for retyping.
             ///
-            /// 接受 [`UntypedOp`](crate::UntypedOp) 定义的对象方法。
+            /// See [`UntypedOp`](crate::UntypedOp) for supported operations.
             Untyped,
-            /// 存放能力槽的节点。
+            /// A node containing capability slots.
             ///
-            /// 接受 [`CNodeOp`](crate::CNodeOp) 定义的槽位操作。
+            /// See [`CNodeOp`](crate::CNodeOp) for supported operations.
             CNode,
-            /// 线程控制块。
+            /// Thread Control Block.
             ///
-            /// 接受 [`TcbOp`](crate::TcbOp) 定义的对象方法。
+            /// See [`TcbOp`](crate::TcbOp) for supported operations.
             Tcb,
-            /// 可绑定一个线程的硬件调试上下文。
+            /// A hardware debugging context bindable to a thread.
             ///
-            /// 接受 [`DebugContextOp`](crate::DebugContextOp) 方法。
+            /// See [`DebugContextOp`](crate::DebugContextOp) for supported operations.
             DebugContext,
-            /// 线程的 FP/SIMD 寄存器现场。
+            /// Thread's FP/SIMD register context.
             ///
-            /// 接受 [`FpContextOp`](crate::FpContextOp) 方法。
+            /// See [`FpContextOp`](crate::FpContextOp) for supported operations.
             FpContext,
-            /// 同步 IPC 会合点。
+            /// Synchronous IPC rendezvous point.
             ///
-            /// Endpoint 没有对象方法 label；消息 label 由应用协议解释。
-            /// 发送与调用通过 `Cap::erase()` 作为 syscall 目标，
-            /// 接收通过 `into()` 转为 `Cap<Waitable>`。
-            /// 这些转换只改变 Rust 标记，实际权限仍由内核检查。
+            /// The endpoint does not have an object method label. The message label is interpreted
+            /// by the application protocol. Send and call via `Cap::erase()` as a syscall target,
+            /// receive via `into()` converted to `Cap<Waitable>`. These conversions only modify
+            /// Rust tags. Actual permissions are still enforced by the kernel.
             ///
-            /// 发送要求 [`CapRights::WRITE`](crate::CapRights::WRITE)，
-            /// 接收要求 [`CapRights::READ`](crate::CapRights::READ)。
-            /// 传递附带能力还要求发送 cap 的 Grant 权限；
-            /// 建立 Call 回复关系要求 Grant 或 `GrantReply`。
-            /// `GrantReply` 只允许建立回复关系，不允许附带能力转移。
-            /// Mint 可从 badge 为零的源能力设置新 badge，复制保持 badge，权限只能减弱。
+            /// Sending requires [`CapRights::WRITE`](crate::CapRights::WRITE) and receiving
+            /// requires [`CapRights::READ`](crate::CapRights::READ).
+            /// Passing a capability also requires sending the cap with Grant permission.
+            /// Establishing a Call reply relationship requires Grant or `GrantReply`.
+            /// `GrantReply` allows only the establishment of reply relationships and does not
+            /// permit capability transfer.
+            /// Mint can set a new badge on a source capability with a zero badge, copy preserves
+            /// the badge, and permissions can only be weakened.
             ///
-            /// - [`Syscall::Send`](crate::Syscall::Send)：交付给优先级最高的队首接收者，
-            ///   无接收者时按优先级进入发送队列；同优先级按到达顺序排列。不借出调度上下文。
-            /// - [`Syscall::TrySend`](crate::Syscall::TrySend)：
-            ///   有接收者就交付，否则丢弃，不返回交付状态。
-            /// - [`Syscall::Call`](crate::Syscall::Call)：等待接收者，交付后等待回复。
-            ///   接收方提供 Reply 且发送 cap 有 Grant 或 `GrantReply` 时才建立回复关系；
-            ///   否则消息仍交付，但调用者进入 Inactive。被动接收方可借用调用者的 SC。
-            /// - [`Recv`](crate::Syscall::Recv) 与 [`TryRecv`](crate::Syscall::TryRecv)：
-            ///   先收取绑定 Notification 的待处理信号，否则取优先级最高的队首发送者。
-            ///   二者都不提供 Reply，不能完成正常的 Call 回复协议。
-            /// - [`RecvCall`](crate::Syscall::RecvCall)、
-            ///   [`TryRecvCall`](crate::Syscall::TryRecvCall)：按相同接收规则处理，
-            ///   并用 `x6` 指定的 Reply 保存调用关系。
+            /// - [`Syscall::Send`](crate::Syscall::Send) delivers to the highest-priority waiting
+            ///   receiver or queues the sender in priority order. Equal priorities follow arrival
+            ///   order. The sender keeps its scheduling context.
+            /// - [`Syscall::TrySend`](crate::Syscall::TrySend):
+            ///   Deliver if a receiver is waiting. Otherwise discard the message. Neither case
+            ///   returns delivery status.
+            /// - [`Syscall::Call`](crate::Syscall::Call): Wait for receiver, deliver then wait for
+            ///   reply.
+            ///   The reply is established only when the receiver provides a Reply and the sent cap
+            ///   has Grant or `GrantReply`. Otherwise, the message is still delivered, but the
+            ///   caller enters Inactive. A passive receiver may borrow the caller's SC.
+            /// - [`Recv`](crate::Syscall::Recv) and [`TryRecv`](crate::Syscall::TryRecv): First
+            ///   retrieve a pending signal bound to a Notification, otherwise select the sender
+            ///   with the highest priority from the head of the queue.
+            ///   Neither provides a Reply, making it impossible to complete the normal Call reply
+            ///   protocol.
+            /// - [`RecvCall`](crate::Syscall::RecvCall),
+            ///   [`TryRecvCall`](crate::Syscall::TryRecvCall): Handles reception according to the
+            ///   same reception rules and establishes the call relationship by storing the Reply
+            ///   specified in `x6`.
             ///
-            /// 组合 syscall 的先后次序、调度上下文转交规则以及是否等待由各自契约规定。
-            /// 消息交付不保证接收线程立即运行，仍需满足预算和调度条件。
+            /// The order of syscall invocation, scheduling context transfer rules, and whether
+            /// waiting is performed are specified by their respective contracts.
+            /// Message delivery does not guarantee that the receiving thread will run immediately,
+            /// and must still comply with budget and scheduling conditions.
             ///
-            /// 接收 badge 来自发送方 Endpoint 能力；有效 MR 数量以回复 `MessageInfo` 为准。
-            /// 消息最多 122 个字，已包含寄存器中的前四个字，内存部分为 `msg[4..122]`。
-            /// 任意一方缺少对应方向可访问的 IPC buffer 时，消息只交付可用的寄存器部分。
+            /// Receive badge from sender Endpoint capability. The number of valid MRs is determined
+            /// by the reply `MessageInfo`.
+            /// A message holds at most 122 words, including the first four register words. The rest
+            /// occupy `msg[4..122]`.
+            /// When either party lacks an IPC buffer accessible in the corresponding direction, the
+            /// message is delivered only to the available register portion.
             ///
-            /// 附带能力最多三个，按顺序处理。若附带 Endpoint 指向本次通信的同一对象，
-            /// 内核只把它的 badge 写入接收 buffer 的 `caps_or_badges[i]`，
-            /// 并设置 `caps_unwrapped` 的相应位，不占接收能力槽。
-            /// 其他能力通过接收路径指定的唯一空槽派生，因此一次消息最多实际安装一个能力。
-            /// 遇到无法派生或没有可用接收槽时停止后续能力处理；消息数据仍可交付，
-            /// `extra_caps` 表示已处理的前缀数量，不能把能力转移当作全有或全无的事务。
+            /// Up to three capabilities are processed in order. If the attached endpoint points to
+            /// the same object as the current communication, the kernel writes only its badge into
+            /// `caps_or_badges[i]` of the receive buffer and sets the corresponding bit in
+            /// `caps_unwrapped`, without consuming a receive capability slot.
+            /// The receive path specifies just one empty slot for deriving other capabilities, so
+            /// at most one capability can be installed per message.
+            /// Stop further capability processing when no derivation is possible or no available
+            /// reception slot is available. Message data can still be delivered, `extra_caps`
+            /// indicates the number of processed prefixes, and capability transfer should not be
+            /// treated as an all-or-nothing transaction.
             ///
-            /// IPC 不以 `ErrorCode` 统一返回错误；
-            /// 查找故障、无效权限和非阻塞发送丢弃遵循 syscall 契约。
-            /// 最终删除 Endpoint 会取消其排队 IPC；
-            /// [`CancelBadgedSends`](crate::CNodeOp::CancelBadgedSends) 可按 badge 取消排队发送。
-            /// 复制量受消息长度限制，队列操作受等待线程数量影响，阻塞等待没有固定时间上限。
+            /// IPC does not use `ErrorCode` for uniform error return. Fault detection, invalid
+            /// permission, and non-blocking send drops adhere to syscall contract.
+            /// Final deletion of an Endpoint cancels its queued IPC;
+            /// [`CancelBadgedSends`](crate::CNodeOp::CancelBadgedSends) allows cancellation of
+            /// queued sends by badge.
+            /// Copy amount is limited by message length, queue operations are affected by the
+            /// number of waiting threads, and blocking waits have no fixed upper time limit.
             Endpoint,
-            /// 异步通知对象，累积 64 位 badge 标志。
+            /// Asynchronous notification object, accumulating 64-bit badge flags.
             ///
-            /// Notification 没有对象方法 label。
-            /// 发送要求 [`CapRights::WRITE`](crate::CapRights::WRITE)，
-            /// 接收要求 [`CapRights::READ`](crate::CapRights::READ)，
-            /// Grant 和 `GrantReply` 不参与权限检查。
-            /// Mint 可从零 badge 源能力设置新 badge，后续副本共享同一个通知状态。
+            /// Notification has no object method label.
+            /// Sending requires [`CapRights::WRITE`](crate::CapRights::WRITE) and receiving
+            /// requires [`CapRights::READ`](crate::CapRights::READ). The checks ignore Grant and
+            /// `GrantReply`.
+            /// Mint can establish a new badge with zero badge source capability, and subsequent
+            /// copies share the same notification state.
             ///
-            /// 对此能力用 [`Send`](crate::Syscall::Send) 或 [`TrySend`](crate::Syscall::TrySend)，
-            /// 即发送一次信号；通常以 `MessageInfo::new(0, 0)` 和零 MR 调用。
-            /// 信号只使用 cap 的 badge，不传输消息或附带能力；发送不等待接收者。
-            /// 没有等待者时进入待处理状态，再次发送把 badge 按位或入已有值；
-            /// 有等待者时唤醒优先级最高的队首线程，同优先级按到达顺序排列。
-            /// 对 Notification 使用 Call 也只执行发送行为，不建立新的回复关系。
+            /// Use [`Send`](crate::Syscall::Send) or [`TrySend`](crate::Syscall::TrySend) for this
+            /// capability, i.e., send a signal. Typically via `MessageInfo::new(0, 0)` with zero
+            /// MR. Signals use only the cap's badge, without transferring messages or carrying
+            /// capabilities. Sending does not wait for reception. Enter a pending state when no
+            /// waiters are present. Upon retransmission, bitwise OR the badge into the existing
+            /// value. When waiters are present, wake the thread at the head of the highest-priority
+            /// queue, and for equal priority, order by arrival sequence. A Call to Notification
+            /// performs only the sending behavior and does not establish a new reply relationship.
             ///
-            /// [`Syscall::Recv`](crate::Syscall::Recv) 读取并清空待处理状态，没有信号时排队等待；
-            /// [`Syscall::TryRecv`](crate::Syscall::TryRecv) 不等待，没有信号时返回零 badge。
-            /// 两者均只写 `x0`，`x1`–`x5` 保持原值。零 badge 的有效信号仍会改变通知状态并唤醒线程，
-            /// 因此零不能普遍用作失败标识。重复信号合并，不记录精确次数。
-            /// 带 Reply 的接收 syscall 也可等待 Notification，但不会使用 Reply 保存调用关系。
+            /// [`Syscall::Recv`](crate::Syscall::Recv) reads and clears the pending state, waiting
+            /// in queue if no signal is present; [`Syscall::TryRecv`](crate::Syscall::TryRecv) does
+            /// not wait, returning zero if no signal is available.
+            /// Both only write `x0`, and `x1`–`x5` remain unchanged. The effective signal for zero
+            /// badge still alters the notification state and wakes the thread, so zero cannot
+            /// generally be used as a failure indicator. Duplicate signals are merged. Exact counts
+            /// are not recorded.
+            /// The receive syscall with a Reply can also wait for a Notification, but it does not
+            /// use the Reply to preserve call relationships.
             ///
-            /// [`TcbOp::BindNotification`](crate::TcbOp::BindNotification) 可将它绑定到一个线程。
-            /// 绑定后只有该线程能直接接收它；其他线程即使持 Read 能力，接收也转为能力故障。
-            /// 信号可唤醒绑定线程的 Endpoint 接收等待，不能打断它的 Call 回复等待。
-            /// [`SchedContextOp::Bind`](crate::SchedContextOp::Bind) 可另外绑定一个 SC，
-            /// 在唤醒无 SC 的线程时借出可用预算；再次阻塞等待时按接收规则归还。
-            /// 这两种绑定分别表示接收归属和预算来源，互不代替。
+            /// [`TcbOp::BindNotification`](crate::TcbOp::BindNotification) can bind it to a thread.
+            /// After binding, only the binding thread can directly receive it. Other threads, even
+            /// if holding a Read capability, will fail when attempting to receive, as the receive
+            /// operation will transition to a capability fault. Signals can wake up an endpoint's
+            /// receive wait, but cannot interrupt its call reply wait.
+            /// [`SchedContextOp::Bind`](crate::SchedContextOp::Bind) may additionally bind a SC,
+            /// lending available budget when waking a thread without a SC. It returns the budget
+            /// according to reception rules upon subsequent blocking. These bindings respectively
+            /// indicate ownership and budget origin, and are not mutually exclusive.
             ///
-            /// 中断 handler 通过绑定带 badge 的 Notification 报告中断，
-            /// 设备状态和 Ack 仍由驱动处理。
-            /// 最终删除对象取消通知等待并解除绑定。队列操作和调度状态影响执行时间，
-            /// 非阻塞发送不表示一定在固定时间内返回用户态。
+            /// Interrupt handler reports interrupts via a Notification with a badge, while device
+            /// state and Ack are still handled by the driver.
+            /// Finally, unbind and cancel the notification wait for object deletion. Queue
+            /// operations and scheduling state affect execution time. Non-blocking sends do not
+            /// guarantee a fixed return time to user space.
             Notification,
-            /// 保存一次调用关系及调度上下文借用链的回复对象。
+            /// Response object containing a single call relationship and
+            /// scheduling context borrow chain.
             ///
-            /// Reply 是可从 Untyped 创建的独立内核对象，没有对象方法 label。
-            /// 多份 Reply 能力引用同一对象、共享当前调用关系；
-            /// 复制 Rust 的 `Cap<Reply>` 只复制地址。
-            /// 接收方通过 [`RecvCall`](crate::Syscall::RecvCall) 等带 Reply 的 syscall 提供该对象，
-            /// 收到 Call 或故障调用时由内核记录调用者。收到普通发送不建立回复关系。
-            /// 用仍有旧调用者的 Reply 再次接收 Endpoint，会先取消旧关系并使旧调用者 Inactive，
-            /// 即使这次非阻塞接收没有收到新请求，也不能保留原调用关系。
+            /// Reply is a standalone kernel object that can be created from Untyped and has no
+            /// object method label. Multiple Reply capability references point to the same object
+            /// and share the current call context. Copying a Rust `Cap<Reply>` only copies the
+            /// address. The receiver provides this object via
+            /// [`RecvCall`](crate::Syscall::RecvCall) and other reply-bearing syscalls. The kernel
+            /// records the caller upon receiving a Call or faulting call. Ordinary sends do not
+            /// establish a reply relationship. Receiving an Endpoint via a Reply from a previous
+            /// caller will first cancel the old relationship and make the old caller Inactive. Even
+            /// if the current non-blocking receive does not receive a new request, the original
+            /// call relationship cannot be retained.
             ///
-            /// 对 Reply 用 [`Send`](crate::Syscall::Send) 或 [`TrySend`](crate::Syscall::TrySend)，
-            /// 将消息交付给所记录的、正在等待回复的调用者，然后消耗这一次回复关系。
-            /// 消息 label 由应用回复协议解释；普通回复的接收 badge 固定为零。
-            /// 没有待回复调用者时为空操作，不等待未来调用者，也不报告“回复不存在”。
-            /// Reply 的 Grant 权限控制能否转移附带能力，其余 `CapRights` 位不限制回复操作。
-            /// 普通回复沿用 Endpoint 的消息长度和单接收槽规则，但不会展开 Endpoint badge。
-            /// 故障回复按相应故障协议解释，可能恢复寄存器或保持线程停止，不能当作普通 IPC 载荷。
+            /// Use [`Send`](crate::Syscall::Send) or [`TrySend`](crate::Syscall::TrySend) for Reply
+            /// to deliver the message to the recorded caller waiting for a reply, then consume this
+            /// reply relationship. Message label is interpreted by the application reply protocol.
+            /// Regular reply reception sets the badge to zero. No operation if no pending reply
+            /// caller. Does not wait for future callers, nor reports "reply not exists". Can the
+            /// Grant permission control of Reply transfer attached capability? Other `CapRights`
+            /// bits do not restrict the reply operation. Normal replies reuse the Endpoint's
+            /// message length and single receive slot rule, but do not expand the Endpoint badge.
+            /// Fault replies are interpreted according to the corresponding fault protocol and may
+            /// restore registers or halt the thread. They cannot be treated
+            /// as ordinary IPC payloads.
             ///
-            /// 回复处于 SC 借用链顶端且调用者尚无其他 SC 时，归还借来的 SC。
-            /// 乱序回复、取消关系或另行绑定 SC 会影响归还路径，
-            /// 不能把任意 Reply Send 视为无条件归还。
-            /// 对 Reply 使用 Call 也只执行回复，不建立新的请求回复关系。
-            /// 被动服务端通常使用 [`Syscall::ReplyRecvCall`](crate::Syscall::ReplyRecvCall)，
-            /// 以一次陷入完成回复和接收，避免归还 SC 后缺少预算执行下一次用户态调用。
+            /// When replying and the caller has no other SCs in the SC borrowing chain, return the
+            /// borrowed SC.
+            /// Out-of-order replies, cancellation of relationships, or re-binding a SC may affect
+            /// the return path, and any Reply Send cannot be considered conditionally returned.
+            /// Using a Call for Reply only performs the reply and does not establish a new
+            /// request-reply relationship.
+            /// Passive servers typically use
+            /// [`Syscall::ReplyRecvCall`](crate::Syscall::ReplyRecvCall) to complete the reply and
+            /// receive in a single trap, avoiding the need to return to SC and potentially missing
+            /// budget for the next user space call.
             ///
-            /// 最后一份 Reply 能力删除时取消对象上尚存的调用或接收等待，不删除通信双方的 TCB。
-            /// 回复消息长度影响复制耗时，回复后的实际运行顺序由 SC、优先级和调度域决定。
+            /// When the last Reply capability is deleted, cancel pending calls or receptions on the
+            /// object, but do not delete the TCBs of both communication parties.
+            /// The length of the reply affects copy time. The actual execution order after reply is
+            /// determined by SC, priority, and scheduling domain.
             Reply,
-            /// 配置处理器时间预算的控制能力。
+            /// Control capability for configuring CPU time budgets.
             ///
-            /// 接受 [`SchedControlOp`](crate::SchedControlOp) 定义的对象方法。
+            /// See [`SchedControlOp`](crate::SchedControlOp) for supported operations.
             SchedControl,
-            /// 调度预算与补充状态。
+            /// Scheduling budget and refill state.
             ///
-            /// 接受 [`SchedContextOp`](crate::SchedContextOp) 定义的对象方法。
+            /// See [`SchedContextOp`](crate::SchedContextOp) for supported operations.
             SchedContext,
-            /// 配置调度域的控制能力。
+            /// Configure control capability for the scheduler domain.
             ///
-            /// 接受 [`DomainControlOp`](crate::DomainControlOp) 定义的对象方法。
+            /// See [`DomainControlOp`](crate::DomainControlOp) for supported operations.
             DomainControl,
-            /// 领取中断处理能力的控制能力。
+            /// Acquire the control capability of the interrupt handler capability.
             ///
-            /// 接受 [`IrqControlOp`](crate::IrqControlOp) 定义的对象方法。
+            /// See [`IrqControlOp`](crate::IrqControlOp) for supported operations.
             IrqControl,
-            /// 特定中断的处理能力。
+            /// Capability for handling specific interrupt.
             ///
-            /// 通过 [`Retype`](crate::UntypedOp::Retype) 创建，
-            /// 经 [`IrqControlOp::ConfigureHandler`](crate::IrqControlOp::ConfigureHandler) 启用。
-            /// 最后一份能力删除时，内核解除通知绑定并释放 INTID 的领取状态。
-            /// 普通中断由内核屏蔽，LPI 由驱动事先屏蔽设备侧向量。
-            /// 接受 [`IrqHandlerOp`](crate::IrqHandlerOp) 定义的对象方法。
+            /// Created via [`Retype`](crate::UntypedOp::Retype), enabled by
+            /// [`IrqControlOp::ConfigureHandler`](crate::IrqControlOp::ConfigureHandler). When the
+            /// last capability is deleted, the kernel unbinds the notification and releases the
+            /// INTID hold state. General interrupts are masked by the kernel. LPIs are masked by
+            /// the driver before the device vector is established. See
+            /// [`IrqHandlerOp`](crate::IrqHandlerOp) for supported operations.
             IrqHandler,
-            /// 向固定的逻辑 CPU 集合发送指定核间中断（IPI）的能力。
+            /// Capability to send a specified interprocessor interrupt (IPI) to a
+            /// fixed set of logical CPUs.
             ///
-            /// 通过 [`Retype`](crate::UntypedOp::Retype) 创建，
-            /// 经 [`ConfigureIpiSignal`](crate::IrqControlOp::ConfigureIpiSignal) 启用。
-            /// 配置时固定中断编号与目标集合。
-            /// 发送给集合中在线或正在挂起的核。
-            /// `IpiSignal` 没有对象方法 label，也不使用 `CapRights` 的四位权限掩码。
-            /// 能力副本保留相同的目标集合和中断编号。多组目标使用共享的后备内存。
-            /// 接收端的 handler 独立领取。
-            /// 撤销后备 Untyped 将移除这些能力。最后一份能力删除后，后备内存可再次使用。
+            /// Created via [`Retype`](crate::UntypedOp::Retype), enabled via
+            /// [`ConfigureIpiSignal`](crate::IrqControlOp::ConfigureIpiSignal).
+            /// Fix interrupt number and target set during configuration.
+            /// Sent to online or suspended kernels in the set.
+            /// `IpiSignal` has no object method label and does not use the four-bit `CapRights`
+            /// mask.
+            /// Copies of the capability retain the same target set and interrupt number. Multiple
+            /// target groups share backing storage.
+            /// The receiver's handler retrieves work independently.
+            /// Revoking the backing Untyped capability removes these capabilities. Once the last
+            /// copy is deleted, the backing storage can be reused.
             ///
-            /// 对能力使用 [`Send`](crate::Syscall::Send) 或 [`TrySend`](crate::Syscall::TrySend)，
-            /// 即可发送 IPI。通常以 `MessageInfo::new(0, 0)` 和零 MR 调用。
-            /// 消息 label 和 MR 不作为中断参数，不传递附带能力或 badge，不等待远端处理或确认。
-            /// Call 也只触发发送，不建立远端回复关系。
-            /// 向同一核重复触发同一编号时，中断控制器可能合并触发。
+            /// Use [`Send`](crate::Syscall::Send) or [`TrySend`](crate::Syscall::TrySend) on a
+            /// capability to send an IPI. Typically invoke with `MessageInfo::new(0, 0)` and zero
+            /// MR. Message label and MR are not passed as interrupt parameters, no capability or
+            /// badge is attached, no waiting for remote processing or acknowledgment is performed.
+            /// A Call only triggers sending, without establishing a remote reply relationship. When
+            /// the same interrupt is re-triggered on the same core, the interrupt controller may
+            /// coalesce the trigger.
             ///
-            /// 中断触发不代替共享数据的发布协议；
-            /// 核间通信仍须由双方约定内存顺序、缓存维护与应答机制。
-            /// 能力查找及调用错误按 syscall 契约处理。寄存器写入开销和远端响应时间须分别评估。
+            /// Interrupt triggering does not replace the publish protocol for shared data.
+            /// Interprocessor communication still requires agreed-upon memory ordering, cache
+            /// coherence, and acknowledgment mechanisms.
+            /// Capability lookup and call errors are handled according to syscall contract.
+            /// Register write overhead and remote response time must be evaluated separately.
             IpiSignal,
-            /// 配置 ASID 池的控制能力。
+            /// Control capability for configuring ASID pool.
             ///
-            /// 接受 [`AsidControlOp`](crate::AsidControlOp) 定义的对象方法。
+            /// See [`AsidControlOp`](crate::AsidControlOp) for supported operations.
             AsidControl,
-            /// 分配地址空间标识符的池。
+            /// Pool for allocating address space identifiers.
             ///
-            /// 通过 [`Retype`](crate::UntypedOp::Retype) 创建，
-            /// 经 [`AsidControlOp::ConfigurePool`](crate::AsidControlOp::ConfigurePool) 启用。
-            /// 接受 [`AsidPoolOp`](crate::AsidPoolOp) 定义的对象方法。
+            /// Created via [`Retype`](crate::UntypedOp::Retype), enabled by
+            /// [`AsidControlOp::ConfigurePool`](crate::AsidControlOp::ConfigurePool). See
+            /// [`AsidPoolOp`](crate::AsidPoolOp) for supported operations.
             AsidPool,
-            /// 代表地址空间的根页表。
+            /// Root page table representing the address space.
             ///
-            /// 接受 [`VSpaceOp`](crate::VSpaceOp) 定义的对象方法。
+            /// See [`VSpaceOp`](crate::VSpaceOp) for supported operations.
             VSpace,
-            /// 非根级页表。
+            /// Non-root level page table.
             ///
-            /// 接受 [`PageTableOp`](crate::PageTableOp) 定义的对象方法。
+            /// See [`PageTableOp`](crate::PageTableOp) for supported operations.
             PageTable,
-            /// 一页物理内存。
+            /// One page of physical memory.
             ///
-            /// 接受 [`FrameOp`](crate::FrameOp) 定义的对象方法。
+            /// See [`FrameOp`](crate::FrameOp) for supported operations.
             Frame,
-            /// 本核和整机电源管理能力。
+            /// This core and the entire system's power management capability.
             ///
-            /// 各核根任务从初始 [`PowerControl`](crate::InitialCap::PowerControl) 获得完整权限。
-            /// Copy 或 Mint 按源权限与请求掩码的交集派生副本。
-            /// 方法分组见 [`required_right`](crate::PowerControlOp::required_right)。
+            /// Each core's root task obtains full privileges from the initial
+            /// [`PowerControl`](crate::InitialCap::PowerControl).
+            /// Create a copy or mint of a replica derived from the intersection of source
+            /// permissions and the requested mask.
+            /// Method grouping see [`required_right`](crate::PowerControlOp::required_right).
             PowerControl,
-            /// 本核性能计数器的配置权限。
+            /// This core's performance counter configuration permission.
             ///
-            /// 每个根任务均获得此能力，接受 [`PmuControlOp`](crate::PmuControlOp) 方法。
+            /// Each root task is granted this capability and receives the
+            /// [`PmuControlOp`](crate::PmuControlOp) operation.
             PmuControl,
-            /// 经控制能力配置的本核线程或整核 `PMUv3` 计数上下文。
+            /// A `PMUv3` counter context configured by a control capability for one thread on this
+            /// core or for the whole core.
             ///
-            /// 接受 [`PmuContextOp`](crate::PmuContextOp) 方法。
+            /// See [`PmuContextOp`](crate::PmuContextOp) for supported operations.
             PmuContext,
         }
     };
@@ -242,21 +302,25 @@ macro_rules! object_capabilities {
 
 object_capabilities!(cap_markers);
 
-// Rust 接口接受的能力类别，不增加内核对象类型。
+// The Rust interface accepts capability types without introducing new kernel object types.
 cap_markers! {
-    /// 接收源能力类别：[`Endpoint`] 或 [`Notification`]。
+    /// Accepts a source capability of type: [`Endpoint`] or [`Notification`].
     Waitable,
-    /// 调度上下文绑定目标的能力类别：[`Tcb`] 或 [`Notification`]。
+    /// Scheduling context binds to the capability category of the target: [`Tcb`] or
+    /// [`Notification`].
     SchedBindable,
-    /// 任意对象能力类别，用作发送或调用操作的目标。
+    /// Capability category for arbitrary objects, used as target for
+    /// sending or invoking operations.
     AnyObject,
 }
 
-/// 调用者能力空间中的地址，占一个 64 位字。
+/// Address in the caller's capability space occupies a 64-bit word.
 ///
-/// `T` 表示调用方期望的对象类型，不保存 Rust 对象，也不证明能力有效或拥有所需权限。
-/// 内核始终检查能力路径、实际对象类型和权限。复制此值只复制地址，不派生内核能力，
-/// 也不保活目标对象；同一个整数在不同能力空间中可以指向不同对象。
+/// `T` represents the expected object type from the caller, does not retain the Rust object, and
+/// does not verify capability validity or entitlement to required privileges. The kernel always
+/// verifies the capability path, the actual object type, and permissions. Copying this value only
+/// copies the address. It does not derive a kernel capability nor does it keep the target object
+/// alive. The same integer in different capability spaces may point to different objects.
 #[repr(transparent)]
 pub struct Cap<T> {
     val: u64,
@@ -264,21 +328,21 @@ pub struct Cap<T> {
 }
 
 impl<T> Cap<T> {
-    /// 从完整的 64 位能力地址构造，不检查目标类型或权限。
+    /// Construct a full 64-bit capability address without verifying target type or permissions.
     ///
-    /// 能力类别转换使用 `into()`；本方法只接受 `u64` 地址。
+    /// Capability category conversion uses `into()`. This method accepts only `u64` addresses.
     #[inline(always)]
     pub const fn from(val: u64) -> Self {
         Self { val, marker: PhantomData }
     }
 
-    /// 返回能力地址。
+    /// Return the capability address.
     #[inline(always)]
     pub const fn value(self) -> u64 {
         self.val
     }
 
-    /// 去除具体对象类型标记，用于接受任意对象的发送与调用操作。
+    /// Remove specific object type tags to enable sending and calling operations on any object.
     #[inline(always)]
     pub const fn erase(self) -> Cap<AnyObject> {
         Cap::from(self.val)

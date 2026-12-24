@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 物理页能力、映射和缓存维护。
+//! Physical page capability, mapping, and cache maintenance.
 
 use moa_boot::{PAGE_SIZE, PMD_SIZE, PUD_SIZE, USER_STACK_TOP as USER_TOP};
 use moa_uapi::{CapRights, ErrorCode, FrameOp, PhysAddr, VmAttributes};
@@ -17,17 +17,19 @@ const PAGE_BITS: u32 = PAGE_SIZE.ilog2();
 const PMD_BITS: u32 = PMD_SIZE.ilog2();
 const PUD_BITS: u32 = PUD_SIZE.ilog2();
 
-/// 指向一个物理页或块的能力。
+/// A capability pointing to a physical page or block.
 pub(crate) type FrameCap = Cap<{ CapabilityKind::Frame }>;
 
 impl FrameCap {
     const SIZE_MASK: u8 = 0x3f;
     const DEVICE_BIT: u8 = 1 << 6;
 
-    /// 创建物理页能力。
+    /// Create a physical page capability.
     ///
     /// # Safety
-    /// 页范围、大小、设备标志和已有映射须由启动或 `Retype` 校验。
+    ///
+    /// Page range, size, device flags, and existing mappings must be validated by
+    /// the bootloader or `Retype`.
     pub(crate) const unsafe fn new_frame(
         physical: PhysAddr,
         mapping: Mapping,
@@ -36,7 +38,8 @@ impl FrameCap {
         device: bool,
     ) -> Self {
         let private = (size_bits & Self::SIZE_MASK) | if device { Self::DEVICE_BIT } else { 0 };
-        // SAFETY: 调用者保证物理页和映射有效，构造器统一写入类型和权限。
+        // SAFETY: Caller guarantees physical page and mapping validity, constructor uniformly sets
+        // type and permissions.
         unsafe { Self::new(rights, private, physical, mapping.value()) }
     }
 
@@ -56,12 +59,13 @@ impl FrameCap {
         Mapping::from(self.as_raw().data())
     }
 
-    /// 生成更新过映射记录的槽内编码。
+    /// Generate slot-encoded entries for updated mapping records.
     ///
     /// # Safety
-    /// 映射记录须和页表操作保持一致。
+    ///
+    /// The mapping record must be consistent with page table operations.
     pub(crate) const unsafe fn with_mapping(&self, mapping: Mapping) -> RawCap {
-        // SAFETY: 调用者保证映射记录和页表一致。
+        // SAFETY: The caller guarantees that the mapping record and page table are consistent.
         unsafe { self.as_raw().with_data(mapping.value()) }
     }
 
@@ -72,7 +76,8 @@ impl FrameCap {
         address: u64,
         bits: u32,
     ) -> Option<Walk> {
-        // SAFETY: 根表已登记。目标层的叶类型和物理地址必须同时匹配。
+        // SAFETY: The root table is registered. The leaf type and physical address at the target
+        // layer must match simultaneously.
         unsafe {
             match bits {
                 PAGE_BITS => self.find_leaf::<C, PAGE_BITS>(root, address),
@@ -88,7 +93,7 @@ impl FrameCap {
         root: *mut u64,
         address: u64,
     ) -> Option<Walk> {
-        // SAFETY: 根表已登记并由调用方保活。
+        // SAFETY: The root table is registered and the caller keeps it alive.
         let found = unsafe { walk_to_level::<C>(root, address, BITS) }?;
         found.entry.matches_leaf(BITS, self.physical()).then_some(found)
     }
@@ -101,7 +106,8 @@ impl KernelState {
     ) -> Result<()> {
         let operation = FrameOp::try_from(request.label)
             .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
-        // SAFETY: 分发已确认目标为 Frame，各分支独立校验参数。
+        // SAFETY: The dispatcher has confirmed that the target is a Frame. Each branch validates
+        // its own arguments.
         unsafe {
             let cap = FrameCap::unchecked_from(&(*request.slot).cap);
             match operation {
@@ -137,7 +143,8 @@ impl KernelState {
         cap: &FrameCap,
     ) -> Result<()> {
         request.require(3, 1)?;
-        // SAFETY: 长度已验证；页表根必须与 ASID 登记匹配才会执行遍历和修改。
+        // SAFETY: Length verified. Page table roots are only traversed and modified if
+        // they match the ASID entry.
         unsafe {
             let vspace = VSpaceCap::checked_from(request.cap(0)).ok_or(invalid_cap(1))?;
             let root = self.validate_vspace::<C>(vspace, 1)?;
@@ -148,7 +155,8 @@ impl KernelState {
             if !moa_align::is_aligned(address, size) {
                 return Err(InvocationError::new(ErrorCode::AlignmentError));
             }
-            // 页或块的大小整除用户窗口，起点已经按该大小对齐。
+            // The page or block size divides evenly into the user window, and the start is already
+            // aligned to that size.
             if address >= USER_TOP {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
             }
@@ -185,7 +193,7 @@ impl KernelState {
         }
     }
 
-    /// 尝试移除页表项。返回是否有映射记录需要清除。
+    /// Attempt to remove a page table entry. Return whether a mapping record needs to be cleared.
     #[inline]
     pub(crate) unsafe fn unmap_frame<C: KernelConfig>(&self, cap: &FrameCap) -> bool {
         let mapping = cap.mapping();
@@ -193,7 +201,8 @@ impl KernelState {
         if asid == 0 {
             return false;
         }
-        // SAFETY: ASID 根有效；仅移除大小、物理地址同时匹配的叶描述符。
+        // SAFETY: ASID root valid. Remove only leaf descriptors matching both
+        // size and physical address.
         unsafe {
             if let Ok(root) = self.root_for_asid(asid)
                 && let Some(found) =
@@ -206,7 +215,8 @@ impl KernelState {
     }
 
     /// # Safety
-    /// 能力须保持有效，operation 须为 Frame 的缓存维护方法。
+    ///
+    /// Capability must remain valid. Operation must be the Frame's cache maintenance method.
     pub(crate) unsafe fn maintain_frame_cache<C: KernelConfig, const SINGLE_LINE: bool>(
         &mut self,
         thread: *mut Tcb,
@@ -226,7 +236,8 @@ impl KernelState {
         }
         let root = self.root_for_asid(asid)?;
         let address = mapping.vaddr();
-        // SAFETY: ASID 已登记，叶项匹配后整个缓存维护范围都在该映射内。
+        // SAFETY: ASID is registered, and after leaf entry matching, the entire cache maintenance
+        // range falls within this mapping.
         unsafe {
             let found = cap.find_mapping::<C>(root, address, bits).ok_or(invalid_cap(0))?;
             self.maintain_cache::<C, SINGLE_LINE>(

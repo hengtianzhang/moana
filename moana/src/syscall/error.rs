@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 对象调用的错误消息。
+//! Error message for object invocation.
 
 use core::result;
 
 use moa_uapi::{ErrorCode, LookupError};
 
-/// 只保存本次错误所需的详情，回复时直接编码到接收现场。
+/// Save only the details necessary for the current error, and directly encode them into the
+/// received context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InvocationError {
     Simple(ErrorCode),
@@ -56,7 +57,7 @@ impl InvocationError {
     }
 }
 
-/// 对象调用的返回值。
+/// Return value of object call.
 pub(crate) type Result<T> = result::Result<T, InvocationError>;
 
 pub(crate) const fn invalid_cap(index: u64) -> InvocationError {

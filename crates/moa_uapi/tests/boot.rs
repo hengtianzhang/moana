@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 根任务启动信息布局测试。
+//! Root task startup information layout test.
 
 #![cfg(target_pointer_width = "64")]
 
@@ -47,7 +47,8 @@ fn boot_table_borrows_exactly_the_declared_items() {
         values: [10, 20, 30],
     };
     let _ = ptr::from_ref(&block).expose_provenance();
-    // SAFETY: 暴露的指针覆盖整个启动块，尾表按 u64 对齐且有效。
+    // SAFETY: The exposed pointer covers the entire boot block, and the trailing table is aligned
+    // to u64 and valid.
     let items = unsafe { block.table.as_slice::<u64>(&block) };
     assert_eq!(items, &block.values[..2]);
     assert_eq!(items.as_ptr(), block.values.as_ptr());

@@ -1,4 +1,5 @@
-//! 启动汇编完成本核初始化后进入的加载器 Rust 入口。
+//! Assembly startup completes, and this core enters the loader Rust entry
+//! after core initialization.
 
 use core::mem::offset_of;
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -17,7 +18,8 @@ use crate::tick::{tick, tick_init};
 
 const KERNEL_BOOT_TIMEOUT_SECS: u64 = 5;
 
-// 主核逐核发布。收到上一核 ACK 之后，才重用同一个交接槽。
+// The primary core publishes each handoff in turn. Reuse the slot only after the
+// previous core acknowledges.
 static TARGET: AtomicUsize = AtomicUsize::new(0);
 
 struct LaunchSlot {
@@ -29,13 +31,15 @@ struct LaunchSlot {
 static LAUNCH: LaunchSlot =
     LaunchSlot { entry: AtomicU64::new(0), bootinfo: AtomicU64::new(0), pgd: AtomicU64::new(0) };
 
-/// 加载器主核的 Rust 入口。
+/// Rust entry point for the loader's primary core.
 ///
 /// # Safety
-/// 须由启动主核在建立 Device 映射、清零 BSS 并准备好板级串口后进入一次。
-/// 进入时本核 IRQ 须已屏蔽。
-/// `cpuid` 须为主核在 `C::CPU_MAP` 中的下标。
-/// `allocated_end` 为早期建表消耗的物理页的末端。
+///
+/// The primary core must enter once after installing Device mappings, clearing BSS and preparing
+/// the board's serial port.
+/// On entry, IRQs on this core must already be masked.
+/// `cpuid` must index the primary core in `C::CPU_MAP`.
+/// `allocated_end` is the end of the physical pages consumed by early table allocation.
 pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, allocated_end: u64) -> ! {
     C::early_init();
 
@@ -44,10 +48,12 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
     tick_init::<C>();
     psci_init::<C>();
 
-    // SAFETY: 启动主核独占控制器，Device 映射有效，本核 IRQ 仍处于屏蔽状态。
+    // SAFETY: The primary core exclusively owns the controller. Device mappings are valid and local
+    // IRQs remain masked.
     let irq_count = unsafe { drivers::irqchip_init_global::<C>() };
     bringup::<C>(cpuid);
-    // SAFETY: 主核独占分发器，所有从核的本地初始化结果均已发布。
+    // SAFETY: The primary core exclusively owns the distributor. All secondary cores have published
+    // their local initialization results.
     unsafe {
         drivers::irqchip_init_cpu::<C>(cpuid);
         drivers::irqchip_init_spi_routes::<C>();
@@ -67,12 +73,14 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
 
     let loader = loader_range();
     let tables = PhysRange::new(C::LOADER_ALLOC_RAM.start.value().max(PAGE_SIZE), allocated_end);
-    // SAFETY: 所有核已完成本地 GIC 初始化，主核独占启动包和硬件表的目标内存。
+    // SAFETY: All cores completed local GIC initialization. The primary core exclusively owns the
+    // boot package and destination memory for hardware tables.
     let packages = unsafe { packages.prepare::<C>(cpuid, &loader, &tables) };
 
     let boot_timeout = const { C::COUNTER_FREQUENCY_HZ as u64 * KERNEL_BOOT_TIMEOUT_SECS };
     for secondary in (0..C::CPU_MAP.len()).filter(|&secondary| secondary != cpuid) {
-        // SAFETY: 目标从核仍在加载器等待，装载布局已在任何放行前校验。
+        // SAFETY: The target secondary core is still waiting in the loader. The load layout was
+        // validated before releasing any core.
         let (launch, bootinfo_pa) = unsafe { packages.load_cpu::<C>(secondary, irq_count, false) };
         inner_store_complete();
         LAUNCH.entry.store(launch.entry, Ordering::Relaxed);
@@ -84,7 +92,8 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
 
         let status =
             (bootinfo_pa.value() + offset_of!(BootInfo, kernel_status) as u64) as *const AtomicU32;
-        // SAFETY: 目标 BootInfo 已初始化，内核保持该页有效，双方只原子访问状态字段。
+        // SAFETY: The BootInfo has been initialized, the kernel keeps this page valid, and both
+        // sides perform atomic access to the status field.
         let status = unsafe { &*status };
         loop {
             let expired = tick().wrapping_sub(start) >= boot_timeout;
@@ -103,24 +112,28 @@ pub(crate) unsafe extern "Rust" fn primary<C: LoaderConfig>(cpuid: usize, alloca
         }
     }
 
-    // SAFETY: 全部从核均已脱离加载器，主核的装载布局已经校验。
+    // SAFETY: All secondary cores have left the loader. The primary core's load layout is valid.
     let (launch, _) = unsafe { packages.load_cpu::<C>(cpuid, irq_count, true) };
 
     C::late_init();
     println!("Jumping to kernel on boot CPU{cpuid}");
-    // SAFETY: 本核的内核映像、入口页表和 BootInfo 已装载完成。
+    // SAFETY: The kernel image, entry page table, and BootInfo for this core have been loaded.
     unsafe { enter_kernel(&launch) }
 }
 
-/// 加载器从核的 Rust 入口。
+/// Rust entry point for secondary cores in the loader.
 ///
 /// # Safety
-/// 裸机目标上，启动汇编须已安装本核的独占栈和异常向量，并保持 IRQ 屏蔽。
-/// 主核的静态数据、Device 映射、串口和中断控制器全局配置须已对本核可见。
-/// `cpuid` 须为本核在 `C::CPU_MAP` 中的下标。
+///
+/// On bare-metal target, the startup assembly must have installed this core's exclusive stack and
+/// exception vectors, and must keep IRQ masked.
+/// The primary core's static data, Device mappings, serial setup and global interrupt controller
+/// configuration must be visible to this core.
+/// `cpuid` must be the index of this core in `C::CPU_MAP`.
 pub(crate) unsafe extern "Rust" fn secondary<C: LoaderConfig>(cpuid: usize) -> ! {
     assert_eq!(cpus_init_cpu::<C>(), cpuid, "secondary CPU ID does not match its affinity");
-    // SAFETY: 主核在 CPU_ON 前已发布全局配置，从核在 IRQ 屏蔽时初始化本地接口。
+    // SAFETY: The primary core published global configuration before CPU_ON. The secondary core
+    // initializes its local interface with IRQs masked.
     unsafe { drivers::irqchip_init_cpu::<C>(cpuid) };
     enable_exceptions();
     publish_secondary_online(cpuid);
@@ -135,6 +148,6 @@ pub(crate) unsafe extern "Rust" fn secondary<C: LoaderConfig>(cpuid: usize) -> !
         bootinfo: LAUNCH.bootinfo.load(Ordering::Relaxed),
         pgd: PhysAddr::from(LAUNCH.pgd.load(Ordering::Relaxed)),
     };
-    // SAFETY: Acquire 保证映像、页表和启动信息可见。
+    // SAFETY: Acquire guarantees image visibility, page table, and boot information are visible.
     unsafe { enter_kernel(&launch) }
 }

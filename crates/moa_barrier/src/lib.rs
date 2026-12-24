@@ -1,8 +1,9 @@
-//! CPU 屏障与处理器提示。
+//! CPU barriers and processor hints.
 //!
-//! [`compiler_barrier`] 可在所有目标使用。其余接口用于 `AArch64` 裸机内核和用户态，
-//! 在其他目标调用会 panic。共享域和内存属性须与访问对象匹配。
-//! 共享 Rust 数据的并发访问仍须使用原子操作或锁。
+//! [`compiler_barrier`] works on all targets. The remaining interfaces support bare-metal `AArch64`
+//! kernels and user programs and panic on other targets. The shareability domain and memory
+//! attributes must match the object. Concurrent access to shared Rust data still requires atomic
+//! operations or locks.
 
 #![no_std]
 #![cfg_attr(
@@ -12,11 +13,11 @@
 
 use core::sync::atomic::{self, Ordering};
 
-/// 自旋等待中的处理器提示，不调用调度器或阻塞当前线程。
+/// Hint to the processor while spinning, without scheduling or blocking the current thread.
 ///
 /// # Panics
 ///
-/// 在非 `AArch64` 裸机目标上调用时 panic。
+/// Panics unless the target is bare-metal `AArch64`.
 #[inline(always)]
 pub fn cpu_relax() {
     core::cfg_select! {
@@ -29,26 +30,28 @@ pub fn cpu_relax() {
     }
 }
 
-/// 编译器内存屏障
+/// Compiler memory barrier
 ///
-/// 阻止编译器将内存读写跨越此屏障重排序。
+/// Prevent the compiler from moving memory accesses across this barrier.
 #[inline(always)]
 pub fn compiler_barrier() {
     atomic::compiler_fence(Ordering::SeqCst);
 }
 
-/// Inner Shareable 域读屏障。
+/// Inner Shareable domain read barrier.
 ///
-/// `AArch64` 使用 `dmb ishld`，排序 Inner Shareable 域内屏障前的读与屏障后的读、写。
+/// On `AArch64`, `dmb ishld` orders earlier reads before subsequent reads and writes in
+/// the Inner Shareable domain.
 ///
 /// # Panics
 ///
-/// 在非 `AArch64` 裸机目标上调用时 panic。
+/// Panics unless the target is bare-metal `AArch64`.
 #[inline(always)]
 pub fn inner_read_barrier() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
-            // SAFETY: DMB 只约束访存顺序，不访问内存；ISHLD 为合法共享域参数。
+            // SAFETY: DMB only constrains memory ordering, not memory access. ISHLD is a valid
+            // shared domain parameter.
             unsafe {
                 core::arch::aarch64::__dmb(core::arch::aarch64::ISHLD);
             }
@@ -59,18 +62,17 @@ pub fn inner_read_barrier() {
     }
 }
 
-/// Inner Shareable 域写屏障。
-///
-/// `AArch64` 使用 `dmb ishst`，排序 Inner Shareable 域内屏障前后的写。
+/// Order earlier stores before later stores in the Inner Shareable domain (`dmb ishst`).
 ///
 /// # Panics
 ///
-/// 在非 `AArch64` 裸机目标上调用时 panic。
+/// Panics unless the target is bare-metal `AArch64`.
 #[inline(always)]
 pub fn inner_write_barrier() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
-            // SAFETY: DMB 只约束访存顺序，不访问内存；ISHST 为合法共享域参数。
+            // SAFETY: DMB only constrains memory ordering, not memory access. ISHST is a valid
+            // shared domain parameter.
             unsafe {
                 core::arch::aarch64::__dmb(core::arch::aarch64::ISHST);
             }
@@ -81,18 +83,19 @@ pub fn inner_write_barrier() {
     }
 }
 
-/// Inner Shareable 域全屏障。
+/// Inner Shareable domain full barrier.
 ///
-/// `AArch64` 使用 `dmb ish`，排序 Inner Shareable 域内屏障前后的读、写。
+/// `AArch64` uses `dmb ish` to order reads and writes within the Inner Shareable domain.
 ///
 /// # Panics
 ///
-/// 在非 `AArch64` 裸机目标上调用时 panic。
+/// Panics unless the target is bare-metal `AArch64`.
 #[inline(always)]
 pub fn inner_full_barrier() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
-            // SAFETY: DMB 只约束访存顺序，不访问内存；ISH 为合法共享域参数。
+            // SAFETY: DMB constrains memory ordering, not memory access. ISH is a valid shared
+            // domain parameter.
             unsafe {
                 core::arch::aarch64::__dmb(core::arch::aarch64::ISH);
             }
@@ -103,20 +106,20 @@ pub fn inner_full_barrier() {
     }
 }
 
-/// Inner Shareable 域写入完成屏障。
+/// Wait for earlier stores in the Inner Shareable domain to complete (`dsb ishst`).
 ///
-/// 等待本核此前的写入在 Inner Shareable 域内完成，再执行后续指令。
-/// 例如，先发布共享数据，再通过 GIC 发送 IPI。仅需排序写入时可使用 [`inner_write_barrier`]。
-/// `AArch64` 使用 `dsb ishst`。
+/// Use this before sending an IPI through the GIC to publish shared data. If only store ordering
+/// matters, use [`inner_write_barrier`].
 ///
 /// # Panics
 ///
-/// 在非 `AArch64` 裸机目标上调用时 panic。
+/// Panics unless the target is bare-metal `AArch64`.
 #[inline(always)]
 pub fn inner_store_complete() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
-            // SAFETY: DSB 只等待访存完成，不访问内存；ISHST 为合法共享域参数。
+            // SAFETY: DSB only waits for memory access completion and does not access memory. ISHST
+            // is a valid shared domain parameter.
             unsafe {
                 core::arch::aarch64::__dsb(core::arch::aarch64::ISHST);
             }
@@ -127,42 +130,41 @@ pub fn inner_store_complete() {
     }
 }
 
-/// 全系统完成屏障。
-///
-/// 等待本核此前的显式内存访问和缓存维护在全系统共享域内完成，再执行后续指令。
-/// `AArch64` 使用 `dsb sy`。
+/// Wait for prior explicit memory accesses and cache maintenance to complete system-wide (`dsb sy`)
+/// before executing further instructions.
 ///
 /// # Panics
 ///
-/// 在非 `AArch64` 裸机目标上调用时 panic。
+/// Panics unless the target is bare-metal `AArch64`.
 #[inline(always)]
 pub fn system_complete() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
-            // SAFETY: DSB 在 EL0 及更高异常级可执行，SY 指定全系统域内的读写。
+            // SAFETY: DSB is executable at EL0 and higher exception levels. SY specifies read-write
+            // access across the entire system domain.
             unsafe { core::arch::aarch64::__dsb(core::arch::aarch64::SY) };
         },
         _ => unreachable!("system_complete is only implemented for aarch64 bare-metal targets"),
     }
 }
 
-/// DMA 一致性内存读屏障
+/// Order reads from coherent DMA memory before later reads and writes (`dmb oshld`).
 ///
-/// 对 CPU 读取设备共享的一致性内存进行排序。屏障前的读先于屏障后的读、写。
-/// 典型用法是先读描述符的所有权或状态位，确认设备已交还后，
-/// 再读描述符其余字段或数据缓冲区。
-/// `AArch64` 使用 `dmb oshld`（Outer Shareable 域，覆盖设备所在的观察者）。
+/// Read the device's ownership or status bit first. Once the device returns the descriptor, issue
+/// the barrier before reading the remaining fields or buffer contents.
 ///
-/// 只排序访问，不等待完成，也不替代非一致性 DMA 的缓存维护。
+/// The barrier orders accesses in the Outer Shareable domain. It does not wait for completion.
+/// Non-coherent DMA still requires explicit cache maintenance.
 ///
 /// # Panics
 ///
-/// 在非 `AArch64` 裸机目标上调用时 panic。
+/// Panics unless the target is bare-metal `AArch64`.
 #[inline(always)]
 pub fn dma_read_barrier() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
-            // SAFETY: DMB 只约束访存顺序，不访问内存；OSHLD 为合法共享域参数。
+            // SAFETY: DMB only constrains memory ordering, not memory access. OSHLD is a valid
+            // shared domain parameter.
             unsafe {
                 core::arch::aarch64::__dmb(core::arch::aarch64::OSHLD);
             }
@@ -173,23 +175,21 @@ pub fn dma_read_barrier() {
     }
 }
 
-/// DMA 一致性内存写屏障
+/// Order stores to coherent DMA memory as observed by the device (`dmb oshst`).
 ///
-/// 对 CPU 写入设备共享的一致性内存进行排序。设备先观察到屏障前的写，再观察到屏障后的写。
-/// 典型用法是先填好描述符内容，再写所有权位把描述符交给设备。
-/// `AArch64` 使用 `dmb oshst`。
-///
-/// 通过 `writel` 类访问器写门铃时，访问器已调用 [`before_mmio_write`] 完成所需排序。
-/// 非一致性 DMA 的缓存维护由调用者负责。
+/// Fill in the descriptor, issue the barrier, then set the ownership bit to hand it to the device.
+/// For a doorbell register, `writel` already calls [`before_mmio_write`]. The caller remains
+/// responsible for cache maintenance on non-coherent DMA paths.
 ///
 /// # Panics
 ///
-/// 在非 `AArch64` 裸机目标上调用时 panic。
+/// Panics unless the target is bare-metal `AArch64`.
 #[inline(always)]
 pub fn dma_write_barrier() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
-            // SAFETY: DMB 只约束访存顺序，不访问内存；OSHST 为合法共享域参数。
+            // SAFETY: DMB only constrains memory ordering, not memory access. OSHST is a valid
+            // shared domain parameter.
             unsafe {
                 core::arch::aarch64::__dmb(core::arch::aarch64::OSHST);
             }
@@ -200,20 +200,20 @@ pub fn dma_write_barrier() {
     }
 }
 
-/// DMA 一致性内存全屏障
+/// Order reads and writes to coherent DMA memory in the Outer Shareable domain (`dmb osh`).
 ///
-/// 排序 CPU 对与设备共享的一致性内存的读、写。
-/// 例如，交还描述符后再读取设备更新的状态时，需要写后读排序。
-/// `AArch64` 使用 `dmb osh`。非一致性 DMA 的缓存维护由调用者负责。
+/// Use this when a device status read must follow a write that hands ownership to the device. The
+/// caller must still maintain caches for non-coherent DMA.
 ///
 /// # Panics
 ///
-/// 在非 `AArch64` 裸机目标上调用时 panic。
+/// Panics unless the target is bare-metal `AArch64`.
 #[inline(always)]
 pub fn dma_full_barrier() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
-            // SAFETY: DMB 只约束访存顺序，不访问内存；OSH 为合法共享域参数。
+            // SAFETY: DMB only constrains memory ordering, not memory access. OSH is a valid shared
+            // domain parameter.
             unsafe {
                 core::arch::aarch64::__dmb(core::arch::aarch64::OSH);
             }
@@ -224,36 +224,37 @@ pub fn dma_full_barrier() {
     }
 }
 
-/// MMIO 写前屏障(写设备寄存器之前)
+/// Order earlier stores, including writes to DMA buffers, before an MMIO write.
 ///
-/// 在 `writel` 类访问器写设备寄存器前调用 [`dma_write_barrier`]，
-/// 使此前对普通内存（含 DMA 缓冲区）的写排在该 MMIO 写之前。
+/// The `writel` accessor calls this wrapper around [`dma_write_barrier`]
+/// before writing the register.
 ///
 /// # Panics
 ///
-/// 在非 `AArch64` 裸机目标上调用时 panic。
+/// Panics unless the target is bare-metal `AArch64`.
 #[inline(always)]
 pub fn before_mmio_write() {
     dma_write_barrier();
 }
 
-/// MMIO 读后屏障(读设备寄存器之后)
+/// Order an MMIO read before later reads and writes.
 ///
-/// `value` 为 `readl` 类访问器刚读回的寄存器值。
-/// [`dma_read_barrier`] 使该 MMIO 读排在后续读写之前。
-/// `AArch64` 再用 `value` 构造控制依赖，计时器读取前的 [`context_sync`] 须等分支解析，
-/// 从而保证读后延时从 MMIO 读返回后才开始计时。
+/// Pass the register value returned by `readl`. After [`dma_read_barrier`], a branch depends on
+/// `value`. A subsequent [`context_sync`] before a timer read must wait for that branch to resolve,
+/// keeping the MMIO read latency outside the timed interval.
 ///
 /// # Panics
 ///
-/// 在非 `AArch64` 裸机目标上调用时 panic。
+/// Panics unless the target is bare-metal `AArch64`.
 #[inline(always)]
 pub fn after_mmio_read(value: u64) {
     dma_read_barrier();
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
-            // SAFETY: 只对寄存器做 EOR，tmp 恒为 0，CBNZ 永不跳转；不访问内存、不使用栈、
-            // 不改标志位。未声明 nomem，与前面的 DMB 一样充当编译器屏障，二者不会被重排。
+            // SAFETY: Only performs EOR on registers. Tmp remains 0, so CBNZ will never branch. No
+            // memory access, no stack usage, no flag modification. nomem is not declared, and thus
+            // behaves like the previous DMB as a compiler barrier, preventing
+            // reordering of both operations.
             unsafe {
                 core::arch::asm!(
                     "eor {tmp}, {value}, {value}",
@@ -265,26 +266,27 @@ pub fn after_mmio_read(value: u64) {
             }
         },
         _ => {
-            // 读回值只用于构造 AArch64 控制依赖，其他目标无对应实现。
+            // The readback value is used solely for constructing `AArch64` control dependencies.
+            // Other targets have no corresponding implementation.
             let _ = value;
             unreachable!("after_mmio_read is only implemented for aarch64 bare-metal targets");
         },
     }
 }
 
-/// 执行上下文同步
+/// Synchronize the instruction stream with changes to the current context (`isb sy`).
 ///
-/// 使此前对系统寄存器、指令流等执行上下文的修改对后续指令生效，并丢弃已经预取的指令。
-/// 它不替代数据内存屏障，也不执行缓存维护。`AArch64` 使用 `isb sy`。
+/// Subsequent instructions see the updated system registers. Data ordering and cache maintenance
+/// require separate operations.
 ///
 /// # Panics
 ///
-/// 在非 `AArch64` 裸机目标上调用时 panic。
+/// Panics unless the target is bare-metal `AArch64`.
 #[inline(always)]
 pub fn context_sync() {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none") => {
-            // SAFETY: ISB 只刷新流水线，不访问内存；SY 为唯一合法参数。
+            // SAFETY: ISB refreshes the pipeline only, not memory. SY is the only valid parameter.
             unsafe {
                 core::arch::aarch64::__isb(core::arch::aarch64::SY);
             }

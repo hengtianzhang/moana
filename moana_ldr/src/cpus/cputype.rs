@@ -1,19 +1,21 @@
-//! CPU 的实现者、型号和修订信息。
+//! CPU implementer, model, and revision information.
 
 use core::fmt;
 
 moa_types::newtype! {
-    /// `MIDR_EL1` 的低 32 位，记录当前核心的实现者、型号和修订号。
+    /// The low 32 bits of `MIDR_EL1` record the implementer, part number, and revision number of
+    /// the current core.
     pub(crate) struct CpuType(u32);
 }
 
 impl CpuType {
-    /// 读取当前核心的 `MIDR_EL1`。
+    /// Read the `MIDR_EL1` of the current core.
     pub(crate) fn read() -> Self {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 let value: u32;
-                // SAFETY: 加载器在 EL1 运行，此指令只读取当前核心的标识寄存器。
+                // SAFETY: The loader runs at EL1 and this instruction only reads the identifier
+                // register of the current core.
                 unsafe {
                     core::arch::asm!(
                         "mrs {value:x}, midr_el1",
@@ -27,27 +29,27 @@ impl CpuType {
         }
     }
 
-    /// 实现者编号，位 `[31:24]`。
+    /// Implementer ID, bits `[31:24]`.
     pub(crate) const fn implementer(self) -> u8 {
         (self.value() >> 24) as u8
     }
 
-    /// 型号主修订号，位 `[23:20]`，用于 `rNpM` 的 `N`。
+    /// Model major revision number, bits `[23:20]`, used for `rNpM`'s `N`.
     pub(crate) const fn variant(self) -> u8 {
         ((self.value() >> 20) & 0xf) as u8
     }
 
-    /// 实现者分配的型号编号，位 `[15:4]`。
+    /// Model number assigned by the implementer, bits `[15:4]`.
     pub(crate) const fn part_num(self) -> u16 {
         ((self.value() >> 4) & 0xfff) as u16
     }
 
-    /// 型号次修订号，位 `[3:0]`，用于 `rNpM` 的 `M`。
+    /// Revision subnumber, bits `[3:0]`, used for `rNpM`'s `M`.
     pub(crate) const fn revision(self) -> u8 {
         (self.value() & 0xf) as u8
     }
 
-    /// 返回已知的实现者名称。
+    /// Return the name of the known implementer.
     pub(crate) const fn implementer_name(self) -> Option<&'static str> {
         match self.implementer() {
             0x41 => Some("ARM Ltd."),
@@ -55,7 +57,7 @@ impl CpuType {
         }
     }
 
-    /// 返回已知的 CPU 型号名称。
+    /// Return the known CPU model name.
     pub(crate) const fn model_name(self) -> Option<&'static str> {
         match (self.implementer(), self.part_num()) {
             (0x41, 0xd03) => Some("Cortex-A53"),

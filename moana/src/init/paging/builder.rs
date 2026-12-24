@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 分配启动页表、链接父子表并填充叶项。
+//! Allocate the boot page table, link parent-child tables, and populate leaf entries.
 
 use core::marker::PhantomData;
 
@@ -42,7 +42,8 @@ impl<'a, M: TableMapping> PageTables<'a, M> {
         Self { pgd, memblock, mapping: PhantomData }
     }
 
-    /// 在尚未启用的用户空间中建立一页。data 和 bss 可以共享同一尾页。
+    /// Allocate a page in user space, which is not yet enabled. The data and bss sections can share
+    /// the same tail page.
     #[moa_sec_macros::init]
     pub(super) fn user_page(&mut self, va: u64, pa: PhysAddr, page: Descriptor) -> Result<()> {
         let pud = self.child(self.pgd, va, PGD_SIZE)?;
@@ -50,7 +51,8 @@ impl<'a, M: TableMapping> PageTables<'a, M> {
         let pte = self.child(pmd, va, PMD_SIZE)?;
         let slot = M::table_ptr(pte).wrapping_add(index(va, PAGE_SIZE));
         let descriptor = page.with_output(pa.value());
-        // SAFETY: 本核独占建表，所用映射覆盖整张末级页表。
+        // SAFETY: This core exclusively builds the table, using mappings that cover the entire
+        // last-level page table.
         unsafe {
             let old = slot.read_volatile();
             if old != 0 && old != descriptor.value() {
@@ -77,23 +79,28 @@ impl<'a, M: TableMapping> PageTables<'a, M> {
         Ok(())
     }
 
-    /// 返回指定虚拟地址的下一级表，第一次使用该槽位时分配并链接一页。
+    /// Return the next-level table for a specified virtual address, allocating and linking a page
+    /// upon first use of the slot.
     #[moa_sec_macros::init]
     fn child(&mut self, parent: PhysAddr, virt: u64, coverage: u64) -> Result<PhysAddr> {
         let slot = M::table_ptr(parent).wrapping_add(index(virt, coverage));
-        // SAFETY: parent 是本次建表独占的已清零表页，此槽只用于下一级表。
+        // SAFETY: Parent is the exclusively allocated, zeroed table page for this table creation.
+        // This slot is intended solely for use by the next-level table.
         let link = Descriptor::from(unsafe { slot.read_volatile() });
         if link.valid() {
             return Ok(PhysAddr::from(link.output()));
         }
-        // SAFETY: memblock 只分配已映射且可独占写入的私有 RAM。
+        // SAFETY: Memblock allocates only private RAM that is already mapped and
+        // can be exclusively written.
         let child = unsafe { alloc_table::<M>(self.memblock)? };
-        // SAFETY: 当前表尚未发布，slot 位于 parent 的 512 个表项内。
+        // SAFETY: The current table has not been published. The slot is located within the 512
+        // table entries of the parent.
         unsafe { slot.write_volatile(Descriptor::table(child.value()).value()) };
         Ok(child)
     }
 
-    /// 每次填充一张叶表内的连续表项，跨表时才重新查找父表。
+    /// Fill consecutive entries within a leaf table entry at a time. Only relookup the parent table
+    /// when crossing table boundaries.
     #[moa_sec_macros::init]
     pub(super) fn map_blocks<const SIZE: u64>(
         &mut self,
@@ -110,7 +117,8 @@ impl<'a, M: TableMapping> PageTables<'a, M> {
             let count = (range.end.value() - phys).div_ceil(SIZE).min((PT_ENTRIES - first) as u64);
             for i in first..first + arch::word_to_usize(count) {
                 let slot = M::table_ptr(leaf).wrapping_add(i);
-                // SAFETY: 目标槽位于独占叶表内。同窗口内重合的物理块生成相同的描述符。
+                // SAFETY: Target slot is within the exclusive leaf table. Physical pages
+                // overlapping in the same window generate identical descriptors.
                 unsafe { slot.write_volatile(block.with_output(phys).value()) };
                 phys += SIZE;
             }
@@ -140,13 +148,16 @@ const fn index(virt: u64, coverage: u64) -> usize {
 }
 
 /// # Safety
-/// 分配器返回的页须按 M 指定的方式映射，且可独占写入。
+///
+/// The allocator returns pages that must be mapped according to the M specification and are
+/// writable exclusively.
 #[moa_sec_macros::init]
 pub(super) unsafe fn alloc_table<M: TableMapping>(memblock: &mut Memblock) -> Result<PhysAddr> {
     let page = memblock.alloc(PAGE_SIZE, PAGE_SIZE)?;
     let entries = M::table_ptr(page);
     for i in 0..PT_ENTRIES {
-        // SAFETY: 向外部物理页的每个对齐表项写零，物理页零也可作为 PGD。
+        // SAFETY: Write zeros to each aligned table entry for external physical pages, and physical
+        // page zero can also serve as PGD.
         unsafe { entries.wrapping_add(i).write_volatile(0) };
     }
     Ok(page)
@@ -177,7 +188,7 @@ mod tests {
         let mut memblock = Memblock::new();
         memblock.add_memory(&PhysRange::new(base, addr(9))).unwrap();
         memblock.reserve(&PhysRange::new(addr(1), addr(2))).unwrap();
-        // SAFETY: 分配区对应上述存活、页对齐的缓冲区，读回前由建表代码独占。
+        // SAFETY: The builder has exclusive access to the live, page-aligned buffer until readback.
         let pgd = unsafe { alloc_table::<IdentityMapping>(&mut memblock).unwrap() };
         assert_eq!(pgd.value(), base);
         let mut tables = PageTables::<IdentityMapping>::new(pgd, &mut memblock);

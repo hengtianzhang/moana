@@ -1,7 +1,7 @@
-//! 演示读取内核交给每核根任务的 `RootBootInfo`。
+//! Inspect the `RootBootInfo` passed to each core's root task.
 //!
-//! 输出启动地址、CPU 特性、初始能力和空槽范围。
-//! 通过尾表列出可派生对象的内存区间，以及内核转交的 SPI。
+//! Print the boot address, CPU features, initial capabilities and free slot range. Walk the
+//! trailing tables to list available memory regions and assigned SPIs.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -12,9 +12,11 @@ use moana_std::boot::{BootMemory, BootMemoryKind, HwCap, InitialCap, RootBootInf
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 根任务的启动参数指向内核提供的 RootBootInfo 和尾表。
+    // SAFETY: The startup parameters for the root task point to the RootBootInfo provided by the
+    // kernel and the trailing table.
     let info = unsafe { &*(bootarg() as *const RootBootInfo) };
-    // SAFETY: 内核提供的启动尾表与头部在本程序运行期间有效。
+    // SAFETY: The kernel-provided startup tail and header remain valid during
+    // execution of this program.
     let (memory, spi_intids) = unsafe { (info.memory(), info.spi_intids()) };
     qruntime::print_in_cpu_order(|| print_bootinfo(info, memory, spi_intids));
 }
@@ -64,7 +66,8 @@ fn print_startup(info: &RootBootInfo) {
 
 fn print_caps(info: &RootBootInfo) {
     qruntime::println!();
-    // 表里的启动空槽与当前空槽对照，可看出 qruntime 已占用的范围。
+    // The startup empty slot versus current empty slot mapping shows the range of
+    // memory occupied by qruntime.
     let slot_limit = 1u64 << info.cnode_radix;
     line(format_args!("  Capabilities  (CNode radix {}, {slot_limit} slots)", info.cnode_radix));
     line(format_args!("    {:>4}  Object", "Slot"));

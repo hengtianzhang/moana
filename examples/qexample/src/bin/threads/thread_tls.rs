@@ -1,6 +1,6 @@
-//! 演示从镜像模板为两个普通线程建立独立 TLS。
+//! Initialize two independent TLS blocks from the same image template.
 //!
-//! 工作线程读取 `.tdata` 初值和清零的 `.tbss`，再修改各自的副本。
+//! Each worker checks the initial `.tdata` and zero-filled `.tbss`, then updates its own copy.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -45,7 +45,8 @@ fn demonstrate() {
         qruntime::cpuid(),
         image.size()
     );
-    // SAFETY: 所有 TLS 页和栈均单独映射，各工作线程独占自身 TLS。
+    // SAFETY: All TLS pages and stacks are individually mapped, with each worker thread exclusively
+    // owning its own TLS.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let done = setup.object(ObjectType::Notification, 0);
@@ -53,7 +54,8 @@ fn demonstrate() {
         for index in 0..2 {
             let start = STORAGE + index * usize::SZ_4K;
             setup.page(start as u64);
-            // 先用非零字节填充存储，方便验证 TLS 初始化确实清零 .tbss。
+            // Use non-zero byte padding for storage to facilitate verification that TLS
+            // initialization properly zeroizes .tbss.
             (start as *mut u8).write_bytes(0xa5, image.size());
             let tp = image.init(start as *mut u8);
             assert_eq!(tp.addr() % image.align(), 0);
@@ -85,7 +87,8 @@ fn demonstrate() {
 }
 
 fn check_tls(index: u64) -> ! {
-    // SAFETY: 创建者为本线程初始化了模板、TP 与只读线程寄存器。
+    // SAFETY: The creator initialized the template, TP, and read-only thread
+    // registers for this thread.
     unsafe {
         assert_eq!((&raw const INITIALIZED).read_volatile(), INITIAL);
         assert_eq!((&raw const ZEROED).read_volatile(), 0);

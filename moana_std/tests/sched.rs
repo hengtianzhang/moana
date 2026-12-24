@@ -1,4 +1,4 @@
-//! 调度调用的平台边界。
+//! Platform boundary for scheduling calls.
 
 #[cfg(not(all(target_arch = "aarch64", target_os = "none", target_abi = "")))]
 #[test]

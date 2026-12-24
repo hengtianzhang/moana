@@ -1,6 +1,6 @@
-//! 提交格式化输出的宏。
+//! Formatting macros for console output.
 
-/// 向 QEMU 串口提交格式化文本。
+/// Submit formatted text to QEMU's serial port.
 #[macro_export]
 macro_rules! print {
     ($($arg:tt)*) => {
@@ -8,7 +8,7 @@ macro_rules! print {
     };
 }
 
-/// 向 QEMU 串口提交一行格式化文本。
+/// Submit a formatted text line to QEMU's serial port.
 #[macro_export]
 macro_rules! println {
     () => { $crate::print!("\r\n") };

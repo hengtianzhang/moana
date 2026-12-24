@@ -1,6 +1,6 @@
-//! 演示安装自定义 `#[moana_std::panic]` 回调。
+//! Handle a panic with a custom `#[moana_std::panic]` callback.
 //!
-//! 主动触发 panic 后，回调打印消息和源码位置，再关闭 QEMU。
+//! The callback prints the panic message and source location, then shuts down QEMU.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -17,7 +17,8 @@ static DEMO_PANIC: AtomicBool = AtomicBool::new(false);
 #[moana_std::main]
 fn main() {
     if qruntime::cpuid() == 0 {
-        // 进入 main 后再触发 panic，此时串口运行时已完成初始化。
+        // After entering main, if a panic occurs, the UART has already
+        // completed its initialization.
         qruntime::println!("CPU0: Trigger an intentional panic in main");
         DEMO_PANIC.store(true, Ordering::Relaxed);
         panic!("example panic");
@@ -26,14 +27,15 @@ fn main() {
 
 #[moana_std::panic]
 fn on_panic(info: &PanicInfo<'_>) -> ! {
-    // 只有在进入 main 后主动触发的 panic 才使用串口运行时。
+    // The serial runtime is used only for panics actively triggered after entering main.
     if DEMO_PANIC.swap(false, Ordering::Relaxed) {
         qruntime::println!("  Custom handler received: {}", info.message());
         if let Some(location) = info.location() {
             qruntime::println!("  Panic location: {location}");
         }
         qruntime::flush();
-        // SAFETY: CPU0 的根任务持有启动电源能力，输出已经写入 UART。
+        // SAFETY: CPU0's root task holds the startup power capability, and the output
+        // has been written to UART.
         let _ = unsafe { cap::system_off(Cap::from(InitialCap::PowerControl.value())) };
     }
     loop {

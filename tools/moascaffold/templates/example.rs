@@ -1,4 +1,4 @@
-//! 仓库与导出工程共用的 QEMU 示例命令。
+//! QEMU example commands shared by the repository and exported projects.
 
 use std::fmt::Write as _;
 use std::fs::{self, File};
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{cargo, package};
 
-/// QEMU 示例的共用命令行选项。
+/// Shared command-line options for QEMU examples.
 #[derive(Args, Debug)]
 pub struct ExampleArgs {
     /// List all examples with their descriptions.
@@ -243,7 +243,7 @@ fn run(
     let loader_bin = target.binary("loader");
     let mut loader = build.binary("loader", &loader_bin);
     cargo::target(&mut loader, &target.loader.target, &target.loader.flags);
-    // 加载器的构建脚本按板型和示例记录启动包输入。
+    // The loader build script tracks boot package inputs by board and example.
     loader
         .arg("--features")
         .arg(format!("board-{},example-{example}", target.name))

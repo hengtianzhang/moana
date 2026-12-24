@@ -1,4 +1,4 @@
-//! 格式化、编译和检查生成的工程。
+//! Format, compile, and verify the generated project.
 
 mod cargo;
 mod package;
@@ -18,31 +18,31 @@ use crate::targets::{
 
 #[derive(Args)]
 struct Format {
-    /// 格式化工程中的所有 Rust 源文件
+    /// Format all Rust source files in the project
     #[arg(short, long)]
     all_files: bool,
 }
 
 #[derive(Subcommand)]
 enum Task {
-    /// 格式化源码
+    /// Format the source files
     Fmt(Format),
-    /// 构建工程和启动镜像
+    /// Build the project and boot image
     Build,
-    /// 检查源码
+    /// Lint the source files
     Clippy,
-    /// 运行宿主测试
+    /// Run host tests
     Test,
-    /// 生成文档
+    /// Generate documentation
     Doc,
-    /// 运行完整检查
+    /// Run all checks
     Verify(Format),
 }
 
 #[derive(Parser)]
-#[command(bin_name = "cargo xtask", about = "Moana 工程开发工具")]
+#[command(bin_name = "cargo xtask", about = "Development tools for Moana projects")]
 struct Cli {
-    /// 显示命令的完整输出
+    /// Show full command output
     #[arg(short, long, global = true)]
     verbose: bool,
 

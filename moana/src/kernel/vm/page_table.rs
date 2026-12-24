@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 页表遍历、描述符更新和能力映射记录。
+//! Page table traversal, descriptor updates, and capability mapping entry updates.
 
 use core::ptr;
 
@@ -13,7 +13,8 @@ use crate::config::KernelConfig;
 const LEVELS: [u32; 4] = [PGD_SIZE.ilog2(), PUD_SIZE.ilog2(), PMD_SIZE.ilog2(), PAGE_SIZE.ilog2()];
 
 newtype! {
-    /// Frame 和 `PageTable` 能力的映射记录。ASID 为零表示未映射。
+    /// Mapping records for Frame and `PageTable` capabilities. An ASID of
+    /// zero indicates no mapping.
     pub(crate) struct Mapping(u64);
 }
 
@@ -44,7 +45,7 @@ impl Walk {
     #[inline(always)]
     unsafe fn read(table: *mut u64, address: u64, bits: u32) -> Self {
         let index = arch::word_to_usize(address >> bits) & (PT_ENTRIES - 1);
-        // SAFETY: table 指向存活的页表，index 在表内。
+        // SAFETY: Table points to a live page table. Index is within the table.
         unsafe {
             let slot = table.add(index);
             let entry = Descriptor::from(slot.read_volatile());
@@ -57,7 +58,8 @@ impl Walk {
 pub(crate) unsafe fn walk<C: KernelConfig>(root: *mut u64, address: u64, stop: u32) -> Walk {
     let mut table = root;
     for bits in LEVELS {
-        // SAFETY: 根表由 ASID 登记保证有效，表描述符仅由内核建立且指向完整页表。
+        // SAFETY: The root table is guaranteed valid by ASID entry, and table descriptors are
+        // established solely by the kernel and point to complete page tables.
         let found = unsafe { Walk::read(table, address, bits) };
         if bits <= stop || !found.entry.is_table(bits) {
             return found;
@@ -67,7 +69,8 @@ pub(crate) unsafe fn walk<C: KernelConfig>(root: *mut u64, address: u64, stop: u
     unreachable!()
 }
 
-/// 查找到指定层级的槽。祖先缺失或被叶映射占用时返回空。
+/// Find a slot at the specified level. Return None if the ancestor is missing or
+/// occupied by a leaf mapping.
 #[inline(always)]
 pub(crate) unsafe fn walk_to_level<C: KernelConfig>(
     root: *mut u64,
@@ -76,7 +79,8 @@ pub(crate) unsafe fn walk_to_level<C: KernelConfig>(
 ) -> Option<Walk> {
     let mut table = root;
     for bits in LEVELS {
-        // SAFETY: 调用方保证根表有效，后续只沿有效的表描述符下探。
+        // SAFETY: The caller guarantees the validity of the root table, and subsequent descents
+        // proceed only through valid table descriptors.
         let found = unsafe { Walk::read(table, address, bits) };
         if bits == stop {
             return Some(found);
@@ -89,7 +93,8 @@ pub(crate) unsafe fn walk_to_level<C: KernelConfig>(
     None
 }
 
-/// 查找记录层级上的父项，只有它仍指向同一张页表时才返回槽。
+/// Find the parent entry at the record level, returning the slot only if it still
+/// points to the same page table.
 #[inline(always)]
 pub(crate) unsafe fn find_table_slot<C: KernelConfig>(
     root: *mut u64,
@@ -99,7 +104,8 @@ pub(crate) unsafe fn find_table_slot<C: KernelConfig>(
 ) -> *mut u64 {
     let [pgd, pud, ..] = LEVELS;
     let mut table = root;
-    // SAFETY: 调用方保活根表，记录的父项位于 PGD、PUD 或 PMD。
+    // SAFETY: The caller keeps the root table alive. The recorded parent
+    // entry is in a PGD, PUD or PMD.
     unsafe {
         for bits in [pgd, pud] {
             if bits == parent_bits {
@@ -120,10 +126,12 @@ pub(crate) unsafe fn find_table_slot<C: KernelConfig>(
     }
 }
 
-/// 断开已验证的叶描述符，再使本核对应虚拟地址的翻译失效。
+/// Teardown a validated leaf descriptor, then invalidate the translation for the virtual address
+/// associated with this core.
 #[inline(always)]
 pub(crate) unsafe fn clear_leaf(slot: *mut u64, asid: u16, address: u64) {
-    // SAFETY: 调用方已核对叶项，本核独占写入，地址按叶项粒度对齐。
+    // SAFETY: Caller has verified leaf entries. This core performs exclusive write, address aligned
+    // to leaf entry granularity.
     unsafe {
         ptr::write_volatile(slot, 0);
         arch::tlb_invalidate_leaf(asid, address);
@@ -131,7 +139,8 @@ pub(crate) unsafe fn clear_leaf(slot: *mut u64, asid: u16, address: u64) {
 }
 
 pub(crate) unsafe fn install_entry(slot: *mut u64, descriptor: Descriptor) {
-    // SAFETY: 此项为空，旧翻译的失效已完成。新翻译由返回 EL0 同步后使用。
+    // SAFETY: This field is empty. The old translation has been invalidated. The new translation is
+    // used after returning to EL0 in a synchronous manner.
     unsafe {
         ptr::write_volatile(slot, descriptor.value());
     }

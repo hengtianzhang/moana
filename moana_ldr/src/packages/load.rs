@@ -1,4 +1,4 @@
-//! 规划并装载各核的启动映像、启动信息和入口页表。
+//! Plan and load the boot image, boot information, and entry page table for each core.
 
 use core::mem::{align_of, size_of};
 use core::sync::atomic::AtomicU32;
@@ -25,11 +25,11 @@ const EMPTY_REGION: ImageRegion = ImageRegion { paddr: PhysAddr::from(0), vaddr:
 
 const INFO_HEADER_SIZE: usize = align_up(size_of::<BootInfo>(), align_of::<PhysRange>());
 
-/// 放行一个 CPU 时交给该核的入口状态。
+/// Grant a CPU the entry state assigned to that core.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct KernelLaunch {
     pub(crate) entry: u64,
-    /// 传给内核入口的启动信息虚拟地址。
+    /// Virtual address of the boot information passed to the kernel entry.
     pub(crate) bootinfo: u64,
     pub(crate) pgd: PhysAddr,
 }
@@ -81,7 +81,7 @@ struct CpuImages<'a> {
     layout: Layout,
 }
 
-/// 启动包和已经校验的物理内存分配条件。
+/// Boot package and already verified physical memory allocation conditions.
 #[derive(Debug)]
 pub(crate) struct PreparedPackages<'a> {
     kernel: CpioArchive<'a>,
@@ -94,7 +94,9 @@ pub(crate) struct PreparedPackages<'a> {
 
 impl<'a> PreparedPackages<'a> {
     /// # Safety
-    /// 主核尾表所在的私有 RAM 须可独占写入，主核最后交接。
+    ///
+    /// The private RAM containing the primary core's trailing tables must be exclusively writable.
+    /// The primary core is handed off last.
     pub(super) unsafe fn new<C: LoaderConfig>(
         primary: usize,
         kernel: &'a [u8],
@@ -111,7 +113,8 @@ impl<'a> PreparedPackages<'a> {
             cpus: &[],
             remaining: *remaining,
         };
-        // 主核最后交接，直接在它的尾表中备好完整拓扑，再逐核复制。
+        // The primary core goes last. Prepare the full topology in its trailing table,
+        // then copy it to each core.
         let primary_images = packages.plan_cpu::<C>(primary);
         let dest = (primary_images.layout.bootinfo.start.value() + INFO_HEADER_SIZE as u64)
             as *mut BootCpu;
@@ -123,18 +126,24 @@ impl<'a> PreparedPackages<'a> {
                 affinity: cpu.mpidr_affinity(),
                 resume: PhysAddr::from(images.layout.kernel.start.value() + offset),
             };
-            // SAFETY: 主核布局已校验，第一张尾表按逻辑核数预留，且尚未放行内核。
+            // SAFETY: The primary core's layout is valid. The first trailing table reserves space
+            // for every logical core. No kernel has been released yet.
             unsafe { dest.add(cpuid).write(entry) };
         }
-        // SAFETY: 所有表项均已初始化，主核的尾表在全部交接完成前保持只读。
+        // SAFETY: All entries are initialized. The primary core's trailing table remains read-only
+        // until all handoffs finish.
         packages.cpus = unsafe { slice::from_raw_parts(dest, C::CPU_MAP.len()) };
         packages
     }
 
-    /// 完成指定 CPU 的装载和缓存维护，返回入口状态及启动信息的物理地址。
+    /// Complete CPU loading and cache maintenance, return the physical address of the entry state
+    /// and startup information.
     /// # Safety
-    /// 同一逻辑 CPU 只可装载一次，期间目标核须还在加载器等待放行。
-    /// 静态配置须如实描述本次启动可写的物理内存及其恒等映射。
+    ///
+    /// Only one instance of the logical CPU can be loaded at a time. During this period, the target
+    /// core must remain in the loader's wait state.
+    /// Static configuration must accurately describe the physical memory that is writable during
+    /// this boot and its identity mapping.
     pub(crate) unsafe fn load_cpu<C: LoaderConfig>(
         &self,
         cpuid: usize,
@@ -149,13 +158,15 @@ impl<'a> PreparedPackages<'a> {
 
         for segment in kernel.load_segments() {
             let paddr = layout.kernel.start.value() + (segment.vaddr() - KERNEL_LINK_BASE);
-            // SAFETY: 各段的物理区间均在当前 CPU 的装载范围内，且段之间不重叠。
+            // SAFETY: Each segment's physical address range lies within the current CPU's loaded
+            // range, and segments do not overlap.
             unsafe { image::load_segment(&segment, paddr) };
             if segment.flags().contains(SegmentFlags::EXECUTE) {
                 clean_kernel_code::<C>(&PhysRange::new(paddr, paddr + segment.memsz()));
             }
         }
-        // SAFETY: 布局按本核 RAM 预留了两套独占页表，已校验容量、对齐及可写范围。
+        // SAFETY: The layout reserves two exclusive page tables within this core's RAM, verified
+        // for capacity, alignment, and writable range.
         unsafe {
             write_kernel_ttbr0(layout.ttbr0.start, cpu.rams(), extra);
             write_kernel_ttbr1(layout.ttbr1.start, &layout.mapped);
@@ -165,7 +176,8 @@ impl<'a> PreparedPackages<'a> {
         let byte_len =
             u32::try_from(layout.kernel.start.value() - info).expect("BootInfo span length");
         let mut table_offset = INFO_HEADER_SIZE;
-        // SAFETY: 布局为头部和尾随表预留了足够且对齐的空间，目标核尚未获准读取。
+        // SAFETY: Reserves sufficient and aligned space for the header and trailer tables, target
+        // core not yet authorized to read.
         unsafe {
             let cpus = BootTable {
                 offset: u32::try_from(table_offset).unwrap(),
@@ -301,7 +313,8 @@ impl<'a> PreparedPackages<'a> {
                 .any(|area| area.start <= layout.mapped.start && layout.mapped.end <= area.end),
             "CPU{cpuid} kernel entry window must fit in contiguous, mapped private RAM"
         );
-        // 入口映射可以覆盖加载器，实际写入的页须避开加载器的映像和页表。
+        // Entry mapping can override the loader. Actual written pages must avoid the
+        // loader's image and page table.
         assert!(
             [self.loader, self.loader_tables]
                 .iter()
@@ -314,9 +327,12 @@ impl<'a> PreparedPackages<'a> {
 }
 
 /// # Safety
-/// 调用方须为中断控制器尾表预留存储，且控制器已完成初始化。
+///
+/// The caller must reserve storage for the interrupt controller's trailing table and the controller
+/// must have been initialized.
 unsafe fn write_irqchip_data<C: LoaderConfig>(info: u64, offset: &mut usize) -> BootTable {
-    // SAFETY: 尾表存储和控制器映射均由加载器独占。
+    // SAFETY: The trailing table storage and controller mapping are both
+    // exclusively managed by the loader.
     unsafe {
         match C::IRQCHIP {
             IrqchipConfig::GicV2(_) => {
@@ -332,7 +348,9 @@ unsafe fn write_irqchip_data<C: LoaderConfig>(info: u64, offset: &mut usize) -> 
 }
 
 /// # Safety
-/// 起点须按 8 字节和 `T` 对齐。调用方须独占表及其末尾的 8 字节对齐填充。
+///
+/// The start must be aligned to 8 bytes and to `T`. The caller must exclusively own the table and
+/// must align the trailing 8-byte padding.
 unsafe fn write_table<T: Copy>(
     base: u64,
     offset: &mut usize,
@@ -342,13 +360,13 @@ unsafe fn write_table<T: Copy>(
     let dest = (base + *offset as u64) as *mut T;
     let mut count = 0;
     for entry in entries {
-        // SAFETY: 调用方预留了足够、对齐且可独占写入的存储。
+        // SAFETY: The caller has reserved sufficient, aligned, and exclusively writable storage.
         unsafe { dest.add(count).write(entry) };
         count += 1;
     }
     let bytes = count * size_of::<T>();
     let padded = align_up(bytes, size_of::<u64>());
-    // SAFETY: 调用方为表项和末尾填充预留了空间。
+    // SAFETY: The caller reserves space for table entries and trailing padding.
     unsafe { ptr::write_bytes(dest.cast::<u8>().add(bytes), 0, padded - bytes) };
     *offset += padded;
     BootTable { offset: start, count: u32::try_from(count).expect("BootInfo table count") }

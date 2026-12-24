@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 根页表能力、ASID 校验和按虚拟地址维护缓存。
+//! Root page table capability, ASID validation, and cache for virtual address maintenance.
 
 use core::ptr;
 
@@ -12,14 +12,16 @@ use crate::config::KernelConfig;
 use crate::kernel::{CacheTarget, Cap, CapabilityKind, CapabilitySlot, KernelState, RawCap, walk};
 use crate::syscall::{Invocation, InvocationError, Result, invalid_cap};
 
-/// 指向用户地址空间根页表的能力。
+/// A capability pointing to the root page table in user address space.
 pub(crate) type VSpaceCap = Cap<{ CapabilityKind::VSpace }>;
 
 impl VSpaceCap {
     /// # Safety
-    /// 物理地址须指向存活的根页表。非零 ASID 须已与此根表登记。
+    ///
+    /// The physical address must point to a live root page table. A non-zero ASID must be
+    /// registered with this root table.
     pub(crate) const unsafe fn new_vspace(physical: PhysAddr, asid: u16) -> Self {
-        // SAFETY: 调用方保证根页表和 ASID 登记有效。
+        // SAFETY: The caller guarantees that the root page table and ASID entry are valid.
         unsafe { Self::new(CapRights::ALL, 0, physical, asid as u64) }
     }
 
@@ -32,9 +34,10 @@ impl VSpaceCap {
     }
 
     /// # Safety
-    /// ASID 须已与此根表登记。
+    ///
+    /// ASID must be registered with this root table.
     pub(super) const unsafe fn with_asid(&self, asid: u16) -> RawCap {
-        // SAFETY: 调用方保证根页表与 ASID 登记一致。
+        // SAFETY: The caller guarantees that the root page table is consistent with the ASID entry.
         unsafe { self.as_raw().with_data(asid as u64) }
     }
 }
@@ -50,7 +53,8 @@ const fn check_range(start: u64, end: u64) -> Result<()> {
 }
 
 impl KernelState {
-    /// 快路径可复用本次 EL0 入口仍有效的翻译，调用前不得修改 ASID 登记。
+    /// The fast path can reuse the translation valid for the current EL0 entry. ASID registration
+    /// must not be modified prior to the call.
     #[inline(always)]
     pub(crate) fn validated_mmu<C: KernelConfig, const REUSE_ACTIVE: bool>(
         &self,
@@ -93,7 +97,7 @@ impl KernelState {
         let operation = VSpaceOp::try_from(request.label)
             .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
         request.require(2, 0)?;
-        // SAFETY: 调用能力和两个消息字由分发保活。
+        // SAFETY: Dispatch keeps the invoked capability and both message words live.
         unsafe {
             self.maintain_vspace_cache::<C, false>(
                 request.thread,
@@ -106,7 +110,9 @@ impl KernelState {
     }
 
     /// # Safety
-    /// 调用期间由本核独占并保活能力及其登记的页表。
+    ///
+    /// This core keeps the capability and registered page table alive and exclusively
+    /// owns both during the call.
     pub(crate) unsafe fn maintain_vspace_cache<C: KernelConfig, const SINGLE_LINE: bool>(
         &mut self,
         thread: *mut Tcb,
@@ -117,10 +123,11 @@ impl KernelState {
     ) -> Result<()> {
         check_range(start, end)?;
         let root = self.validate_vspace::<C>(cap, 0)?;
-        // SAFETY: 已验证范围和根表登记，维护范围须落在同一个有效叶项中。
+        // SAFETY: The verified range and root table entry ensure that the maintained range lies
+        // within the same valid leaf item.
         unsafe {
             let found = walk::<C>(root, start, PAGE_SIZE.ilog2());
-            // 遍历已沿所有表项下探，有效的停止项就是叶项。
+            // Traversing down all table entries, the effective stop point is the leaf entry.
             if !found.entry.valid() {
                 return if !SINGLE_LINE && (*thread).cache_progress.pending() {
                     Err(invalid_cap(0))
@@ -162,9 +169,11 @@ impl KernelState {
         cap: &VSpaceCap,
         final_cap: bool,
     ) {
-        // SAFETY: 当前线程仍存活或为空；最后一份能力在移除登记期间保活根表。
+        // SAFETY: The current thread is live or null. The last capability keeps the root table
+        // alive during deregistration.
         unsafe {
-            // 撤销可清除当前线程的内部槽，此时根表可能仍有其他能力引用。
+            // Revoke a clearable internal slot of the current thread, at which point the root table
+            // may still have other capability references.
             let current_slot = !current.is_null()
                 && ptr::eq(slot, &raw const (*current).slots[TcbSlot::VSpace.value()]);
             let removed =

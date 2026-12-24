@@ -1,7 +1,8 @@
-//! 演示安装页表、映射 Frame、查询物理地址和拆除映射。
+//! Install page tables, map a frame, query its physical address and unmap it.
 //!
-//! 4 KiB 页展示只读和禁止执行权限，2 MiB 页展示 Normal Non-cacheable。
-//! Device 映射需要 `fw_cfg` 页，1 GiB 映射需要对齐的连续共享 RAM。
+//! Use 4 KiB pages for read-only and execute-never mappings and 2 MiB blocks for Normal
+//! Non-cacheable memory. Device mappings need the `fw_cfg` page. A 1 GiB block needs aligned,
+//! contiguous shared RAM.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -24,14 +25,16 @@ const CANARY: u64 = 0x1234_5678;
 fn main() {
     qruntime::print_in_cpu_order(|| {
         if qruntime::cpuid() == 0 {
-            // SAFETY: 示例独占新建的页表、Frame 和 BASE 开始的虚拟地址。
+            // SAFETY: Example of exclusive creation of a page table, Frame, and
+            // BASE-starting virtual address.
             unsafe { demonstrate() };
         }
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 安装的映射只供根线程读取，拆除前已完成所有访问。
+    // SAFETY: The installed mapping is readable only by the root thread, and all accesses were
+    // completed before removal.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let space = Setup::vspace();
@@ -44,7 +47,7 @@ unsafe fn demonstrate() {
 
         qruntime::println!("CPU0: Map RAM at virtual address {BASE:#x}");
         qruntime::println!("  No page tables: map failed. Install the tables and retry");
-        // 先补齐上级到下级页表，再挂接 4 KiB Frame。
+        // First, complete the page table from parent to child, then attach a 4 KiB frame.
         let upper = setup.object(ObjectType::PageTable, 0);
         let middle = setup.object(ObjectType::PageTable, 0);
         let lower = setup.object(ObjectType::PageTable, 0);
@@ -58,7 +61,7 @@ unsafe fn demonstrate() {
         qruntime::println!("4 KiB Frame: PA {physical:#x} at VA {BASE:#x}");
         let word = BASE as *mut u64;
         word.write_volatile(CANARY);
-        // 保留数据，将同一个 Frame 改成只读且禁止执行。
+        // Retain data, mark the same Frame as read-only and execute-disable.
         cap::page_unmap(small).expect("unmap writable frame");
         cap::page_map(small, space, BASE, CapRights::READ, VmAttributes::UXN)
             .expect("remap read-only and execute-never");
@@ -98,7 +101,8 @@ unsafe fn demonstrate() {
         cap::page_unmap(device).expect("unmap device");
         cap::page_unmap(small).expect("unmap 4 KiB");
         cap::page_unmap(large).expect("unmap 2 MiB");
-        // 先解除 Frame 映射，再拆除下级页表并重试映射。
+        // First unmap the Frame mapping, then tear down the lower-level page
+        // table and retry the mapping.
         cap::page_table_unmap(lower).expect("remove lower table");
         assert!(matches!(
             cap::page_map(small, space, BASE, rw, VmAttributes::UXN),
@@ -131,7 +135,8 @@ unsafe fn check_permissions(setup: &mut Setup) {
     const FSC_MASK: u64 = 0x3c;
     const FSC_PERMISSION: u64 = 0x0c;
 
-    // SAFETY: 只让工作线程探测权限，根线程监督故障并在换入口前停止它。
+    // SAFETY: Allow only worker threads to probe permissions, and let the root thread monitor
+    // faults and halt it before entry.
     unsafe {
         let thread = setup.object(ObjectType::Tcb, 0);
         let endpoint = setup.object(ObjectType::Endpoint, 0);
@@ -161,7 +166,8 @@ unsafe fn check_permissions(setup: &mut Setup) {
 fn try_write(address: u64) -> ! {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
-            // SAFETY: 根线程保持目标页映射，工作线程的专用端点接收写权限异常。
+            // SAFETY: The root thread maintains the target page mapping. Worker thread-specific
+            // endpoints receive write-privilege exceptions.
             unsafe {
                 core::arch::asm!("str xzr, [{target}]", target = in(reg) address, options(nostack));
             };
@@ -177,7 +183,8 @@ fn try_write(address: u64) -> ! {
 fn try_execute(address: u64) -> ! {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
-            // SAFETY: 根线程保持目标页映射并捕捉该跳转引发的权限异常。
+            // SAFETY: The root thread maintains the target page mapping and captures the privilege
+            // exception triggered by the jump.
             unsafe {
                 core::arch::asm!(
                     "br {target}",
@@ -195,7 +202,7 @@ fn try_execute(address: u64) -> ! {
 
 unsafe fn boot_frame(setup: &mut Setup, region: &BootMemory, object: ObjectType) -> Cap<Frame> {
     let slot = setup.slots(1);
-    // SAFETY: 启动配置为示例保留这段内存，目标槽为空。
+    // SAFETY: Boot configuration reserves this memory region for the example, target slot is empty.
     unsafe { cap::untyped_retype(Cap::from(region.slot), object, 0, &setup.root, slot, 1, 0) }
         .expect("retype boot frame");
     Cap::from(slot)

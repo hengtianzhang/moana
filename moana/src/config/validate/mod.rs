@@ -1,4 +1,4 @@
-//! 内核配置的静态和启动期校验。
+//! Static and boot-time validation of kernel configuration.
 
 mod boot;
 mod cpu;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 创建根任务的线程、地址空间记录和调度上下文。
+//! Create the thread, address space record, and scheduling context for the root task.
 
 use moa_boot::{BootInfo, Result};
 use moa_sizes::Sizes;
@@ -19,7 +19,7 @@ use crate::object::{
 
 const ROOT_TIME_SLICE: TimeNs = TimeNs::from(msec_to_nsec(5_u64));
 
-/// 发布根任务启动信息所需的本核私有数据。
+/// Publish this core's private data required for root task startup.
 pub(crate) struct RootTask {
     thread: *mut Tcb,
     cnode: *mut CapabilitySlot,
@@ -29,17 +29,20 @@ pub(crate) struct RootTask {
     info: RootBootInfo,
 }
 
-/// 分配根线程及初始能力，安装根任务页表。
+/// Allocate the root thread and initial capability, and install the root task page table.
 ///
 /// # Safety
-/// 内核运行期状态和线性映射须已就绪，本核须独占内核状态和分配器。
-/// 加载器交接的信息须保持有效，根任务的镜像须已预留。
+///
+/// Kernel runtime state and linear mapping must be ready. This core must exclusively hold kernel
+/// state and allocator. The loader's handoff information must remain valid, and the root task's
+/// image must be pre-reserved.
 #[moa_sec_macros::init]
 pub(crate) unsafe fn prepare_root<C: KernelConfig>(
     memblock: &mut Memblock,
     boot: &BootInfo,
 ) -> Result<RootTask> {
-    // SAFETY: 本核独占分配器，分配出的对象在移交根线程前保持有效。
+    // SAFETY: This core has exclusive access to the allocator. Allocated objects remain valid until
+    // handed to the root thread.
     unsafe {
         let pages = paging::init_root_vspace::<C>(memblock, boot)?;
         let pool = allocate::<C, AsidPool>(memblock, u64::SZ_4K, u64::SZ_4K)?;
@@ -86,7 +89,8 @@ pub(crate) unsafe fn prepare_root<C: KernelConfig>(
                 .expect("root time slice fits in counter ticks")
         }
         .max(Tick::from(1));
-        // 周期零表示时间片轮转，时间片耗尽后立即补充预算。
+        // Period zero indicates time-slice rotation. The budget is immediately replenished upon
+        // time-slice exhaustion.
         (*sc).refills.configure(now, budget, Tick::ZERO, capacity, false, false);
 
         Ok(RootTask {
@@ -100,16 +104,19 @@ pub(crate) unsafe fn prepare_root<C: KernelConfig>(
     }
 }
 
-/// 发放初始 Untyped，写入根线程的启动信息和入口现场。
+/// Distribute initial Untyped, write root thread's startup information and entry context.
 ///
 /// # Safety
-/// 空闲内存布局已确定，本核独占根线程、根 `CNode` 和栈页。
+///
+/// The free memory layout is known. This core has exclusive access to the root thread,
+/// root `CNode` and stack pages.
 #[moa_sec_macros::init]
 pub(crate) unsafe fn init_root<C: KernelConfig>(
     task: &mut RootTask,
     memblock: &Memblock,
 ) -> *mut Tcb {
-    // SAFETY: 根任务对象及栈页仍由本核保留，根线程尚未开始执行。
+    // SAFETY: The root task object and its stack page are still retained by this core. The root
+    // thread has not yet begun execution.
     unsafe {
         let offset = publish_regions::<C>(memblock, task.stack_page, task.cnode, &mut task.info);
         let info_address = task.stack_top - u64::SZ_4K + offset;

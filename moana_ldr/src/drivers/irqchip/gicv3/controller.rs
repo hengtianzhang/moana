@@ -1,7 +1,7 @@
-//! `GICv3` 分发器、重分发器和系统寄存器 CPU 接口的启动初始化。
+//! Boot initialization of the `GICv3` distributor, redistributor and system register CPU interface.
 //!
-//! 启动核配置常规 SPI。每个核按逻辑编号取出重分发器并校验 affinity，
-//! 再配置本核的 SGI、PPI 和 Group 1 CPU 接口。
+//! The boot core configures ordinary SPIs. Each core locates its redistributor by logical ID,
+//! checks affinity and configures its SGIs, PPIs and Group 1 CPU interface.
 
 use moa_barrier::cpu_relax;
 use moa_boot::{FIRST_SPI, GicV3Config, MAX_GIC_IRQS, MmioRanges};
@@ -70,7 +70,7 @@ struct Distributor {
     irqs: usize,
 }
 
-/// 加载器的 `GICv3` 运行状态。
+/// Loader's `GICv3` runtime state.
 pub(crate) struct GicV3 {
     dist: InitOnce<Distributor>,
 }
@@ -84,15 +84,19 @@ const impl MmioRanges<GicV3Config> for GicV3 {
 impl Irqchip for GicV3 {
     type Config = GicV3Config;
 
-    /// 初始化分发器的 Group 1 与 affinity routing，禁用所有 SPI。
+    /// Initialize distributor Group 1 and affinity routing with all SPIs disabled.
     ///
     /// # Safety
-    /// GICD 须已有有效的 Device 映射，调用者须处于非安全状态或单安全状态平台。
-    /// 须由启动核在屏蔽本地 IRQ 时独占调用一次。
-    /// 板级串口须已初始化。
+    ///
+    /// The GICD must have a valid Device mapping. The caller must be Non-secure or run on a
+    /// single-security-state platform.
+    /// Must be called exactly once by the boot core when masking local IRQs, during exclusive
+    /// access.
+    /// The board-level UART must be initialized.
     unsafe fn init_global<C: LoaderConfig>(&self, config: &Self::Config) -> u32 {
         let distributor = config.distributor();
-        // SAFETY: 调用方保证寄存器映射有效，对分发器有独占访问权。
+        // SAFETY: The caller guarantees valid register mappings and exclusive
+        // access to the distributor.
         let (arch, irq_count) = unsafe {
             let dist = phys_to_device_virt(distributor);
             let arch = readl_relaxed(dist + GICD_PIDR2) & GIC_PIDR2_ARCH_MASK;
@@ -108,7 +112,8 @@ impl Irqchip for GicV3 {
                 0
             };
 
-            // 关闭当前安全状态可见的中断组。RWP 清零后再修改共享中断配置。
+            // Disable interrupt groups visible in the current security state. Clear RWP before
+            // modifying shared interrupt configuration.
             writel_relaxed(dist + GICD_CTLR, control);
             wait_clear(dist + GICD_CTLR, GICD_CTLR_RWP, "GICD_CTLR.RWP");
 
@@ -118,7 +123,8 @@ impl Irqchip for GicV3 {
                 GICD_CTLR_ARE_NS | GICD_CTLR_ENABLE_G1A | GICD_CTLR_ENABLE_G1
             };
 
-            // ITLinesNumber 按 32 条中断计数，常规 INTID 的上限为 1019。
+            // ITLinesNumber counts interrupts in 32-line chunks. The upper limit
+            // for regular INTID is 1019.
             let typer = readl_relaxed(dist + GICD_TYPER);
             let irq_count = (((typer & GICD_TYPER_LINES_MASK) + 1) * 32).min(MAX_GIC_IRQS);
             let irqs = irq_count as usize;
@@ -129,7 +135,8 @@ impl Irqchip for GicV3 {
             gic_dist_config(dist, irqs);
             wait_clear(dist + GICD_CTLR, GICD_CTLR_RWP, "GICD_CTLR.RWP");
 
-            // 启用 Group 1 和亲和路由，板型稍后逐条设置 SPI 路由。
+            // Enable Group 1 and affinity routing. Board-type SPI routing will
+            // be set individually later.
             writel(dist + GICD_CTLR, enable_group1);
             wait_clear(dist + GICD_CTLR, GICD_CTLR_RWP, "GICD_CTLR.RWP");
             self.dist.set(Distributor { base: dist, irqs });
@@ -145,18 +152,23 @@ impl Irqchip for GicV3 {
         irq_count
     }
 
-    /// 校验并唤醒本核重分发器，配置本地中断和系统寄存器接口。
+    /// Validate and wake this core's redistributor, then configure local interrupts and the system
+    /// register interface.
     ///
     /// # Safety
-    /// 全局初始化须已完成并对本核可见。GICR 窗口须已有有效的 Device 映射，
-    /// EL1 须可访问 GIC 系统寄存器。调用时本核 IRQ 须屏蔽，`cpuid` 须属于本核。
-    /// 若 `GICR_WAKER` 由固件管理，固件须已唤醒本核的重分发器。
+    ///
+    /// Global initialization must be complete and visible to this core. The GICR window must have a
+    /// valid Device mapping, EL1 must be able to access GIC system registers. On entry, this core's
+    /// IRQ must be masked, and `cpuid` must belong to this core.
+    /// If firmware manages `GICR_WAKER`, it must have already woken this core's redistributor.
     unsafe fn init_cpu<C: LoaderConfig>(&self, config: &Self::Config, cpuid: usize) {
         let physical = config.redistributors()[cpuid].start;
         let mpidr = this_affinity();
-        // GICR_TYPER.Affinity_Value 将 MPIDR 的 Aff3 放在连续编码的最高字节。
+        // The GICR_TYPER.Affinity_Value places the Aff3 portion of the MPIDR into the most
+        // significant byte of a contiguous encoding.
         let affinity = (((mpidr >> 32) & 0xff) << 24) | (mpidr & 0x00ff_ffff);
-        // SAFETY: 调用方保证 GICR 已映射。本核验证归属后才写寄存器。
+        // SAFETY: The caller guarantees that GICR is mapped. This core writes to the register only
+        // after verifying ownership.
         unsafe {
             let rdist = phys_to_device_virt(physical);
             let arch = readl_relaxed(rdist + GICR_PIDR2) & GIC_PIDR2_ARCH_MASK;
@@ -177,30 +189,36 @@ impl Irqchip for GicV3 {
         }
     }
 
-    /// 将板型指定的 affinity 和触发方式写入分发器，各条 SPI 保持禁用。
+    /// Program the board's affinity and trigger settings in the distributor while
+    /// keeping each SPI disabled.
     ///
     /// # Safety
-    /// 全局初始化须已完成并对调用核可见，调用期间须独占分发器。
-    /// 板级串口须保持可用。
+    ///
+    /// Global initialization must be complete and visible to the calling core. Keep exclusive
+    /// access to the distributor during the call.
+    /// The board-level UART must remain available.
     unsafe fn init_spi_routes<C: LoaderConfig>(&self) {
         let mut routes = spi_routes::<C>().peekable();
         if routes.peek().is_none() {
             return;
         }
         print!("SPI routes:");
-        // SAFETY: 全局初始化已发布分发器基址和中断范围。
+        // SAFETY: Global initialization published the distributor base address and interrupt range.
         let &Distributor { base, irqs } = unsafe { self.dist.get_ref() };
         for (cpuid, route) in routes {
             let intid = route.intid as usize;
             assert!(intid < irqs, "GICv3 does not implement SPI {intid}");
             let affinity = C::CPU_MAP[cpuid].mpidr_affinity();
 
-            // SAFETY: 分发器映射有效，调用方独占寄存器访问，且 INTID 已校验。
+            // SAFETY: The distributor mapping is valid. The caller has exclusive register access
+            // and the INTID is valid.
             unsafe {
-                // IRM 保持为零，按 Aff3 至 Aff0 精确投递到配置中指定的一个核。
+                // IRM remains zero and is precisely delivered to a specified
+                // core as per Aff3 to Aff0.
                 writeq_relaxed(base + GICD_IROUTER + intid * 8, affinity);
 
-                // ICFGR 每条 SPI 的高位控制触发，写零为电平，写一为边沿。
+                // ICFGR triggers high-level control for each SPI. Writing zero causes a level
+                // trigger, writing one causes an edge trigger.
                 let config_reg = base + GICD_ICFGR + (intid / 16) * 4;
                 let edge_bit = 2 << ((intid % 16) * 2);
                 let config = readl_relaxed(config_reg) & !edge_bit;
@@ -219,11 +237,14 @@ impl Irqchip for GicV3 {
 pub(crate) static GIC: GicV3 = GicV3 { dist: InitOnce::uninit() };
 
 /// # Safety
-/// 分发器须已映射并由本核独占，所有中断组均已关闭。本核须能访问 CPU 接口。
+///
+/// This core must exclusively own the mapped distributor, with all interrupt groups disabled. The
+/// CPU interface must be accessible to this core.
 #[inline(always)]
 unsafe fn rk3399_group1_control(dist: usize, control: u32) -> u32 {
     let mut control = control;
-    // SAFETY: 调用方保证中断组已关闭、本核屏蔽 IRQ 且可以访问寄存器。
+    // SAFETY: The caller guarantees that the interrupt group is disabled, this core has masked
+    // IRQs, and access to the registers is permitted.
     unsafe {
         if control & GICD_CTLR_DS == 0 && group0_accessible() {
             writel_relaxed(dist + GICD_CTLR, control | GICD_CTLR_DS);
@@ -236,14 +257,15 @@ unsafe fn rk3399_group1_control(dist: usize, control: u32) -> u32 {
     if ds {
         GICD_CTLR_DS | GICD_CTLR_ARE_NS | GICD_CTLR_ENABLE_G1A | GICD_CTLR_ENABLE_G1
     } else {
-        // 双安全状态下，RK3399 的 MMIO 暴露安全视图。
-        // bit 4 是 ARE_S，bit 5 才是 ARE_NS。bit 1 启用非安全 Group 1。
+        // In dual-security state, the RK3399 exposes MMIO to the secure view.
+        // Bit 4 is ARE_S and bit 5 is ARE_NS. Bit 1 enables Non-secure Group 1.
         (control & GICD_CTLR_ARE_NS) | GICD_CTLR_ARE_NS_SECURE_VIEW | GICD_CTLR_ENABLE_G1A
     }
 }
 
 const fn needs_rss<C: LoaderConfig>() -> bool {
-    // SGI 的目标列表有 16 位。Aff0 高半字节非零时，需要用 RSS 选择目标范围。
+    // The SGI target list has a 16-bit field. When the high half-byte of Aff0 is non-zero, RSS must
+    // be used to select the target range.
     let mut cpus = C::CPU_MAP;
     while let Some((cpu, remaining)) = cpus.split_first() {
         if cpu.mpidr_affinity() & MPIDR_AFF0_RS_MASK != 0 {
@@ -254,13 +276,15 @@ const fn needs_rss<C: LoaderConfig>() -> bool {
     false
 }
 
-/// 等待设备完成寄存器状态切换。
+/// Wait for the device to complete register state transition.
 ///
 /// # Safety
-/// `addr` 须指向一个可读的 32 位设备寄存器，调用期间映射须保持有效。
+///
+/// `addr` must point to a readable 32-bit device register, and the mapping must
+/// remain valid during the call.
 unsafe fn wait_clear(addr: usize, mask: u32, name: &str) {
     for _ in 0..REGISTER_WAIT_SPINS {
-        // SAFETY: 调用方保证寄存器可读。
+        // SAFETY: The caller guarantees register readability.
         if unsafe { readl_relaxed(addr) } & mask == 0 {
             return;
         }
@@ -269,15 +293,20 @@ unsafe fn wait_clear(addr: usize, mask: u32, name: &str) {
     panic!("GICv3: timed out waiting for {name} to clear");
 }
 
-/// 给常规 SPI 设置分组、默认触发方式和优先级，并清除遗留状态。
+/// Configure group, default trigger mode, and priority for a regular SPI,
+/// and clear any pending state.
 ///
 /// # Safety
-/// `dist` 须为有效的 GICD Device 虚拟基址，`irqs` 须为常规 INTID 的排他上界。
-/// 分发器须处于关闭状态，调用期间须独占访问。
+///
+/// `dist` must be a valid GICD device virtual base address, `irqs` must be the exclusive upper
+/// bound of regular INTID.
+/// The distributor must be disabled and the caller must have exclusive access throughout the call.
 unsafe fn gic_dist_config(dist: usize, irqs: usize) {
-    // SAFETY: 调用方保证映射、INTID 范围以及对分发器的独占访问。
+    // SAFETY: The caller guarantees valid mappings, the correct INTID range and exclusive
+    // access to the distributor.
     unsafe {
-        // IGROUPR 每位写一选择 Group 1。禁用 SPI，并清除其 active 和 pending。
+        // IGROUPR: Writing a bit enables Group 1. Disable SPI and clear
+        // its active and pending bits.
         for intid in (FIRST_SPI..irqs).step_by(32) {
             writel_relaxed(dist + GICD_IGROUPR + intid / 8, u32::MAX);
             writel_relaxed(dist + GICD_ICENABLER + intid / 8, u32::MAX);
@@ -285,26 +314,31 @@ unsafe fn gic_dist_config(dist: usize, irqs: usize) {
             writel_relaxed(dist + GICD_ICPENDR + intid / 8, u32::MAX);
         }
 
-        // ICFGR 每个寄存器覆盖 16 条中断。触发位清零时采用电平触发。
+        // ICFGR each register covers 16 interrupts. Level-triggered when
+        // the trigger bit is cleared.
         for intid in (FIRST_SPI..irqs).step_by(16) {
             writel_relaxed(dist + GICD_ICFGR + intid / 4, 0);
         }
 
-        // IPRIORITYR 每个寄存器覆盖四条中断，分别写入默认优先级 0xa0。
+        // IPRIORITYR each register covers four interrupts, written with default priority 0xa0.
         for intid in (FIRST_SPI..irqs).step_by(4) {
             writel_relaxed(dist + GICD_IPRIORITYR + intid, GIC_INT_DEF_PRI_X4);
         }
     }
 }
 
-/// 唤醒本核的重分发器。
+/// Wake this core's redistributor.
 ///
 /// # Safety
-/// `rdist` 须是本核重分发器有效的 Device 虚拟基址，调用期间须独占本核重分发器。
+///
+/// `rdist` must be the valid Device virtual base of this core's redistributor. Keep exclusive
+/// access to the redistributor throughout the call.
 unsafe fn wake_rdist(rdist: usize) {
-    // SAFETY: 调用方保证本核 GICR 地址有效，且本核独占其寄存器。
+    // SAFETY: The caller guarantees that this core's GICR address is valid and that the core has
+    // exclusive access to its registers.
     unsafe {
-        // 清 ProcessorSleep 发起唤醒，ChildrenAsleep 清零后接口才可以接收中断。
+        // Clear ProcessorSleep to initiate wakeup. Only after ChildrenAsleep is cleared can the
+        // interface receive interrupts.
         let addr = rdist + GICR_WAKER;
         let waker = readl_relaxed(addr) & !GICR_WAKER_PROCESSOR_SLEEP;
         writel_relaxed(addr, waker);
@@ -312,21 +346,26 @@ unsafe fn wake_rdist(rdist: usize) {
     }
 }
 
-/// 配置本核重分发器 SGI 帧中的本地中断。
+/// Configure local interrupts in this core's redistributor SGI frame.
 ///
 /// # Safety
-/// 本核重分发器的 RD 和 SGI 帧须已映射并唤醒，调用期间须独占其寄存器并屏蔽 IRQ。
+///
+/// The RD and SGI frames of this core's redistributor must be mapped and awake. Keep exclusive
+/// access to the registers and mask IRQs during the call.
 unsafe fn rdist_init(rdist: usize) {
-    // SAFETY: 调用方保证本核 GICR 帧有效、已唤醒且由本核独占。
+    // SAFETY: The caller guarantees that this core GICR frame is valid, awakened, and exclusively
+    // owned by this core.
     unsafe {
         let sgi = rdist + GICR_SGI_BASE;
-        // 本核 SGI 和 PPI 归入 Group 1，清除 active 与 pending，禁用 PPI。
+        // This core SGI and PPI are assigned to Group 1. Clear active and
+        // pending flags, and disable PPI.
         writel_relaxed(sgi + GICR_IGROUPR0, u32::MAX);
         writel_relaxed(sgi + GICR_ICACTIVER0, u32::MAX);
         writel_relaxed(sgi + GICR_ICENABLER0, GIC_INT_EN_CLR_PPI);
         writel_relaxed(sgi + GICR_ICPENDR0, u32::MAX);
 
-        // 启用 SGI 0–15，将支持配置的 PPI 设为电平触发，再统一设置优先级 0xa0。
+        // Enable SGI 0–15, configure the configured PPI as level-triggered, then set
+        // priority to 0xa0 uniformly.
         writel_relaxed(sgi + GICR_ISENABLER0, GIC_INT_EN_SET_SGI);
         writel_relaxed(sgi + GICR_ICFGR1, 0);
         for intid in (0..FIRST_SPI).step_by(4) {
@@ -336,10 +375,12 @@ unsafe fn rdist_init(rdist: usize) {
     }
 }
 
-/// 开放本核的 `GICv3` 系统寄存器接口。
+/// Expose this core's `GICv3` system register interface.
 ///
 /// # Safety
-/// 本核须在 EL1，EL2 或固件须允许开启 GIC 系统寄存器。调用时本核 IRQ 须屏蔽。
+///
+/// This core must operate at EL1, EL2, or firmware must enable GIC system registers. Upon
+/// invocation, this core's IRQ must be masked.
 #[inline(always)]
 unsafe fn enable_system_registers() {
     cfg_select! {
@@ -350,9 +391,11 @@ unsafe fn enable_system_registers() {
 
             const ICC_SRE_EL1_SRE: u64 = 1;
 
-            // SAFETY: 调用方保证 EL1 的 GIC 系统寄存器访问权限和本核 IRQ 屏蔽。
+            // SAFETY: The caller guarantees EL1 GIC system register access privileges and IRQs on
+            // this core masking.
             unsafe {
-                // SRE 已开启时直接沿用。启用时保留 DIB 和 DFB 的原值。
+                // When SRE is enabled, use it directly. When enabled, retain the
+                // original values of DIB and DFB.
                 let mut sre: u64;
                 asm!("mrs {sre}, icc_sre_el1", sre = out(reg) sre, options(nomem, nostack, preserves_flags));
                 if sre & ICC_SRE_EL1_SRE == 0 {
@@ -371,22 +414,25 @@ unsafe fn enable_system_registers() {
     }
 }
 
-/// 按 Linux 的方式探测 Group 0 是否由当前异常级控制。
+/// Probe whether Group 0 is controlled by the current exception level in the Linux manner.
 ///
 /// # Safety
-/// 本核须能开启 GIC 系统寄存器接口，并在探测期间屏蔽 IRQ 和 FIQ。
+///
+/// This core must support enabling the GIC system register interface. Mask
+/// IRQ and FIQ during probing.
 #[inline(always)]
 unsafe fn group0_accessible() -> bool {
-    // SAFETY: 调用方保证本核可以开启系统寄存器接口。
+    // SAFETY: The caller guarantees that this core can enable the system register interface.
     unsafe { enable_system_registers() };
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             let control: u64;
             let readback: u64;
-            // SAFETY: 探测期间本核屏蔽中断，探测结束后立即还原 PMR。
+            // SAFETY: During probing, this core masks interrupts. Immediately restores PMR after
+            // probing completes.
             unsafe {
                 core::arch::asm!("mrs {}, icc_ctlr_el1", out(reg) control, options(nomem, nostack, preserves_flags));
-                // PRIbits 编码为位数减一。选择最低的可写位。
+                // PRIbits are encoded as bits minus one. Select the lowest writable bit.
                 let priority = 1_u64 << (7 - ((control >> 8) & 7));
                 core::arch::asm!(
                     "mrs {saved}, icc_pmr_el1",
@@ -401,16 +447,18 @@ unsafe fn group0_accessible() -> bool {
                     options(nomem, nostack, preserves_flags),
                 );
             }
-            // EL3 管理 Group 0 时，非安全 PMR 视图会丢弃这一位。
+            // When EL3 manages Group 0, the Non-secure PMR view discards this bit.
             readback != 0
         },
         _ => unreachable!("GICv3 CPU interface requires an AArch64 bare-metal softfloat target"),
     }
 }
 
-/// 设置并启用本核的 Group 1 CPU 接口。
+/// Enable and configure this core's Group 1 CPU interface.
 /// # Safety
-/// 本核须在 EL1，EL2 或固件须已开放 GIC 系统寄存器访问。调用时本核 IRQ 须屏蔽。
+///
+/// This core must be in EL1, EL2, or firmware must have enabled GIC system register access. Upon
+/// invocation, this core's IRQ must be masked.
 unsafe fn cpu_interface_init(needs_rss: bool) {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
@@ -423,11 +471,13 @@ unsafe fn cpu_interface_init(needs_rss: bool) {
             const ICC_CTLR_RSS: u64 = 1 << 18;
             const ICC_IGRPEN1_ENABLE: u64 = 1;
 
-            // SAFETY: 调用方保证 EL1 的 GIC 系统寄存器访问权限和本核 IRQ 屏蔽。
+            // SAFETY: The caller guarantees EL1 GIC system register access privileges and IRQs on
+            // this core masking.
             unsafe {
                 enable_system_registers();
 
-                // PMR 放行数值小于 0xf0 的优先级，BPR1 设为硬件允许的最小分界点。
+                // PMR grants priority values less than 0xf0, with BPR1 set to the hardware-defined
+                // minimum boundary.
                 asm!(
                     "msr icc_pmr_el1, {pmr}",
                     "msr icc_bpr1_el1, xzr",
@@ -442,7 +492,7 @@ unsafe fn cpu_interface_init(needs_rss: bool) {
                     "GICv3: topology requires RSS but CPU interface does not support it"
                 );
 
-                // 将降优先级和去激活分开。
+                // Separate priority lowering and deactivation.
                 asm!(
                     "msr icc_ctlr_el1, {ctlr}",
                     ctlr = in(reg) ctlr | ICC_CTLR_EOIMODE,
@@ -450,7 +500,8 @@ unsafe fn cpu_interface_init(needs_rss: bool) {
                 );
                 context_sync();
 
-                // 接口配置完成后，打开本核的 Group 1 中断接收。
+                // After interface configuration is completed, enable Group 1
+                // interrupt reception for this core.
                 asm!(
                     "msr icc_igrpen1_el1, {enable}",
                     enable = in(reg) ICC_IGRPEN1_ENABLE,

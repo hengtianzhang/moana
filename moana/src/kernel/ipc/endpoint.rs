@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Endpoint 的同步会合与阻塞发送状态。
+//! Synchronous rendezvous and blocked send states of an endpoint.
 
 use moa_uapi::CapRights;
 
@@ -8,7 +8,7 @@ use crate::config::KernelConfig;
 use crate::kernel::{KernelState, RawCap};
 use crate::object::{Endpoint, EndpointCap, Reply, Tcb, ThreadState};
 
-/// 线程阻塞在 Endpoint 发送队列时保留的参数。
+/// Parameters retained when a thread is blocked on an Endpoint send queue.
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct PendingSend {
@@ -16,7 +16,7 @@ pub(crate) struct PendingSend {
     rights: u8,
     call: bool,
     donate: bool,
-    /// 此发送者是非零 badge 环在索引树中的代表。
+    /// This sender represents a non-zero badge in the index tree.
     pub(crate) badge_leader: bool,
 }
 
@@ -28,7 +28,8 @@ impl PendingSend {
 const _: () = assert!(CapRights::ALL.value() <= u8::MAX as u64);
 
 impl KernelState {
-    /// 投递附带能力时可能更新发送能力所在槽的派生链，进入队列操作前保存能力。
+    /// When delivering a capability, updates to the derived chain of the sending capability's slot
+    /// may occur. Save the capability before queue operation.
     pub(crate) unsafe fn send_ipc<C: KernelConfig>(
         &mut self,
         sender: *mut Tcb,
@@ -38,7 +39,8 @@ impl KernelState {
         donate: bool,
         extra: Option<&ResolvedExtraCaps>,
     ) {
-        // SAFETY: 调用方已验证 Endpoint 能力及写权限，队列和线程由本核独占。
+        // SAFETY: Caller has verified Endpoint capability and write permission. The queue and
+        // thread are exclusive to this core.
         unsafe {
             let cap = EndpointCap::unchecked_from(&cap);
             let endpoint = cap.endpoint::<C>();
@@ -73,7 +75,8 @@ impl KernelState {
         blocking: bool,
         reply: *mut Reply,
     ) {
-        // SAFETY: 调用方已验证端点、Read 权限和可选 Reply，所有对象均由本核独占。
+        // SAFETY: Caller has verified the endpoint, Read permission, and optional Reply. All
+        // objects are exclusively owned by this core.
         unsafe {
             if !reply.is_null() && !(*reply).thread.is_null() {
                 self.cancel_reply(reply, true);

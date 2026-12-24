@@ -1,4 +1,4 @@
-//! 生成示例根任务的链接脚本。
+//! Generate the linker script for a user program.
 
 fn main() {
     moalinker_std::genlinker().unwrap();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 为本核运行期状态分配常驻存储，复制后备启动表。
+//! Allocate permanent storage for this core's runtime state and copy the backing boot tables.
 
 use core::slice;
 
@@ -13,14 +13,16 @@ use crate::kernel::{DomainEntry, KERNEL, ReadyDomain, ReadyQueues};
 use crate::object::{AsidTable, IrqState};
 
 /// # Safety
-/// 线性映射须已安装，启动块及尾表须保持有效。
-/// 本核独占内核状态和启动分配器。
+///
+/// The linear mapping must be installed, and the startup block and trailing table must remain
+/// valid. This core has exclusive access to kernel state and bootstraps the allocator.
 #[moa_sec_macros::init]
 pub(super) unsafe fn init_runtime<C: KernelConfig>(
     memblock: &mut Memblock,
     boot: &BootInfo,
 ) -> Result<()> {
-    // SAFETY: 调用方保活启动信息，本核独占分配器及其返回的存储。
+    // SAFETY: The caller keeps the boot information alive. This core exclusively owns the allocator
+    // and the storage it returns.
     unsafe {
         let mut k = KERNEL.fake_lock();
         k.cpuid = boot.cpuid;
@@ -119,6 +121,7 @@ pub(super) unsafe fn init_runtime<C: KernelConfig>(
             }
         }
     }
-    // SAFETY: 内核页表已安装，前面的内核状态借用已结束。
+    // SAFETY: The kernel page table is installed, and the previous
+    // kernel-state borrowing has ended.
     unsafe { paging::init_resume_idmap::<C>(memblock, boot) }
 }

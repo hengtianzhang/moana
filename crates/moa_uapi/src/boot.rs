@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 初始根任务的能力和启动信息。
+//! Capabilities and boot-time information for the initial root task.
 //!
-//! 根任务在 EL0 入口收到的 `x0` 和初始 `SP` 均指向 [`RootBootInfo`]。
-//! 启动信息和尾表紧贴栈区上界。IPC buffer 位于单独映射的可读写页，
-//! 用户地址由 [`RootBootInfo::ipc_buffer`] 给出，对应的能力为 [`InitialCap::IpcBufferFrame`]。
-//! 镜像、栈和下级页表的能力直接安装在根 CNode，槽位范围由启动信息给出。
+//! The root task, at its EL0 entry point, has `x0` and the initial `SP` both pointing to
+//! [`RootBootInfo`]. Boot information and trailing table are adjacent to the stack region's upper
+//! bound. The IPC buffer is located in a separately mapped readable and writable page. The user
+//! address is provided by [`RootBootInfo::ipc_buffer`], with the corresponding capability being
+//! [`InitialCap::IpcBufferFrame`]. The image, stack, and lower-level page table capabilities are
+//! directly installed into the root `CNode`. The slot range is provided by the boot information.
 //!
-//! ## `AArch64` 启动栈布局
+//! ## `AArch64` startup stack layout
 //!
-//! 下图的固定地址取自默认用户链接布局。带 `+` 的偏移相对于入口 `x0`。
-//! `N` 是 [`RootBootInfo::memory`] 的表项数，`M` 是 [`RootBootInfo::spi_intids`] 的表项数。
+//! The fixed addresses in the diagram are taken from the default user linking layout. Offsets with
+//! `+` are relative to entry `x0`. `N` is the number of entries in [`RootBootInfo::memory`], and
+//! `M` is the number of entries in [`RootBootInfo::spi_intids`].
 //!
 //! ```text
 //! Low addresses
@@ -37,17 +40,20 @@
 //!                        +--------------------------------------+  memory.offset
 //!                        | BootMemory[N] (32 B per entry)       |
 //!                        +--------------------------------------+  memory.offset + 32*N
-//!                        | Alignment padding (0-14 B)          |
+//!                        | Alignment padding (0–14 B)           |
 //!                        +--------------------------------------+  spi_intids.offset
 //!                        | SPI INTID[M] (u16, 2 B per entry)    |
 //! 0x0001_0000_0000_0000  +--------------------------------------+  exclusive stack end
 //! High addresses
 //! ```
 //!
-//! 内核从栈区上界减去启动信息块的长度，再向下对齐到 16 字节，得到初始 SP。
-//! 对齐产生的填充在 SPI 表之前。整个启动信息块位于栈区最高的 4 KiB 页内，
-//! 默认布局下该页起点为 `0x0000_ffff_ffff_f000`。
-//! 默认栈区总长 16 KiB，初始 SP 到栈区下界的距离是根任务实际可用的栈空间。
+//! The kernel calculates the initial SP by subtracting the length of the boot information block
+//! from the upper bound of the stack region, then aligning downward to 16 bytes.
+//! Padding due to alignment occurs before the SPI table. The entire boot information block resides
+//! within the highest 4 KiB page of the stack, with the default layout placing the start of that
+//! page at `0x0000_ffff_ffff_f000`.
+//! The default stack spans 16 KiB. The root task can use the bytes from the stack base up to
+//! the initial SP.
 
 use core::{ptr, slice};
 
@@ -56,213 +62,237 @@ use moa_types::repr_enum;
 use crate::{HwCap, IpcBuffer, PhysAddr, PmuEvent};
 
 repr_enum! {
-    /// 根任务初始 `CSpace` 中的固定能力槽。
+    /// Root task's fixed capability slot in the initial `CSpace`.
     ///
-    /// 槽零保留为空，能力地址按启动信息中的完整根深度解析。
+    /// Slot zero is left empty, and capability address is resolved according to the full root depth
+    /// in the boot information.
     pub enum InitialCap: u64, start = 1, step = 1 {
-        /// 根 `CNode`。
+        /// Root `CNode`.
         RootCNode,
-        /// 根任务线程。
+        /// Root task thread.
         RootTcb,
-        /// 根任务地址空间。
+        /// Root task address space.
         RootVSpace,
-        /// 根任务调度上下文。
+        /// Root task scheduling context.
         RootSchedContext,
-        /// 本核调度控制。
+        /// This core's scheduling control.
         SchedControl,
-        /// 中断控制。
+        /// Interrupt control.
         IrqControl,
-        /// ASID 控制。
+        /// ASID control.
         AsidControl,
-        /// 初始 ASID 池。
+        /// Initial ASID pool.
         AsidPool,
-        /// 调度域控制。
+        /// Scheduling domain control.
         DomainControl,
-        /// 每个根任务持有四组权限齐全的电源管理能力。
+        /// Each root task holds four full-privilege power management capabilities.
         PowerControl,
-        /// 根任务 IPC buffer 所在的 4 KiB Frame，已映射到根地址空间。
-        /// 缓冲区占用页首 1 KiB，其余 3 KiB 由根任务支配。
+        /// The 4 KiB frame housing the root task's IPC buffer is mapped into the root address
+        /// space.
+        /// Buffer page occupancy: first 1 KiB, the remaining 3 KiB managed by root task.
         IpcBufferFrame,
-        /// 根任务初始绑定的 FP/SIMD 上下文。
+        /// FP/SIMD context initially bound to the root task.
         RootFpContext,
-        /// 本核 PMU 配置权限。启用状态可用启动信息中的 `CPU_CYCLES` 事件位判断。
+        /// This core PMU configuration privilege. Enable state can be determined by the
+        /// `CPU_CYCLES` event bit in the boot information.
         PmuControl,
     }
 }
 
-/// 启动信息块内连续存放的表，起点须按表项类型对齐。
+/// Tables stored consecutively within the boot information block must be aligned to the boundary
+/// specified by their table type.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct BootTable {
-    /// 相对于启动信息块起点的字节偏移。
+    /// Byte offset from the start of the boot information block.
     pub offset: u32,
-    /// 表项数。
+    /// Number of entries.
     pub count: u32,
 }
 
 impl BootTable {
-    /// 根据启动信息头部的地址借用尾随表。
+    /// Borrow the tailchain from the address of the boot information header.
     ///
     /// # Safety
-    /// 相对于 `header` 的偏移须能计算出表起点，且须有已暴露的指针来源覆盖该表。
-    /// 起点和表项须满足 [`slice::from_raw_parts`] 的要求，借用期间表须保持有效且只读。
+    ///
+    /// The offset relative to `header` must be computable to determine the table start, and there
+    /// must be an exposed pointer source covering the table.
+    /// The start and entry must satisfy the requirements of [`slice::from_raw_parts`], and the
+    /// slice must remain valid and read-only during the borrow.
     #[inline(always)]
     pub unsafe fn as_slice<'a, T>(&self, header: &'a impl Sized) -> &'a [T] {
         let address = ptr::from_ref(header).addr() + self.offset as usize;
-        // SAFETY: 调用方保证地址范围和表项都可按 T 共享读取。
+        // SAFETY: The caller guarantees that the address range and table entries are accessible for
+        // shared read access via T.
         unsafe { slice::from_raw_parts(ptr::with_exposed_provenance(address), self.count as usize) }
     }
 }
 
-/// 根 `CNode` 中连续的一段启动能力槽。
+/// A contiguous range of startup capability slots within the root `CNode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct BootSlots {
-    /// 首个能力地址。
+    /// First capability address.
     pub start: u64,
-    /// 排他终点。
+    /// Exclusive endpoint.
     pub end: u64,
 }
 
-/// 左闭右开的物理地址区间。
+/// A physical address range with an inclusive start and exclusive end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(C)]
 pub struct PhysRange {
-    /// 起始物理地址，包含。
+    /// Starting physical address, inclusive.
     pub start: PhysAddr,
-    /// 结束物理地址，不包含。
+    /// Exclusive end address.
     pub end: PhysAddr,
 }
 
 impl PhysRange {
-    /// 从起止物理地址构造左闭右开区间。
+    /// Construct a left-closed, right-open interval from start and end physical addresses.
     pub const fn new(start: u64, end: u64) -> Self {
         Self { start: PhysAddr::from(start), end: PhysAddr::from(end) }
     }
 
-    /// 从起始物理地址和字节数构造左闭右开区间。
+    /// Construct a left-closed, right-open interval from a starting physical
+    /// address and number of bytes.
     ///
     /// # Panics
-    /// 排他终点超出 `u64` 时触发。
+    ///
+    /// Exclusivity endpoint triggered when exclusive endpoint exceeds `u64`.
     pub const fn from(start: PhysAddr, size: u64) -> Self {
         Self::new(start.value(), start.value().strict_add(size))
     }
 
-    /// 终点小于或等于起点时，区间为空。
+    /// When the endpoint is less than or equal to the start point, the interval is empty.
     pub const fn is_empty(&self) -> bool {
         self.end.value() <= self.start.value()
     }
 }
 
 repr_enum! {
-    /// 根任务可重类型化的物理内存。共享 RAM 和设备只能产生 Frame 或子 Untyped。
+    /// Root task can have typeable physical memory. Shared RAM and devices can only produce Frame
+    /// or untyped sub-Untyped.
     pub enum BootMemoryKind: u64 {
-        /// 本核独占的普通物理内存。
+        /// This core has exclusive access to regular physical memory.
         Private = 0,
-        /// 内核间共享的普通内存，保留原有内容。
+        /// Normal memory shared between kernels. Existing contents are preserved.
         Shared = 1,
-        /// 设备寄存器。
+        /// Device registers.
         Device = 2,
     }
 }
 
-/// 一个连续物理区间及覆盖整个区间的初始 Untyped 能力。
-/// 超过精确长度编码上限的大块区间可拆成多个表项。
+/// A continuous physical address range and an initial untyped capability covering the entire range.
+/// Large intervals exceeding the precise length encoding limit can be split into multiple entries.
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
 pub struct BootMemory {
-    /// 两端均按页对齐的物理区间。
+    /// Physical address range aligned to page boundaries on both ends.
     pub range: PhysRange,
-    /// 覆盖本区间的 Untyped 能力地址。
+    /// Cover the untyped capability address within this interval.
     pub slot: u64,
-    /// 可创建的对象类型及物理内存属性。
+    /// Types of objects that can be created and their physical memory attributes.
     pub kind: BootMemoryKind,
 }
 
-/// 本核可领取的连续 LPI INTID 范围。
+/// This core's available contiguous LPI INTID range.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct BootLpis {
-    /// 首个 LPI。仅当 `count` 非零时有效。
+    /// First LPI. Valid only when `count` is non-zero.
     pub base: u32,
-    /// 本核的 LPI 数量。
+    /// Number of LPIs for this core.
     pub count: u32,
 }
 
-/// 每核首个用户任务通过 x0 收到的启动信息。尾随表偏移均相对于本头部起点。
+/// The first user task on each core receives startup information in x0. All trailing table offsets
+/// are relative to the start of this header.
 #[repr(C)]
 #[derive(Debug)]
 pub struct RootBootInfo {
-    /// 根任务所在 CPU 的逻辑核号。
+    /// The logical core number of the CPU hosting the root task.
     pub cpuid: u32,
-    /// 根 `CNode` 的槽索引位宽。使用完整的 64 位能力地址。
+    /// Bit width of slot index for root `CNode`. Uses full 64-bit capability address.
     pub cnode_radix: u32,
-    /// 根任务启动时可分配的槽位范围为 `first_free_slot..(1 << cnode_radix)`。
+    /// The root task's allocated slot range at startup is `first_free_slot..(1 << cnode_radix)`.
     pub first_free_slot: u64,
-    /// 已绑定的 IPC buffer 用户地址。
+    /// User address of bound IPC buffer.
     pub ipc_buffer: *mut IpcBuffer,
-    /// 根任务初始栈映射的最低用户虚拟地址，栈向低地址增长。
+    /// The root task's initial stack is mapped at the lowest user virtual address, with the stack
+    /// growing toward lower addresses.
     pub stack_base: u64,
-    /// 根任务的内存区间表，表项为 [`BootMemory`]。
+    /// Memory interval table for the root task, with table entries of type [`BootMemory`].
     pub memory: BootTable,
-    /// 本核可领取的 SPI INTID 表，表项为 `u16`。
+    /// This core's available SPI INTID table consists of entries of type `u16`.
     pub spi_intids: BootTable,
-    /// 已启动的内核实例数量，供构造 IPI 目标掩码使用。
+    /// Number of kernel instances started, used to construct IPI target masks.
     pub cpu_count: u64,
-    /// 共享应用包的物理区间。
+    /// Physical address range of the shared application package.
     pub app_package: PhysRange,
-    /// DMA 缓冲区起点和预留长度的缓存隔离对齐，单位为字节。零表示无需额外对齐。
+    /// DMA buffer start and reserved length cache isolation alignment, in bytes. Zero indicates no
+    /// additional alignment required.
     pub dma_cache_alignment: usize,
-    /// 本核向 EL0 通告的硬件能力，依次为 `HWCAP`、`HWCAP2` 和 `HWCAP3`。
-    /// 线程使用 FP 或 ASIMD 须绑定浮点上下文，根线程在启动时已绑定。
+    /// The core advertises hardware capabilities to EL0 via `HWCAP`, `HWCAP2`, and `HWCAP3`.
+    /// Threads using FP or ASIMD must bind to a floating-point context. The root
+    /// thread is bound at startup.
     pub hwcap: [u64; HwCap::WORDS],
-    /// 根任务镜像的已映射 Frame 能力，按虚拟地址排列。
+    /// Mapped Frame capabilities of the root task image, ordered by virtual address.
     pub image_frames: BootSlots,
-    /// 已映射的栈页 Frame 能力，从 `stack_base` 起按虚拟地址排列。
-    /// 最后一槽对应包含此启动信息的栈顶页。
+    /// Mapped stack page frame capabilities, arranged by virtual address starting from
+    /// `stack_base`.
+    /// The last slot corresponds to the top page of the stack containing this boot information.
     pub stack_frames: BootSlots,
-    /// 用户地址空间的下级 `PageTable` 能力。
-    /// 按所覆盖的起始虚拟地址排列，同地址的父表在子表之前。
+    /// A lower-level `PageTable` capability within the user address space. Ordered by the starting
+    /// virtual address they cover, parent tables appear before child tables at the same address.
     pub page_tables: BootSlots,
-    /// 本核开放的调度域数量，域编号从零开始。根线程初始位于域 0。
+    /// The number of schedulable domains opened by this core, with domain indices starting from
+    /// zero. The root thread initially resides in domain 0.
     pub domain_count: u32,
-    /// 本核可配置的通用 PMU 事件。两字分别从事件 `0x0000` 和 `0x4000` 起按位编号。
-    /// 未启用 PMU 时两字均为零。启用时始终通告专用计数器的 `CPU_CYCLES`。
+    /// This core features a configurable general-purpose PMU event. The two sets of events are
+    /// numbered bit-wise starting from offsets `0x0000` and `0x4000`, respectively. Both fields are
+    /// zero when PMU is disabled. When enabled, always advertise the dedicated
+    /// counter for `CPU_CYCLES`.
     pub pmu_events: [u64; 2],
-    /// 本核可领取的 LPI INTID 范围。
+    /// This core's available LPI INTID range.
     pub lpi_intids: BootLpis,
 }
 
 impl RootBootInfo {
-    /// 根任务的内存区间和对应的 Untyped 能力。
+    /// Memory region of the root task and the corresponding untyped capability.
     ///
     /// # Safety
-    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    ///
+    /// The startup block must conform to the handoff protocol, and the trailing table must remain
+    /// valid and read-only during borrowing.
     #[inline(always)]
     pub unsafe fn memory(&self) -> &[BootMemory] {
-        // SAFETY: 根任务启动协议规定该表的元素为 BootMemory。
+        // SAFETY: Root task startup protocol specifies that entries in this table are BootMemory.
         unsafe { self.memory.as_slice(self) }
     }
 
-    /// 本核可领取的 SPI INTID。
+    /// This core's assignable SPI INTID.
     ///
     /// # Safety
-    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    ///
+    /// The startup block must conform to the handoff protocol, and the trailing table must remain
+    /// valid and read-only during borrowing.
     #[inline(always)]
     pub unsafe fn spi_intids(&self) -> &[u16] {
-        // SAFETY: 根任务启动协议规定该表的元素为 u16。
+        // SAFETY: The root task startup protocol specifies that the elements of this table are u16.
         unsafe { self.spi_intids.as_slice(self) }
     }
 
-    /// 本核是否向用户程序提供指定的硬件能力。
+    /// Does this core provide the specified hardware capability to user programs?
     #[inline]
     pub const fn has_hwcap(&self, cap: HwCap) -> bool {
         self.hwcap[cap.word_index()] & cap.word_mask() != 0
     }
 
-    /// 本核的事件位图是否通告指定事件。
+    /// Does this core's event bitmap advertise the specified events?
     ///
-    /// 位图范围之外的编号返回 `false`，其支持情况由实际 CPU 的手册给出。
+    /// Returns `false` for indices outside the bitmap range, with support details provided by the
+    /// actual CPU manual.
     #[inline]
     pub const fn has_pmu_event(&self, event: PmuEvent) -> bool {
         matches!(event.bitmap_support(&self.pmu_events), Some(true))

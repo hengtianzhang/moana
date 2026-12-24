@@ -1,4 +1,4 @@
-//! 内核使用的架构接口。
+//! Architecture interface used by the kernel.
 
 mod boot;
 mod cpu;

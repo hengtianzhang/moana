@@ -1,6 +1,6 @@
-//! moana 构建任务。
+//! Moana build task.
 //!
-//! 通过 `.cargo/config.toml` 中的别名以 `cargo xtask <子命令>` 调用。
+//! Invoke as `cargo xtask <subcommand>` via the alias in `.cargo/config.toml`.
 
 mod cargo;
 mod cli;
@@ -25,7 +25,8 @@ use crate::workspace::Workspace;
 fn main() -> ExitCode {
     match run(&Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
-        // 步骤失败的原因已由步骤输出，不再重复。
+        // The reason for step failure has been provided by the step output
+        // and is no longer repeated.
         Err(XtaskError::StepFailed) => ExitCode::FAILURE,
         Err(e) => {
             eprintln!("error: {e}");
@@ -34,7 +35,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// 加载 workspace 信息，把子命令展开为步骤并按顺序执行。
+/// Load workspace information, expand subcommands into steps, and execute them in order.
 fn run(cli: &Cli) -> Result<()> {
     if let Cmd::Example(args) = &cli.cmd {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

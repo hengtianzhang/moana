@@ -1,70 +1,71 @@
-//! `AArch64` 的公共构建类型和默认设置。
+//! Public build configuration and default settings for `AArch64`.
 
 use crate::Capability;
 
-/// 配置作用侧。
+/// Configure the action side.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Scope {
-    /// 内核。
+    /// Kernel.
     Kernel,
-    /// 用户态。
+    /// User space.
     User,
 }
 
-/// 一侧的 `Rust` 目标及必选能力。
+/// One side of the `Rust` target and required capability.
 #[derive(Clone, Copy, Debug)]
 pub struct RustTarget {
-    /// `Rust` 内置目标三元组。
+    /// Built-in target triplets for `Rust`.
     pub triple: &'static str,
-    /// 必选能力，不能被目标禁用。
+    /// Required capability, cannot be disabled by the target.
     pub requires: &'static [Capability],
 }
 
-/// `Cargo` `profile` 配置。
+/// Cargo profile configuration.
 #[derive(Clone, Copy, Debug)]
 pub struct CargoProfile {
-    /// 优化等级。
+    /// Optimization level.
     pub opt_level: u8,
-    /// 调试信息等级。
+    /// Debug information level.
     pub debug: u8,
-    /// 调试信息拆分方式。
+    /// Method for splitting debug information.
     pub split_debuginfo: &'static str,
-    /// 符号剥离方式。
+    /// Symbol stripping method.
     pub strip: &'static str,
-    /// 调试断言。
+    /// Debug assertions.
     pub debug_assertions: bool,
-    /// 溢出检查。
+    /// Overflow checking.
     pub overflow_checks: bool,
-    /// `panic` 策略。
+    /// The `panic` strategy.
     pub panic: &'static str,
-    /// `LTO` 模式。
+    /// `LTO` mode.
     pub lto: &'static str,
-    /// 增量构建。
+    /// Incremental build.
     pub incremental: bool,
-    /// 代码生成单元数。
+    /// Number of code generation units.
     pub codegen_units: u32,
-    /// 路径裁剪范围；清单需要相应 `nightly` 功能。
+    /// Path pruning range. The list requires the corresponding `nightly` feature.
     pub trim_paths: &'static str,
 }
 
-/// 内核与用户态共用的构建设置；指令集策略按各侧的能力前提推导。
+/// Shared build settings between kernel and user space. Instruction set strategy derived based on
+/// capability assumptions of each side.
 #[derive(Clone, Copy, Debug)]
 pub struct BuildConfig {
-    /// 架构名。
+    /// Architecture name.
     pub arch: &'static str,
-    /// 内核目标。
+    /// Kernel objective.
     pub kernel: RustTarget,
-    /// 用户目标。
+    /// User goal.
     pub user: RustTarget,
-    /// `Cargo` `release` `profile`。
+    /// Cargo Release profile.
     pub release: CargoProfile,
-    /// 两侧共同的 `rustc` 参数，不包含 `CPU` 指令扩展。
+    /// Common `rustc` arguments on both sides, excluding CPU instruction extensions.
     pub rustc_args: &'static [&'static str],
-    /// 最终 ELF 的链接参数，调用方逐项转换为 `-Clink-arg=<参数>`。
+    /// Linker arguments for the final ELF. The caller converts each one to `-Clink-arg=<argument>`.
     pub linker_args: &'static [&'static str],
 }
 
-/// `AArch64` 目标的共用构建配置。
+/// Shared build configuration for the `AArch64` target.
 pub const AARCH64: BuildConfig = BuildConfig {
     arch: "aarch64",
     kernel: RustTarget {

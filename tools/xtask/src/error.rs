@@ -1,17 +1,17 @@
-//! xtask 的错误类型。
+//! Error types for xtask.
 
 use std::process::ExitStatus;
 use std::{fmt, io, result};
 
-/// xtask 的错误。
+/// Error in xtask.
 pub(crate) enum XtaskError {
-    /// 有步骤失败；原因已由 `moaterm` 输出到终端。
+    /// Step failed. Reason output by `moaterm` to terminal.
     StepFailed,
-    /// 子进程以失败状态结束：非零退出码，或被信号终止。
+    /// Child process terminates with failure: non-zero exit code, or terminated by signal.
     CommandFailed { cmd: String, status: ExitStatus },
-    /// JSON 解析失败。
+    /// JSON parsing failed.
     Json(serde_json::Error),
-    /// I/O 失败（含无法启动子进程）。
+    /// I/O failure (including failure to spawn child processes).
     Io(io::Error),
 }
 
@@ -38,5 +38,5 @@ impl From<io::Error> for XtaskError {
     }
 }
 
-/// xtask 内部统一使用的结果类型。
+/// Uniform result type used internally by xtask.
 pub(crate) type Result<T> = result::Result<T, XtaskError>;

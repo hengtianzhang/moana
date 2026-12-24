@@ -1,4 +1,4 @@
-//! 板级 ITS 拓扑和静态消息中断路由。
+//! Board-level ITS topology and static message interrupt routing.
 
 use moa_boot::{BootIts, FIRST_LPI, IrqchipConfig, LPI_INTID_LIMIT, const_mmio_table};
 use moa_sizes::Sizes;
@@ -8,10 +8,10 @@ use super::LoaderConfig;
 use super::memory::overlaps_any;
 use crate::drivers;
 
-/// ITS 寄存器窗口。
+/// ITS register window.
 #[derive(Debug)]
 pub struct ItsInstance {
-    /// 物理基址，按 64 KiB 对齐。窗口大小为 128 KiB。
+    /// Physical base address, 64 KiB aligned. Window size is 128 KiB.
     pub base: PhysAddr,
 }
 
@@ -21,33 +21,34 @@ impl ItsInstance {
     }
 }
 
-/// 设备的静态 MSI 路由。
+/// Static MSI routing for the device.
 #[derive(Debug)]
 pub struct ItsDevice {
-    /// `instances` 中的 ITS 下标。
+    /// Index of ITS in `instances`.
     pub its: usize,
-    /// ITS 识别的硬件 `DeviceID`。
+    /// Hardware `DeviceID` identified by ITS.
     pub device_id: u32,
-    /// 起始 EventID，后续向量依次递增。
-    /// 多向量 MSI 须遵守设备的消息数据和向量数对齐要求。
+    /// Starting `EventID`. Subsequent vectors increment sequentially. MSI with multiple vectors
+    /// must adhere to the device's message data and vector count alignment requirements.
     pub first_event: u32,
-    /// 按向量排列的逻辑目标核号。
+    /// Logical target core number arranged in vector form.
     pub targets: &'static [u16],
 }
 
-/// 板级 ITS 拓扑和路由。
+/// Board-level ITS topology and routing.
 ///
-/// 固件须允许访问 ITS 寄存器，设备和 LPI 在初始化前须保持静止。
+/// Firmware must allow access to ITS registers, and devices and LPIs must remain
+/// inactive prior to initialization.
 #[derive(Debug)]
 pub struct ItsConfig {
-    /// 共用物理 LPI 编号空间的 ITS 实例。
+    /// ITS instance sharing a physical LPI number space.
     pub instances: &'static [ItsInstance],
-    /// 设备路由表。每核按设备及向量顺序分配 LPI。
+    /// Device routing table. Per-core allocates LPIs in device and vector order.
     pub devices: &'static [ItsDevice],
 }
 
 impl ItsConfig {
-    /// 板型未配置 ITS。
+    /// ITS not configured for board type.
     pub const NONE: Self = Self { instances: &[], devices: &[] };
 }
 

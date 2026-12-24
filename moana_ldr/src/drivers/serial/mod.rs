@@ -1,4 +1,4 @@
-//! 加载器早期控制台的 MMIO 串口。
+//! The loader's early console MMIO serial port.
 
 mod amba_pl011;
 mod config;

@@ -1,6 +1,7 @@
-//! 演示使用 0–4 个寄存器字进行阻塞与非阻塞端点收发。
+//! Send and receive zero to four words in registers.
 //!
-//! 分别观察空端点立即返回、接收者先等待和发送者先排队的情形。
+//! Compare a nonblocking receive on an empty endpoint with the two blocking cases where the
+//! receiver waits first or the sender queues first.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -30,13 +31,14 @@ struct Transfer {
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根任务独占本示例建立的对象。
+        // SAFETY: The root task owns all objects used here exclusively.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 每轮只有一个工作线程使用端点，挂起后才更改参数。
+    // SAFETY: Only one worker thread uses the endpoint per round, and parameters are updated only
+    // after the thread is suspended.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let port = setup.object(ObjectType::Endpoint, 0);
@@ -55,7 +57,7 @@ unsafe fn demonstrate() {
                 transfer.sent = sent;
                 transfer.blocking = false;
                 let header = MessageInfo::new(LABEL, sent as u64);
-                // 先让端点保持为空，验证非阻塞发送不会排队。
+                // Keep the endpoint empty initially, verify non-blocking send does not queue.
                 send_registers!(try_send, sent, [transfer.sender.erase(), header], &WORDS);
                 let empty = receive_registers!(try_recv, kept, [port.into()]);
                 assert_eq!(empty.badge.value(), 0);
@@ -68,7 +70,8 @@ unsafe fn demonstrate() {
                     qruntime::println!("  Root waits first; worker tries the same send");
                 }
 
-                // 根线程优先级较高，先进入阻塞接收，再允许发送者运行。
+                // The root thread has higher priority and enters blocked reception first, then
+                // allows senders to run.
                 cap::tcb_set_priority(worker.tcb, authority, Priority::MIN)
                     .expect("lower sender priority");
                 worker.start(ptr::from_ref(&transfer) as u64);
@@ -81,7 +84,8 @@ unsafe fn demonstrate() {
                     qruntime::println!("  Root received {:?}", &message.words);
                     qruntime::println!("  Worker sends first and waits; root tries to receive");
                 }
-                // 反转顺序，让阻塞发送者先排队，再尝试接收。
+                // Reverse the order so that the blocking sender is queued
+                // first, then attempt to receive.
                 transfer.blocking = true;
                 worker.start(ptr::from_ref(&transfer) as u64);
                 let deadline = counter() + timeout;
@@ -105,7 +109,7 @@ unsafe fn demonstrate() {
 }
 
 fn send(arg: u64) -> ! {
-    // SAFETY: 根线程保活参数，消息只占用寄存器。
+    // SAFETY: The root thread keeps the arguments alive. The message fits in registers.
     unsafe {
         let args = &*(arg as *const Transfer);
         let header = MessageInfo::new(LABEL, args.sent as u64);

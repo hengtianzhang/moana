@@ -70,7 +70,7 @@ SECTIONS
         __bss_end = .;
     } :data
 
-    /* 仅用于拒绝动态链接输入，不参与加载段。 */
+    /* Reject dynamically linked inputs without adding them to a loadable segment. */
     .dynamic : {
         __dynamic_start = .;
         *(.dynamic)

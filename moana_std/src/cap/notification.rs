@@ -1,40 +1,43 @@
-//! 不依赖 IPC buffer 的通知收发操作。
+//! Notification send and receive operations without relying on IPC buffers.
 
 pub use moa_uapi::Notification;
 use moa_uapi::{Badge, Cap, Syscall};
 
 use crate::sys::syscall;
 
-/// 发送通知，不访问 IPC buffer。
+/// Send notification without accessing IPC buffer.
 ///
 /// # Safety
 ///
-/// dest 必须确实指向通知能力；调用者须维护能力操作涉及的运行时不变量。
+/// Dest must indeed point to a notification capability. The caller must maintain the runtime
+/// invariants associated with capability operations.
 #[inline(always)]
 pub unsafe fn signal(dest: Cap<Notification>) {
-    // 目标为通知能力时，内核仅读取 x0。
+    // When notifying a capability, the kernel only reads x0.
     syscall!(Syscall::Send.value(), ["x0" => dest.value()], [], [] => ());
 }
 
-/// 等待通知并返回累积的 badge，不访问 IPC buffer。
+/// Wait for notification and return the accumulated badge without accessing the IPC buffer.
 ///
 /// # Safety
 ///
-/// src 必须确实指向通知能力；调用者须维护能力操作涉及的运行时不变量。
+/// Src must indeed point to a notification capability. The caller must maintain runtime invariants
+/// associated with capability operations.
 #[inline(always)]
 pub unsafe fn wait(src: Cap<Notification>) -> Badge {
-    // 接收通知时，内核只写回 x0。
+    // On receiving a notification, the kernel only writes back x0.
     syscall!(Syscall::Recv.value(), ["x0" => src.value()], ["x0" => badge], [] => Badge::from(badge))
 }
 
-/// 尝试收取通知；零值的含义由应用的 badge 约定决定，不访问 IPC buffer。
+/// Attempt to fetch a notification. The meaning of zero is determined by the application's badge
+/// policy, with no access to the IPC buffer.
 ///
 /// # Safety
 ///
-/// 同 [`wait`]。
+/// Same as [`wait`].
 #[inline(always)]
 pub unsafe fn try_wait(src: Cap<Notification>) -> Badge {
-    // 接收通知时，内核只写回 x0。
+    // On receiving a notification, the kernel only writes back x0.
     syscall!(
         Syscall::TryRecv.value(),
         ["x0" => src.value()],

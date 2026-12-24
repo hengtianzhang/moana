@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 内核故障消息及回复约定。
+//! Kernel fault message and response convention.
 
 use moa_time::TimeNs;
 use moa_types::repr_enum;
@@ -7,103 +7,110 @@ use moa_types::repr_enum;
 use crate::{BreakpointId, BreakpointType, LookupError};
 
 repr_enum! {
-    /// 故障端点收到的消息标签。
+    /// Message tag received at the fault endpoint.
     ///
-    /// 普通故障通过 TCB 的故障端点发送。
-    /// 调试故障优先使用调试端点，端点不可用时改用普通故障端点。
-    /// 超时故障只通过超时端点发送。该端点不可用时，线程等待预算补充。
-    /// 接收方须提供 Reply 保存故障线程；没有可用回复关系时故障线程停止。
-    /// 回复 label 为零表示恢复，非零表示停止；故障回复不传递能力。
+    /// Common faults are reported via the fault endpoint of the TCB. Prioritize debugging endpoints
+    /// for fault debugging. Fall back to regular fault endpoints if the debugging endpoint is
+    /// unavailable. Timeout faults are reported only through the timeout endpoint. When the timeout
+    /// endpoint is unavailable, the thread waits for budget replenishment. The receiver must
+    /// provide a Reply to preserve fault threads. If no reply relationship is available, the fault
+    /// thread stops. Reply label zero indicates restore, non-zero indicates stop. Fault replies do
+    /// not pass capability.
     pub enum FaultLabel: u64 {
-        /// 能力故障：MR0 为故障 PC，MR1 为能力地址，MR2 为接收标记，
-        /// MR3 起按 [`LookupError`] 编码，不包含 `FailedLookup` 的源标记。
+        /// Capability fault: MR0 is the faulting PC, MR1 is the capability address, MR2 is the
+        /// receive tag, MR3 is encoded according to [`LookupError`], excluding the
+        /// `FailedLookup` source tag.
         Capability = 1,
-        /// 未知 syscall：MR0–MR8 为 x0–x8，MR9、MR10 为故障 PC 和 SP。
-        /// 零 label 回复按相同顺序更新有效 MR 前缀，未传回的寄存器保留。
-        /// 故障 PC 指向 SVC；模拟调用后须把返回 PC 加四，否则重试原调用。
+        /// Unknown syscall: MR0–MR8 correspond to x0–x8, MR9 and MR10 hold the fault PC and SP.
+        /// Zero label reply updates the valid MR prefix in the same order. Unreturned registers are
+        /// retained.
+        /// Fault PC points to SVC. After simulating the call, increment the return PC by four.
+        /// Otherwise, retry the original call.
         UnknownSyscall = 2,
-        /// 用户异常：MR0 为 PC，MR1 为 SP，MR2 为 SPSR，MR3 为 ESR。
-        /// 零 label 回复用 MR0–MR2 更新 PC、SP、SPSR 的有效前缀。
+        /// User exception: MR0 is PC, MR1 is SP, MR2 is SPSR, MR3 is ESR.
+        /// Zero label reply uses MR0–MR2 to update PC, SP, and SPSR with valid prefixes.
         UserException = 3,
-        /// 预算超时：MR0 为 SC 配置的 badge，MR1 为已消耗的纳秒数。
-        /// 零 label 回复依次按 PC、SP、SPSR、x0–x30、`TPIDR_EL0`、`TPIDRRO_EL0` 更新前缀，
-        /// 不自动补充预算。
+        /// Timeout budget: MR0 is the badge configured for SC, MR1 is the consumed nanosecond
+        /// count.
+        /// The zero label response updates the prefix sequentially in the order of PC, SP, SPSR,
+        /// x0–x30, `TPIDR_EL0`, `TPIDRRO_EL0`, without automatically replenishing the budget.
         Timeout = 4,
-        /// 调试故障：MR0 为 PC，MR1 为 BreakpointType，MR2 为触发地址，
-        /// MR3 为断点 ID，零表示无对应配置。零 label 回复可用 MR0 更新 PC。
-        /// 用户态 `BRK` 上报 [`BreakpointType::Instruction`]，触发地址为 PC，
-        /// ID 为 [`BreakpointId::NONE`]。调试器自行保存、改写和恢复指令，
-        /// 每次改写后通过目标执行映射同步取指。
+        /// Debug fault: MR0 is PC, MR1 is `BreakpointType`, MR2 is trigger address, MR3 is
+        /// breakpoint ID. Zero indicates no corresponding configuration. Zero label returns
+        /// available when MR0 is updated to PC.
+        /// User space reports a `BRK` with [`BreakpointType::Instruction`], triggered at PC with ID
+        /// [`BreakpointId::NONE`]. The debugger handles instruction saving, rewriting, and
+        /// restoration, and synchronizes fetch via target execution mapping after each rewrite.
         Debug = 5,
-        /// 地址空间故障：MR0 为 PC，MR1 为 FAR，MR2 为 ESR，MR3 为指令访问标记。
-        /// 零 label 回复在原 PC 重试，MR0 可指定新的 PC。
+        /// Address space fault: MR0 is PC, MR1 is FAR, MR2 is ESR, MR3 is instruction access flag.
+        /// Zero label reply retries at original PC. MR0 may specify a new PC.
         Vm = 6,
     }
 }
 
-/// 已解码的故障详情，字段按值保存。
+/// Decoded fault details, fields stored by value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
-    /// 能力查找故障。
+    /// Capability lookup failure.
     Capability {
-        /// 故障指令地址。
+        /// Faulting instruction address.
         pc: u64,
-        /// 查找失败的能力地址。
+        /// Find a failed capability address.
         address: u64,
-        /// 是否发生在接收操作。
+        /// Does it occur during a receive operation.
         receive: bool,
-        /// 能力查找失败的具体原因。
+        /// Reason for capability lookup failure.
         reason: LookupError,
     },
-    /// 未知系统调用。
+    /// Unknown system call.
     UnknownSyscall {
-        /// 故障时的 x0–x7。
+        /// Registers x0–x7 on fault.
         args: [u64; 8],
-        /// x8 中的系统调用号。
+        /// System call number in x8.
         number: u64,
-        /// SVC 指令地址。
+        /// SVC instruction address.
         pc: u64,
-        /// 用户栈指针。
+        /// User stack pointer.
         sp: u64,
     },
-    /// 用户态异常。
+    /// User space exception.
     UserException {
-        /// 故障指令地址。
+        /// Faulting instruction address.
         pc: u64,
-        /// 用户栈指针。
+        /// User stack pointer.
         sp: u64,
-        /// 保存的程序状态。
+        /// Saved program state.
         spsr: u64,
-        /// 异常综合寄存器值。
+        /// Exception composite register value.
         esr: u64,
     },
-    /// 调度预算超时。
+    /// Scheduling budget timeout.
     Timeout {
-        /// 调度上下文配置的 badge。
+        /// Badge configured for scheduling context.
         badge: u64,
-        /// 已消耗的纳秒数。
+        /// Number of nanoseconds consumed.
         consumed_ns: TimeNs,
     },
-    /// 调试故障。
+    /// Debugging a failure.
     Debug {
-        /// 故障指令地址。
+        /// Faulting instruction address.
         pc: u64,
-        /// 断点、观察点或单步类型。
+        /// Breakpoints, watchpoints, or step types.
         kind: BreakpointType,
-        /// 触发调试故障的地址。
+        /// Address that triggers a debug fault.
         address: u64,
-        /// 本次命中对应的断点 ID。无对应配置时为 [`BreakpointId::NONE`]。
+        /// ID of the breakpoint hit, or [`BreakpointId::NONE`] if no configuration matches.
         id: BreakpointId,
     },
-    /// 地址空间故障。
+    /// Address space fault.
     Vm {
-        /// 故障指令地址。
+        /// Faulting instruction address.
         pc: u64,
-        /// FAR 中的故障地址。
+        /// Faulting address in FAR.
         address: u64,
-        /// 异常综合寄存器值。
+        /// Exception composite register value.
         esr: u64,
-        /// 是否因取指触发。
+        /// Whether triggered by fetch.
         instruction: bool,
     },
 }

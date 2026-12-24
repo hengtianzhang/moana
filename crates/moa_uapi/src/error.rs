@@ -1,79 +1,86 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 内核对象调用的回复结果。
+//! Status codes and error details for kernel object invocations.
 
 use moa_types::repr_enum;
 
-/// 能力查找失败的具体原因。
+/// Reason for a capability lookup failure.
 ///
-/// 在 `FailedLookup` 回复中，源／目标标记之后依次传输原因编号和详情。
-/// 故障消息使用同一组编号和详情，位数按完整的 64 位消息字传输。
+/// In a `FailedLookup` reply, the reason code follows the source or destination tag.
+/// Fault messages use the same codes and details. Each field occupies a 64-bit word.
+/// The word count includes the code and excludes the tag.
 ///
-/// | 种类 | 编号 | 消息字数 | 详情 |
-/// | --- | ---: | ---: | --- |
-/// | `InvalidRoot` | 1 | 1 | — |
-/// | `MissingCapability` | 2 | 2 | 剩余位数 |
-/// | `DepthMismatch` | 3 | 3 | 剩余位数、当前层需要的位数 |
-/// | `GuardMismatch` | 4 | 4 | 剩余位数、guard 值、guard 位数 |
+/// | Reason              | Code | Words | Details                              |
+/// | ------------------- | ---: | ----: | ------------------------------------ |
+/// | `InvalidRoot`       | 1    | 1     | —                                    |
+/// | `MissingCapability` | 2    | 2     | Bits left                            |
+/// | `DepthMismatch`     | 3    | 3     | Bits left, bits needed at this level |
+/// | `GuardMismatch`     | 4    | 4     | Bits left, guard value, guard width  |
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LookupError {
-    /// 查找根不是有效的 `CNode`。
+    /// Root is not a valid `CNode`.
     InvalidRoot,
-    /// 查找路径中的能力缺失。
+    /// A capability is missing along the lookup path.
     MissingCapability {
-        /// 尚未解析的位数。
+        /// Number of unresolved address bits.
         bits_left: u8,
     },
-    /// 当前层需要的位数与指定的查找深度不匹配。
+    /// The number of bits required at the current level does not match the specified lookup depth.
     DepthMismatch {
-        /// 尚未解析的位数。
+        /// Number of unresolved address bits.
         bits_left: u8,
-        /// 当前层需要的位数。提前遇到非 `CNode` 时为零。
+        /// Number of bits required at the current level. Zero when encountering
+        /// a non `CNode` prematurely.
         required_bits: u8,
     },
-    /// 地址中的 guard 与能力的 guard 不匹配。
+    /// The guard in the address does not match the guard in the capability.
     GuardMismatch {
-        /// 尚未解析的位数。
+        /// Number of unresolved address bits.
         bits_left: u8,
-        /// 能力中的 guard 位数。
+        /// Number of guard bits in a capability.
         guard_bits: u8,
-        /// 能力中的 guard 值。
+        /// Guard value in a capability.
         guard: u64,
     },
 }
 
 repr_enum! {
-    /// 内核对象回复的 [`MessageInfo::label`](crate::MessageInfo::label) 值。
+    /// The [`MessageInfo::label`](crate::MessageInfo::label) value of the kernel object reply.
     ///
-    /// 成功回复的 MR 布局由对象方法定义，错误详情的布局见各变体。
-    /// 只读取回复消息头 `nr_mrs` 指定的有效消息字。
+    /// Successful MR layout is defined by object methods. Error detail layout is seen in each
+    /// variant.
+    /// Read only the valid message words specified by the reply message header `nr_mrs`.
     pub enum ErrorCode: u64, start = 0, step = 1 {
-        /// 操作成功。
+        /// Operation successful.
         NoError,
-        /// 参数无效，MR0 为参数序号。
+        /// Invalid parameter, MR0 is the parameter index.
         InvalidArgument,
-        /// 能力不适用于该操作，MR0 为能力参数序号。
+        /// Capability is not applicable for this operation, MR0 is the capability parameter index.
         InvalidCapability,
-        /// 对象不支持该操作，或当前状态不允许执行。
+        /// The object does not support this operation, or the current state
+        /// does not allow execution.
         IllegalOperation,
-        /// 参数超出允许范围，MR0 和 MR1 分别为允许的下限和上限。
+        /// Parameter out of allowed range. MR0 and MR1 represent the allowed lower and
+        /// upper bounds respectively.
         RangeError,
-        /// 地址或范围未满足对齐要求。
+        /// Address or range does not meet alignment requirements.
         AlignmentError,
-        /// 对象方法内部的能力查找失败。
+        /// Capability lookup failure within an object method.
         ///
-        /// MR0 为 1 表示查找源，0 表示查找目标；MR1 起按 [`LookupError`] 编码。
-        /// 调用目标或附带能力地址在进入对象方法前查找失败时，
-        /// 按系统调用的故障规则处理，不产生本错误回复。
+        /// MR0 is 1 indicates source lookup, 0 indicates target lookup. MR1 is encoded as
+        /// [`LookupError`]. When lookup fails for a target or attached capability address before
+        /// entering an object method, handle it according to system call fault rules and do not
+        /// generate this error reply.
         FailedLookup,
-        /// 请求缺少该方法需要的消息字或附带能力。
+        /// The request is missing the message word or attached capability required by the method.
         TruncatedMessage,
-        /// 目标位置已有对象或能力，须先删除。
+        /// An object or capability already exists at the target location. It must be deleted first.
         DeleteFirst,
-        /// 仍有派生能力，须先撤销。
+        /// There are still derived capabilities. They must be revoked first.
         RevokeFirst,
-        /// 可用内存不足，MR0 为剩余字节数。
+        /// Insufficient memory available. MR0 contains the remaining byte count.
         NotEnoughMemory,
-        /// 资源当前状态不允许执行该操作，状态改变后可重试。
+        /// The current resource state does not permit this operation. It may be retried after the
+        /// state has changed.
         ResourceBusy,
     }
 }

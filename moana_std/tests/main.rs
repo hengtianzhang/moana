@@ -1,4 +1,4 @@
-//! 用户入口的签名检查与退出状态转换。
+//! Signature verification at user entry and exit state transition.
 
 use moana_std::boot::bootarg;
 use moana_std::{ExitCode, Termination};

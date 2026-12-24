@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 缓存维护的批次调度与线程重启进度。
+//! Batch scheduling of cache maintenance and thread restart progress.
 
 use moa_uapi::{ErrorCode, FrameOp};
 
@@ -9,7 +9,8 @@ use crate::kernel::{CapabilityKind, KernelState};
 use crate::object::Tcb;
 use crate::syscall::{InvocationError, Result, invalid_cap};
 
-/// 经调用者查表验证的非空虚拟区间，完全包含在同一叶映射内。
+/// A non-empty virtual interval, validated by the caller via lookup, is entirely contained within a
+/// single leaf mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CacheTarget {
     pub(crate) start: u64,
@@ -19,7 +20,8 @@ pub(crate) struct CacheTarget {
     pub(crate) kind: CapabilityKind,
 }
 
-/// 只在实际抢占时保存请求、原翻译和已完成批次的末尾。
+/// Save the request, original translation, and end of completed batch only when
+/// actual preemption occurs.
 #[derive(Debug)]
 pub(crate) struct CacheProgress {
     next: u64,
@@ -80,7 +82,8 @@ impl CacheProgress {
         self.target.kind
     }
 
-    /// 故障回复或线程控制操作改写了续跑指令或参数时，清除进度。
+    /// When a fault response or thread control operation modifies a continuation instruction or
+    /// parameter, clear the progress.
     pub(crate) fn cancel_if_redirected(&mut self, frame: &TrapFrame) {
         if self.pending() && !self.matches(frame, frame.user.pc) {
             self.clear();
@@ -94,8 +97,10 @@ impl CacheProgress {
 
 impl KernelState {
     /// # Safety
-    /// 当前线程和叶映射须由本核保活，调用时本核异常已屏蔽。
-    /// `SINGLE_LINE` 要求整个区间位于同一个数据缓存维护步长内。
+    ///
+    /// This core must keep the current thread and leaf mapping alive. Local exceptions are masked
+    /// on entry. `SINGLE_LINE` requires the entire interval to reside within a single data cache
+    /// maintenance stride.
     pub(crate) unsafe fn maintain_cache<C: KernelConfig, const SINGLE_LINE: bool>(
         &mut self,
         thread: *mut Tcb,
@@ -108,7 +113,8 @@ impl KernelState {
         {
             return Err(InvocationError::new(ErrorCode::IllegalOperation));
         }
-        // SAFETY: 调用方已验证根表和整段映射，并保持本核异常屏蔽。
+        // SAFETY: The caller has validated the root table and the entire segment mapping, and this
+        // core maintains exception masking.
         unsafe {
             if !arch::cache_uses_va::<C>(operation) {
                 arch::unify_instruction::<C, SINGLE_LINE>(target.start, target.end);

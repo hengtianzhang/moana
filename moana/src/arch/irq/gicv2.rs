@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 内核的 `GICv2` MMIO 操作。
+//! Kernel's `GICv2` MMIO operations.
 
 use core::array;
 use core::marker::PhantomData;
@@ -50,33 +50,36 @@ impl<C: KernelConfig> Irqchip for GicV2<C> {
 
     #[inline(always)]
     unsafe fn acknowledge(config: &Self::Config) -> IrqAck {
-        // SAFETY: 启动已映射本核 CPU 接口，调用时本核 IRQ 已屏蔽。
+        // SAFETY: Boot code mapped this core's CPU interface. Local IRQs are masked on entry.
         let token = unsafe { readl_relaxed(cpu_interface::<C>(config) + GICC_IAR) };
         IrqAck { intid: token & GICC_INTID_MASK, token }
     }
 
     #[inline(always)]
     unsafe fn handoff(config: &Self::Config, ack: IrqAck) {
-        // SAFETY: token 来自本次确认操作，EOImode=1 时只降低优先级。
+        // SAFETY: The token comes from this acknowledgement. With EOImode=1
+        // this only drops priority.
         unsafe { writel_relaxed(cpu_interface::<C>(config) + GICC_EOIR, ack.token) };
     }
 
     #[inline(always)]
     unsafe fn end(config: &Self::Config, token: u32) {
-        // SAFETY: 此令牌对应已降优先级的本核 active 中断。
+        // SAFETY: The token identifies an active local interrupt whose priority
+        // has already been dropped.
         unsafe { writel_relaxed(cpu_interface::<C>(config) + GICC_DIR, token) };
     }
 
     #[inline(always)]
     unsafe fn pending(config: &Self::Config) -> u32 {
-        // SAFETY: 启动已映射本地 CPU 接口。
+        // SAFETY: Boot code mapped the local CPU interface.
         (unsafe { readl_relaxed(cpu_interface::<C>(config) + GICC_HPPIR) }) & GICC_INTID_MASK
     }
 
     #[inline(always)]
     unsafe fn mask(config: &Self::Config, _: usize, intid: u32, _: Tick) {
         let base = Self::distributor(config);
-        // SAFETY: 本核的银行化分发器寄存器有效，中断号已校验。
+        // SAFETY: The banked distributor register is valid for this core, and the interrupt number
+        // has been verified.
         unsafe {
             if (intid as usize) < FIRST_PPI {
                 writeb_relaxed(
@@ -93,7 +96,8 @@ impl<C: KernelConfig> Irqchip for GicV2<C> {
     #[inline(always)]
     unsafe fn unmask(config: &Self::Config, _: usize, intid: u32) {
         let base = Self::distributor(config);
-        // SAFETY: 本核的银行化分发器寄存器有效，中断号已校验。
+        // SAFETY: The banked distributor register is valid for this core, and the interrupt number
+        // has been verified.
         unsafe {
             if (intid as usize) < FIRST_PPI {
                 writeb_relaxed(base + IPRIORITYR + intid as usize, GicV2Config::DEFAULT_PRIORITY);
@@ -120,7 +124,7 @@ impl<C: KernelConfig> Irqchip for GicV2<C> {
     unsafe fn send_ipi(config: &Self::Config, operands: &[u64], _: bool) {
         let encoded_sgi = operands[0];
         moa_barrier::inner_store_complete();
-        // SAFETY: 编码已经包含 SGI 编号和硬件目标掩码。
+        // SAFETY: The encoding includes SGI number and hardware target mask.
         unsafe { writel_relaxed(Self::distributor(config) + GICD_SGIR, encoded_sgi.truncate()) };
         moa_barrier::system_complete();
     }
@@ -143,7 +147,7 @@ impl<C: KernelConfig> IrqchipPower for GicV2<C> {
         let sgi_mask = (1 << FIRST_PPI) - 1;
         let mut sgi = mask & sgi_mask;
         let ppi = mask & !sgi_mask;
-        // SAFETY: 当前核独占银行化 SGI/PPI 寄存器。
+        // SAFETY: This core has exclusive access to the banked SGI and PPI registers.
         unsafe {
             while sgi != 0 {
                 let intid = sgi.trailing_zeros() as usize;
@@ -159,7 +163,7 @@ impl<C: KernelConfig> IrqchipPower for GicV2<C> {
     unsafe fn save_local(config: &Self::Config, _: usize) -> Self::LocalSnapshot {
         let local = Self::distributor(config);
         let interface = cpu_interface::<C>(config);
-        // SAFETY: 当前核独占本地中断接口。
+        // SAFETY: This core has exclusive access to its local interrupt interface.
         unsafe {
             let control = readl_relaxed(interface + GICC_CTLR);
             let mask = readl_relaxed(interface + GICC_PMR);
@@ -177,7 +181,7 @@ impl<C: KernelConfig> IrqchipPower for GicV2<C> {
         saved: &Self::LocalSnapshot,
         _: Tick,
     ) -> bool {
-        // SAFETY: 当前核已保存接口配置，并且 IRQ 已屏蔽。
+        // SAFETY: This core saved its interface configuration and masked IRQs.
         unsafe {
             writel_relaxed(
                 cpu_interface::<C>(config) + GICC_CTLR,
@@ -190,12 +194,14 @@ impl<C: KernelConfig> IrqchipPower for GicV2<C> {
 
     unsafe fn restore_local(config: &Self::Config, _: usize, saved: &Self::LocalSnapshot, _: Tick) {
         let local = Self::distributor(config);
-        // SAFETY: 当前核独占接口，先恢复银行化中断，再开启 CPU 接口。
+        // SAFETY: This core has exclusive access to the interface. Restore banked interrupts before
+        // enabling the CPU interface.
         unsafe {
             saved.bank.restore(local, |pending| {
                 for (word, &sources) in saved.sgi_sources.iter().enumerate() {
                     let base = local + GICD_SPENDSGIR + word * size_of::<u32>();
-                    // 只重放有来源的 SGI。QEMU 会把零字节写也标为挂起。
+                    // Replay only SGIs with a source. QEMU marks even writes
+                    // of a zero byte as pending.
                     for (offset, mask) in sources.to_le_bytes().into_iter().enumerate() {
                         if mask != 0 {
                             writeb_relaxed(base + offset, mask);
@@ -222,7 +228,8 @@ impl<C: KernelConfig> IrqchipPower for GicV2<C> {
         banks: &mut [SpiBank<Self::SpiRoutes>],
     ) {
         let base = Self::distributor(config);
-        // SAFETY: 本核独占分发器，每个路由寄存器覆盖四条 SPI。
+        // SAFETY: This core has exclusive access to the distributor. Each routing
+        // register covers four SPIs.
         unsafe {
             power::save_distributor_config(base, irq_count, banks, |irq, count, routes| {
                 for (word, route) in routes[..count / 4].iter_mut().enumerate() {
@@ -240,7 +247,8 @@ impl<C: KernelConfig> IrqchipPower for GicV2<C> {
         timeout: Tick,
     ) {
         let base = Self::distributor(config);
-        // SAFETY: 本核独占分发器，快照来自同一控制器。
+        // SAFETY: This core has exclusive access to the distributor. The snapshot comes
+        // from the same controller.
         unsafe {
             power::restore_distributor::<Self>(
                 base,

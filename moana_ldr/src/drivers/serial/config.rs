@@ -1,8 +1,8 @@
-//! 板级串口配置。
+//! Board-level UART configuration.
 
-/// 常用 UART 波特率。
+/// Common UART baud rates.
 ///
-/// `Custom` 用于列表之外的波特率。
+/// `Custom` is used for baud rates outside of the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SerialBaudrate {
     /// 110 baud.
@@ -48,7 +48,7 @@ pub enum SerialBaudrate {
 }
 
 impl SerialBaudrate {
-    /// 返回实际波特率，供 UART 分频器使用。
+    /// Return the actual baud rate for UART divider usage.
     pub const fn hz(self) -> u32 {
         match self {
             Self::B110 => 110,
@@ -75,7 +75,7 @@ impl SerialBaudrate {
     }
 }
 
-/// UART 数据位数。
+/// UART data bit count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SerialDataBits {
     /// 5 data bits.
@@ -89,7 +89,8 @@ pub enum SerialDataBits {
 }
 
 impl SerialDataBits {
-    /// PL011 的 WLEN 和 16550 的数据位字段均以数据位数减 5 编码。
+    /// The WLEN field in PL011 and the data bit field in 16550 are both
+    /// encoded as data bits minus 5.
     pub(super) const fn word_length(self) -> u8 {
         match self {
             Self::Five => 0,
@@ -100,7 +101,7 @@ impl SerialDataBits {
     }
 }
 
-/// UART 校验方式。
+/// UART checksum mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SerialParity {
     /// No parity.
@@ -115,7 +116,7 @@ pub enum SerialParity {
     Space,
 }
 
-/// UART 停止位数。
+/// Number of UART stop bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SerialStopBits {
     /// One stop bit.
@@ -126,25 +127,26 @@ pub enum SerialStopBits {
     Two,
 }
 
-/// 由板级代码指定的串口输入时钟和线路配置。
+/// Serial port input clock and line configuration specified by board-level code.
 #[derive(Clone, Copy, Debug)]
 pub struct SerialLineConfig {
-    /// 实际送入串口分频器的时钟频率，单位为 Hz。
+    /// The actual clock frequency fed into the UART divider, unit is Hz.
     pub clock_hz: u32,
-    /// 目标波特率。
+    /// Target baud rate.
     pub baudrate: SerialBaudrate,
-    /// 数据位数。
+    /// Number of data bits.
     pub data_bits: SerialDataBits,
-    /// 校验方式。
+    /// Verification method.
     pub parity: SerialParity,
-    /// 停止位数。
+    /// Stop bits.
     pub stop_bits: SerialStopBits,
 }
 
-/// 串口发送轮询预算。早期启动尚无计时服务，每次等待使用固定的状态寄存器读取次数。
+/// UART transmit polling budget. Early startup lacks a timer service. Each wait uses a fixed number
+/// of state register reads.
 const TX_SPIN_BUDGET: usize = 10_000_000;
 
-/// 有界轮询发送状态。就绪时返回 `true`，耗尽预算时返回 `false`。
+/// Bounded polling send state. Returns `true` when ready, `false` when budget exhausted.
 #[inline(always)]
 pub(super) fn wait_tx_ready(ready: impl Fn() -> bool) -> bool {
     for _ in 0..TX_SPIN_BUDGET {

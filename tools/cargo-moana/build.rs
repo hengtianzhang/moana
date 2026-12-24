@@ -1,4 +1,4 @@
-//! 将示例源码和配置嵌入独立生成器。
+//! Embed the example source code and configuration into a standalone generator.
 
 use std::env;
 use std::fs::File;

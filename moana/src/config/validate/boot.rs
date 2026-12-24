@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 静态板型校验与本核启动校验入口。
+//! Static board type validation and this core startup entry point.
 
 use moa_boot::{BootInfo, FIRST_PPI, FIRST_SPI, validate_boot_config, validate_counter_frequency};
 use moa_time::counter_frequency;
@@ -9,7 +9,7 @@ use crate::arch;
 use crate::config::KernelConfig;
 use crate::init::boot_panic;
 
-/// 由 `#[moana::runtime]` 在绑定板型时校验内核静态配置。
+/// Validate kernel static configuration when binding board type via `#[moana::runtime]`.
 #[doc(hidden)]
 pub const fn __validate<C: KernelConfig>() {
     if let Some(state) = C::SUSPEND.light.as_ref() {
@@ -37,10 +37,12 @@ pub const fn __validate<C: KernelConfig>() {
     }
 }
 
-/// 按启动顺序校验本核的硬件、固件和启动配置。失败时上报状态并停机。
+/// Validate this core's hardware, firmware, and boot configuration in boot order. Report the status
+/// on failure and halt the system.
 ///
 /// # Safety
-/// 启动块及 SPI 尾表须符合加载器交接协议。
+///
+/// The boot block and SPI trailing table must conform to the loader handoff protocol.
 #[moa_sec_macros::init]
 pub(crate) unsafe fn check_kernel_config<C: KernelConfig>(bootinfo: &BootInfo) {
     if let Err(status) = validate_counter_frequency::<C>(counter_frequency()) {
@@ -55,7 +57,7 @@ pub(crate) unsafe fn check_kernel_config<C: KernelConfig>(bootinfo: &BootInfo) {
     if let Err(status) = BootInfo::validate_domain_count(bootinfo.domain_count) {
         boot_panic(bootinfo, status);
     }
-    // SAFETY: 调用方保证 SPI 尾表有效。
+    // SAFETY: The caller guarantees the SPI trailing table is valid.
     if let Err(status) = unsafe { irq::check::<C>(bootinfo) } {
         boot_panic(bootinfo, status);
     }

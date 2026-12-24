@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! PMU 控制能力的授权、测量范围和事件组校验。
+//! Authorization, measurement range, and event group validation for PMU control capability.
 
 use core::ptr;
 
@@ -22,18 +22,20 @@ impl KernelState {
         if !C::CPU_CAP.has_pmuv3 || request.label != PmuControlOp::Configure.value() {
             return Err(illegal);
         }
-        // SAFETY: 分发已匹配 PmuControl 类型。
+        // SAFETY: Distributing matched PmuControl types.
         let rights = unsafe { PmuControlCap::unchecked_from(&(*request.slot).cap) }.rights();
         if !rights.contains(CapRights::WRITE) {
             return Err(illegal);
         }
-        // SAFETY: 调用者持有本核 PMU 配置权限，本核独占相关对象。
+        // SAFETY: The caller has permission to configure this core's PMU. This core has exclusive
+        // access to the associated objects.
         unsafe { self.configure_pmu::<C>(request) }
     }
 
     unsafe fn configure_pmu<C: KernelConfig>(&mut self, request: &Invocation) -> Result<()> {
         request.require(1, 1)?;
-        // SAFETY: 附带槽由本次调用保活。提交配置前核对类型、权限和完整事件组。
+        // SAFETY: This invocation keeps the extra slot alive. Check type, rights and the full event
+        // group before committing the configuration.
         unsafe {
             let cap: &PmuContextCap = request.typed_cap(0)?;
             if !cap.rights().contains(CapRights::WRITE) {
@@ -70,7 +72,7 @@ unsafe fn read_events(
     request: &Invocation,
     events: &mut [PmuEvent],
 ) -> Result<usize> {
-    // SAFETY: 调用方确认消息包含 MR0。
+    // SAFETY: The caller confirms the message contains MR0.
     let declared = unsafe { request.word(0) };
     let max = events.len() as u64;
     if !(1..=max).contains(&declared) {
@@ -83,7 +85,7 @@ unsafe fn read_events(
     }
     let mut programmable = 0;
     for index in 0..len {
-        // SAFETY: 已确认消息包含完整事件组。
+        // SAFETY: The message has been verified to contain a complete event group.
         let word = unsafe { request.word(index + 1) };
         let invalid = InvocationError::argument(ErrorCode::InvalidArgument, index as u64 + 1);
         let event = PmuEvent::from(u16::try_from(word).map_err(|_| invalid)?);

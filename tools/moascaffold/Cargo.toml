@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Moana 工程生成及 QEMU 示例运行支持"
+description = "Project generation and QEMU example support for Moana"
 include = ["/src/", "/templates/"]
 
 [dependencies]

@@ -1,13 +1,15 @@
-//! Moana 用户态运行库，提供 [`cap`] 能力操作、[`ipc`] 消息传输和 [`fault`] 故障接收。
+//! The Moana user-space runtime provides [`cap`] for capability operations, [`ipc`] for messaging
+//! and [`fault`] for receiving faults.
 //!
-//! 系统调用在 `aarch64-unknown-none` 上执行，在其他目标调用会 panic。
-//! 调用者须维护存活的 Rust 内存、引用及线程上下文不变量。
+//! System calls run on `aarch64-unknown-none` and panic on other targets.
+//! Callers must preserve the invariants of live Rust allocations, references, and thread contexts.
 //!
-//! 用 [`main`] 定义程序入口。首线程在运行时建立 TLS，
-//! 构造函数和用户入口可通过 [`boot::bootarg`] 读取启动参数。
-//! 正常返回后的处理见 [`exit`]，panic 回调见 [`panic`](macro@panic)。
-//! 普通线程由创建者用 [`tls::TlsImage`] 准备 TLS，再配置 PC、SP 和 TP 后启动。
-//! [`section`] 提供用户镜像的 ELF 节边界。
+//! Define the program entry point with [`main`]. The runtime sets up TLS for the first thread.
+//! Constructors and the entry point can read boot arguments via [`boot::bootarg`].
+//! See [`exit`] for normal returns and [`panic`](macro@panic) for the panic callback.
+//! For other threads, the creator prepares TLS with [`tls::TlsImage`] and sets PC, SP, and TP
+//! before starting the thread.
+//! [`section`] exposes the ELF section boundaries of the user image.
 
 #![no_std]
 #![feature(integer_widen_truncate)]

@@ -1,5 +1,5 @@
 # EditorConfig: https://editorconfig.org
-# 与 rustfmt.toml 保持一致：空格缩进 / 4 格 / LF / UTF-8
+# Match rustfmt.toml with four spaces, LF and UTF-8.
 
 root = true
 
@@ -11,6 +11,6 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 4
 
-# Markdown 行尾两个空格表示换行，禁止裁剪
+# Preserve the two trailing spaces Markdown uses for a hard line break.
 [*.md]
 trim_trailing_whitespace = false

@@ -1,4 +1,4 @@
-//! Moana 的 CPU 能力目录和镜像配置。
+//! Moana's CPU capability catalog and image configuration.
 
 #![no_std]
 

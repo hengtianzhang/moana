@@ -1,6 +1,7 @@
-//! 演示通过 `moana_std::section` 查询用户镜像的链接边界。
+//! Inspect the user image with `moana_std::section`.
 //!
-//! 每行显示一个节的虚拟起止地址和字节数，包含 TLS 模板的两部分。
+//! Print each section's virtual address range and size in bytes, including both
+//! parts of the TLS template.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -10,7 +11,7 @@ use moana_std::section;
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // 按链接顺序输出虚拟地址，结束地址采用开区间。
+        // Output virtual addresses in link order, with end addresses using a half-open interval.
         qruntime::println!("CPU{}: User image sections in virtual memory", qruntime::cpuid());
         qruntime::println!(
             "    {:<8} {:>18}  {:>18}  {:>8}",

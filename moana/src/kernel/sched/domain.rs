@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 调度域的时间表和窗口轮转。
+//! Scheduling domain timer and window rotation.
 
 use moa_time::Tick;
 
@@ -15,17 +15,17 @@ impl DomainEntry {
     pub(crate) const EMPTY: Self = Self { domain: 0, duration: Tick::ZERO };
 }
 
-/// 有效域数量、当前运行窗口和域轮转表。
+/// Domain rotation schedule and active window.
 #[derive(Debug)]
 pub(crate) struct DomainSchedule {
-    /// 当前运行窗口对应的域编号。
+    /// Domain running in the current window.
     pub(crate) current: u8,
-    /// 当前运行窗口的绝对截止时刻。
+    /// Absolute end tick of the current window.
     pub(crate) deadline: Tick,
     pub(crate) entries: &'static mut [DomainEntry],
-    /// 时间表循环时返回的下标。
+    /// Schedule index to resume at when the table wraps.
     pub(crate) start: usize,
-    /// 当前运行窗口在时间表中的下标。
+    /// Index of the active window.
     pub(crate) index: usize,
 }
 
@@ -85,7 +85,7 @@ mod tests {
         let mut first_refills = [Refill::EMPTY; 2];
         let mut second_refills = [Refill::EMPTY; 2];
         let mut kernel = KernelState::test_storage();
-        // SAFETY: 两域线程与独立 SC 在测试期间有效。
+        // SAFETY: Two-domain threads and independent SC are valid during testing.
         unsafe {
             let mut first_sc = SchedContext::new(first_refills.as_mut_ptr(), 2);
             let mut second_sc = SchedContext::new(second_refills.as_mut_ptr(), 2);

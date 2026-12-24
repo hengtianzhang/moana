@@ -1,6 +1,7 @@
-//! 演示用故障端点监督工作线程。
+//! Supervise a worker through a fault endpoint.
 //!
-//! 制造能力查找、未知调用、用户异常和 VM 故障，再按 badge 区分普通 IPC。
+//! Trigger a capability lookup fault, an unknown syscall, a user exception and a virtual memory
+//! fault. Use the badge to distinguish faults from ordinary IPC.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -21,13 +22,15 @@ const SHARED_FAULT: u64 = 0x40;
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根线程独占工作线程、故障端点、回复对象和接收缓冲区。
+        // SAFETY: The root thread exclusively owns worker threads, fault endpoints, reply objects,
+        // and receive buffers.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 只将故障和业务请求发送到此根线程负责接收的端点。
+    // SAFETY: Only send faults and business requests to this root thread's endpoint
+    // responsible for reception.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let port = setup.object(ObjectType::Endpoint, 0);
@@ -71,7 +74,8 @@ unsafe fn demonstrate() {
             cap::tcb_suspend(worker.tcb).expect("stop faulted worker");
         }
 
-        // 业务和故障共用一个端点，用各自的 badge 识别消息来源。
+        // Business and fault sharing a single endpoint, distinguished by their respective badge to
+        // identify message origin.
         let business = setup.badge(port, CapRights::WRITE | CapRights::GRANT_REPLY, BUSINESS);
         let faults = setup.badge(port, CapRights::ALL, SHARED_FAULT);
         let mut worker = Worker::new(&mut setup, u64::SZ_16M + u64::SZ_4K, send_then_fault);
@@ -97,7 +101,8 @@ unsafe fn demonstrate() {
 
 fn trigger(mode: u64) -> ! {
     if mode == 0 {
-        // SAFETY: 线程专门探测无效的能力地址，且已经配置故障端点。
+        // SAFETY: The thread specifically probes invalid capability addresses and has been
+        // configured with fault endpoints.
         unsafe { ipc::recv0(Cap::from(MISSING_CAP)) };
         park();
     }
@@ -105,18 +110,21 @@ fn trigger(mode: u64) -> ! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             match mode {
                 1 => {
-                    // SAFETY: 工作线程把未知调用的寄存器现场交给自己的监督端点。
+                    // SAFETY: The worker thread passes the unknown-call register context to its
+                    // supervisory endpoint.
                     unsafe {
                         core::arch::asm!("svc #0", in("x0") 42u64, in("x8") UNKNOWN_SYSCALL,
                             options(noreturn));
                     }
                 },
                 2 => {
-                    // SAFETY: UDF 触发由根线程接收的未定义指令异常。
+                    // SAFETY: UDF triggered by undefined instruction exception
+                    // received by the root thread.
                     unsafe { core::arch::asm!("udf #0", options(noreturn)) }
                 },
                 _ => {
-                    // SAFETY: 零页未映射；由内核向监督端点交付这次数据访问异常。
+                    // SAFETY: Page zero is unmapped. The kernel delivers this data abort to the
+                    // supervisor endpoint.
                     unsafe {
                         core::arch::asm!("ldr xzr, [{address}]", "1: b 1b", address = in(reg) UNMAPPED,
                             options(noreturn));
@@ -131,7 +139,8 @@ fn trigger(mode: u64) -> ! {
 }
 
 fn send_then_fault(endpoint: u64) -> ! {
-    // SAFETY: 参数是根线程交付的业务发送能力，消息全部位于寄存器。
+    // SAFETY: The parameter is the business send capability delivered to the root thread, with all
+    // messages located in registers.
     unsafe { ipc::send1(Cap::from(endpoint), MessageInfo::new(7, 1), 123) };
     trigger(3)
 }

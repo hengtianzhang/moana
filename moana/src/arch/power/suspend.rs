@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! DAIF 屏蔽期间执行本核电源转换，两条恢复路径共用同一调度出口。
+//! Perform the local power transition with DAIF masked. Both resume paths
+//! share the same scheduler exit.
 
 use moa_boot::PsciFunction;
 use moa_time::Tick;
@@ -13,7 +14,7 @@ use crate::kernel::KernelState;
 use crate::object::Tcb;
 use crate::syscall::{InvocationError, Result};
 
-/// 掉电期间保存的处理器和分发器现场。
+/// Processor and distributor context saved during power loss.
 #[derive(Debug)]
 #[repr(C)]
 pub(crate) struct PowerState {
@@ -35,9 +36,11 @@ pub(crate) enum SleepMode {
     Offline,
 }
 
-/// 在进入固件前按板级退出时延为释放队列和域切换预留时间。
+/// Before entering firmware, reserve the board's exit latency for the release
+/// queue and domain switches.
 fn wake_deadline(k: &KernelState, state: &SuspendState) -> Result<Option<Tick>> {
-    // 执行预算只在运行时消耗。释放队列和域窗口须由能唤醒本核的计时器保证。
+    // Tasks consume execution budget only while running. The timer for the release queue and domain
+    // windows must be able to wake this core.
     let wall = k.sched.wall_deadline();
     if wall != Tick::MAX && !state.timer_wakes {
         return Err(InvocationError::new(ErrorCode::ResourceBusy));
@@ -97,11 +100,12 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
             }
             paused = timer::counter() - before;
             if status == 1 {
-                // 重启的核须先恢复固件缓解，再继续处理内核和用户状态。
+                // A restarting core must restore firmware mitigations before it continues
+                // processing kernel and user state.
                 if arch::check_ssbd::<C>().is_err() {
                     arch::__halt();
                 }
-                // 恢复入口已关闭 CNTV，与软件记录同步。
+                // The resume entry disabled CNTV. Keep software state in sync.
                 k.context.timer = Timer::new();
                 k.context.debug.reset();
                 if C::CPU_CAP.has_pmuv3 {
@@ -126,7 +130,8 @@ pub(crate) unsafe fn sleep<C: KernelConfig>(
         if C::CPU_CAP.has_pmuv3 {
             k.context.pmu.resume_core();
         }
-        // 上次记账不晚于进入固件的时刻，加上暂停时长后至多等于退出时刻。
+        // The previous accounting timestamp is no later than firmware entry. Adding the suspended
+        // duration cannot move it past firmware exit.
         k.sched.accounted_at += paused;
         k.syscall.restore_registers = true;
         k.sched.reschedule = true;

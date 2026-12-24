@@ -1,6 +1,6 @@
-//! `moa_align` 公开对齐与取整原语的边界与不变量测试。
+//! Boundary and invariant tests for the public alignment and rounding primitives in `moa_align`.
 
-// 在 const 上下文调用泛型原语需要调用方 crate 启用该 feature。
+// Invoking generic primitives in a const context requires the calling crate to enable this feature.
 #![feature(const_trait_impl)]
 
 use moa_align::{align_down, align_up, ceil_log2, floor_log2, is_aligned};
@@ -88,7 +88,7 @@ fn floor_log2_rounds_down_to_the_previous_power_of_two() {
     }
 }
 
-/// 每种无符号类型在其自身取值上限处的行为。
+/// Behavior at the upper limit of each unsigned type.
 macro_rules! limit_tests {
     ($($name:ident: $ty:ty),* $(,)?) => {$(
         mod $name {

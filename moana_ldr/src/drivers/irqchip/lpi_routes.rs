@@ -1,4 +1,4 @@
-//! 按静态路由为每核分配连续的 LPI。
+//! Allocate contiguous LPIs per-core based on static routing.
 
 use core::ops::Range;
 

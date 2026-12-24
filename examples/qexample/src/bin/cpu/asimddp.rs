@@ -1,4 +1,4 @@
-//! 演示 `SDOT` 对两组有符号字节做点积。
+//! Compute a dot product of two signed byte vectors with `SDOT`.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -10,7 +10,7 @@ use qsupport::boot_info;
 fn main() {
     qruntime::print_in_cpu_order(|| {
         let cpu = qruntime::cpuid();
-        // SAFETY: 根任务入口接收内核交付的启动块。
+        // SAFETY: Root task entry receives the kernel-delivered boot block.
         if !unsafe { boot_info() }.has_hwcap(HwCap::Asimddp) {
             qruntime::println!("CPU{cpu}: ASIMDDP is unavailable");
             return;
@@ -18,7 +18,7 @@ fn main() {
 
         let left = [1, 2, 3, 4, -1, -2, -3, -4];
         let right = [2, 3, 4, 5, 1, 2, 3, 4];
-        // SAFETY: 本核已通告 ASIMDDP，根任务已绑定 FP 上下文。
+        // SAFETY: This core advertises ASIMDDP and the root task has a bound FP context.
         let result = unsafe { dot_products(left, right) };
         assert_eq!(result, [40, -30]);
         qruntime::println!("CPU{cpu}: SDOT result {result:?}");
@@ -29,7 +29,8 @@ unsafe fn dot_products(left: [i8; 8], right: [i8; 8]) -> [i32; 2] {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             let mut result = [0; 2];
-            // SAFETY: 调用者已核验 ASIMDDP，三个指针各覆盖一个八字节数组。
+            // SAFETY: The caller verified ASIMDDP support. Each of the three pointers covers an
+            // eight-byte array.
             unsafe {
                 core::arch::asm!(
                     ".arch_extension dotprod",

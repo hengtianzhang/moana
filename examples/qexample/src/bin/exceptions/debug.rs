@@ -1,6 +1,7 @@
-//! 演示绑定 `DebugContext`，配置指令断点、数据观察点和单步。
+//! Set breakpoints, watchpoints and single stepping on a bound `DebugContext`.
 //!
-//! 根线程从专用端点读取调试故障，并打印地址、类型和断点 ID。
+//! The root thread receives debug faults on a dedicated endpoint and prints the address, fault type
+//! and breakpoint ID.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -23,7 +24,8 @@ const STEP_COUNT: u64 = 2;
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根线程独占示例线程的调试上下文和回复关系。
+        // SAFETY: Example of the root thread exclusively holding the debugging context and reply
+        // relationship of a sample thread.
         unsafe { demonstrate() };
     });
 }
@@ -31,7 +33,8 @@ fn main() {
 unsafe fn demonstrate() {
     let (code, watch, step) = probes();
     let address = &raw const WATCHED as u64;
-    // SAFETY: 指令入口和观察地址由本镜像提供，工作线程只在根线程的监督下运行。
+    // SAFETY: Instruction entry and observation addresses are provided by this image. Worker
+    // threads run only under the supervision of the root thread.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let object = setup.object(ObjectType::DebugContext, 0);
@@ -83,7 +86,7 @@ unsafe fn demonstrate() {
                 step + 4 * STEP_COUNT,
             ),
         ];
-        // 每轮只启用一个调试条件，收到故障后清除它。
+        // Enable only one debug condition per round and clear it after a fault is detected.
         for (action, entry, spec, state, kind, hit) in &specs {
             qruntime::println!("  {action}");
             config.pc = *entry;

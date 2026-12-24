@@ -1,4 +1,4 @@
-//! 加载器的 `GICv3` 驱动。
+//! `GICv3` driver for the loader.
 
 mod controller;
 mod its;

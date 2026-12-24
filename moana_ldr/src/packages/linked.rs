@@ -1,4 +1,4 @@
-//! 根据链接符号取得启动包，并校验供装载使用的布局。
+//! Locate the boot package using linker symbols and validate its layout.
 
 use core::ptr;
 
@@ -11,12 +11,12 @@ use crate::config::LoaderConfig;
 use crate::drivers;
 use crate::mmap::phys_ranges;
 
-/// 借用加载器镜像内的两个启动包。
+/// Borrowing the two boot packages inside the loader image.
 #[derive(Debug)]
 pub(crate) struct BootPackages {
-    /// 包含内核和首个用户任务映像的 CPIO 归档。
+    /// CPIO archive containing the kernel and the first user task image.
     pub(crate) kernel: &'static [u8],
-    /// 由首个用户任务解释的应用包字节。
+    /// Number of application package bytes explained by the first user task.
     pub(crate) app: &'static [u8],
 }
 
@@ -34,11 +34,13 @@ impl BootPackages {
                 }
 
                 unsafe fn package_bytes(start: *const u8, end: *const u8) -> &'static [u8] {
-                    // SAFETY: 两个链接符号按顺序位于入口段之后，包的全部字节在镜像内。
+                    // SAFETY: Two link-time symbols follow sequentially after the entry section,
+                    // with all bytes of the package residing within the image.
                     unsafe { slice::from_raw_parts(start, end.addr() - start.addr()) }
                 }
 
-                // SAFETY: 链接脚本保证包的字节范围，且进入 Rust 前已加载这两个包。
+                // SAFETY: The linker script ensures the byte range of the packages, and both
+                // packages are loaded prior to entering Rust.
                 unsafe {
                     Self {
                         kernel: package_bytes(
@@ -57,12 +59,15 @@ impl BootPackages {
         },
     }
 
-    /// 放置应用包并准备各核的装载布局。
+    /// Place application packages and prepare per-core loading layouts.
     /// # Safety
-    /// 静态配置须如实描述本次启动可写的物理内存及其恒等映射。
-    /// 源包须位于 `loader` 区间内，调用期间须独占应用包的目标区间。
-    /// 主核的启动信息由加载器独占至所有从核交接完成。
-    /// 启用 ITS 时，各核须已完成本地 GIC 初始化，设备尚未发送 MSI。
+    ///
+    /// Static configuration must accurately describe the physical memory that is writable during
+    /// this boot and its identity mapping. The source package must reside within the `loader`
+    /// region, and during invocation, the application package's target region must be exclusively
+    /// accessed. The loader exclusively owns the primary core's boot information until all
+    /// secondary handoffs complete. When ITS is enabled, each core must have completed local GIC
+    /// initialization, and devices have not yet issued MSI.
     pub(crate) unsafe fn prepare<'a, C: LoaderConfig>(
         &'a self,
         primary: usize,
@@ -85,17 +90,20 @@ impl BootPackages {
         };
         let app_pages_end = remaining.start;
         if !C::ITS.instances.is_empty() {
-            // SAFETY: 启动资源区由主核独占，应用包页已从剩余区间划出。
+            // SAFETY: The primary core exclusively owns the boot resource region. The remaining
+            // range excludes the application package pages.
             let used = unsafe { drivers::init_its::<C>(&remaining) };
             remaining.start = used.end;
             phys_ranges("ITS tables", [&used]);
         }
-        // SAFETY: 主核在交接任何内核之前独占各核已配置的私有 RAM。
+        // SAFETY: Before any kernel handoff the primary core exclusively owns each core's
+        // configured private RAM.
         let packages = unsafe {
             PreparedPackages::new::<C>(primary, self.kernel, &app_range, loader, tables, &remaining)
         };
         if !self.app.is_empty() {
-            // SAFETY: 包页由加载器独占，且已恒等映射。
+            // SAFETY: Paging pages are exclusively held by the loader and
+            // have been identity-mapped.
             unsafe {
                 ptr::copy_nonoverlapping(
                     self.app.as_ptr(),

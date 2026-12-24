@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! IRQ 处理对象、通知绑定以及中断号的领取和释放。
+//! IRQ handling objects, notification binding, and interrupt number allocation and release.
 
 use core::ptr;
 
@@ -15,10 +15,11 @@ use crate::syscall::{Invocation, InvocationError, Result};
 #[derive(Debug)]
 #[repr(u32)]
 pub(crate) enum IrqStatus {
-    /// 首次启用前，或电源转换将中断转为屏蔽后。Retype 清零得到此状态。
+    /// Before first enable, or after power transition converts interrupt to masked state. Retype
+    /// clearing yields this state.
     Disabled = 0,
     Enabled,
-    /// 已降优先级，保留 IAR 原始令牌供用户 Ack 时去激活。
+    /// Lowered priority. Retained IAR original token for user ACK to deactivate.
     AwaitingAck(u32),
 }
 
@@ -34,16 +35,20 @@ impl IrqHandlerCap {
     const CONFIGURED_BIT: u8 = 1 << 6;
 
     /// # Safety
-    /// 物理地址须指向独占的 IRQ 状态对象。
+    ///
+    /// The physical address must point to an exclusive IRQ state object.
     pub(crate) const unsafe fn new_unconfigured(physical: PhysAddr) -> Self {
-        // SAFETY: 调用方保证后备对象有效，IRQ 尚未登记。
+        // SAFETY: The caller guarantees that the backing object is valid and the
+        // IRQ is not yet registered.
         unsafe { Self::new_with_rights_phys(CapRights::ALL, physical) }
     }
 
     /// # Safety
-    /// 必须先将 IRQ 状态对象登记到指定 INTID。
+    ///
+    /// The IRQ state object must be registered to the specified INTID.
     const unsafe fn new_configured(physical: PhysAddr, intid: u64) -> Self {
-        // SAFETY: 调用方保证地址和 INTID 对应已登记的 IRQ 状态。
+        // SAFETY: The caller guarantees that the address and INTID correspond to an already
+        // registered IRQ state.
         unsafe { Self::new(CapRights::ALL, Self::CONFIGURED_BIT, physical, intid) }
     }
 
@@ -55,7 +60,7 @@ impl IrqHandlerCap {
     #[inline(always)]
     pub(crate) const fn try_from_configured(raw: &RawCap) -> Option<&Self> {
         if raw.has_kind_flag(CapabilityKind::IrqHandler, Self::CONFIGURED_BIT) {
-            // SAFETY: 掩码比较已确认类型和配置位。
+            // SAFETY: Mask comparison has verified the type and configuration bits.
             Some(unsafe { Self::unchecked_from(raw) })
         } else {
             None
@@ -77,7 +82,8 @@ impl KernelState {
         request: &Invocation,
     ) -> Result<()> {
         request.require(1, 1)?;
-        // SAFETY: 发布 IRQ 状态前验证硬件范围、归属和后备对象。
+        // SAFETY: Validate the hardware range, ownership, and backing object
+        // before publishing IRQ state.
         unsafe {
             let handler: &IrqHandlerCap = request.typed_cap(0)?;
             if handler.is_configured() {
@@ -122,7 +128,8 @@ impl KernelState {
         }
         let operation = IrqHandlerOp::try_from(request.label)
             .ok_or(InvocationError::new(ErrorCode::IllegalOperation))?;
-        // SAFETY: 能力保活后备对象，内部通知槽在对象存续期间地址稳定。
+        // SAFETY: The capability keeps the backing object alive. The internal notification slot has
+        // a stable address throughout the object's lifetime.
         unsafe {
             let state = handler.state::<C>();
             let destination = &raw mut (*state).notification;
@@ -151,14 +158,16 @@ impl KernelState {
         if handler.intid() >= FIRST_LPI {
             return;
         }
-        // SAFETY: 当前核独占由 handler 保活的 IRQ 状态和对应的 GIC 路由。
+        // SAFETY: This core exclusively owns the IRQ state kept alive by the handler and the
+        // corresponding GIC route.
         unsafe {
             let state = &mut *handler.state::<C>();
             match state.status {
                 IrqStatus::Disabled => arch::irqchip_unmask::<C>(self.cpuid(), handler.intid()),
                 IrqStatus::Enabled => return,
                 IrqStatus::AwaitingAck(token) => {
-                    // 设备侧中断源的清除写须先于 DIR 完成。
+                    // Clearing of interrupt sources on the device side
+                    // must be completed before DIR.
                     moa_barrier::system_complete();
                     arch::irqchip_end::<C>(token);
                 },
@@ -173,7 +182,8 @@ impl KernelState {
         handler: &IrqHandlerCap,
     ) -> Result<()> {
         let intid = handler.intid();
-        // SAFETY: 最后一份 handler 删除时，本核独占归属表和对应的通知槽。
+        // SAFETY: When deleting the last handler, this core has exclusive access to the ownership
+        // table and the corresponding notification slot.
         unsafe {
             let state = &mut *handler.state::<C>();
             let lpi = intid >= FIRST_LPI;

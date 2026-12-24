@@ -1,4 +1,4 @@
-//! 16550 兼容的 MMIO 串口。
+//! 16550-compatible MMIO UART.
 
 use moa_align::is_aligned;
 use moa_boot::{MmioRanges, const_mmio_table};
@@ -29,29 +29,30 @@ const FCR_RX_RESET: u8 = 1 << 1;
 const FCR_TX_RESET: u8 = 1 << 2;
 const FCR_TRIGGER_14: u8 = 3 << 6;
 
-/// 16550 寄存器的总线访问宽度，寄存器值位于低 8 位。
+/// Bus access width of the 16550 registers, with register values located in the low 8 bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Uart16550IoWidth {
-    /// 8 位访问。
+    /// 8-bit access.
     Byte,
-    /// 16 位访问。
+    /// 16-bit access.
     HalfWord,
-    /// 32 位访问。
+    /// 32-bit access.
     Word,
 }
 
-/// 16550 寄存器布局，对应设备树的 `reg-offset`、`reg-shift` 和 `reg-io-width`。
+/// 16550 register layout corresponding to the device tree's `reg-offset`,
+/// `reg-shift`, and `reg-io-width`.
 #[derive(Clone, Copy, Debug)]
 pub struct Uart16550Registers {
-    /// 第一个寄存器相对 MMIO 窗口起点的字节偏移。
+    /// Byte offset from the start of the MMIO window to the first register.
     pub offset: usize,
-    /// 寄存器索引转换为字节偏移时的左移位数。
+    /// Number of left shifts when converting register index to byte offset.
     pub shift: u32,
-    /// 读写每个寄存器时使用的总线访问宽度。
+    /// Bus access width used when reading or writing each register.
     pub width: Uart16550IoWidth,
 }
 
-/// 可编程的 16550 兼容串口配置。
+/// Programmable 16550-compatible UART configuration.
 #[derive(Clone, Copy, Debug)]
 pub struct Uart16550Config {
     phys: PhysAddr,
@@ -62,10 +63,13 @@ pub struct Uart16550Config {
 }
 
 impl Uart16550Config {
-    /// 以物理 MMIO 基址、寄存器布局、输入时钟、波特率和线路格式创建串口。
+    /// Create a UART using physical MMIO base address, register layout, input clock,
+    /// baud rate, and line format.
     ///
     /// # Panics
-    /// 首个寄存器地址溢出、波特率为零、分频超出范围或线路格式不受支持时触发。
+    ///
+    /// Triggers when the first register address overflow, baud rate is zero, frequency division is
+    /// out of range, or line format is not supported.
     pub const fn new(
         phys: PhysAddr,
         registers: &Uart16550Registers,
@@ -83,7 +87,8 @@ impl Uart16550Config {
     #[inline(always)]
     unsafe fn read_reg(&self, base: usize, index: usize) -> u8 {
         let addr = base + (index << self.shift);
-        // SAFETY: 调用方保证此地址处的寄存器支持所选访问宽度。
+        // SAFETY: The caller guarantees that the registers at this address support
+        // the selected access width.
         unsafe {
             match self.width {
                 Uart16550IoWidth::Byte => readb(addr),
@@ -96,7 +101,8 @@ impl Uart16550Config {
     #[inline(always)]
     unsafe fn write_reg(&self, base: usize, index: usize, value: u8) {
         let addr = base + (index << self.shift);
-        // SAFETY: 调用方保证此地址处的寄存器支持所选访问宽度。
+        // SAFETY: The caller guarantees that the registers at this address support
+        // the selected access width.
         unsafe {
             match self.width {
                 Uart16550IoWidth::Byte => writeb(addr, value),
@@ -109,7 +115,8 @@ impl Uart16550Config {
 
 const impl MmioRanges<Self> for Uart16550Config {
     fn mmio_ranges(config: &Self) -> &[PhysRange] {
-        // 窗口从首个寄存器延伸到暂存寄存器 SCR 的最后一个总线字节。
+        // The window extends from the first register to the last bus byte of
+        // the scratch register SCR.
         let stride = 1u64.strict_shl(config.shift);
         let width = match config.width {
             Uart16550IoWidth::Byte => size_of::<u8>(),
@@ -126,29 +133,33 @@ const impl MmioRanges<Self> for Uart16550Config {
 }
 
 impl Serial for Uart16550Config {
-    /// 屏蔽串口中断，配置分频、线路和 FIFO。
+    /// Mask UART interrupts, configure baud rate, line, and FIFO.
     ///
     /// # Safety
-    /// 须在加载器主核进入 Rust 后调用。Device 映射须覆盖所用寄存器，
-    /// 寄存器布局和访问宽度须符合硬件。调用方须独占设备，并保证时钟及引脚已就绪，
-    /// 设备已上电、解除复位，且可写入线路控制寄存器。
+    ///
+    /// Call only after the primary core has entered Rust in the loader. Device mappings must cover
+    /// the registers. The register layout and access widths must match the hardware. The caller
+    /// must have exclusive access to the device, with clocks and pins ready, power on, reset
+    /// released and the line control register writable.
     unsafe fn init(&self) {
-        // SAFETY: 调用方保证设备映射、寄存器布局和访问宽度均有效。
+        // SAFETY: The caller guarantees that the device mapping, register layout,
+        // and access width are valid.
         unsafe {
             let base = phys_to_device_virt(self.phys);
             BASE.set(base);
 
-            // 先清 DLAB，确保写入的是 IER。
+            // First clear DLAB to ensure the written value is IER.
             let lcr = self.read_reg(base, UART_LCR);
             self.write_reg(base, UART_LCR, lcr & !LCR_DLAB);
             self.write_reg(base, UART_IER, 0);
 
-            // 置 DLAB 后，THR 和 IER 两个偏移分别访问分频低字节和高字节。
+            // After setting DLAB, the THR and IER offsets access the low and high bytes of the
+            // divisor, respectively.
             self.write_reg(base, UART_LCR, LCR_DLAB);
             let [low, high] = self.divisor.to_le_bytes();
             self.write_reg(base, UART_THR, low);
             self.write_reg(base, UART_IER, high);
-            // 写入线路格式并清 DLAB，再使能和复位 FIFO。
+            // Write the line format and clear DLAB, then enable and reset FIFO.
             self.write_reg(base, UART_LCR, self.lcr);
             self.write_reg(
                 base,
@@ -158,12 +169,16 @@ impl Serial for Uart16550Config {
         }
     }
 
-    /// 原样提交字节。等待发送寄存器就绪超时时跳过当前字节，继续处理后续字节。
+    /// Submit bytes verbatim. On timeout waiting for transmit register readiness, skip the current
+    /// byte and proceed to the next.
     ///
     /// # Safety
-    /// 须先成功初始化设备。调用期间映射须持续有效，且调用方独占寄存器访问。
+    ///
+    /// Device must be successfully initialized beforehand. During the call, the mapping must remain
+    /// valid, and the caller must have exclusive access to the registers.
     unsafe fn write_bytes(&self, bytes: &[u8]) {
-        // SAFETY: 调用方持有有效设备映射，成功初始化后基址有效且 DLAB 已清零。
+        // SAFETY: The caller holds a valid device mapping. Upon successful initialization, the base
+        // address is valid and DLAB is cleared.
         unsafe {
             let base = *BASE.get_ref();
             for &byte in bytes {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 通知对象及其待处理信号。
+//! Notify object and its pending signals.
 
 use core::ptr;
 
@@ -7,13 +7,14 @@ use super::{SchedContext, Tcb};
 use crate::config::KernelConfig;
 use crate::kernel::{Cap, CapabilityKind, KernelState, WaitQueue};
 
-/// 通知对象，独立保存待处理状态，零 badge 也可以是有效信号。
+/// Notify the object, independently preserve the pending state, zero badge
+/// can also be a valid signal.
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct Notification {
     pub(crate) waiters: WaitQueue,
     pub(crate) pending: bool,
-    /// 仅在 `pending` 为真时有效。
+    /// Valid only when `pending` is true.
     pub(crate) badge: u64,
     pub(crate) bound: *mut Tcb,
     pub(crate) sc: *mut SchedContext,
@@ -26,7 +27,7 @@ impl Notification {
         notification.cast()
     }
 
-    /// 构造未绑定的空通知。
+    /// Construct a empty notification with no binding.
     pub(crate) const fn new() -> Self {
         Self {
             waiters: WaitQueue::EMPTY,
@@ -38,7 +39,7 @@ impl Notification {
     }
 }
 
-// Retype 直接使用已清零的内存作为空通知。
+// Retype uses zeroed memory directly as a null notification.
 const _: () = {
     let Notification { waiters, pending, badge, bound, sc } = Notification::new();
     assert!(waiters.head.is_null() && waiters.tail.is_null());
@@ -60,9 +61,11 @@ impl NotificationCap {
 }
 
 impl KernelState {
-    /// 删除最后一份能力时，先解除线程和调度上下文与通知的双向绑定。
+    /// When removing the last capability, first dissociate the thread from the scheduling context
+    /// and the notification via bidirectional binding.
     pub(crate) unsafe fn detach_notification(notification: *mut Notification) {
-        // SAFETY: 槽的能力仍保活通知，关联队列和对象由本核独占。
+        // SAFETY: The slot's capability keeps the notification alive. This core exclusively owns
+        // the associated queue and object.
         unsafe {
             let bound = (*notification).bound;
             if !bound.is_null() {

@@ -1,4 +1,5 @@
-//! QEMU 示例显式调用的启动资源、线程配置和 IPC 辅助操作。
+//! QEMU example explicitly calls startup resources, thread configuration,
+//! and IPC helper operations.
 
 #![no_std]
 #![feature(const_trait_impl)]

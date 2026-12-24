@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 每核地址空间状态与 ASID 根表查询。
+//! Per-core address space state and ASID root table lookup.
 
 use crate::kernel::KernelState;
 use crate::object::AsidTable;
 use crate::syscall::{Result, failed_lookup};
 
-/// 本核的用户地址空间登记表和空映射。
+/// This core's user address space entry table and null mapping.
 #[derive(Debug)]
 #[repr(C)]
 pub(crate) struct VmState {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 内核的 `GICv3` 分发器、重分发器和系统寄存器操作。
+//! Kernel's `GICv3` distributor, redistributor, and system register operations.
 
 use core::iter;
 use core::marker::PhantomData;
@@ -31,7 +31,7 @@ const GICD_DS: u32 = 1 << 6;
 const SGI_TARGET_LIST: u64 = u16::MAX as u64;
 const SGI_INTID_SHIFT: u32 = 24;
 
-/// 按逻辑 CPU 编号保存的 SGI 操作数和亲和组下标。
+/// SGI operands and affinity group indices saved by logical CPU number.
 #[derive(Debug)]
 pub(crate) struct SgiTarget {
     operand: u64,
@@ -89,7 +89,7 @@ impl<C: KernelConfig> Irqchip for GicV3<C> {
                 use core::arch::asm;
 
                 let value: u64;
-                // SAFETY: 本核 IRQ 已屏蔽，IAR 只由异常入口读取。
+                // SAFETY: Local IRQs are masked. Only the exception entry path reads IAR.
                 unsafe { asm!("mrs {}, icc_iar1_el1", out(reg) value, options(nostack)) };
                 let intid = (value & 0xff_ffff) as u32;
                 IrqAck { intid, token: intid }
@@ -104,7 +104,8 @@ impl<C: KernelConfig> Irqchip for GicV3<C> {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 use core::arch::asm;
 
-                // SAFETY: token 来自本次确认操作，EOImode=1 时只降低优先级。
+                // SAFETY: The token comes from this acknowledgement. With EOImode=1
+                // this only drops priority.
                 unsafe {
                     asm!("msr icc_eoir1_el1, {irq}", "isb", irq = in(reg) u64::from(ack.token), options(nostack));
                 }
@@ -122,7 +123,8 @@ impl<C: KernelConfig> Irqchip for GicV3<C> {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
                 use core::arch::asm;
 
-                // SAFETY: 此令牌对应已降优先级的本核 active 中断。
+                // SAFETY: The token identifies an active local interrupt whose priority
+                // has already been dropped.
                 unsafe {
                     asm!("msr icc_dir_el1, {irq}", "isb", irq = in(reg) u64::from(token), options(nostack));
                 }
@@ -141,7 +143,8 @@ impl<C: KernelConfig> Irqchip for GicV3<C> {
                 use core::arch::asm;
 
                 let irq: u64;
-                // SAFETY: 系统寄存器接口已启用，HPPIR 只查询待处理状态。
+                // SAFETY: The system register interface is enabled. HPPIR only
+                // checks for pending status.
                 unsafe { asm!("mrs {}, icc_hppir1_el1", out(reg) irq, options(nostack)) };
                 (irq & 0xff_ffff) as u32
             },
@@ -151,7 +154,8 @@ impl<C: KernelConfig> Irqchip for GicV3<C> {
 
     #[inline(always)]
     unsafe fn mask(config: &Self::Config, cpuid: usize, intid: u32, timeout: Tick) {
-        // SAFETY: 调用方保证中断号有效，SGI/PPI 使用本核独占的重分发器。
+        // SAFETY: The caller validated the interrupt ID. SGIs and PPIs use this
+        // core's private redistributor.
         unsafe {
             if (intid as usize) < FIRST_SPI {
                 let rd = redistributor::<C>(config, cpuid);
@@ -173,7 +177,8 @@ impl<C: KernelConfig> Irqchip for GicV3<C> {
         } else {
             Self::distributor(config)
         };
-        // SAFETY: 调用方保证中断号有效，SGI/PPI 使用本核独占的重分发器。
+        // SAFETY: The caller validated the interrupt ID. SGIs and PPIs use this
+        // core's private redistributor.
         unsafe { common::set_masked(base, intid, false) };
     }
 
@@ -206,7 +211,8 @@ impl<C: KernelConfig> Irqchip for GicV3<C> {
     unsafe fn send_ipi(_config: &Self::Config, operands: &[u64], local_only: bool) {
         moa_barrier::inner_store_complete();
         for &operand in operands {
-            // SAFETY: 配置阶段为每个已校验的亲和组生成了一个操作数。
+            // SAFETY: An operand is generated for each validated affinity group during the
+            // configuration phase.
             unsafe { write_sgi(operand) };
         }
         moa_barrier::context_sync();
@@ -230,7 +236,7 @@ impl<C: KernelConfig> IrqchipPower for GicV3<C> {
 
     unsafe fn mask_local(config: &Self::Config, cpuid: usize, mask: u32, timeout: Tick) {
         let rd = redistributor::<C>(config, cpuid);
-        // SAFETY: 当前核独占本地重分发器。
+        // SAFETY: This core has exclusive access to its local redistributor.
         unsafe {
             writel_relaxed(rd + GICR_SGI_OFFSET + ICENABLER, mask);
             wait_rwp(rd, GICR_RWP, timeout);
@@ -243,7 +249,7 @@ impl<C: KernelConfig> IrqchipPower for GicV3<C> {
                 use core::arch::asm;
 
                 let (control, mask, binary_point, group1_enable);
-                // SAFETY: 当前核独占已启用的 GICv3 接口。
+                // SAFETY: The current core has exclusive access to the enabled GICv3 interface.
                 unsafe {
                     asm!("mrs {:x}, icc_ctlr_el1", "mrs {:x}, icc_pmr_el1", "mrs {:x}, icc_bpr1_el1",
                          "mrs {}, icc_igrpen1_el1", out(reg) control, out(reg) mask,
@@ -286,7 +292,8 @@ impl<C: KernelConfig> IrqchipPower for GicV3<C> {
         saved: &Self::LocalSnapshot,
         timeout: Tick,
     ) -> bool {
-        // SAFETY: 已保存本核接口。双安全状态的 Group 0 由固件管理。
+        // SAFETY: This core saved its interface state. Firmware manages Group 0 on systems
+        // with two security states.
         unsafe {
             quiesce_cpu_interface(saved.group0_enable.is_some());
             redist_sleep::<C>(config, redistributor::<C>(config, cpuid), true, timeout)
@@ -301,7 +308,8 @@ impl<C: KernelConfig> IrqchipPower for GicV3<C> {
     ) {
         let rd = redistributor::<C>(config, cpuid);
         let sgi = rd + GICR_SGI_OFFSET;
-        // SAFETY: 本核独占重分发器。唤醒完成后恢复本地中断和 CPU 接口。
+        // SAFETY: This core has exclusive access to the redistributor. Restore local interrupts and
+        // the CPU interface after wakeup completes.
         unsafe {
             if !redist_sleep::<C>(config, rd, false, timeout) {
                 arch::__halt();
@@ -342,7 +350,8 @@ impl<C: KernelConfig> IrqchipPower for GicV3<C> {
         banks: &mut [SpiBank<Self::SpiRoutes>],
     ) {
         let base = Self::distributor(config);
-        // SAFETY: 本核独占分发器，GICv3 使用 64 位亲和路由寄存器。
+        // SAFETY: This core has exclusive access to the distributor. GICv3 uses 64-bit affinity
+        // routing registers.
         unsafe {
             power::save_distributor_config(base, irq_count, banks, |irq, count, routes| {
                 for (offset, route) in routes[..count].iter_mut().enumerate() {
@@ -360,7 +369,8 @@ impl<C: KernelConfig> IrqchipPower for GicV3<C> {
         timeout: Tick,
     ) {
         let base = Self::distributor(config);
-        // SAFETY: 本核独占分发器，快照来自同一控制器。
+        // SAFETY: This core has exclusive access to the distributor. The snapshot comes
+        // from the same controller.
         unsafe {
             power::restore_distributor::<Self>(
                 base,
@@ -388,7 +398,8 @@ unsafe fn redist_sleep<C: KernelConfig>(
     sleep: bool,
     timeout: Tick,
 ) -> bool {
-    // SAFETY: 当前核独占 GICR_WAKER，双安全状态下由固件管理。
+    // SAFETY: This core has exclusive access to GICR_WAKER. Firmware manages it on systems
+    // with two security states.
     unsafe {
         if readl_relaxed(GicV3::<C>::distributor(config)) & GICD_DS == 0 {
             return true;
@@ -401,7 +412,7 @@ unsafe fn redist_sleep<C: KernelConfig>(
             return old & GICR_CHILDREN_ASLEEP == children
                 || common::wait_bits(waker, GICR_CHILDREN_ASLEEP, children, timeout);
         }
-        // 反向切换前，等待上一次状态转换完成。
+        // Wait for completion of the previous state transition before performing a reverse switch.
         if old & GICR_CHILDREN_ASLEEP == children
             && !common::wait_bits(
                 waker,
@@ -422,7 +433,7 @@ unsafe fn quiesce_cpu_interface(group0: bool) {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::arch::asm;
 
-            // SAFETY: 本核已保存接口配置并屏蔽 IRQ。
+            // SAFETY: This core has saved the interface configuration and disabled IRQ.
             unsafe {
                 if group0 {
                     asm!("msr icc_igrpen0_el1, xzr", options(nostack));
@@ -443,7 +454,7 @@ unsafe fn enable_system_registers() {
             use core::arch::asm;
 
             let sre: u64;
-            // SAFETY: 本核独占重分发器和 CPU 接口。
+            // SAFETY: This core exclusively owns the redistributor and CPU interface.
             unsafe {
                 asm!("mrs {}, icc_sre_el1", out(reg) sre, options(nostack));
                 asm!("msr icc_sre_el1, {}", "isb", in(reg) sre | 1, options(nostack));
@@ -457,7 +468,7 @@ unsafe fn restore_cpu_interface(saved: &LocalSnapshot) {
     let LocalSnapshot { control, mask, binary_point, group1_enable, group0_enable, .. } = saved;
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-            // SAFETY: 本核已恢复银行化中断寄存器，可开启 CPU 接口。
+            // SAFETY: This core has restored banked interrupt registers, enabling CPU interface.
             unsafe {
                 core::arch::asm!("msr icc_ctlr_el1, {:x}", "msr icc_pmr_el1, {:x}", "msr icc_bpr1_el1, {:x}",
                      "isb", "msr icc_igrpen1_el1, {}", "isb", in(reg) *control,
@@ -475,7 +486,7 @@ unsafe fn restore_cpu_interface(saved: &LocalSnapshot) {
     }
 }
 
-/// 编码一个核的 Aff3、Aff2、Aff1、RS 和核在目标列表中的位。
+/// Encode this core's Aff3, Aff2, Aff1, RS and target list bit.
 const fn sgi_target(affinity: u64) -> u64 {
     ((affinity >> 32) & 255) << 48
         | ((affinity >> 16) & 255) << 32
@@ -489,7 +500,8 @@ unsafe fn write_sgi(encoded_sgi: u64) {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::arch::asm;
 
-            // SAFETY: 系统寄存器接口已启用，操作数来自已配置的 IPI 能力。
+            // SAFETY: System register interface is enabled, operands come from the
+            // configured IPI capability.
             unsafe { asm!("msr icc_sgi1r_el1, {}", in(reg) encoded_sgi, options(nostack)) };
         },
         _ => {

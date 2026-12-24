@@ -1,8 +1,9 @@
-//! 内核对象的能力调用。
+//! Capability calls to kernel objects.
 //!
-//! 方法的寄存器和缓冲区布局见各自链接的 UAPI 操作。
-//! [`Error`] 按值返回内核错误及详情。
-//! 通知收发和核间中断发送使用 [`signal`]、[`wait`]、[`try_wait`] 和 [`ipi_signal`]。
+//! Register and buffer layout for the method is described in the respective UAPI operations' links.
+//! Returns [`Error`] by value, containing the kernel error and details.
+//! Notification sending and receiving, as well as interprocessor interrupt (IPI) transmission, use
+//! [`signal`], [`wait`], [`try_wait`], and [`ipi_signal`].
 
 mod asid_control;
 mod asid_pool;

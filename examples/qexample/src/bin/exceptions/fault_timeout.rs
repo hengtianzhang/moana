@@ -1,6 +1,7 @@
-//! 演示通过专用端点接收调度预算耗尽事件。
+//! Receive budget exhaustion faults on a dedicated endpoint.
 //!
-//! 工作线程持续占用 CPU，根线程读出调度上下文 badge 和消耗时间。
+//! A busy loop exhausts the worker's budget. The root thread reads the scheduling context badge and
+//! the time charged to that context.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -18,13 +19,13 @@ const SC_BADGE: u64 = 0x84;
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根任务独占本示例建立的对象。
+        // SAFETY: The root task owns all objects used here exclusively.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 工作线程只消耗自己的预算，超时后由独立根线程接收。
+    // SAFETY: The worker has its own budget. The root thread handles its timeout fault.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let endpoint = setup.object(ObjectType::Endpoint, 0);
@@ -36,7 +37,7 @@ unsafe fn demonstrate() {
         cap::tcb_set_timeout_endpoint(thread, delivery).expect("bind timeout endpoint");
         setup.bind_fp(thread);
         let sc = setup.object(ObjectType::SchedContext, 2);
-        // 给工作线程 1 ms 预算，等待 100 ms 的补充周期。
+        // Give the worker a 1 ms budget and wait for the 100 ms refill period.
         let budget = millis(1);
         cap::sched_control_configure(
             Cap::from(InitialCap::SchedControl.value()),

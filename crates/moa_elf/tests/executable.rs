@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 启动映像解析接口的边界测试。
+//! Boundary tests for the startup image parsing interface.
 
 use moa_elf::{Elf64, ElfError, PT_LOAD, SegmentFlags};
 

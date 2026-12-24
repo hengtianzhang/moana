@@ -1,6 +1,7 @@
-//! 演示端点上的调用、接收、回复和回复后立即接收。
+//! Test endpoint calls, replies and combined reply and receive operations.
 //!
-//! 遍历请求和回复的 0–4 个寄存器字组合，并核对回复对象的使用。
+//! Vary the request and reply lengths independently from zero to four words and check how each
+//! exchange uses the reply object.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -31,13 +32,14 @@ struct Call {
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根任务独占本示例建立的对象。
+        // SAFETY: The root task owns all objects used here exclusively.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 服务线程只在当前请求的回复对象有效时回复。
+    // SAFETY: The service thread replies only when the reply object for the
+    // current request is valid.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let mut args = Call {
@@ -86,7 +88,8 @@ unsafe fn demonstrate() {
 }
 
 fn serve(arg: u64) -> ! {
-    // SAFETY: 根线程保活参数和 Reply；每条请求只建立一条回复关系。
+    // SAFETY: The root thread keeps the arguments and Reply alive. Each request establishes one
+    // reply relationship.
     unsafe {
         let args = &*(arg as *const Call);
         let port = args.port.into();
@@ -100,7 +103,7 @@ fn serve(arg: u64) -> ! {
                 request.badge.value()
             );
         }
-        // 第一个回复与下一次接收合并在同一次调用里。
+        // The first reply is merged with the next received in the same call.
         let next = exchange_registers!(
             reply,
             _recv_call,
@@ -112,7 +115,8 @@ fn serve(arg: u64) -> ! {
         next.check(BADGE, REQUEST_LABEL, &REQUEST[..requested], requested);
         send_registers!(reply, returned, [args.reply, response], &RESPONSE);
 
-        // 第二次回复后高优先级的客户端先排入第三条请求。
+        // After the second reply, the high-priority client is scheduled to
+        // execute as the third request.
         let queued = receive_registers!(try_recv_call, requested, [port, args.reply]);
         queued.check(BADGE, REQUEST_LABEL, &REQUEST[..requested], requested);
         send_registers!(reply, returned, [args.reply, response], &RESPONSE);

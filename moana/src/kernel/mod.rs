@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 每核状态、调度、能力、IPC、故障、中断和虚拟内存。
+//! Per-core state, scheduling, capability, IPC, fault, interrupt, and virtual memory.
 
 mod cap;
 mod fault;

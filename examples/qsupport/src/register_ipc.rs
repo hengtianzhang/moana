@@ -1,28 +1,30 @@
-//! 在示例中按消息长度选择相应的寄存器 IPC 接口。
+//! Select the appropriate register IPC interface based on message length in the example.
 
 use moana_std::ipc::{Badge, MessageInfo};
 
-/// 从寄存器收取的消息前缀。
+/// Message prefix received from registers.
 #[derive(Debug)]
 pub struct Packet {
-    /// 发送能力的 badge。
+    /// Send the capability's badge.
     pub badge: Badge,
-    /// 内核返回的消息头。
+    /// Kernel return message header.
     pub info: MessageInfo,
-    /// 所选接收函数返回的几个寄存器值，其余元素仅用于填充。
+    /// The values returned by the selected receive function in several registers. The remaining
+    /// elements are used only for padding.
     pub words: [u64; 4],
 }
 
 impl Packet {
-    /// 构造从寄存器拿到的消息前缀。
+    /// Construct the message prefix obtained from the registers.
     pub const fn new(badge: Badge, info: MessageInfo, words: [u64; 4]) -> Self {
         Self { badge, info, words }
     }
 
-    /// 核对完整的消息长度和调用者保留的前缀。
+    /// Verify the full message length and the caller-preserved prefix.
     ///
     /// # Panics
-    /// 收到的消息与约定不同时触发。
+    ///
+    /// Panics if the received message differs from the expected message.
     pub fn check(&self, badge: u64, label: u64, words: &[u64], kept: usize) {
         assert_eq!(self.badge.value(), badge);
         assert_eq!(self.info, MessageInfo::new(label, words.len() as u64));
@@ -31,7 +33,7 @@ impl Packet {
     }
 }
 
-/// 根据 0–4 字的发送长度选择相应的发送或回复函数。
+/// Select the send or reply function for a message of 0–4 words.
 #[macro_export]
 macro_rules! send_registers {
     ($name:ident, $count:expr, [$($arg:expr),+], $words:expr) => {{
@@ -47,7 +49,7 @@ macro_rules! send_registers {
     }};
 }
 
-/// 根据需要保留的字数选择 0–4 字的接收函数。
+/// Choose a receive function that retains the requested prefix of zero through four words.
 #[macro_export]
 macro_rules! receive_registers {
     ($name:ident, $count:expr, [$($arg:expr),+]) => {{
@@ -78,7 +80,7 @@ macro_rules! receive_registers {
     }};
 }
 
-/// 按发送字数和接收字数选择组合 IPC 的 25 种接口。
+/// Select among 25 IPC interface combinations based on send and receive word counts.
 #[macro_export]
 macro_rules! exchange_registers {
     ($family:ident, $infix:tt, $send:expr, $receive:expr, [$($arg:expr),+], $words:expr) => {{

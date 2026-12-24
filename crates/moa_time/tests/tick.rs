@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 按精确整数比例验证 tick 换算的全宽边界。
+//! Verify tick conversion at full width boundaries using exact integer ratios.
 
 use moa_time::{NSEC_PER_SEC, Tick, TickRate, TimeNs};
 

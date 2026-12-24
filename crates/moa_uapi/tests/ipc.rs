@@ -1,4 +1,4 @@
-//! IPC 公开类型的固定布局与位域编码测试。
+//! Test of fixed layout and bitfield encoding for IPC public types.
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::ptr;
@@ -114,9 +114,11 @@ fn ipc_buffer_matches_the_fixed_one_kibibyte_layout() {
 fn ipc_buffer_initializes_storage_in_place() {
     let mut storage = MaybeUninit::<IpcBuffer>::uninit();
     let pointer = storage.as_mut_ptr();
-    // SAFETY: storage 提供完整且正确对齐的独占内存，填充非零字节后仍未创建类型引用。
+    // SAFETY: Storage provides fully aligned exclusive memory with padding of non-zero bytes, yet
+    // no type references are created.
     unsafe { pointer.write_bytes(0xa5, 1) };
-    // SAFETY: storage 在借用期间存活且独占，init 接受尚未初始化的内存。
+    // SAFETY: Storage lives during the borrow period and is exclusively owned. Init accepts memory
+    // that has not yet been initialized.
     let buffer = unsafe { IpcBuffer::init(pointer) };
     assert!(ptr::eq(buffer, pointer));
     assert_eq!(buffer.msg, [0; 122]);
@@ -134,7 +136,8 @@ fn ipc_buffer_view_preserves_and_updates_existing_memory() {
         receive_depth: 64,
     };
     let pointer = &raw mut storage;
-    // SAFETY: storage 已完整初始化且正确对齐，借用期间没有其他访问或地址失效。
+    // SAFETY: Storage is fully initialized and properly aligned. No other accesses or address
+    // faults occur during the borrow period.
     let buffer = unsafe { IpcBuffer::from_ptr(pointer) };
     assert!(ptr::eq(buffer, pointer));
     assert_eq!(buffer.mr(4), 0x1234);
@@ -152,7 +155,8 @@ fn ipc_buffer_view_preserves_and_updates_existing_memory() {
 #[test]
 fn ipc_buffer_accessors_use_the_abi_slots() {
     let mut storage = MaybeUninit::<IpcBuffer>::uninit();
-    // SAFETY: storage 是正确对齐的完整独占内存，其有效期覆盖以下访问。
+    // SAFETY: Storage is a fully exclusive memory block properly aligned, whose lifetime covers the
+    // following accesses.
     let buffer = unsafe { IpcBuffer::init(storage.as_mut_ptr()) };
     for index in [0, 4, 121] {
         buffer.set_mr(index, u64::MAX);
@@ -175,7 +179,8 @@ fn ipc_buffer_accessors_use_the_abi_slots() {
 #[test]
 fn ipc_buffer_rejects_indices_that_would_reach_other_fields() {
     let mut storage = MaybeUninit::<IpcBuffer>::uninit();
-    // SAFETY: storage 是正确对齐的完整独占内存，其有效期覆盖以下访问。
+    // SAFETY: Storage is a fully exclusive memory block properly aligned, whose lifetime covers the
+    // following accesses.
     let buffer = unsafe { IpcBuffer::init(storage.as_mut_ptr()) };
     buffer.set_cap(0, Cap::<Endpoint>::from(17));
     buffer.set_receive_path(Cap::from(23), 31, 64);

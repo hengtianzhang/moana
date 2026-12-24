@@ -1,7 +1,6 @@
 // memcpy - copy memory area
 //
-// Copyright (c) 2012-2020, Arm Limited.
-// SPDX-License-Identifier: MIT
+// Copyright (c) 2012-2020, Arm Limited. SPDX-License-Identifier: MIT
 //
 // Source: https://github.com/ARM-software/optimized-routines/blob/afd6244a1f8d9229/string/aarch64/memcpy.S
 
@@ -14,7 +13,8 @@ core::arch::global_asm!(
 .type memmove, %function
 memcpy:
 memmove:
-    // x0 和 x1 分别是目标、源地址，x2 是字节数。x0 保留原目标地址作为返回值。
+    // x0 and x1 are the destination and source addresses, respectively, and x2 is the byte count.
+    // x0 retains the original destination address as a return value.
 
     add x4, x1, x2
     add x5, x0, x2
@@ -31,7 +31,8 @@ memmove:
     stp x12, x13, [x5, -16]
     ret
 
-    // 8 至 15 字节用首尾两个 8 字节块，写入前先读完。
+    // For 8 to 15 bytes, use two 8-byte blocks at the start and end. Read
+    // completely before writing.
 .L_memcpy_copy16:
     tbz x2, 3, .L_memcpy_copy8
     ldr x6, [x1]
@@ -42,7 +43,7 @@ memmove:
 
     .p2align 3
 
-    // 4 至 7 字节用首尾两个 4 字节块。
+    // 4 to 7 bytes use two 4-byte blocks at the head and tail.
 .L_memcpy_copy8:
     tbz x2, 2, .L_memcpy_copy4
     ldr w6, [x1]
@@ -51,7 +52,7 @@ memmove:
     str w8, [x5, -4]
     ret
 
-    // 最多 3 字节，用首、中、尾字节覆盖整个范围。
+    // At most 3 bytes, use the leading, middle, and trailing bytes to cover the entire range.
 .L_memcpy_copy4:
     cbz x2, .L_memcpy_copy0
     lsr x14, x2, 1
@@ -66,7 +67,8 @@ memmove:
 
     .p2align 4
 
-    // 33 至 128 字节先把源全部读入寄存器，允许源和目标重叠。
+    // For 33 to 128 bytes, load the entire source into registers, allowing source
+    // and destination to overlap.
 .L_memcpy_copy32_128:
     ldp x6, x7, [x1]
     ldp x8, x9, [x1, 16]
@@ -102,7 +104,8 @@ memmove:
 
     .p2align 4
 
-    // 仅在长路径检查重叠。若目标起点落在源范围内，则倒序复制。
+    // Overlap is checked only for long paths. If the target start falls within the source range,
+    // copy in reverse order.
 .L_memcpy_copy_long:
 
     sub x14, x0, x1
@@ -123,7 +126,8 @@ memmove:
     subs x2, x2, 128 + 16
     b.ls .L_memcpy_copy64_from_end
 
-    // 交替写当前块、读下一块，每轮搬运 64 字节。
+    // Alternate between writing the current block and reading the next one,
+    // moving 64 bytes per iteration.
 .L_memcpy_loop64:
     stp x6, x7, [x3, 16]
     ldp x6, x7, [x1, 16]
@@ -136,7 +140,7 @@ memmove:
     subs x2, x2, 64
     b.hi .L_memcpy_loop64
 
-    // 从末尾回取 64 字节覆盖剩余部分。
+    // Retrieves 64 bytes from the end to overwrite the remaining portion.
 .L_memcpy_copy64_from_end:
     ldp x14, x15, [x4, -64]
     stp x6, x7, [x3, 16]
@@ -154,7 +158,7 @@ memmove:
 
     .p2align 4
 
-    // 先搬尾部 16 字节，对齐目标后再向低地址推进。
+    // Move the last 16 bytes first. After aligning the destination, work toward lower addresses.
 .L_memcpy_copy_long_backwards:
     ldp x12, x13, [x4, -16]
     and x14, x5, 15
@@ -181,7 +185,7 @@ memmove:
     subs x2, x2, 64
     b.hi .L_memcpy_loop64_backwards
 
-    // 从起点回取 64 字节覆盖剩余部分。
+    // Retrieves 64 bytes from the start to overwrite the remaining portion.
 .L_memcpy_copy64_from_start:
     ldp x2, x3, [x1, 48]
     stp x6, x7, [x5, -16]

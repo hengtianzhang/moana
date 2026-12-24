@@ -1,6 +1,7 @@
-//! 演示配置普通线程的栈、`CSpace`、`VSpace` 和 IPC buffer。
+//! Set up a thread's stack, `CSpace`, `VSpace` and IPC buffer.
 //!
-//! 工作线程回报入口参数，根线程挂起再恢复它，随后交付五字消息。
+//! The worker reports its entry arguments. The root thread suspends and resumes it, then delivers a
+//! five-word message.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -27,13 +28,13 @@ struct WorkerArgs {
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根任务独占本示例建立的对象。
+        // SAFETY: The root task owns all objects used here exclusively.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 参数和映射保持有效，直至根线程挂起工作线程。
+    // SAFETY: Parameters and mappings remain valid until the root thread suspends a worker thread.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let args = WorkerArgs {
@@ -48,7 +49,7 @@ unsafe fn demonstrate() {
         let frame = setup.page(BUFFER);
         IpcBuffer::init(BUFFER as *mut IpcBuffer);
 
-        // 先批量配置线程，再分别设置 CSpace、VSpace 和消息缓冲区。
+        // First batch configure threads, then individually set CSpace, VSpace, and message buffers.
         cap::tcb_configure(worker, &config).expect("configure thread");
         cap::tcb_set_cnode(worker, config.cnode, config.cnode_data).expect("set CSpace");
         cap::tcb_set_vspace(worker, config.vspace).expect("set VSpace");
@@ -63,7 +64,8 @@ unsafe fn demonstrate() {
         cap::wait(args.ready);
         assert_eq!(args.entry_arg.load(Ordering::Acquire), arg);
 
-        // 比较同一端点在接收线程挂起和恢复时的投递效果。
+        // Compare the delivery behavior at the same endpoint when the receive thread
+        // is suspended and resumed.
         qruntime::println!("  Worker confirmed its entry argument. Suspend it and try a send");
         cap::tcb_suspend(worker).expect("suspend worker");
         let message = MessageInfo::new(0, 5);
@@ -86,7 +88,8 @@ unsafe fn demonstrate() {
 }
 
 fn receive(arg: u64) -> ! {
-    // SAFETY: 根线程保活参数与映射，IPC buffer 只由本线程和内核访问。
+    // SAFETY: The root thread keeps the arguments and mappings alive. Only this thread and the
+    // kernel access its IPC buffer.
     unsafe {
         let args = &*(arg as *const WorkerArgs);
         args.entry_arg.store(arg, Ordering::Release);

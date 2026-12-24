@@ -1,4 +1,4 @@
-//! 内核中断控制器接口及静态分发。
+//! Kernel interrupt controller interface and static dispatch.
 
 mod common;
 mod dispatch;

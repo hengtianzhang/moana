@@ -1,4 +1,4 @@
-//! 用户程序入口。
+//! User program entry point.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]

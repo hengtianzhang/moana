@@ -1,4 +1,4 @@
-//! 启动期物理内存登记和分配。
+//! Physical memory registration and allocation during boot phase.
 
 mod alloc;
 mod error;

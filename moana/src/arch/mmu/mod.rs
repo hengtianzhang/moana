@@ -1,4 +1,4 @@
-//! 页表格式、地址转换、内存窗口和 TLB 维护。
+//! Page table format, address translation, memory window, and TLB maintenance.
 
 mod control;
 mod descriptor;

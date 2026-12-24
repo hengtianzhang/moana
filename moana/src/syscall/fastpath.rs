@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 本核的 IPC、通知和对象调用快速路径。
+//! This core's IPC, notification, and object call fast paths.
 
 use core::ptr;
 
@@ -46,7 +46,8 @@ pub(crate) struct ReplyReceiveTarget {
 }
 
 impl KernelState {
-    /// 单条缓存行的操作沿用当前预算截止点及完整的页表权限检查。
+    /// Operations on a single cache line reuse the current budget deadline and perform complete
+    /// page table permission checks.
     #[inline(always)]
     unsafe fn fast_cache_line<C: KernelConfig>(
         &mut self,
@@ -58,7 +59,8 @@ impl KernelState {
         if info.nr_mrs() != 2 {
             return false;
         }
-        // SAFETY: 调用方已分辨 Frame 或 VSpace，缓存操作仍经过完整的映射校验。
+        // SAFETY: The caller has already distinguished between Frame and VSpace. Cache operations
+        // still undergo complete mapping validation.
         unsafe {
             let start = (*thread).frame.user.x[2];
             let end = (*thread).frame.user.x[3];
@@ -93,14 +95,16 @@ impl KernelState {
         }
     }
 
-    /// 没有线程等待时直接累积通知位。唤醒涉及队列和预算，由慢路径完成。
+    /// Directly accumulate notification bits when no threads are waiting. Waking involves queues
+    /// and budget, handled by the slow path.
     #[inline(always)]
     pub(crate) unsafe fn fast_signal<C: KernelConfig>(
         &self,
         current: *mut Tcb,
         address: u64,
     ) -> IpcPath {
-        // SAFETY: 异常入口独占本核，当前线程的 CSpace 保活通知及其绑定。
+        // SAFETY: Exception entry has exclusive access to this core. The current thread's CSpace
+        // keeps the notification and its binding alive.
         unsafe {
             if (*current).cache_progress.pending() {
                 return IpcPath::Slow;
@@ -116,7 +120,8 @@ impl KernelState {
                 let signal = IpiSignalCap::unchecked_from(cap);
                 if signal.is_configured() {
                     let groups = signal.group_count::<C>();
-                    // 双组快路径最多写两次寄存器，已到截止点时交给调度出口。
+                    // The dual-group fast path writes registers at most twice, and when it reaches
+                    // the deadline, it is handed off to the scheduler exit.
                     if groups == 1
                         || (groups == 2 && {
                             let deadline = self.context.timer.deadline();
@@ -152,13 +157,14 @@ impl KernelState {
         }
     }
 
-    /// 端点没有等待中的接收者时，非阻塞发送可在原线程直接结束。
+    /// If no receiver is waiting, a non-blocking send can complete immediately in the same thread.
     #[inline(always)]
     pub(crate) unsafe fn fast_try_send<C: KernelConfig>(
         current: *mut Tcb,
         address: u64,
     ) -> IpcPath {
-        // SAFETY: 本核独占已验证的端点，无接收者时没有消息传递或队列更新。
+        // SAFETY: This core exclusively owns a verified endpoint, with no message passing or queue
+        // updates when no receiver is present.
         unsafe {
             if (*current).cache_progress.pending() {
                 return IpcPath::Slow;
@@ -179,8 +185,9 @@ impl KernelState {
         }
     }
 
-    /// 通知可立即消费或非阻塞轮询为空时，当前线程继续使用同一个 SC。
-    /// 需要排队、取消旧回复或唤醒发送者时，返回完整 IPC 路径所需的目标。
+    /// Notify the current thread to continue using the same SC when notifications can be consumed
+    /// immediately or non-blocking polling is empty. Return the target requiring the full IPC path
+    /// when queuing, canceling old replies, or waking up the sender.
     #[inline(always)]
     pub(crate) unsafe fn fast_receive<C: KernelConfig>(
         &mut self,
@@ -188,7 +195,8 @@ impl KernelState {
         address: u64,
         syscall: Syscall,
     ) -> Option<ReceiveTarget> {
-        // SAFETY: 当前运行线程独占寄存器现场。修改前核对能力与等待对象状态。
+        // SAFETY: The currently running thread exclusively holds the register context. Before
+        // modification, verify the capability and the wait object's state.
         unsafe {
             let cspace = CSpaceLookup::<C>::new((*thread).cap(TcbSlot::CSpace));
             let slot = cspace.find_slot(address);
@@ -239,15 +247,18 @@ impl KernelState {
         }
     }
 
-    /// 处理可原地回复的对象查询或把 Call 交付给等待中的被动服务端。
+    /// Handle an object query in place or deliver a Call to a waiting passive server.
     ///
-    /// 原地查询沿用当前 SC 和已经编程的预算截止点。回退前保持现场和对象不变。
-    /// 短消息只传递寄存器，超过四个字时通过双方的 IPC buffer 复制其余部分。
+    /// In-place queries reuse the current SC and its programmed budget deadline. Preserve the
+    /// context and objects until fallback is ruled out.
+    /// Short messages travel in registers. For messages longer than four words, copy the rest
+    /// through the sender's and receiver's IPC buffers.
     ///
     /// # Safety
     ///
-    /// 当前线程的用户现场须已保存，调度上下文有效且预算定时器已设置。
-    /// cap 和 info 来自当前线程的 x0 和 x1。
+    /// The user context for the current thread must have been saved, the scheduling context must be
+    /// valid, and the budget timer must be set.
+    /// The current thread supplies cap in x0 and info in x1.
     #[inline(always)]
     pub(crate) unsafe fn fast_call<C: KernelConfig>(
         &mut self,
@@ -255,7 +266,8 @@ impl KernelState {
         cap: u64,
         info: u64,
     ) -> IpcPath {
-        // SAFETY: 入口契约保证所有可达对象有效且本核独占，提交前不修改对象。
+        // SAFETY: The entry contract guarantees that all reachable objects are valid and exclusive
+        // to this core. Nothing modifies them before commit.
         unsafe {
             if (*sender).fault.is_pending() || (*sender).cache_progress.pending() {
                 return IpcPath::Slow;
@@ -323,7 +335,8 @@ impl KernelState {
                 return IpcPath::Invoke(slot);
             }
 
-            // 所有回退条件已检查。此后只提交已经验证的 IPC 和 SC 状态变更。
+            // All rollback conditions have been checked. Thereafter, only validated IPC and SC
+            // state transitions are committed.
             (*endpoint).waiters.unlink(receiver, ptr::null_mut());
             (*receiver).wait_queue = ptr::null_mut();
             (*receiver).reply = ptr::null_mut();
@@ -340,14 +353,17 @@ impl KernelState {
         }
     }
 
-    /// 回复消息并进入接收等待，直接恢复 SC 链顶端的调用者。
+    /// Reply and wait to receive the next message. Resume the caller at the top
+    /// of the SC chain directly.
     ///
-    /// 所有回退发生在第一次状态修改之前，失败时仍可完整执行组合调用慢路径。
+    /// All fallback checks precede the first state change, so the slow path can still execute the
+    /// entire combined operation.
     ///
     /// # Safety
     ///
-    /// 当前线程的用户现场须已保存，调度上下文有效且预算定时器已设置。
-    /// 参数来自当前线程的 x0、x1 和 x6。
+    /// The user context for the current thread must have been saved, the scheduling context must be
+    /// valid, and the budget timer must be set.
+    /// Parameters come from the current thread's x0, x1, and x6.
     #[inline(always)]
     pub(crate) unsafe fn fast_reply_recv<C: KernelConfig>(
         &mut self,
@@ -356,7 +372,8 @@ impl KernelState {
         info: u64,
         reply_cap: u64,
     ) -> Result<IpcHandoff, Option<ReplyReceiveTarget>> {
-        // SAFETY: 入口契约保证对象、ASID 表和队列有效且由本实例独占。
+        // SAFETY: Entry contract guarantees the object, ASID table, and queue are valid and
+        // exclusively owned by this instance.
         unsafe {
             if MessageInfo::from(info).extra_caps() != 0 {
                 return Err(None);
@@ -393,7 +410,7 @@ impl KernelState {
             {
                 return Err(Some(target));
             }
-            // SC 的链顶始终关联一个正在等待回复的调用者。
+            // The top of the SC chain always points to a caller awaiting a response.
             let caller = (*reply).thread;
             if (*caller).fault.is_pending()
                 || !(*caller).sc.is_null()
@@ -402,7 +419,8 @@ impl KernelState {
             {
                 return Err(Some(target));
             }
-            // 仅在可以直接追加时使用快速路径，避免在此路径遍历优先级队列。
+            // Use the fast path only when direct appending is possible, avoiding traversal of the
+            // priority queue in this path.
             if !(*endpoint).waiters.tail.is_null()
                 && (*(*endpoint).waiters.tail).priority < (*server).priority
             {
@@ -412,7 +430,7 @@ impl KernelState {
                 return Err(Some(target));
             };
 
-            // 所有回退条件已检查，开始提交回复和再次接收。
+            // All fallback checks have passed. Commit the reply and the next receive operation.
             (*caller).reply = ptr::null_mut();
             (*server).reply = reply;
             (*server).state = ThreadState::WaitRecv;
@@ -432,8 +450,9 @@ impl KernelState {
         }
     }
 
-    /// 返回汇编从同一个现场读取 x2 至 x5。完整的四字前缀直接留在发送方，
-    /// 部分前缀写入接收方现场，以保留其余寄存器。
+    /// The return assembly reads x2 through x5 from a single context. Leave a full four-word prefix
+    /// in the sender's context. Copy a shorter prefix into the receiver's context to preserve the
+    /// remaining registers.
     #[inline(always)]
     unsafe fn handoff_message(
         sender: *mut Tcb,

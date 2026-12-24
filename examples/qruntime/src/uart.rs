@@ -1,4 +1,4 @@
-//! QEMU virt 的 PL011，由 CPU0 服务线程独占发送。
+//! Only CPU0's service thread writes to the PL011.
 
 use moana_std::moa::mmio;
 
@@ -17,7 +17,7 @@ pub(super) struct Pl011(usize);
 
 impl Pl011 {
     pub(super) unsafe fn new(address: usize) -> Self {
-        // SAFETY: 调用方已建立 Device 映射，并独占寄存器。
+        // SAFETY: The caller has established Device mapping and exclusively holds the registers.
         unsafe {
             mmio::writel(address + IMSC, 0);
             mmio::writel(address + ICR, TX_IRQ);
@@ -26,7 +26,7 @@ impl Pl011 {
     }
 
     pub(super) fn write(&self, bytes: &[u8]) -> usize {
-        // SAFETY: 运行时保持映射，服务线程独占发送 FIFO。
+        // SAFETY: Runtime maintains the mapping. The service thread exclusively owns the send FIFO.
         unsafe {
             for (index, &byte) in bytes.iter().enumerate() {
                 if mmio::readl(self.0 + FR) & TX_FULL != 0 {
@@ -39,17 +39,17 @@ impl Pl011 {
     }
 
     pub(super) fn tx_interrupt(&self, enabled: bool) {
-        // SAFETY: 只有服务线程修改 PL011 的中断掩码。
+        // SAFETY: Only the service thread modifies the PL011 interrupt mask.
         unsafe { mmio::writel(self.0 + IMSC, if enabled { TX_IRQ } else { 0 }) };
     }
 
     pub(super) fn tx_pending(&self) -> bool {
-        // SAFETY: UART 映射保持有效，RIS 为只读。
+        // SAFETY: UART mapping remains valid. RIS is read-only.
         unsafe { mmio::readl(self.0 + RIS) & TX_IRQ != 0 }
     }
 
     pub(super) fn busy(&self) -> bool {
-        // SAFETY: UART 映射保持有效，FR 为只读。
+        // SAFETY: UART mapping remains valid, FR is read-only.
         unsafe { mmio::readl(self.0 + FR) & BUSY != 0 }
     }
 }

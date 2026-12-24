@@ -1,11 +1,11 @@
-//! 加载器启动阶段的虚拟计数器。
+//! Virtual counter during the loader's startup phase.
 
 use moa_boot::validate_counter_frequency;
 use moa_time::{NSEC_PER_SEC, counter_frequency};
 
 use crate::config::LoaderConfig;
 
-/// 校验板型频率与 `CNTFRQ_EL0` 一致，并输出计数周期。
+/// Verify the board-type frequency matches `CNTFRQ_EL0` and output the counting period.
 pub(crate) fn tick_init<C: LoaderConfig>() {
     let frequency = C::COUNTER_FREQUENCY_HZ;
     let actual = counter_frequency();
@@ -25,12 +25,13 @@ pub(crate) fn tick_init<C: LoaderConfig>() {
     }
 }
 
-/// 读取本核虚拟计数器的当前计数值。
+/// Read the current count value of this core's virtual counter.
 pub(crate) fn tick() -> u64 {
     cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             let value: u64;
-            // SAFETY: 加载器在 EL1 运行，入口和固件允许读取虚拟计数器。
+            // SAFETY: The loader runs at EL1, and entry and firmware are permitted to
+            // read the virtual counter.
             unsafe {
                 core::arch::asm!(
                     "mrs {value}, cntvct_el0",

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 板型 CPU 映射与 affinity 查询。
+//! Board-type CPU mapping and affinity query.
 
 use moa_boot::{BootInfo, PT_ENTRIES};
 use moa_uapi::PhysRange;
@@ -9,7 +9,7 @@ use super::loader::LoaderConfig;
 use crate::cpus::MPIDR_AFFINITY_MASK;
 use crate::mmap::count_pud_tables;
 
-/// 一个启动核心及其资源配置。
+/// A boot-time core and its resource configuration.
 #[derive(Clone, Copy, Debug)]
 pub struct CpuMapEntry {
     mpidr_affinity: u64,
@@ -22,11 +22,14 @@ pub struct CpuMapEntry {
 }
 
 impl CpuMapEntry {
-    /// 配置一个启动核，并根据私有 RAM 计算其 TTBR0 所需的 PGD 和 PUD 总页数。
+    /// Configure a boot core and calculate the required PGD and PUD total page counts for its TTBR0
+    /// based on private RAM.
     ///
     /// # Panics
-    /// 调度域数量为零或超过 [`BootInfo::MAX_DOMAINS`] 时触发。
-    /// 传入的任一私有 RAM 区间为空或超出 48 位低地址空间时触发。
+    ///
+    /// Triggers when the number of scheduling domains is zero or exceeds [`BootInfo::MAX_DOMAINS`].
+    /// Triggers when any provided private RAM region is empty or exceeds the
+    /// 48-bit low address space.
     pub const fn new(
         mpidr_affinity: u64,
         core_group: usize,
@@ -40,17 +43,18 @@ impl CpuMapEntry {
         Self { mpidr_affinity, core_group, domain_count, ttbr0_pages, rams, devices, spis }
     }
 
-    /// `MPIDR_EL1` 中 `Aff3` 至 `Aff0` 的位，保留其寄存器位置，每个核的值须唯一。
+    /// The bits `Aff3` to `Aff0` in `MPIDR_EL1` remain in their register position, with each core's
+    /// value being unique.
     pub const fn mpidr_affinity(&self) -> u64 {
         self.mpidr_affinity
     }
 
-    /// 对应的内核配置组。
+    /// The corresponding kernel configuration group.
     pub const fn core_group(&self) -> usize {
         self.core_group
     }
 
-    /// 本核开放的调度域数量。
+    /// The number of scheduling domains opened by this core.
     pub const fn domain_count(&self) -> u32 {
         self.domain_count
     }
@@ -59,40 +63,42 @@ impl CpuMapEntry {
         self.ttbr0_pages
     }
 
-    /// 分配给本核的私有 RAM，至少有一个区间，可包含多个不连续区间。
-    /// 每个区间须由 [`LoaderConfig::LOADER_RAM`] 完整覆盖。
+    /// Private RAM assigned to this core, in one or more possibly disjoint regions.
+    /// Each interval must be fully covered by [`LoaderConfig::LOADER_RAM`].
     pub const fn rams(&self) -> &'static [PhysRange] {
         self.rams
     }
 
-    /// 提供给本核内核的设备 MMIO 物理区间，可包含多个不连续区间。
-    /// 设备是否共享以及如何协调访问，由用户定义和管理。
-    /// 设备区间须与 [`LoaderConfig::LOADER_RAM`] 互不重叠。
-    /// 加载器设备由 [`LoaderConfig::SERIAL`] 和 [`moa_boot::BootConfig::IRQCHIP`] 指定。
+    /// Device MMIO regions available to this core's kernel. The physical ranges can be disjoint.
+    /// Whether devices are shared and how access is coordinated is defined and managed by the user.
+    /// The device region must not overlap with [`LoaderConfig::LOADER_RAM`].
+    /// The loader device is specified by [`LoaderConfig::SERIAL`] and
+    /// [`moa_boot::BootConfig::IRQCHIP`].
     pub const fn devices(&self) -> &'static [PhysRange] {
         self.devices
     }
 
-    /// 分配给本核的 SPI 及其触发方式。
-    /// 加载器将这些编号写入本核的 [`BootInfo::spi_intids`]。
+    /// SPI assigned to this core and its triggering mechanism.
+    /// The loader writes these numbers to [`BootInfo::spi_intids`] of this core.
     pub const fn spis(&self) -> &'static [SpiConfig] {
         self.spis
     }
 }
 
-/// 板型 CPU 映射表的只读视图，表项下标是逻辑 CPU 编号。
+/// A read-only view of the board-type CPU mapping table, with table index
+/// corresponding to logical CPU ID.
 #[derive(Debug)]
 pub(crate) struct CpuMap {
     entries: &'static [CpuMapEntry],
 }
 
 impl CpuMap {
-    /// 从板型配置的 CPU 表项构造只读映射。
+    /// Construct a read-only mapping from the CPU entry in the board-type configuration.
     pub(crate) const fn new<C: LoaderConfig>() -> Self {
         Self { entries: C::CPU_MAP }
     }
 
-    /// 根据硬件 affinity 查找逻辑 CPU 编号。
+    /// Lookup logical CPU ID based on hardware affinity.
     pub(crate) const fn cpuid(&self, affinity: u64) -> Option<usize> {
         let mut cpuid = 0;
         while cpuid < self.entries.len() {

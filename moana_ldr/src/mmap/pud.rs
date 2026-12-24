@@ -1,10 +1,11 @@
-//! `TTBR0` 的 1 GiB 块映射和 PUD 页数计算。
+//! `TTBR0`'s 1 GiB block mapping and PUD page count calculation.
 
 use moa_align::align_down;
 use moa_boot::{DESC_TABLE, PAGE_SIZE, PGD_SIZE, PT_ENTRIES, PUD_SIZE};
 use moa_uapi::PhysRange;
 
-/// 标记区间命中的 PGD 槽，返回新增的 PUD 页数。偏移须按 1 GiB 对齐。
+/// Mark PGD entries for interval hits, return the number of newly allocated PUD pages. Offset must
+/// be aligned to 1 GiB.
 pub(crate) const fn count_pud_tables(
     mut ranges: &[PhysRange],
     offset: u64,
@@ -30,12 +31,15 @@ pub(crate) const fn count_pud_tables(
     count
 }
 
-/// 将物理区间按 1 GiB 向外对齐并映射，使用同一 PGD 的区间共享 PUD。
+/// Align physical regions outward to 1 GiB and map them, with intervals
+/// sharing PUD under the same PGD.
 ///
 /// # Safety
-/// 虚拟地址须在 48 位低地址空间内，偏移须按 1 GiB 对齐。
-/// PGD 须已清零或仅包含此前建立的 PUD。所有页表须对齐、可写、独占且未启用。
-/// 分配区须能容纳新增的 PUD，`clear_pud` 须清零传入的页。
+///
+/// Virtual addresses must lie within the 48-bit low address space, with offsets aligned to 1 GiB.
+/// PGD must be zeroed or contain only previously established PUD. All page tables must be aligned,
+/// writable, exclusive, and not enabled. The allocation region must be able to accommodate the
+/// newly allocated PUD; `clear_pud` must zero out the provided page.
 pub(crate) unsafe fn map_pud_blocks(
     pgd: u64,
     ranges: &[PhysRange],
@@ -50,7 +54,8 @@ pub(crate) unsafe fn map_pud_blocks(
             let virt = phys.wrapping_add(offset);
             let root_slot = (virt / PGD_SIZE) as usize;
             let block_index = ((virt / PUD_SIZE) % PT_ENTRIES as u64) as usize;
-            // SAFETY: 虚拟地址已限于 TTBR0 范围，PGD 已清零且当前尚未启用。
+            // SAFETY: Virtual addresses are confined to the TTBR0 range, PGD is zeroed out, and the
+            // current translation is not yet enabled.
             unsafe {
                 let pgd_entry = (pgd as *mut u64).add(root_slot);
                 let entry = pgd_entry.read();

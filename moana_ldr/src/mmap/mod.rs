@@ -1,4 +1,4 @@
-//! 加载器的地址映射与页表构建。
+//! Loader address mapping and page table construction.
 
 mod descriptor;
 mod device;

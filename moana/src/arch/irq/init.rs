@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 启动时使用的中断控制器映射和 IPI 拓扑。
+//! Interrupt controller mappings and IPI topologies used at boot time.
 
 use moa_boot::{BootCpu, GicV2Config, GicV3Config, IrqchipConfig, MmioRanges};
 use moa_uapi::PhysRange;

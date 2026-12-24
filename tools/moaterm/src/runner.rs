@@ -1,4 +1,4 @@
-//! 按顺序执行步骤：首个失败即停止，其余计为跳过。
+//! Execute steps in order: halt on first failure, otherwise count as skipped.
 
 use std::fs::File;
 use std::io::{self, Error, Write};
@@ -15,7 +15,8 @@ use crate::capture::capture;
 use crate::display::{Display, Failure, StepResult};
 use crate::summary::{Reason, Summary};
 
-/// 进程内步骤的输出。默认模式写日志并更新进度，详细模式直接写终端。
+/// Output for in-process steps. Default mode logs and updates progress. Detailed mode writes
+/// directly to terminal.
 #[derive(Debug, Default)]
 pub struct StepOutput<'a> {
     quiet: Option<(&'a Mutex<File>, &'a ProgressBar)>,
@@ -24,11 +25,11 @@ pub struct StepOutput<'a> {
 }
 
 impl StepOutput<'_> {
-    /// 显示并记录进度消息。步骤成功时保留最后一条消息。
+    /// Display and log progress messages. Retain the last message upon step success.
     ///
     /// # Errors
     ///
-    /// 写入日志或终端失败时返回错误。
+    /// Returns an error if logging or terminal write fails.
     pub fn message(&mut self, message: &str) -> io::Result<()> {
         message.clone_into(&mut self.message);
         if let Some((log, spinner)) = self.quiet {
@@ -43,11 +44,12 @@ impl StepOutput<'_> {
         Ok(())
     }
 
-    /// 执行子命令并实时转发输出。子命令失败时结束当前操作。
+    /// Execute a subcommand and forward its output in real time. Terminate the current operation if
+    /// the subcommand fails.
     ///
     /// # Errors
     ///
-    /// 子命令失败、无法启动或无法记录输出时返回错误。
+    /// Returns an error when a subcommand fails, fails to start, or cannot record output.
     pub fn run(&mut self, command: &mut Command) -> io::Result<()> {
         self.summary = Summary::default();
         command.stdin(Stdio::null());
@@ -63,11 +65,12 @@ impl StepOutput<'_> {
         if status.success() { Ok(()) } else { Err(Error::other(status.to_string())) }
     }
 
-    /// 记录已有子进程输出，供需要根据退出状态决定后续操作的步骤使用。
+    /// Record output from child processes for use in subsequent steps that need to decide actions
+    /// based on exit status.
     ///
     /// # Errors
     ///
-    /// 写入日志或终端失败时返回错误。
+    /// Returns an error if logging or terminal write fails.
     pub fn record(&mut self, stdout: &[u8], stderr: &[u8]) -> io::Result<()> {
         self.summary = Summary::default();
         self.write_output(&mut io::stdout(), stdout)?;
@@ -106,7 +109,7 @@ impl fmt::Debug for Work {
     }
 }
 
-/// 一个按分组、范围和目标展示的步骤。
+/// A step-by-step illustration grouped by category, range, and target.
 #[derive(Debug)]
 pub struct Step {
     group: String,
@@ -116,7 +119,8 @@ pub struct Step {
 }
 
 impl Step {
-    /// 创建子进程步骤，分组和目标同时用于终端展示和日志文件名。
+    /// Steps to create a child process, with grouping and target used for both terminal
+    /// display and log filename.
     pub fn new(group: impl Into<String>, target: impl Into<String>, command: Command) -> Self {
         Self {
             group: group.into(),
@@ -126,7 +130,8 @@ impl Step {
         }
     }
 
-    /// 创建在当前进程中执行的步骤，返回错误时记录诊断并停止后续步骤。
+    /// Create steps for execution within the current process, logging diagnostics and halting
+    /// subsequent steps upon error.
     pub fn action(
         group: impl Into<String>,
         target: impl Into<String>,
@@ -135,7 +140,8 @@ impl Step {
         Self::action_with_output(group, target, |_| action())
     }
 
-    /// 创建可更新进度、写日志和执行子命令的进程内步骤。
+    /// Create an in-process step that supports updateable progress, logging, and
+    /// execution of subcommands.
     pub fn action_with_output(
         group: impl Into<String>,
         target: impl Into<String>,
@@ -149,7 +155,8 @@ impl Step {
         }
     }
 
-    /// 设置工作范围，例如 `workspace` 或包名，在目标之前单独对齐展示。
+    /// Set the workspace scope, for example `workspace` or package name, and align it for display
+    /// prior to the target.
     #[must_use]
     pub fn with_scope(mut self, scope: impl Into<String>) -> Self {
         self.scope = scope.into();
@@ -157,26 +164,26 @@ impl Step {
     }
 }
 
-/// 一次运行的结果计数。
+/// Counter of execution results per run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Report {
-    /// 成功的步骤数。
+    /// Number of steps to success.
     pub passed: usize,
-    /// 失败的步骤数；首个失败即停止，因此最多为 1。
+    /// Number of failed steps. Stops at the first failure, thus at most 1.
     pub failed: usize,
-    /// 因前面失败而未执行的步骤数。
+    /// Number of steps not executed due to prior failure.
     pub skipped: usize,
 }
 
 impl Report {
-    /// 是否全部成功；有步骤被跳过必然先有失败。
+    /// Did all steps succeed. If any step was skipped, a failure must have occurred earlier.
     #[must_use]
     pub const fn success(&self) -> bool {
         self.failed == 0
     }
 }
 
-/// 步骤执行器。
+/// Step executor.
 #[derive(Debug)]
 pub struct Runner {
     title: String,
@@ -185,21 +192,24 @@ pub struct Runner {
 }
 
 impl Runner {
-    /// 创建执行器。
+    /// Create an executor.
     ///
-    /// 默认模式下，日志文件名由步骤的分组、范围和目标组成，终端按步骤显示进度。
-    /// 详细模式下，子进程继承终端，只显示原始输出。
+    /// In default mode, the log filename is composed of the step group, range, and target. Progress
+    /// is displayed at the terminal per step. In detailed mode, the child process inherits the
+    /// terminal and displays only the original output.
     pub fn new(title: impl Into<String>, log_dir: impl Into<PathBuf>, verbose: bool) -> Self {
         Self { title: title.into(), log_dir: log_dir.into(), verbose }
     }
 
-    /// 按顺序执行全部步骤，首个失败即停止；默认模式最后输出汇总行。
+    /// Execute all steps in order. Halt on the first failure. The default mode outputs
+    /// a summary line at the end.
     ///
-    /// 步骤自身的失败体现在返回的 [`Report`] 中，原因已输出到终端。
+    /// Failure of a step is reflected in the returned [`Report`], with the reason
+    /// already printed to the terminal.
     ///
     /// # Errors
     ///
-    /// 创建日志目录失败时返回 I/O 错误。
+    /// Returns an I/O error when the log directory creation fails.
     pub fn run(&self, steps: Vec<Step>) -> io::Result<Report> {
         if self.verbose {
             return Ok(sequence(steps, run_verbose));
@@ -221,7 +231,8 @@ impl Runner {
         Ok(report)
     }
 
-    /// 默认模式：输出写入日志，终端显示 spinner，结束后留下结果行。
+    /// Default mode: output written to log, spinner displayed in terminal, result
+    /// line left after completion.
     fn run_quiet(&self, display: &Display, step: Step) -> bool {
         let Step { group, scope, target, work } = step;
         let name = step_name(&group, &scope, &target, '-');
@@ -276,7 +287,7 @@ fn run_logged(
     }
 }
 
-/// 按顺序执行，首个失败后其余计为跳过。
+/// Execute in order. If the first fails, the rest are considered skipped.
 fn sequence(steps: Vec<Step>, mut run: impl FnMut(Step) -> bool) -> Report {
     let mut report = Report::default();
     for step in steps {
@@ -293,9 +304,9 @@ fn sequence(steps: Vec<Step>, mut run: impl FnMut(Step) -> bool) -> Report {
     report
 }
 
-/// 详细模式：子进程继承终端，只保留它的原始输出。
+/// Verbose mode: the child process inherits the terminal, retaining only its original output.
 ///
-/// 步骤返回 I/O 错误时直接显示原因。
+/// Return I/O error reasons directly when a step fails.
 fn run_verbose(step: Step) -> bool {
     let result = match step.work {
         Work::Command(mut command) => {
@@ -324,7 +335,8 @@ fn step_name(group: &str, scope: &str, target: &str, separator: char) -> String 
     name
 }
 
-/// 把步骤名转成文件名：字母、数字、`-`、`_`、`.` 保留，其余换成 `-`。
+/// Convert step names to filenames: retain letters, digits, `-`, `_`, `.`.
+/// Replace all else with `-`.
 fn slug(label: &str) -> String {
     label
         .chars()

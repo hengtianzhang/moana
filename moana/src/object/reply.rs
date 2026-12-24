@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! MCS 回复对象和调用链。
+//! MCS reply object and call chain.
 
 use core::ptr;
 
@@ -7,20 +7,21 @@ use super::{SchedContext, Tcb};
 use crate::config::KernelConfig;
 use crate::kernel::{Cap, CapabilityKind};
 
-/// MCS 回复对象及双向 SC 调用链。
+/// MCS reply object and bidirectional SC call chain.
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct Reply {
     pub(crate) thread: *mut Tcb,
     previous: *mut Self,
-    // 低位为一时存链顶持有的 SC，否则是后继 Reply 或空指针。
+    // When the low bit is set, this stores the SC held by the head of the chain. Otherwise it
+    // stores the next Reply or a null pointer.
     next: *mut (),
 }
 
 impl Reply {
     const SC_TAG: usize = 1;
 
-    /// 构造没有调用者的回复对象。
+    /// Construct a reply object without a caller.
     pub(crate) const fn new() -> Self {
         Self { thread: ptr::null_mut(), previous: ptr::null_mut(), next: ptr::null_mut() }
     }
@@ -35,10 +36,11 @@ impl Reply {
         sc.cast::<()>().map_addr(|addr| addr | Self::SC_TAG)
     }
 
-    /// 把 Reply 压到 SC 调用链顶，只有链顶持有 SC 指针。
+    /// Push Reply to the top of the SC call chain. Only the top of the chain holds the SC pointer.
     #[inline(always)]
     pub(crate) unsafe fn push(reply: *mut Self, sc: *mut SchedContext) {
-        // SAFETY: 调用方独占 SC 的调用链，reply 关联等待回复的线程且尚未入链。
+        // SAFETY: Call chain where the caller exclusively holds SC, reply is associated with a
+        // thread waiting for a response but not yet in the call chain.
         unsafe {
             let previous = (*sc).reply;
             (*reply).previous = previous;
@@ -50,10 +52,12 @@ impl Reply {
         }
     }
 
-    /// 摘下链顶。正常回复将 SC 交回上一层，取消捐赠时断开原调用链。
+    /// Pop the top of the call stack. Normally, return the SC to the upper layer. When canceling
+    /// donation, break the original call chain.
     #[inline(always)]
     pub(crate) unsafe fn pop(reply: *mut Self, sc: *mut SchedContext, return_sc: bool) {
-        // SAFETY: reply 是本核独占的 SC 链顶，前驱若存在则仍然存活。
+        // SAFETY: This core exclusively owns reply at the head of the SC chain. Its predecessor, if
+        // present, is live.
         unsafe {
             let previous = (*reply).previous;
             (*sc).reply = if return_sc { previous } else { ptr::null_mut() };
@@ -63,10 +67,10 @@ impl Reply {
         }
     }
 
-    /// 摘除任意链节点，若它是链顶则返回其 SC。
+    /// Remove any chain node. If it is the top of the chain, return its SC.
     #[inline(always)]
     pub(crate) unsafe fn unlink(reply: *mut Self, return_sc: bool) -> *mut SchedContext {
-        // SAFETY: reply 和相邻节点均有效，本核独占全部链接。
+        // SAFETY: Reply and adjacent nodes are both valid. This core exclusively owns all links.
         unsafe {
             let next = (*reply).next;
             if next.addr() & Self::SC_TAG != 0 {
@@ -85,9 +89,9 @@ impl Reply {
         }
     }
 
-    /// 解绑 SC 时断开链顶与 SC 的双向引用。
+    /// When unbinding SC, break the bidirectional references between the chain head and SC.
     pub(crate) const unsafe fn clear_sc(sc: *mut SchedContext) {
-        // SAFETY: 调用方独占 SC 和仍存活的链顶。
+        // SAFETY: Caller exclusively owns SC and the live head of the chain.
         unsafe {
             let reply = (*sc).reply;
             if !reply.is_null() {

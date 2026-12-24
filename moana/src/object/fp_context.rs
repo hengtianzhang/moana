@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 可独立创建、绑定和转交的 FP/SIMD 寄存器现场。
+//! A FP/SIMD register context that can be independently created, bound, and transferred.
 
 use core::ptr;
 
@@ -11,7 +11,8 @@ use crate::config::KernelConfig;
 use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
 
-/// `AArch64` 用户浮点现场和反向 TCB 绑定。全零表示初始的未绑定对象。
+/// `AArch64` user floating-point context and reverse TCB binding. All zeros represent
+/// the initial unbound object.
 #[derive(Debug)]
 #[repr(C, align(16))]
 pub(crate) struct FpContext {
@@ -21,9 +22,12 @@ pub(crate) struct FpContext {
 
 impl FpContext {
     /// # Safety
-    /// 本核独占两个存活对象，任一方销毁前须解除绑定。
+    ///
+    /// This core exclusively owns two live objects. Binding must be unbound prior to the
+    /// destruction of either.
     pub(crate) unsafe fn bind(context: *mut Self, thread: *mut Tcb) -> Result<()> {
-        // SAFETY: 调用者保活目标 TCB，在建立反向链接前检查双方。
+        // SAFETY: The caller keeps the target TCB alive. Check both sides before
+        // establishing the back link.
         unsafe {
             if !(*context).bound.is_null() || !(*thread).fp.is_null() {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
@@ -45,13 +49,14 @@ impl FpContextCap {
 }
 
 impl KernelState {
-    /// 解除绑定。上下文原本未绑定时返回 false。
+    /// Unbind. Returns false if the context was not originally bound.
     pub(crate) unsafe fn detach_fp_context(
         &mut self,
         current: *mut Tcb,
         context: *mut FpContext,
     ) -> bool {
-        // SAFETY: 调用方保活对象，先收回硬件所有权，再清除双向绑定。
+        // SAFETY: The caller keeps the object alive. Reclaim hardware ownership
+        // before clearing both links.
         unsafe {
             let thread = (*context).bound;
             if thread.is_null() {
@@ -72,7 +77,8 @@ impl KernelState {
         call: bool,
     ) -> Result<()> {
         let illegal = InvocationError::new(ErrorCode::IllegalOperation);
-        // SAFETY: 能力保活 FP 对象和目标 TCB，当前入口独占本核。
+        // SAFETY: Capabilities keep the FP object and target TCB alive. This kernel entry has
+        // exclusive access to the core.
         unsafe {
             let context = FpContextCap::unchecked_from(&(*request.slot).cap).context::<C>();
             match FpContextOp::try_from(request.label).ok_or(illegal)? {
@@ -103,7 +109,7 @@ impl KernelState {
                 FpContextOp::WriteRegisters => {
                     let (start, count) = register_range(request)?;
                     let buffer = request.register_buffer(false)?;
-                    // 已校验范围。写满现场时起点必为零。
+                    // Range verified. When context is full, the start must be zero.
                     let writeback = count != arch::word_to_usize(UserFpContext::WORDS);
                     if self.context.fp.detach(context, writeback)
                         && (*context).bound == request.thread
@@ -123,7 +129,7 @@ impl KernelState {
 #[inline(always)]
 unsafe fn register_range(request: &Invocation) -> Result<(usize, usize)> {
     request.require(2, 0)?;
-    // SAFETY: 请求长度涵盖起点和数量。
+    // SAFETY: The request length includes both the start point and the count.
     let (start, count) = unsafe { (request.word(0), request.word(1)) };
     if start >= UserFpContext::WORDS {
         return Err(InvocationError::argument(ErrorCode::InvalidArgument, 0));
@@ -138,7 +144,7 @@ unsafe fn register_range(request: &Invocation) -> Result<(usize, usize)> {
 
 #[inline(always)]
 const unsafe fn copy_words(source: *const u64, dest: *mut u64, count: usize) {
-    // SAFETY: 调用方确认两端范围有效、对齐且不重叠。
+    // SAFETY: Caller verifies both ranges are valid, aligned, and non-overlapping.
     unsafe {
         if count == 1 {
             ptr::copy_nonoverlapping(source, dest, 1);
@@ -160,13 +166,15 @@ mod tests {
         let mut kernel = KernelState::test_storage();
         let mut first = Tcb::new();
         let mut second = Tcb::new();
-        // SAFETY: 全零是 Untyped 创建的有效 FP 上下文。两个对象均由测试独占。
+        // SAFETY: Zero is a valid FP context created by Untyped. Both objects are
+        // exclusively owned by the test.
         let mut contexts: [FpContext; 2] = unsafe { mem::zeroed() };
         let fp = &raw mut contexts[0];
         let other = &raw mut contexts[1];
         let illegal = Err(InvocationError::new(ErrorCode::IllegalOperation));
 
-        // SAFETY: 绑定期间所有对象均在本栈帧中存活，硬件尚未装载任何上下文。
+        // SAFETY: During binding, all objects remain live within this stack frame, and hardware has
+        // not yet loaded any context.
         unsafe {
             FpContext::bind(fp, &raw mut first).unwrap();
             assert_eq!(FpContext::bind(other, &raw mut first), illegal);

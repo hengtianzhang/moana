@@ -1,8 +1,10 @@
-//! 终端绘制：基于 indicatif 的当前步骤 spinner 与总进度条，以及对齐的永久结果行。
+//! Terminal drawing: progress spinner and total progress bar based on indicatif, along with a
+//! permanently aligned result line.
 //!
-//! 标准错误是终端时，永久行经 [`MultiProgress::println`] 输出到进度条上方；
-//! 否则 indicatif 不绘制进度，永久行直接写入标准错误。
-//! 颜色、Unicode 图标由 `console` 按终端能力判断。
+//! When stderr is a terminal, output is permanently sent to the top of the progress bar via
+//! [`MultiProgress::println`]. Otherwise, indicatif does not draw progress and writes directly to
+//! stderr.
+//! Color and Unicode icons are determined by the `console` based on terminal capabilities.
 
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -16,10 +18,10 @@ use indicatif::{MultiProgress, ProgressBar, ProgressState, ProgressStyle};
 use crate::runner::Report;
 use crate::summary::{Rank, Reason};
 
-/// spinner 的刷新间隔。
+/// Refresh interval for the spinner.
 const TICK: Duration = Duration::from_millis(80);
 
-/// 失败详情的缩进。
+/// Indentation of failure details.
 const INDENT: &str = "      ";
 
 const PASS: Emoji<'_, '_> = Emoji("✔", "+");
@@ -27,7 +29,7 @@ const FAIL: Emoji<'_, '_> = Emoji("✘", "x");
 const DOT: Emoji<'_, '_> = Emoji(" · ", " - ");
 const ARROW: Emoji<'_, '_> = Emoji("→", "->");
 
-/// 步骤状态，决定分组名的颜色：运行中青色，成功绿色，失败红色。
+/// Step state determines group name color: running - cyan, successful - green, failed - red.
 #[derive(Clone, Copy, Debug)]
 enum State {
     Running,
@@ -35,18 +37,19 @@ enum State {
     Failed,
 }
 
-/// 失败步骤的详情。
+/// Details of the failed step.
 #[derive(Debug)]
 pub(crate) struct Failure<'a> {
-    /// 退出状态或启动错误，显示在耗时之后；已有可识别的诊断时为 `None`。
+    /// Exit status or startup error shown after a delay; `None` if a recognizable diagnosis is
+    /// already available.
     pub(crate) status: Option<String>,
-    /// 诊断摘要。
+    /// Diagnosis summary.
     pub(crate) reason: Reason,
-    /// 完整日志的路径。
+    /// Path to the complete log.
     pub(crate) log: &'a Path,
 }
 
-/// 一个步骤的展示数据。
+/// Data display for a step.
 #[derive(Debug)]
 pub(crate) struct StepResult<'a> {
     pub(crate) group: &'a str,
@@ -54,11 +57,11 @@ pub(crate) struct StepResult<'a> {
     pub(crate) target: &'a str,
     pub(crate) elapsed: Duration,
     pub(crate) message: &'a str,
-    /// 失败详情；成功时为 `None`。
+    /// Failure details; `None` on success.
     pub(crate) failure: Option<Failure<'a>>,
 }
 
-/// 一次运行的终端展示。
+/// Terminal display for a single run.
 #[derive(Debug)]
 pub(crate) struct Display {
     multi: MultiProgress,
@@ -70,7 +73,8 @@ pub(crate) struct Display {
 }
 
 impl Display {
-    /// 按各列标签的最大显示宽度对齐当前运行的步骤。
+    /// Align the currently running step according to the maximum display
+    /// width of each column label.
     pub(crate) fn new(
         total: usize,
         group_width: usize,
@@ -90,12 +94,13 @@ impl Display {
         Self { multi, overall, group_width, scope_width, target_width, unicode }
     }
 
-    /// 输出一条永久行；不绘制进度时直接写入标准错误。
+    /// Output a permanent line. Write directly to standard error when no progress is being drawn.
     fn println(&self, line: &str) {
         if self.multi.is_hidden() {
             eprintln!("{line}");
         } else {
-            // 写终端失败时退回直接输出，不让展示错误掩盖构建结果。
+            // On terminal write failure, revert to direct output, avoiding error masking that would
+            // obscure build results.
             let printed = self.multi.println(line);
             if printed.is_err() {
                 eprintln!("{line}");
@@ -103,7 +108,7 @@ impl Display {
         }
     }
 
-    /// 输出标题。
+    /// Output title.
     pub(crate) fn header(&self, title: &str, steps: usize) {
         let unit = if steps == 1 { "step" } else { "steps" };
         self.println("");
@@ -111,7 +116,7 @@ impl Display {
         self.println("");
     }
 
-    /// 开始一个步骤，返回其 spinner；时间后面以灰色显示最新一行输出。
+    /// Start a step, return its spinner. Display the latest line of output in gray after the time.
     pub(crate) fn start(&self, group: &str, scope: &str, target: &str) -> ProgressBar {
         let ticks: &[&str] = if self.unicode {
             &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏", " "]
@@ -124,7 +129,7 @@ impl Display {
         .expect("valid spinner template")
         .tick_strings(ticks)
         .with_key("elapsed_step", |state: &ProgressState, w: &mut dyn fmt::Write| {
-            // 写入内存缓冲，不会失败。
+            // Write to memory buffer without failure.
             let _ = w.write_str(&duration(state.elapsed()));
         });
         let spinner = self.multi.insert_before(
@@ -140,7 +145,7 @@ impl Display {
         spinner
     }
 
-    /// 结束步骤：移除 spinner，输出结果行和失败详情，推进总进度。
+    /// End step: Remove spinner, output result line and failure details, advance overall progress.
     pub(crate) fn finish(&self, spinner: &ProgressBar, result: &StepResult<'_>) {
         spinner.finish_and_clear();
         self.multi.remove(spinner);
@@ -167,7 +172,7 @@ impl Display {
         self.overall.inc(1);
     }
 
-    /// 输出汇总行并清除进度条。
+    /// Output summary row and clear progress bar.
     pub(crate) fn summary(&self, report: Report, elapsed: Duration) {
         self.overall.finish_and_clear();
         let mut parts = Vec::new();
@@ -188,9 +193,11 @@ impl Display {
         self.println(&format!("  {icon} {}", parts.join(&separator)));
     }
 
-    /// 失败详情：诊断逐行缩进，首行按级别着色；随后空一行给出日志路径，便于一眼找到。
+    /// Failure details: Diagnose with line-by-line indentation, with the first line color-coded by
+    /// level. Then an empty line followed by the log path for quick location.
     fn details(&self, failure: &Failure<'_>) {
-        // 终端下截断到可用列宽，超出部分以省略号结尾；非终端原样输出。
+        // Truncate to available column width in terminal, appending ellipsis for overflow. Preserve
+        // original output otherwise.
         let width = Term::stderr()
             .size_checked()
             .map(|(_, columns)| usize::from(columns).saturating_sub(INDENT.len() + 1));
@@ -217,7 +224,7 @@ impl Display {
         ));
     }
 
-    /// 分组、范围和目标分别对齐，分组按状态着色。
+    /// Group, range, and target are aligned separately. Groups are shaded by state.
     fn columns(&self, group: &str, scope: &str, target: &str, state: State) -> String {
         let group = paint(pad_str(group, self.group_width, Alignment::Left, None)).bold();
         let group = match state {
@@ -235,12 +242,12 @@ impl Display {
     }
 }
 
-/// 按标准错误的颜色能力着色。
+/// Colorize stderr based on capability.
 fn paint<D>(value: D) -> StyledObject<D> {
     style(value).for_stderr()
 }
 
-/// 在当前目录下的路径改为相对路径显示。
+/// Change the display of paths under the current directory to relative paths.
 fn relative(path: &Path) -> PathBuf {
     env::current_dir()
         .ok()
@@ -248,7 +255,8 @@ fn relative(path: &Path) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
-/// 耗时：一分钟内保留两位小数，例如 `1.42s`；更长时显示为 `2m05s`。
+/// Duration: show with two decimal places within one minute, e.g. `1.42s`. For longer durations,
+/// display as `2m05s`.
 fn duration(elapsed: Duration) -> String {
     let secs = elapsed.as_secs();
     if secs < 60 {

@@ -1,6 +1,7 @@
-//! 演示 `AArch64` 的 CRC32 指令扩展，计算 IEEE CRC32 和 Castagnoli CRC32C。
+//! Verify IEEE CRC32 and Castagnoli CRC32C.
 //!
-//! 从启动信息查询 `HwCap::Crc32`。收到通告后逐字节执行 CRC 指令，并校验计算结果。
+//! If the core advertises `HwCap::Crc32`, process the input one byte at a time with CRC
+//! instructions and check both results.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -12,13 +13,14 @@ use qsupport::boot_info;
 fn main() {
     qruntime::print_in_cpu_order(|| {
         let cpu = qruntime::cpuid();
-        // SAFETY: 本示例的根任务入口接收内核交付的启动块。
+        // SAFETY: The root task entry in this example receives the boot
+        // block delivered by the kernel.
         if !unsafe { boot_info() }.has_hwcap(HwCap::Crc32) {
             qruntime::println!("CPU{cpu}: CRC32 is unavailable");
             return;
         }
         let data = b"123456789";
-        // SAFETY: 本核已通告 CRC32，包含两种多项式的指令。
+        // SAFETY: This core has advertised CRC32, including instructions for two polynomials.
         let (crc32, crc32c) = unsafe { checksums(data) };
         assert_eq!(crc32, 0xcbf4_3926);
         assert_eq!(crc32c, 0xe306_9283);

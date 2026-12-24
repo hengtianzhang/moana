@@ -1,6 +1,6 @@
-//! 演示通过 IPC buffer 读写用户现场，并选择性复制寄存器。
+//! Access user contexts through the IPC buffer and copy selected registers.
 //!
-//! 目标线程运行后核对复制的 `x0` 和 `TPIDRRO_EL0`。
+//! After the target thread runs, verify the copied `x0` against `TPIDRRO_EL0`.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -27,7 +27,8 @@ fn main() {
 }
 
 fn demonstrate() {
-    // SAFETY: 根线程独占两个 TCB，配置完现场后才允许目标线程执行。
+    // SAFETY: The root thread exclusively holds two TCBs, and target threads are permitted to
+    // execute only after the context is configured.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let source = setup.object(ObjectType::Tcb, 0);
@@ -45,7 +46,7 @@ fn demonstrate() {
         qruntime::println!(
             "  Set source x0 = 0x1234, source x1 = 0x5678 and target x1 = 0x9abc. Copy x0 only"
         );
-        // 为两个线程写入不同的现场，只把源线程的 x0 复制给目标。
+        // Write contexts for two threads, copying only the source thread's x0 to the destination.
         IpcBuffer::from_ptr(ipc).set_mr(0, 0x1234);
         IpcBuffer::from_ptr(ipc).set_mr(1, 0x5678);
         cap::tcb_write_registers(source, WriteRegistersFlags::empty(), X0, 2).expect("write x0/x1");
@@ -72,7 +73,8 @@ fn demonstrate() {
         qruntime::println!(
             "  Copied the read-only thread tag 0xcafe. Resume target while copying x0"
         );
-        // 复制 x0 时恢复目标线程，确认运行中的入口参数和只读寄存器。
+        // When copying x0, restore the target thread, verifying the running entry parameters and
+        // read-only registers.
         let done = setup.object(ObjectType::Notification, 0);
         DONE_SLOT.store(done.value(), Ordering::Relaxed);
         let config = setup.thread_config(u64::SZ_16M, 1, verify_running as *const () as u64, 0);
@@ -96,7 +98,8 @@ fn demonstrate() {
 fn verify_running(arg: u64) -> ! {
     assert_eq!(arg, 0x1234);
     assert_eq!(thread_rodata(), 0xcafe);
-    // SAFETY: 根线程保活完成通知，且等到信号后才会挂起本线程。
+    // SAFETY: The root thread keeps the completion notification alive and waits for the signal
+    // before suspending this thread.
     unsafe { cap::signal(Cap::from(DONE_SLOT.load(Ordering::Relaxed))) };
     park()
 }

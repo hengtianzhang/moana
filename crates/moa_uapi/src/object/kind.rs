@@ -1,58 +1,63 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 可由 Untyped 创建的内核对象种类。
+//! Kinds of kernel objects that can be created by Untyped.
 
 use moa_types::repr_enum;
 
 repr_enum! {
-    /// [`UntypedOp::Retype`](crate::UntypedOp::Retype) 的目标对象种类。
+    /// The target object type for [`UntypedOp::Retype`](crate::UntypedOp::Retype).
     ///
-    /// 编号固定，不随内核配置变化。此枚举只列出可以重类型化创建的对象，
-    /// 控制能力由启动过程授予。
-    /// 三种页大小都对应 [`Frame`](crate::Frame) 能力。
+    /// Fixed in number and does not vary with kernel configuration. This enum lists only objects
+    /// that can be created via type coercion, with capability control granted during the boot
+    /// process.
+    /// All three page sizes correspond to a [`Frame`](crate::Frame) capability.
     pub enum ObjectType: u64, start = 0, step = 1 {
-        /// Untyped 内存块，`object_arg` 为字节数。
+        /// An untyped memory block, `object_arg` specifies the number of bytes.
         Untyped,
-        /// 能力槽表，`object_arg` 为槽数的以 2 为底的对数。
+        /// Capability slot table. `object_arg` is the base-2 logarithm of the number of slots.
         CNode,
-        /// 线程控制块。新线程执行 FP/SIMD 指令前须绑定 [`FpContext`](crate::FpContext)。
+        /// Thread control block. A new thread must bind a [`FpContext`](crate::FpContext) before
+        /// executing FP/SIMD instructions.
         Tcb,
-        /// 本核硬件调试上下文，槽数取决于本核实现的断点和观察点数量。
+        /// Hardware debug context for this core. The slot count depends on its breakpoint and
+        /// watchpoint resources.
         DebugContext,
-        /// 线程的 FP/SIMD 寄存器现场，来自本核私有 Untyped。
+        /// Thread's FP/SIMD register context, from this core's private untyped.
         FpContext,
-        /// 同步 IPC 会合点。
+        /// Synchronous IPC rendezvous point.
         Endpoint,
-        /// 异步通知对象。
+        /// Asynchronous notification object.
         Notification,
-        /// 保存调用者及调度上下文回复关系的对象。
+        /// Object that preserves the caller and scheduling context reply relationship.
         Reply,
-        /// 调度上下文，`object_arg` 为分配的补充记录总数。
+        /// Scheduling context. `object_arg` specifies the total number of
+        /// refill records to allocate.
         SchedContext,
-        /// 未配置的中断处理对象，由 `IrqControl` 分配 INTID 后启用。
+        /// Unconfigured interrupt handler objects are enabled after `IrqControl` assigns an INTID.
         IrqHandler,
-        /// 未配置的核间中断发送对象，大小由中断控制器和启动拓扑决定。
+        /// Unconfigured interprocessor interrupt send object. Size determined by interrupt
+        /// controller and boot topology.
         IpiSignal,
-        /// 未配置的 4 KiB ASID 池，由 `AsidControl` 分配 ASID 范围后启用。
+        /// Unconfigured 4 KiB ASID pool, enabled after `AsidControl` allocates an ASID range.
         AsidPool,
-        /// 地址空间的根页表。
+        /// Root page table of the address space.
         VSpace,
-        /// 非根级页表。
+        /// Non-root level page table.
         PageTable,
-        /// 4 KiB 物理页。
+        /// 4 KiB physical page.
         Page4K,
-        /// 2 MiB 物理页。
+        /// 2 MiB physical page.
         Page2M,
-        /// 1 GiB 物理页。
+        /// 1 GiB physical page.
         Page1G,
-        /// 未配置的本核 `PMUv3` 计数上下文，来自私有 Untyped。
+        /// Unconfigured this core `PMUv3` counter context, from private Untyped.
         PmuContext,
     }
 }
 
 impl ObjectType {
-    /// 单个对象的最小字节大小指数，以 2 为底。
+    /// The smallest byte size exponent for a single object, base 2.
     pub const MIN_SIZE_BITS: u32 = 4;
 
-    /// 单个对象的最大字节大小指数，以 2 为底。
+    /// Maximum exponent of byte size for a single object, base 2.
     pub const MAX_SIZE_BITS: u32 = 47;
 }

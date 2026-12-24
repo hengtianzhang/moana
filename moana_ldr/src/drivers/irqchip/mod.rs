@@ -1,4 +1,4 @@
-//! 加载器的中断控制器驱动。
+//! Interrupt controller driver for the loader.
 
 mod dispatch;
 mod gicv2;

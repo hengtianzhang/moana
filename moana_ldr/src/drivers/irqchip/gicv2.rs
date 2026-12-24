@@ -1,9 +1,11 @@
-//! `GICv2` 分发器与 CPU 接口的启动初始化。
+//! Boot initialization of the `GICv2` distributor and CPU interface.
 //!
-//! 主核配置共享 SPI，每个核分别配置自己的 SGI、PPI 和 CPU 接口。
-//! 全局初始化清空可配置的 SPI 目标，目标核登记硬件目标位后再写入板型路由。
-//! 平台提供 `GICD_IGROUPR` 的中断分组、`GICC_BPR` 的抢占优先级分界，
-//! 以及 `GICD_ICFGR1` 的 PPI 触发方式。
+//! The primary core configures shared SPIs. Each core configures its own SGIs, PPIs and CPU
+//! interface.
+//! Global initialization clears configurable SPI targets. After the target core registers the
+//! hardware target bits, board-type routing is written.
+//! The platform provides interrupt grouping via `GICD_IGROUPR`, preemption priority boundary via
+//! `GICC_BPR`, and PPI trigger type via `GICD_ICFGR1`.
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -59,12 +61,14 @@ struct Registers {
     irqs: usize,
 }
 
-/// 加载器的 `GICv2` 运行状态。
+/// Loader's `GICv2` runtime state.
 pub(super) struct GicV2 {
     regs: InitOnce<Registers>,
-    // 下标为 GICD_ITARGETSR 中硬件目标位的位置，值为该核的 MPIDR affinity。
+    // The offset in the GICD_ITARGETSR hardware target field, with the value being the MPIDR
+    // affinity of the core.
     affinities: [AtomicU64; GicV2Config::MAX_CPUS],
-    // 各核登记完毕后，按逻辑核号整理供内核发送 SGI 的目标掩码。
+    // Once all cores have registered, organize SGI target masks by logical core ID for the kernel
+    // to use when sending SGIs.
     targets: InitOnce<[u8; GicV2Config::MAX_CPUS]>,
 }
 
@@ -85,38 +89,46 @@ const impl MmioRanges<GicV2Config> for GicV2 {
 impl Irqchip for GicV2 {
     type Config = GicV2Config;
 
-    /// 配置分发器，清空可配置的 SPI 目标，并保持 SPI 禁用。
+    /// Configure the distributor, clear configurable SPI targets and leave SPIs disabled.
     ///
     /// # Safety
-    /// 两个 MMIO 基址须分别指向具备有效 Device 映射的 GICD 和 GICC。
-    /// 要配置的中断须对加载器当前安全状态可见。
-    /// 须从启动核调用一次，调用期间须独占控制器并屏蔽本地 IRQ。
-    /// 板级串口须已初始化。
+    ///
+    /// Two MMIO base addresses must respectively point to GICD and GICC instances that have valid
+    /// Device mappings.
+    /// The interrupts to be configured must be visible to the loader in its current secure state.
+    /// Must be called once from the boot core, during which the controller must be exclusively
+    /// occupied and local IRQs must be masked.
+    /// The board-level UART must be initialized.
     unsafe fn init_global<C: LoaderConfig>(&self, config: &Self::Config) -> u32 {
         let distributor = config.distributor();
         let cpu_interface = config.cpu_interface();
-        // SAFETY: 调用方保证寄存器映射有效，并独占控制器。
+        // SAFETY: The caller guarantees valid register mapping and exclusive
+        // access to the controller.
         let (version, irq_count) = unsafe {
             let dist = phys_to_device_virt(distributor);
             let cpu = phys_to_device_virt(cpu_interface);
 
-            // GICD_CTLR 写零，暂停分发器转发，再统一写入共享中断的配置。
+            // Write zero to GICD_CTLR to stop forwarding before configuring shared interrupts.
             writel_relaxed(dist + GIC_DIST_CTRL, 0);
 
-            // ITLinesNumber 给出 32 路寄存器组数量减一。有效 INTID 最高为 1019。
+            // ITLinesNumber encodes the number of 32-interrupt register banks minus one. The
+            // highest valid INTID is 1019.
             let typer = readl_relaxed(dist + GIC_DIST_CTR);
             let irq_count = (((typer & GICD_TYPER_LINES_MASK) + 1) * 32).min(MAX_GIC_IRQS);
             let irqs = irq_count as usize;
 
-            // ITARGETSR 每个 32 位寄存器覆盖四条 SPI，写零清除所有可配置目标。
-            // 目标核登记后，init_spi_routes 按板型配置逐条写入路由。
+            // ITARGETSR each 32-bit register covers four SPI. Writing zero clears all configurable
+            // targets.
+            // After target core registration, the init_spi_routes function writes routes
+            // individually based on board type configuration.
             for intid in (FIRST_SPI..irqs).step_by(4) {
                 writel_relaxed(dist + GIC_DIST_TARGET + intid, 0);
             }
 
             gic_dist_config(dist, irqs);
 
-            // writel 的写前屏障保证上面的 SPI 配置先于 GICD_CTLR 的使能写入。
+            // The write-l barrier of writel ensures that the SPI configuration precedes the enable
+            // write to GICD_CTLR.
             writel(dist + GIC_DIST_CTRL, GICD_ENABLE);
             self.regs.set(Registers { dist, cpu, irqs });
             let iidr = readl_relaxed(cpu + GIC_CPU_IDENT);
@@ -132,26 +144,29 @@ impl Irqchip for GicV2 {
         irq_count
     }
 
-    /// 配置本核接口和优先级，记录硬件目标位。
+    /// Configure this core's interface and priority, and record the hardware target bits.
     ///
     /// # Safety
-    /// 全局初始化须已完成并对本核可见。须在本核 IRQ 屏蔽时调用，
-    /// `cpuid` 须是当前核的逻辑编号。
+    ///
+    /// Global initialization must be complete and visible to this core. The call must be made when
+    /// this core's IRQ is masked. `cpuid` must be the logical ID of the current core.
     unsafe fn init_cpu<C: LoaderConfig>(&self, _: &Self::Config, _: usize) {
         let mpidr_affinity = this_affinity();
-        // SAFETY: 全局初始化已发布基址，本核访问银行化的分发器和 CPU 接口寄存器。
+        // SAFETY: Global initialization published the base address. This core accesses banked
+        // distributor and CPU interface registers.
         unsafe {
             let &Registers { dist, cpu, .. } = self.regs.get_ref();
 
-            // ITARGETSR0–7 在各核读取的是本核的目标位。按位号登记 MPIDR affinity，
-            // 将板型用的 affinity 转为 SPI 路由需要的硬件掩码。
+            // ITARGETSR0–7 are read by each core to obtain the target bits for this core.
+            // Bit-by-bit registration of MPIDR affinity translates the board-level affinity into
+            // hardware masks required for SPI route routing.
             let target = cpu_target_mask(dist);
             self.affinities[target.trailing_zeros() as usize]
                 .store(mpidr_affinity, Ordering::Relaxed);
 
             gic_cpu_config(dist);
 
-            // 由 GICC_IIDR 识别 v2 CPU 接口，再将 APR0–3 清零以复位活动优先级。
+            // Identify v2 CPU interface via GICC_IIDR, then clear APR0–3 to reset active priority.
             if readl_relaxed(cpu + GIC_CPU_IDENT) & GICC_IIDR_MASK == GICC_IIDR_GICV2 {
                 for offset in (0..16).step_by(4) {
                     writel_relaxed(cpu + GIC_CPU_ACTIVEPRIO + offset, 0);
@@ -159,33 +174,39 @@ impl Irqchip for GicV2 {
             }
 
             writel_relaxed(cpu + GIC_CPU_PRIMASK, GICC_INT_PRI_THRESHOLD);
-            // 保留 bypass 禁用位，将降优先级和去激活分开。
+            // Keep the bypass disable bit, separate priority reduction and deactivation.
             let bypass = readl_relaxed(cpu + GIC_CPU_CTRL) & GICC_DIS_BYPASS_MASK;
             writel(cpu + GIC_CPU_CTRL, bypass | GICC_ENABLE | GICC_EOIMODE);
         }
     }
 
-    /// 设置 SPI 的目标和触发方式，保持中断禁用。
+    /// Set the SPI's destination and trigger mode, keeping interrupts disabled.
     ///
     /// # Panics
-    /// SPI 编号超出硬件范围，或目标 affinity 尚未登记时触发。
+    ///
+    /// Triggered when SPI number is out of hardware range, or target
+    /// affinity has not been registered.
     ///
     /// # Safety
-    /// 全局初始化须已完成，已登记的本核初始化结果须对调用核可见。
-    /// 调用期间须独占 Distributor，板级串口须保持可用。
+    ///
+    /// Global initialization must be complete, and the initialization result of this core must be
+    /// visible to the calling core. Exclusive access to Distributor must be held during the call,
+    /// and the board-level UART must remain available.
     unsafe fn init_spi_routes<C: LoaderConfig>(&self) {
         let mut targets = [0; GicV2Config::MAX_CPUS];
         for (target, cpu) in targets.iter_mut().zip(C::CPU_MAP) {
             *target = self.target_mask(cpu.mpidr_affinity());
         }
-        // SAFETY: 主核已观察到所有核的登记，且尚未交接启动数据。
+        // SAFETY: The primary core has observed every core's registration and has
+        // yet to hand off boot data.
         unsafe { self.targets.set(targets) };
         let mut routes = spi_routes::<C>().peekable();
         if routes.peek().is_none() {
             return;
         }
         print!("SPI routes:");
-        // SAFETY: 全局初始化已发布寄存器基址和中断范围。
+        // SAFETY: Global initialization has published the register base
+        // address and interrupt range.
         let &Registers { dist, irqs, .. } = unsafe { self.regs.get_ref() };
         for (cpuid, route) in routes {
             let intid = route.intid as usize;
@@ -193,15 +214,19 @@ impl Irqchip for GicV2 {
             let affinity = C::CPU_MAP[cpuid].mpidr_affinity();
             let target_mask = targets[cpuid];
 
-            // SAFETY: 分发器映射有效，调用方独占寄存器访问，且 INTID 已校验。
+            // SAFETY: The distributor mapping is valid. The caller has exclusive register access
+            // and the INTID is valid.
             unsafe {
-                // 更新目标 SPI 所占的一个字节，保留同一寄存器中的其他三条路由。
+                // Update the byte occupied by the target SPI, preserving the other three routes in
+                // the same register.
                 let target_reg = dist + GIC_DIST_TARGET + (intid & !3);
                 let target_shift = (intid % 4) * 8;
                 let targets = readl_relaxed(target_reg) & !(0xff << target_shift);
                 writel_relaxed(target_reg, targets | (u32::from(target_mask) << target_shift));
 
-                // 每个 ICFGR 管 16 条中断。该 SPI 的触发位写零为电平，写一为边沿。
+                // Each ICFGR manages 16 interrupts. For this SPI, writing zero to the trigger bit
+                // configures it as level-triggered, and writing one
+                // configures it as edge-triggered.
                 let config_reg = dist + GIC_DIST_CONFIG + (intid / 16) * 4;
                 let edge_bit = 2 << ((intid % 16) * 2);
                 let config = readl_relaxed(config_reg) & !edge_bit;
@@ -220,7 +245,8 @@ impl Irqchip for GicV2 {
     }
 
     fn init_boot_data<C: LoaderConfig>(&self) -> &[u8] {
-        // SAFETY: 掩码表由主核在交接前填好，所有尾表写入期间保持只读。
+        // SAFETY: The primary core populates the mask table before handoff. It remains read-only
+        // while writing all trailing tables.
         let targets = unsafe { self.targets.get_ref() };
         &targets[..C::CPU_MAP.len()]
     }
@@ -232,12 +258,14 @@ pub(super) static GIC: GicV2 = GicV2 {
     targets: InitOnce::new([0; GicV2Config::MAX_CPUS]),
 };
 
-/// 从银行化的 ITARGETSR 读取当前核的硬件目标位。
+/// Read the hardware target bits for the current core from the banked ITARGETSR.
 ///
 /// # Safety
-/// `dist` 须为当前控制器有效的 Device 虚拟基址。
+///
+/// `dist` must be the current controller's valid Device virtual base address.
 unsafe fn cpu_target_mask(dist: usize) -> u8 {
-    // SAFETY: 调用方保证 GICD 已映射，所访问寄存器均为 32 位对齐。
+    // SAFETY: The caller guarantees that GICD is mapped, and all accessed
+    // registers are 32-bit aligned.
     unsafe {
         for offset in (0..FIRST_SPI).step_by(4) {
             let [a, b, c, d] = readl_relaxed(dist + GIC_DIST_TARGET + offset).to_le_bytes();
@@ -248,7 +276,8 @@ unsafe fn cpu_target_mask(dist: usize) -> u8 {
             }
         }
 
-        // 只有一个 CPU 接口时，ITARGETSR 可以读零，SPI 目标固定为该接口。
+        // When there is a single CPU interface, ITARGETSR can be read as zero, and the SPI target
+        // is fixed to that interface.
         assert_eq!(
             readl_relaxed(dist + GIC_DIST_CTR) & GICD_TYPER_CPU_NUMBER_MASK,
             0,
@@ -258,26 +287,32 @@ unsafe fn cpu_target_mask(dist: usize) -> u8 {
     }
 }
 
-/// 配置 SPI 的默认触发方式和优先级，清除启动前遗留的中断状态。
+/// Configure the SPI's default trigger mode and priority, and clear any pending interrupt states
+/// prior to startup.
 ///
 /// # Safety
-/// `dist` 须为有效的 GICD Device 虚拟基址，`irqs` 须为该控制器的有效 INTID 上界。
-/// 调用期间须独占分发器，且分发器须处于关闭状态。
+///
+/// `dist` must be a valid GICD device virtual base address, `irqs` must be the valid INTID upper
+/// bound for that controller.
+/// The distributor must be disabled and exclusively accessible throughout the call.
 unsafe fn gic_dist_config(dist: usize, irqs: usize) {
-    // SAFETY: 调用方保证分发器映射、INTID 范围和独占访问。
+    // SAFETY: The caller guarantees a valid distributor mapping, a valid INTID
+    // range and exclusive access.
     unsafe {
-        // ICFGR 每条中断占两位，清除高位选择电平触发，输入高电平时有效。
+        // ICFGR: each interrupt occupies two bits. Clearing the high bit selects level-triggered,
+        // valid when input is high.
         for intid in (FIRST_SPI..irqs).step_by(16) {
             writel_relaxed(dist + GIC_DIST_CONFIG + intid / 4, 0);
         }
 
-        // IPRIORITYR 每个 32 位寄存器覆盖四条 SPI，分别写入默认优先级 0xa0。
+        // IPRIORITYR each 32-bit register covers four SPIs, written with default priority 0xa0.
         for intid in (FIRST_SPI..irqs).step_by(4) {
             writel_relaxed(dist + GIC_DIST_PRI + intid, GICD_INT_DEF_PRI_X4);
         }
 
-        // ICACTIVER、ICENABLER、ICPENDR 写一清除，每组覆盖 32 条 SPI。
-        // 依次清 active、禁用、清 pending。电平输入若保持有效，可重新挂起。
+        // Write to ICACTIVER, ICENABLER, and ICPENDR to clear, each group clearing 32 SPI.
+        // Clear active, disable, clear pending in sequence. Level-sensitive inputs may be
+        // re-suspended if they remain active.
         for intid in (FIRST_SPI..irqs).step_by(32) {
             writel_relaxed(dist + GIC_DIST_ACTIVE_CLEAR + intid / 8, u32::MAX);
             writel_relaxed(dist + GIC_DIST_ENABLE_CLEAR + intid / 8, u32::MAX);
@@ -286,28 +321,32 @@ unsafe fn gic_dist_config(dist: usize, irqs: usize) {
     }
 }
 
-/// 通过分发器的银行化寄存器配置本核的 SGI 和 PPI。
+/// Configure local SGIs and PPIs through banked distributor registers.
 ///
 /// # Safety
-/// `dist` 须为有效的 GICD Device 虚拟基址。调用期间本核须屏蔽 IRQ，
-/// 并独占本核的 SGI 和 PPI 配置。
+///
+/// `dist` must be a valid GICD device virtual base address. During invocation, this core must mask
+/// IRQs and exclusively configure SGI and PPI for this core.
 unsafe fn gic_cpu_config(dist: usize) {
-    // SAFETY: 调用方保证分发器映射和本核寄存器的独占访问。
+    // SAFETY: The caller guarantees a valid distributor mapping and exclusive access
+    // to this core's registers.
     unsafe {
-        // 银行化的组 0 寄存器低 16 位对应 SGI，高 16 位对应 PPI。
-        // 清除两类中断的 active，禁用 PPI 并清除其 pending。
+        // The banked group 0 register low 16 bits correspond to SGI, and high 16 bits correspond to
+        // PPI.
+        // Clear active bits for two types of interrupts, disable PPI, and clear its pending status.
         writel_relaxed(dist + GIC_DIST_ACTIVE_CLEAR, u32::MAX);
         writel_relaxed(dist + GIC_DIST_ENABLE_CLEAR, GICD_INT_EN_CLR_PPI);
         writel_relaxed(dist + GIC_DIST_PENDING_CLEAR, GICD_INT_EN_CLR_PPI);
 
-        // CPENDSGIR 每条 SGI 有一个来源字节。写 0xff 清除所有来源核的 pending，
-        // 再通过 ISENABLER 启用 SGI 0 至 15。
+        // CPENDSGIR has a source byte per SGI. Writing 0xff clears pending status for all source
+        // cores, then ISENABLER is used to enable SGIs 0 to 15.
         for offset in (0..FIRST_PPI).step_by(4) {
             writel_relaxed(dist + GIC_DIST_SGI_PENDING_CLEAR + offset, u32::MAX);
         }
         writel_relaxed(dist + GIC_DIST_ENABLE_SET, GICD_INT_EN_SET_SGI);
 
-        // 部分实现的 SGI 始终启用，通过优先级屏蔽，首次用户 Ack 时恢复。
+        // Partially implemented SGI is always enabled and restored upon the first user Ack via
+        // priority masking.
         for intid in (0..FIRST_PPI).step_by(4) {
             writel_relaxed(dist + GIC_DIST_PRI + intid, GICD_SGI_MASKED_PRI_X4);
         }

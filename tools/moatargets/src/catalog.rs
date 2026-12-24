@@ -1,6 +1,6 @@
-//! 由单份定义生成目录枚举和查找方法。
+//! Generate a catalog enum and lookup methods from a single definition.
 
-/// 由条目清单生成目录枚举，或为已有枚举生成穷举的定义查询。
+/// Generate a catalog enum from an entry list or an exhaustive lookup for an existing enum.
 macro_rules! catalog {
     (
         $(#[$enum_doc:meta])* pub enum $catalog:ident;
@@ -12,7 +12,7 @@ macro_rules! catalog {
         pub enum $catalog { $( $(#[$doc])* $name, )* }
 
         impl $catalog {
-            /// 全部条目，由定义同时生成。
+            /// All entries, generated from the same definition.
             pub const ALL: &[Self] = &[$(Self::$name,)*];
 
             $(#[$fn_doc])*

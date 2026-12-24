@@ -1,6 +1,7 @@
-//! 演示通过 IPC buffer 传输超过四个寄存器的消息。
+//! Transfer messages longer than four words.
 //!
-//! 前四个字随系统调用传入，从 MR4 开始的内容由内核在两个缓冲区间复制。
+//! MR0–MR3 travel in registers. The kernel copies the remaining words between the threads' IPC
+//! buffers, starting at MR4.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -27,7 +28,8 @@ fn main() {
 }
 
 fn transfer() {
-    // SAFETY: 每个线程独占自己的可写 IPC buffer；映射与 TLS 均由根线程保活。
+    // SAFETY: Each thread owns its own writable IPC buffer. Mappings and TLS are kept
+    // alive by the root thread.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let endpoint: Cap<Endpoint> = setup.object(ObjectType::Endpoint, 0);
@@ -42,7 +44,7 @@ fn transfer() {
         setup.bind_fp(tcb);
 
         setup.page(TLS as u64);
-        // 工作线程用自己的 TLS 保存 IPC buffer 指针。
+        // The worker thread stores the IPC buffer pointer in its own TLS.
         let image = TlsImage::current();
         assert!(image.size() <= usize::SZ_4K && image.align() <= usize::SZ_4K);
         let tp = image.init(ptr::with_exposed_provenance_mut(TLS));
@@ -53,10 +55,11 @@ fn transfer() {
             .expect("install worker TLS");
         cap::tcb_resume(tcb).expect("run sender");
 
-        // 接收调用只返回 MR0–MR3，其余消息字从根线程的缓冲区读取。
+        // The call only returns MR0–MR3. All other message words are read from
+        // the root thread's buffer.
         let (_, info, first, second, third, fourth) = ipc::recv4(endpoint.into());
         assert_eq!(info, MessageInfo::new(LABEL, WORDS as u64));
-        // 保存实收数据，结束对 IPC buffer 的借用后再挂起线程和打印。
+        // Save received data, suspend the thread and print after releasing the IPC buffer borrow.
         let buffer = IpcBuffer::from_ptr(root_buffer);
         let mut received = [0; WORDS];
         received[..4].copy_from_slice(&[first, second, third, fourth]);
@@ -68,7 +71,7 @@ fn transfer() {
 }
 
 fn send_long(endpoint: u64) -> ! {
-    // SAFETY: 根线程已安装本线程的 TLS 和对应的 IPC buffer。
+    // SAFETY: The root thread has installed TLS and the corresponding IPC buffer for this thread.
     unsafe {
         let buffer = ptr::with_exposed_provenance_mut::<IpcBuffer>(BUFFER);
         ipc::set_ipc_buffer(buffer);

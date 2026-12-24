@@ -10,8 +10,8 @@ use crate::{
 
 const CPU_COUNT: usize = 16;
 
-/// QEMU virt 的 Cortex-A76 配置，启用 `GICv3`、CRC 和 LSE。
-/// `CTR.IDC=0`，有效 IDC 由 `CLIDR.LoUU/LoUIS=0` 提供，`DIC=0`。
+/// QEMU virt configuration for Cortex-A76 with `GICv3`, CRC, and LSE enabled.
+/// `CTR.IDC=0`, valid IDC is provided by `CLIDR.LoUU/LoUIS=0`, `DIC=0`.
 pub(crate) const A76: TargetSpec = TargetSpec {
     name: "qemu-virt-cortex-a76",
     build: AARCH64,
@@ -67,7 +67,7 @@ pub(crate) const A76: TargetSpec = TargetSpec {
     cpus: &Cpu::sequential::<CPU_COUNT>(),
 };
 
-/// QEMU virt 的 Cortex-A76 基础配置，使用 `GICv3`。
+/// Base configuration for Cortex-A76 in QEMU virt using `GICv3`.
 pub(crate) const A76_NOCAP: TargetSpec = TargetSpec {
     name: "qemu-virt-cortex-a76-nocap",
     enable: &[Capability::Gicv3],

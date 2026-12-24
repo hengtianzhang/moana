@@ -1,15 +1,20 @@
-//! 初始化期间写入、发布后只读的值，适用于用户态及内核。
+//! Values written during initialization and made read-only after publication, suitable for user
+//! space and kernel space.
 //!
-//! 读取是普通 load，不检查状态、不执行原子操作。调用方负责串行初始化和发布；
-//! 与初始化重叠的读取、不合法的引用别名仍是未定义行为。
-//! 状态位仅供写入和析构管理所有权，不参与读路径，也不表示已经跨线程发布。
+//! Reading is a regular load, without state checking or atomic execution. The caller is responsible
+//! for serial initialization and publication. Reads overlapping with initialization, or invalid
+//! aliasing, remain undefined behavior.
+//! The state bit is for write and drop ownership management only, does not participate in read
+//! paths, and does not indicate cross-thread publication.
 
 use core::cell::{Cell, UnsafeCell};
 use core::mem::MaybeUninit;
 
-/// 外部同步的初始化存储。未初始化的实例可安全析构，已初始化的值在析构时释放。
+/// Initialization storage for external synchronization. Instances that are not initialized can be
+/// safely destructed. Initialized values are released during destruction.
 ///
-/// `repr(C)` 保证 value 位于偏移 0；内核启动汇编会直接读取标量实例的首字段。
+/// `repr(C)` ensures the value is at offset 0. The kernel boot assembly directly reads the first
+/// field of scalar instances.
 #[derive(Debug)]
 #[repr(C)]
 pub struct InitOnce<T> {
@@ -17,42 +22,51 @@ pub struct InitOnce<T> {
     initialized: Cell<bool>,
 }
 
-// SAFETY: T 可跨线程转移与共享，unsafe 访问契约保证串行写入、发布及引用有效期。
+// SAFETY: T can be transferred and shared across threads. The unsafe access guarantee ensures
+// serial writes, publication, and reference validity.
 unsafe impl<T: Send + Sync> Sync for InitOnce<T> {}
 
 impl<T> InitOnce<T> {
-    /// 使用有效的初始值构造；初始化期间 set 会释放被替换的初始值。
+    /// Construct with valid initial value. During initialization, set releases
+    /// the replaced initial value.
     pub const fn new(initial: T) -> Self {
         Self { value: UnsafeCell::new(MaybeUninit::new(initial)), initialized: Cell::new(true) }
     }
 
-    /// 构造未初始化的存储；读取前必须先 set。
+    /// Construct uninitialized storage. Must be set before read.
     pub const fn uninit() -> Self {
         Self { value: UnsafeCell::new(MaybeUninit::uninit()), initialized: Cell::new(false) }
     }
 
-    /// 在串行初始化期间写入，释放此前已初始化的值。
+    /// Written during serial initialization, releases the previously initialized value.
     ///
     /// # Safety
-    /// 不得有并发访问或指向旧值的存活引用。再次写入前必须结束所有旧借用并排除读者。
-    /// 跨线程读取必须通过外部同步发生在初始化完成之后。
+    ///
+    /// No concurrent access or live references to old values are allowed. All old borrows must be
+    /// dropped and readers must be excluded before a subsequent write.
+    /// Cross-thread reads must occur via external synchronization after initialization is complete.
     #[inline(always)]
     pub unsafe fn set(&self, v: T) {
-        // SAFETY: 调用方保证独占访问；MaybeUninit 的旧内容可以尚未初始化。
+        // SAFETY: The caller guarantees exclusive access. The old content of MaybeUninit may not
+        // have been initialized yet.
         let mut old = unsafe { self.value.get().replace(MaybeUninit::new(v)) };
         if self.initialized.replace(true) {
-            // SAFETY: 状态位为 true 时旧值有效。先存入新值，旧值析构 panic 也不影响有效性。
+            // SAFETY: The old value is valid when the state bit is true. The new value is stored
+            // first. Even if the old value's destructor panics, its validity is not affected.
             unsafe { old.assume_init_drop() };
         }
     }
 
-    /// 取得只读引用；不检查状态，不提供同步。
+    /// Get a read-only reference. No state checking, no synchronization.
     ///
     /// # Safety
-    /// 值必须已经初始化，先前写入 happens-before 本次读取；返回引用存活期间不得写入。
+    ///
+    /// The value must already be initialized, with a prior write happening-before the current read.
+    /// No writes must occur on the returned reference during its lifetime.
     #[inline(always)]
     pub unsafe fn get_ref(&self) -> &T {
-        // SAFETY: 调用方保证已初始化、已发布且借用期间不再修改。
+        // SAFETY: The caller guarantees that the value is initialized, published, and not modified
+        // during the borrow period.
         unsafe { (*self.value.get()).assume_init_ref() }
     }
 }
@@ -60,7 +74,8 @@ impl<T> InitOnce<T> {
 impl<T> Drop for InitOnce<T> {
     fn drop(&mut self) {
         if *self.initialized.get_mut() {
-            // SAFETY: 独占 self 且状态位为 true，槽中恰有一个有效值。
+            // SAFETY: Exclusive self and the status bit is true, exactly
+            // one valid value in the slot.
             unsafe { self.value.get_mut().assume_init_drop() };
         }
     }

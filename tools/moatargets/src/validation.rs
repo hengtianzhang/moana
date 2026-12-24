@@ -1,4 +1,4 @@
-//! 目标组合约束与配置错误。
+//! Target combination constraints and configuration errors.
 
 use core::{error, fmt};
 use std::collections::BTreeSet;
@@ -10,42 +10,44 @@ use crate::{
     Capability, CoreGroup, Parameter, Scope, TargetSpec, TranslationMode, capability_definition,
 };
 
-/// 平台级配置无法接受的原因。
+/// Reasons why platform-level configuration cannot be accepted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigError {
-    /// 参数取值不合法或缺失。
+    /// Invalid or missing parameter value.
     Parameter(Parameter),
-    /// 已选项依赖另一个未选项。
+    /// An enabled option depends on a disabled option.
     MissingCapability(Capability),
-    /// 不可同时选取的能力。
+    /// Mutually exclusive capabilities were selected together.
     Conflict(Capability, Capability),
-    /// 参数方案尚未确定。
+    /// The parameter specification is still pending.
     PendingParameters(Capability),
-    /// 支持代码尚未实现。
+    /// Code support has not yet been implemented.
     Unimplemented(Capability),
-    /// 参数取值在目录中合法，但目标实现尚不支持。
+    /// The catalog accepts the parameter value, but the target
+    /// implementation does not yet support it.
     UnimplementedParameter(Parameter),
-    /// 虚拟定时器的 INTID 超出 GIC PPI 范围。
+    /// Virtual timer's INTID is outside the GIC PPI range.
     InvalidTimerInterrupt,
-    /// PMU 溢出中断超出 GIC PPI 范围，或与虚拟定时器共用 INTID。
+    /// The PMU overflow interrupt falls outside the GIC PPI range or shares an
+    /// INTID with the virtual timer.
     InvalidPmuInterrupt,
-    /// 核心组的编译策略与强制指令开关冲突。
+    /// The core group's compiler policy conflicts with mandatory instruction set flags.
     TargetFeatureConflict(Scope, &'static str),
-    /// 加载器没有执行核心。
+    /// No core is assigned to run the loader.
     NoLoaderCpus,
-    /// 加载器引用了目标中未声明的处理器。
+    /// The loader references a processor that is not declared in the target.
     UnknownLoaderCpu(u64),
-    /// 加载器的编译策略与强制指令开关冲突。
+    /// The loader's compiler policy conflicts with mandatory instruction set flags.
     LoaderTargetFeatureConflict(&'static str),
-    /// 翻译模式、页粒度及位宽不相容。
+    /// Incompatible translation mode, page granularity, and bit width.
     Translation,
-    /// 处理器列表或核心组为空，或某组没有成员。
+    /// The processor list or core group is empty, or a group has no members.
     Cores,
-    /// 处理器引用了未声明的核心组。
+    /// The processor references an undefined core group.
     InvalidCoreGroup(usize),
-    /// MPIDR 包含 affinity 之外的位。
+    /// MPIDR contains bits beyond those used for affinity.
     InvalidMpidr(u64),
-    /// 多个处理器使用了相同的 MPIDR affinity。
+    /// Multiple processors use the same MPIDR affinity.
     DuplicateMpidr(u64),
 }
 
@@ -58,10 +60,14 @@ impl fmt::Display for ConfigError {
 impl error::Error for ConfigError {}
 
 impl TargetSpec {
-    /// 校验配置结构、参数及依赖。构建前另须核对实现状态。
+    /// Validate configuration structure, parameters, and dependencies. Prior to build, verify
+    /// implementation state.
     ///
     /// # Errors
-    /// 处理器归属、参数范围、中断配置、能力依赖、互斥或地址翻译组合无效时返回错误。
+    ///
+    /// Returns an error if the processor is not owned, parameter ranges are invalid, interrupt
+    /// configurations are invalid, capability dependencies are invalid, or if a mutex or address
+    /// translation combination is invalid.
     pub fn validate(self) -> Result<(), ConfigError> {
         self.validate_cpu_assignments()?;
         if !(FIRST_PPI..FIRST_SPI).contains(&usize::from(self.timer_intid)) {

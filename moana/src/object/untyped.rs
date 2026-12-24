@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Untyped 的单调分配与按对象初始化。
+//! Monotonic allocation and object initialization in untyped context.
 
 use core::mem::size_of;
 use core::ptr;
@@ -24,28 +24,32 @@ use crate::kernel::{
 };
 use crate::syscall::{Invocation, InvocationError, Result};
 
-/// 尚未重类型化的物理内存能力。
+/// No physically allocated memory capability has been re-typed yet.
 pub(crate) type UntypedCap = Cap<{ CapabilityKind::Untyped }>;
 
 impl UntypedCap {
-    // [6:5] 是内存类型，[4] 区分大块格式。
+    // [6:5] is the memory type, [4] distinguishes the large block format.
     const MEMORY_MASK: u8 = 0x60;
     const SHARED: u8 = 1 << 5;
     const DEVICE: u8 = 1 << 6;
     const LARGE: u8 = 1 << 4;
 
-    // 大块格式的 [3:0] 是相对于最小大块的长度指数。
+    // The [3:0] bits of the large block format represent the exponent of the length relative to the
+    // minimum large block size.
     const EXPONENT_MASK: u8 = Self::LARGE - 1;
     const EXPONENT_BASE: u32 = UntypedOp::MAX_EXACT_SIZE.ilog2() + 1;
 
-    // 精确格式的 [3:2] 和 [1:0] 分别存长度与游标的高两位。
+    // The [3:2] and [1:0] fields store the length and cursor position in the two most significant
+    // bits respectively.
     const SIZE_HIGH_SHIFT: u32 = 2;
     const CURSOR_HIGH_MASK: u8 = 0b11;
     const SIZE_HIGH_MASK: u8 = 0b11 << Self::SIZE_HIGH_SHIFT;
     const LOW_MASK: u64 = (1 << u32::BITS) - 1;
 
     /// # Safety
-    /// 物理区间须有效、按 8 字节对齐，长度须满足 Untyped 编码范围。
+    ///
+    /// The physical range must be valid, aligned to 8-byte boundaries, and the length must fall
+    /// within the untyped encoding range.
     pub(crate) const unsafe fn new_untyped(
         base: PhysAddr,
         size: u64,
@@ -56,7 +60,8 @@ impl UntypedCap {
             BootMemoryKind::Shared => Self::SHARED,
             BootMemoryKind::Device => Self::DEVICE,
         };
-        // SAFETY: 调用方保证物理区间、长度和内存属性有效。
+        // SAFETY: The caller guarantees the physical address range, length, and
+        // memory attributes are valid.
         unsafe { Self::encode_range(base, size, memory) }
     }
 
@@ -69,7 +74,8 @@ impl UntypedCap {
             let exponent = (size.trailing_zeros() - Self::EXPONENT_BASE).truncate::<u8>();
             (Self::LARGE | exponent, 0)
         };
-        // SAFETY: 调用方保证区间可编码，位域已编码长度和内存类型。
+        // SAFETY: The caller guarantees the interval is encodable, the bitfield has
+        // encoded length and memory type.
         unsafe { Self::new(CapRights::ALL, memory | private, base, data) }
     }
 
@@ -81,7 +87,7 @@ impl UntypedCap {
         self.meta_private() & Self::DEVICE != 0
     }
 
-    /// Untyped 的物理起点和字节数。
+    /// Physical start and byte count of the untyped region.
     pub(crate) fn bounds(&self) -> (u64, u64) {
         let private = self.meta_private();
         let size = if private & Self::LARGE == 0 {
@@ -105,15 +111,17 @@ impl UntypedCap {
         }
     }
 
-    /// 更新相对于物理起点的字节游标。
+    /// Update the byte cursor relative to the physical origin.
     ///
     /// # Safety
-    /// 游标须按 8 字节对齐且不超过区间长度。
+    ///
+    /// The cursor must be 8-byte aligned and not exceed the interval length.
     #[must_use]
     pub(crate) unsafe fn with_cursor(&self, cursor: u64) -> RawCap {
         let raw = self.as_raw();
         let private = self.meta_private();
-        // SAFETY: 保留内存属性、长度和基址，游标由调用方校验。
+        // SAFETY: Retain memory attributes, length, and base address. Cursor
+        // is validated by the caller.
         unsafe {
             if private & Self::LARGE != 0 {
                 return raw.with_data(cursor);
@@ -132,7 +140,8 @@ const _: () = {
     );
 };
 
-/// 发起线程尚未完成的 Retype，由第一个目标槽中的预留能力保活。
+/// The reservation capability in the first destination slot keeps the initiating thread's
+/// unfinished Retype operation alive.
 #[derive(Debug)]
 pub(crate) struct RetypeProgress {
     destination: *mut CapabilitySlot,
@@ -156,12 +165,15 @@ impl RetypeProgress {
     };
 
     /// # Safety
-    /// 预留能力须持有存活的发起线程。slot 须是预留的新位置或空指针。
+    ///
+    /// The capability must be held by a live initiating thread. The slot must be a reserved new
+    /// location or null.
     #[inline(always)]
     pub(crate) unsafe fn update_slot(cap: &RawCap, slot: *mut CapabilitySlot) {
         if cap.is_kind(CapabilityKind::RetypeReservation) {
             let owner = cap.data() as *mut Tcb;
-            // SAFETY: 预留在发起线程销毁前解除，只有本核更新记录。
+            // SAFETY: Released before the initiating thread is destroyed, with only this core
+            // updating the record.
             unsafe { (*owner).retype.destination = slot };
         }
     }
@@ -295,7 +307,8 @@ impl KernelState {
         &mut self,
         invocation: &Invocation,
     ) -> Result<()> {
-        // SAFETY: 分发已校验请求。因抢占退出时保留预留，普通错误结束本次操作。
+        // SAFETY: Dispatch validated request. On preemption exit, retain reservation. On normal
+        // error, end operation.
         unsafe {
             let result = self.retype::<C>(invocation);
             if result.is_err() && !self.syscall.preempted {
@@ -306,7 +319,8 @@ impl KernelState {
     }
 
     unsafe fn retype<C: KernelConfig>(&mut self, invocation: &Invocation) -> Result<()> {
-        // SAFETY: 调用描述已验证目标和附带能力，所有内存均由 Untyped 独占持有。
+        // SAFETY: The call describes a validated target and accompanying capability. All memory is
+        // exclusively held by Untyped.
         unsafe {
             if invocation.label != UntypedOp::Retype.value() {
                 return Err(InvocationError::new(ErrorCode::IllegalOperation));
@@ -330,7 +344,8 @@ impl KernelState {
             if alignment != 0 && !alignment.is_power_of_two() {
                 return Err(InvocationError::argument(ErrorCode::InvalidArgument, 6));
             }
-            // 派生可能更新源槽，整批对象使用进入调用时的父能力。
+            // Derivation may update the source slot. Batches of objects use the parent capability
+            // at the time of entry.
             let raw = (*invocation.slot).cap;
             let cap = UntypedCap::unchecked_from(&raw);
             let private = cap.is_private();
@@ -356,7 +371,7 @@ impl KernelState {
     unsafe fn retype_slots<C: KernelConfig>(
         invocation: &Invocation,
     ) -> Result<(*mut CapabilitySlot, u64)> {
-        // SAFETY: 调用方已确认消息长度及附带能力存在。
+        // SAFETY: Caller has confirmed message length and presence of attached capability.
         unsafe {
             let depth = invocation.word(3);
             if depth > CAP_ADDRESS_BITS {
@@ -401,7 +416,8 @@ impl KernelState {
         let bytes = (count - 1) * stride + layout.size;
         let thread = invocation.thread;
         let source = invocation.slot;
-        // SAFETY: 源槽、目标槽范围及线程都已校验，清零前核对空槽和物理范围。
+        // SAFETY: Source, destination slot ranges, and thread have been validated. Before clearing,
+        // verify empty slots and physical ranges.
         unsafe {
             let progress = &(*thread).retype;
             let reserved = progress.destination;
@@ -502,9 +518,11 @@ impl KernelState {
         parent: &UntypedCap,
     ) {
         let RetypeObjects { destination, layout, kind, stride, count } = objects;
-        // SAFETY: 目标槽连续且为空，需要清零的后备内存已清零。
+        // SAFETY: The destination slots are contiguous and empty. Any backing memory that requires
+        // zeroing has been cleared.
         unsafe {
-            // 保持逐槽插入时的顺序：源槽、最高目标槽、其余目标槽、原后继。
+            // Maintain insertion order during slot insertion: source slot, highest target slot,
+            // remaining target slots, original successor.
             let last = destination.add(arch::word_to_usize(count - 1));
             let successor = (*source).mdb.next();
             let mut previous = source;
@@ -527,10 +545,12 @@ impl KernelState {
     }
 
     /// # Safety
-    /// thread 须存活且由本核独占。
+    ///
+    /// Thread must be alive and exclusively owned by this core.
     #[inline]
     pub(super) unsafe fn cancel_retype(thread: *mut Tcb) {
-        // SAFETY: 删除预留槽时会同步清除线程记录，因此非空槽指针始终有效。
+        // SAFETY: When a reserved slot is deleted, thread records are cleared synchronously, so a
+        // non-empty slot pointer remains valid.
         unsafe {
             let destination = (*thread).retype.destination;
             if !destination.is_null() {
@@ -550,7 +570,8 @@ impl KernelState {
         let stride = objects.stride;
         let count = objects.count;
         let (size, count) = if size == stride { (size * count, 1) } else { (size, count) };
-        // SAFETY: 本次请求已验证。恢复时预留能力阻止其他分配占用清零范围。
+        // SAFETY: The request is valid. The reservation protects the range across preemption while
+        // the kernel clears it.
         unsafe {
             let cleared = *progress;
             let (mut index, mut offset) = if count == 1 || cleared == 0 {
@@ -569,7 +590,8 @@ impl KernelState {
                     );
                     offset += chunk;
                     if let Err(error) = self.preemption_point::<C>(current) {
-                        // 进度只计对象实际清零的字节，跳过对齐空洞。
+                        // Progress counts only the bytes actually cleared to zero,
+                        // skipping alignment holes.
                         *progress = index * size + offset;
                         return Err(error);
                     }
@@ -587,7 +609,8 @@ impl KernelState {
         layout: &ObjectLayout,
         parent: &UntypedCap,
     ) -> RawCap {
-        // SAFETY: 范围已对齐并通过内存类型检查，需要清零的私有范围已清零。
+        // SAFETY: The range is aligned and passed memory type validation. Private ranges requiring
+        // zeroing have been zeroed.
         unsafe {
             let physical = PhysAddr::from(physical);
             let device = parent.is_device();
@@ -674,7 +697,7 @@ mod tests {
             u64::SZ_128G,
             1 << ObjectType::MAX_SIZE_BITS,
         ] {
-            // SAFETY: 只校验编码，不解引用测试物理地址。
+            // SAFETY: Only validate encoding, without dereferencing and testing physical addresses.
             unsafe {
                 let cap = UntypedCap::new_untyped(base, size, BootMemoryKind::Shared);
                 assert_eq!(cap.cursor(), 0);

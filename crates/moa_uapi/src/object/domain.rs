@@ -1,50 +1,58 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 调度域及其循环调度表。
+//! Scheduling domains and the cyclic schedule.
 
 use moa_types::repr_enum;
 
 repr_enum! {
-    /// [`DomainControl`](crate::DomainControl) 能力接受的方法编号。
+    /// Methods on a [`DomainControl`](crate::DomainControl) capability.
     ///
-    /// 通过 [`Syscall::Call`](crate::Syscall::Call) 调用，目标能力位于 `x0`。
-    /// 原型描述语义参数。回复 label 为 [`ErrorCode`](crate::ErrorCode)，
-    /// 成功时 `x0` 为零，回复不含 MR 或能力。
-    /// 本核启动配置指定域数，见 [`BootInfo 的域数`](crate::RootBootInfo::domain_count)。
-    /// 域只在自己的时间窗口内参与调度。
-    /// 未知 label 返回 `IllegalOperation`，参数不足返回 `TruncatedMessage`。
+    /// Pass the target capability in `x0` to [`Syscall::Call`](crate::Syscall::Call). The reply
+    /// label carries an [`ErrorCode`](crate::ErrorCode). On success, `x0` is zero and the reply
+    /// contains no message words or capabilities. This core's boot configuration specifies the
+    /// [domain count](crate::RootBootInfo::domain_count). The domain participates in scheduling
+    /// only within its own time window. Unknown labels return `IllegalOperation`. Missing arguments
+    /// return `TruncatedMessage`.
     pub enum DomainControlOp: u64, start = 1, step = 1 {
-        /// 将线程移入指定调度域。
+        /// Move a thread into a specified scheduling domain.
         ///
         /// `pub fn domain_set(ctl: Cap<DomainControl>, tcb: Cap<Tcb>, domain: u64) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::with_caps(1, 1, 1)`，MR0 为 `domain`，附带能力 0 为 `tcb`。
-        /// 域编号使用完整消息字检查，必须小于配置的域数。
-        /// 编号越界或附带能力不是 TCB 返回 `InvalidArgument`。
-        /// 重新安排就绪队列；若移出当前域，线程要等待新域的时间窗口。
+        /// Use `MessageInfo::with_caps(1, 1, 1)`. Pass `domain` in MR0 and attach `tcb` at index 0.
+        /// The kernel checks the full word before narrowing it. A domain outside the configured
+        /// range or a capability of the wrong type returns `InvalidArgument` at index 0.
+        ///
+        /// The scheduler updates the ready queues. A thread moved out of the active domain must
+        /// wait for its new domain's window.
         Set,
-        /// 修改循环调度表的一项。
+        /// Update a window in the cyclic schedule.
         ///
         /// ```text
         /// pub fn domain_schedule_configure(ctl: Cap<DomainControl>, index: u64, domain: u64,
         ///     duration: moa_time::TimeNs) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::new(2, 3)`，MR0–MR2 为 `index`、`domain`、`duration`。
-        /// 调度表项数等于本核配置的域数，`index` 是从零开始的调度表下标。
-        /// `duration` 以纳秒计，非零时向上换算为 tick，实际窗口不会短于请求值。
-        /// 换算溢出或超过内部时长范围返回 `InvalidArgument`。
-        /// `(domain, duration) = (0, 0)` 表示结束标记；时长为零而域非零也返回该错误。
-        /// 当前起始项不能改成结束标记。下标或域越界返回 `RangeError`。
-        /// 修改用于之后读取该项，不立即重置当前窗口的剩余时间。
+        /// Use `MessageInfo::new(2, 3)`. Pass `index`, `domain` and `duration` in MR0–MR2. The
+        /// table has one slot per configured domain. Both indices start at zero. An out-of-range
+        /// index or domain returns `RangeError`.
+        ///
+        /// The kernel rounds a positive duration in nanoseconds up to whole ticks so the window
+        /// lasts at least as long as requested. The change takes effect the next time the scheduler
+        /// reads the entry. It leaves the current deadline unchanged.
+        ///
+        /// Use `(domain, duration) = (0, 0)` to mark the end of the schedule. A zero duration for
+        /// another domain or for the start entry returns `InvalidArgument` at index 2, as does a
+        /// duration that cannot be represented in ticks.
         ScheduleConfigure,
-        /// 选择起始项并立即结束当前域窗口。
+        /// Select the starting item and immediately terminate the current domain window.
         ///
         /// `pub fn domain_schedule_set_start(ctl: Cap<DomainControl>, index: u64) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(3, 1)`，MR0 为调度表下标 `index`。
-        /// 下标越界返回 `RangeError`，目标为结束标记返回 `InvalidArgument`。
-        /// 成功后立即请求重新调度，从新起始项运行；遇结束标记或表尾时回到此项循环。
-        /// 调用线程可能随域切换失去运行资格，恢复时间取决于域表与预算。
+        /// Use `MessageInfo::new(3, 1)` and pass `index` in MR0. An out-of-range index returns
+        /// `RangeError`. Selecting an end marker returns `InvalidArgument`.
+        ///
+        /// Switch to the selected window immediately and request rescheduling. The schedule loops
+        /// back to this entry at the end marker or table boundary. If the caller loses the CPU, its
+        /// next opportunity to run depends on the schedule and its remaining budget.
         ScheduleSetStart,
     }
 }

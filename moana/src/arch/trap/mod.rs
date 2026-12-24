@@ -1,4 +1,4 @@
-//! 异常向量、线程现场、系统调用与调度出口。
+//! Exception vectors, thread context, system calls, and scheduling exits.
 
 mod dispatch;
 mod exit;

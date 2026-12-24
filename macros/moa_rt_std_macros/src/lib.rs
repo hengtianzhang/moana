@@ -1,4 +1,4 @@
-//! 用户程序入口、退出和 panic 回调与 `AArch64` 启动桥接。
+//! User program entry, exit, and panic callbacks interfaced with the `AArch64` startup bridge.
 
 #![feature(proc_macro_def_site)]
 
@@ -8,22 +8,25 @@ use quote::{format_ident, quote};
 use syn::parse::Nothing;
 use syn::{Error, ItemFn, ReturnType, Type, parse_macro_input};
 
-/// 标记无参数的用户程序入口。
+/// Mark the user program entry point with no parameters.
 ///
-/// 函数须为安全、非 async、无泛型的 Rust ABI 函数。
-/// 返回类型须实现 `moana_std::Termination`，例如 `()`、`ExitCode`、
-/// `Result<T, ExitCode>` 或 `!`。处理正常返回的约定见 [`exit`]。
+/// The function must be a safe, non-async, generic-free Rust ABI function.
+/// The return type must implement `moana_std::Termination`, for example `()`, `ExitCode`,
+/// `Result<T, ExitCode>` or `!`. See [`exit`] for conventions on normal return handling.
 ///
-/// 初始 SP 须按 16 字节对齐，下方的可写空间须足以容纳 TLS、对齐填充和运行时栈。
-/// `_start` 在初始 SP 下方初始化 TLS，安装 TP 后保存启动参数 `x0`，
-/// 再依次执行 `.init_array` 和用户入口。应用可通过 `moana_std::boot::bootarg` 读取参数。
-/// TLS 区域须在线程使用期间有效，TP 须保持不变。
-/// 构造函数使用 IPC buffer 前须确保内核绑定与用户态指针均已配置。
-/// 每个程序实例只执行一次构造表，普通线程直接进入自己的入口。
+/// The initial SP must be 16-byte aligned, and the writable space below must be large enough to
+/// hold TLS, alignment padding, and the runtime stack. `_start` initializes TLS below the initial
+/// SP, saves the boot arguments in `x0` after installing TP, then sequentially executes
+/// `.init_array` and the user entry point. The application can read the parameters via
+/// `moana_std::boot::bootarg`. TLS region must remain valid during thread usage, and TP must be
+/// preserved. The constructor must ensure that the kernel binding and user space pointer are both
+/// configured before using the IPC buffer. Each program instance executes the constructor table
+/// once. Regular threads directly enter their entry point.
 ///
-/// 二进制 crate 使用 `#![cfg_attr(not(test), no_main)]` 让测试框架生成入口。
-/// 在 `aarch64-unknown-none` 上生成启动入口。其他目标仍检查签名，
-/// 普通构建生成停驻入口，宿主测试使用测试框架的入口。
+/// Binary crate uses `#![cfg_attr(not(test), no_main)]` to let the test framework generate an entry
+/// point.
+/// Generate a boot entry for `aarch64-unknown-none`. Other targets still verify signatures. Regular
+/// builds generate a stub entry, while host tests use the test framework's entry point.
 #[proc_macro_attribute]
 pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
     let _ = parse_macro_input!(attr as Nothing);
@@ -43,7 +46,8 @@ pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
     }
     let name = &f.sig.ident;
     let runtime = match crate_name("moana_std") {
-        // 同包的可执行目标也会得到 Itself，入口仍须引用运行库。
+        // The executable target within the same package also receives Itself, and the entry point
+        // must still reference the runtime library.
         Ok(FoundCrate::Itself) => quote!(::moana_std),
         Ok(FoundCrate::Name(name)) => {
             let name = format_ident!("r#{name}");
@@ -51,7 +55,8 @@ pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
         },
         Err(error) => return Error::new_spanned(name, error).to_compile_error().into(),
     };
-    // 生成的绑定使用定义位置的卫生标识符，避免与调用方同名项冲突。
+    // The generated bindings use hygiene identifiers based on definition location to avoid
+    // conflicts with similarly named items from the caller.
     let wrapper = format_ident!("__moana_entry_bridge", span = Span::def_site().into());
     let entry = format_ident!("entry", span = Span::def_site().into());
     let report = format_ident!("report", span = Span::def_site().into());
@@ -118,17 +123,19 @@ pub fn main(attr: TokenStream, input: TokenStream) -> TokenStream {
     .into()
 }
 
-/// 标记程序退出函数，签名为 `fn(i32) -> !`。
+/// Mark the program exit function with signature `fn(i32) -> !`.
 ///
-/// 入口正常返回后，运行库调用 `Termination::report` 取得退出码，
-/// 逆序执行 `.fini_array`，再将退出码传给此函数。
-/// 析构表只执行显式注册的回调。线程停止和资源回收由应用安排。
-/// 每个用户镜像最多定义一个，重复定义会在构建时报错。
-/// 未定义时运行库携带退出码进入 panic。
-/// 直接调用原函数不会补跑析构表；panic 不经过此退出流程。
+/// After normal return from entry, the runtime calls `Termination::report` to obtain the exit code,
+/// reverses execution of `.fini_array`, and then passes the exit code to this function. The
+/// destructor table executes only explicitly registered callbacks. Thread termination and resource
+/// cleanup are arranged by the application. At most one is defined per user image. Duplicate
+/// definitions will cause a build error. When the runtime library carries an exit code into panic
+/// due to undefined behavior. Direct invocation of the original function does not trigger
+/// destructor table padding. Panic does not go through this exit path.
 ///
-/// 函数须为安全、非 async、无泛型的 Rust ABI 函数，原函数保持可调用。
-/// 只有 `AArch64` 裸机用户态目标导出退出符号，其他目标仍检查函数签名。
+/// The function must be a safe, non-async, generic-free Rust ABI function. The original function
+/// must remain callable. Only exports exit symbols for `AArch64` bare-metal user-space targets. All
+/// other targets still verify function signatures.
 #[proc_macro_attribute]
 pub fn exit(attr: TokenStream, input: TokenStream) -> TokenStream {
     let f = match parse_handler(attr, input, "fn(i32) -> !") {
@@ -156,16 +163,18 @@ pub fn exit(attr: TokenStream, input: TokenStream) -> TokenStream {
     .into()
 }
 
-/// 标记 panic 处理函数，签名为 `fn(&PanicInfo<'_>) -> !`，使用 `core` 的 `PanicInfo`。
+/// Mark the panic handler with signature `fn(&PanicInfo<'_>) -> !` using `PanicInfo` from `core`.
 ///
-/// 接收原始 panic 信息。默认处理会跳转到虚拟地址 `0x0de0`，
-/// 使用默认处理的地址空间须保留零页不映射，以便内核报告取指故障。
-/// 每个用户镜像最多定义一个，重复定义会在构建时报错。
-/// panic 不执行析构表或退出回调；处理函数不得再次 panic，
-/// 也不能假定 TLS、IPC buffer 或其他运行时状态已经就绪。
+/// Receive raw panic information. The default handler jumps to virtual address `0x0de0`. The zero
+/// page must remain unmapped in the address space used by the default handler to enable the kernel
+/// to report fetch faults.
+/// At most one is defined per user image. Duplicate definitions will cause a build error.
+/// Panics do not execute destructors or exit callbacks. Handlers must not panic again and must not
+/// assume TLS, IPC buffer, or other runtime state is ready.
 ///
-/// 函数须为安全、非 async、无泛型的 Rust ABI 函数，原函数保持可调用。
-/// 只有 `AArch64` 裸机用户态目标导出处理符号，其他目标仍检查函数签名。
+/// The function must be a safe, non-async, generic-free Rust ABI function. The original function
+/// must remain callable. Only the `AArch64` bare metal user space target exports symbol handling.
+/// All other targets still verify function signatures.
 #[proc_macro_attribute]
 pub fn panic(attr: TokenStream, input: TokenStream) -> TokenStream {
     let f = match parse_handler(attr, input, "fn(&PanicInfo<'_>) -> !") {
@@ -197,7 +206,8 @@ pub fn panic(attr: TokenStream, input: TokenStream) -> TokenStream {
     .into()
 }
 
-/// 解析单参数且不返回的用户处理函数，参数类型由展开后的函数指针检查。
+/// Parse a user handler function with a single parameter and no return value, with parameter type
+/// verified by the expanded function pointer.
 fn parse_handler(
     attr: TokenStream,
     input: TokenStream,

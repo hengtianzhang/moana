@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 加载器和内核共享的中断编号及控制器物理布局。
+//! The loader and kernel share the same interrupt numbers and controller physical layout.
 
 use moa_sizes::Sizes;
 use moa_uapi::{PhysAddr, PhysRange};
 
 use crate::{MmioRanges, const_mmio_table};
 
-/// 首个私有外设中断（PPI）的 INTID。更小的编号属于 SGI。
+/// The INTID of the first private peripheral interrupt (PPI). Smaller numbers belong to SGI.
 pub const FIRST_PPI: usize = 16;
 
-/// 首个共享外设中断（SPI）的 INTID。
+/// The first shared peripheral interrupt (SPI) INTID.
 pub const FIRST_SPI: usize = 32;
 
-/// 常规 INTID 的排他上界，1020 至 1023 为特殊编号。
+/// The exclusive upper bound for regular INTID, with special numbering from 1020 to 1023.
 pub const MAX_GIC_IRQS: u32 = 1020;
 
-/// 首个物理 LPI 的 INTID。
+/// The INTID of the first physical LPI.
 pub const FIRST_LPI: u32 = 8192;
 
-/// `GICv3` 的 24 位硬件中断号空间的排他上界。
+/// The exclusive upper bound of the 24-bit hardware interrupt number space in `GICv3`.
 pub const LPI_INTID_LIMIT: u32 = 1 << 24;
 
-/// `GICv2` 分发器和 CPU 接口的物理寄存器布局。
+/// Physical register layout of the `GICv2` distributor and CPU interface.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GicV2Config {
     distributor: PhysAddr,
@@ -29,26 +29,26 @@ pub struct GicV2Config {
 }
 
 impl GicV2Config {
-    /// `GICD_ITARGETSR` 为每条 SPI 提供的 CPU 目标位数。
+    /// `GICD_ITARGETSR` provides the CPU target bit for each SPI.
     pub const MAX_CPUS: usize = 8;
 
-    /// 已启用中断的优先级。
+    /// Interrupt priorities have been enabled.
     pub const DEFAULT_PRIORITY: u8 = 0xa0;
 
-    /// 挂起的 SGI 保持在控制器中，直到恢复其默认优先级。
+    /// The suspended SGI remains in the controller until its default priority is restored.
     pub const MASKED_SGI_PRIORITY: u8 = u8::MAX;
 
-    /// 以 4 KiB 的 `GICD` 和 8 KiB 的 `GICC` 窗口基址构造配置。
+    /// Construct configuration with a 4 KiB `GICD` and 8 KiB `GICC` window base address.
     pub const fn new(distributor: PhysAddr, cpu_interface: PhysAddr) -> Self {
         Self { distributor, cpu_interface }
     }
 
-    /// 分发器物理基址。
+    /// Distributor physical base address.
     pub const fn distributor(&self) -> PhysAddr {
         self.distributor
     }
 
-    /// CPU 接口物理基址。
+    /// CPU interface physical base address.
     pub const fn cpu_interface(&self) -> PhysAddr {
         self.cpu_interface
     }
@@ -63,7 +63,7 @@ const impl MmioRanges<Self> for GicV2Config {
     }
 }
 
-/// `GICv3` 分发器和重分发器的物理寄存器布局。
+/// Physical register layout of the `GICv3` distributor and redistributor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GicV3Config {
     distributor: PhysAddr,
@@ -73,10 +73,13 @@ pub struct GicV3Config {
 impl GicV3Config {
     const REDISTRIBUTOR_BYTES: u64 = u64::SZ_128K;
 
-    /// 使用分发器基址和按逻辑 CPU 编号排列的重分发器区间构造配置。
+    /// Build the configuration from the distributor base address and redistributor ranges in
+    /// logical CPU order.
     ///
     /// # Panics
-    /// 区间表为空、区间起点未按 64 KiB 对齐，或区间不足 128 KiB 时触发。
+    ///
+    /// Triggers when the interval table is empty, the interval start is not aligned to 64 KiB, or
+    /// the interval is less than 128 KiB.
     pub const fn new(distributor: PhysAddr, redistributors: &'static [PhysRange]) -> Self {
         assert!(!redistributors.is_empty(), "GICv3 requires at least one redistributor range");
         let mut remaining = redistributors;
@@ -94,10 +97,11 @@ impl GicV3Config {
         Self { distributor, redistributors }
     }
 
-    /// 按物理地址顺序构造 `N` 个连续的 128 KiB 重分发器窗口。
+    /// Construct `N` consecutive 128 KiB redistributor windows in physical address order.
     ///
     /// # Panics
-    /// 窗口的排他终点超出 `u64` 时触发。
+    ///
+    /// The exclusive end of a window exceeds the range of `u64`.
     pub const fn contiguous_redistributors<const N: usize>(mut base: PhysAddr) -> [PhysRange; N] {
         let mut ranges = [PhysRange::from(base, 0); N];
         let mut index = 0;
@@ -110,12 +114,12 @@ impl GicV3Config {
         ranges
     }
 
-    /// 分发器物理基址。
+    /// Distributor physical base address.
     pub const fn distributor(&self) -> PhysAddr {
         self.distributor
     }
 
-    /// 重分发器物理区间，表项下标为逻辑 CPU 编号。
+    /// The redistributor's physical range, table index is the logical CPU number.
     pub const fn redistributors(&self) -> &'static [PhysRange] {
         self.redistributors
     }
@@ -130,19 +134,19 @@ const impl MmioRanges<Self> for GicV3Config {
     }
 }
 
-/// 板型的中断控制器版本和物理寄存器布局。
+/// Interrupt controller version and physical register layout for this board.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IrqchipConfig {
-    /// `GICv2` 使用 MMIO 访问 CPU 接口。
-    /// `irqchip_data` 按逻辑核号存放每核一个字节的目标掩码。
+    /// The `GICv2` accesses CPU interfaces via MMIO.
+    /// The `irqchip_data` stores a per-core byte-wide mask by logical core ID.
     GicV2(GicV2Config),
-    /// `GICv3` 使用系统寄存器访问 CPU 接口。
-    /// `irqchip_data` 存放 [`BootIts`](crate::BootIts) 记录。
+    /// The `GICv3` uses system registers to access the CPU interface.
+    /// `irqchip_data` holds [`BootIts`](crate::BootIts) records.
     GicV3(GicV3Config),
 }
 
 impl IrqchipConfig {
-    /// 返回中断控制器的 GIC 架构版本。
+    /// Return the GIC architecture version of the interrupt controller.
     pub const fn version(&self) -> u8 {
         match self {
             Self::GicV2(_) => 2,

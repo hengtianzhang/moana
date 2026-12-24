@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 从加载器交接的信息登记本核内存和启动占用区间。
+//! Record this core's memory and boot occupancy regions from the loader's handoff information.
 
 use core::sync::atomic::Ordering;
 
@@ -13,29 +13,34 @@ use crate::arch;
 use crate::config::KernelConfig;
 use crate::init::layout;
 
-/// 登记本核内存和启动占用区间。
+/// Register this core's memory and boot occupancy regions.
 ///
 /// # Safety
-/// 加载器须按交接协议映射启动信息块及内核入口窗口，各尾随表在调用期间须有效且只读。
+///
+/// The loader must map the boot information block and kernel entry window according to the handoff
+/// protocol, and all trailing tables must be valid and read-only during the call period.
 #[moa_sec_macros::init]
 pub(crate) unsafe fn init_memblock<C: KernelConfig>(
     memblock: &mut Memblock,
     info: &BootInfo,
 ) -> BootResult<()> {
     let ram_end = PhysAddr::from(C::PHYS_BASE.value() + arch::RAM_WINDOW_SIZE);
-    // SAFETY: 加载器提供的私有 RAM 区间表在启动期间有效且只读。
+    // SAFETY: The private RAM region table provided by the loader is valid
+    // during boot and read-only.
     for range in unsafe { info.private_ram() } {
-        // 启动对象和普通页均从 RAM 线性窗口覆盖的物理内存分配。
+        // Boot objects and regular pages are allocated from physical memory
+        // within the RAM linear window.
         let end = range.end.min(ram_end);
         if range.start < end {
             memblock.add_memory(&PhysRange { start: range.start, end })?;
         }
     }
-    // SAFETY: 加载器提供的共享 RAM 区间表在启动期间有效且只读。
+    // SAFETY: The shared RAM region table provided by the loader is valid
+    // and read-only during boot.
     for range in unsafe { info.shared_ram() } {
         memblock.add_share(range)?;
     }
-    // SAFETY: 加载器提供的设备区间表在启动期间有效且只读。
+    // SAFETY: The device interval table provided by the loader is valid during boot and read-only.
     for range in unsafe { info.devices() } {
         memblock.add_device(range)?;
     }
@@ -63,7 +68,7 @@ pub(crate) unsafe fn init_memblock<C: KernelConfig>(
     }
 
     if matches!(C::IRQCHIP, IrqchipConfig::GicV3(_)) {
-        // SAFETY: 启动配置已校验 ITS 尾表。
+        // SAFETY: Boot configuration has verified the ITS trailing table.
         let instances = unsafe { info.its() };
         let app_pages = layout::app_package_pages(app);
         let irqchip = arch::irqchip_mmio_ranges::<C>();
@@ -124,7 +129,8 @@ fn reserve_pages(memblock: &mut Memblock, start: u64, end: u64) -> Result<()> {
     memblock.reserve(&pages)
 }
 
-/// 等待加载器结束对启动块的访问，再回收启动块和内核初始化段。
+/// Wait for the loader to release access to the startup block, then free the startup block and
+/// kernel initialization segment.
 #[moa_sec_macros::init]
 pub(crate) fn reclaim_boot_memory(memblock: &mut Memblock, info: &BootInfo) -> BootResult<()> {
     let released = KernelBootStatus::RELEASED.value();

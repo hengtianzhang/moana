@@ -1,4 +1,4 @@
-//! 演示 `LDAPR` 的 `RCpc` 获取加载。
+//! Perform an `RCpc` acquire load with `LDAPR`.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -12,14 +12,15 @@ use qsupport::boot_info;
 fn main() {
     qruntime::print_in_cpu_order(|| {
         let cpu = qruntime::cpuid();
-        // SAFETY: 根任务入口接收内核交付的启动块。
+        // SAFETY: Root task entry receives the kernel-delivered boot block.
         if !unsafe { boot_info() }.has_hwcap(HwCap::Lrcpc) {
             qruntime::println!("CPU{cpu}: LRCPC is unavailable");
             return;
         }
 
         let word = AtomicU32::new(42);
-        // SAFETY: 本核已通告 LRCPC，word 是有效且自然对齐的原子字。
+        // SAFETY: This core has advertised LRCPC, word is valid and naturally
+        // aligned to an atomic word.
         let value = unsafe { load_rcpc(&word) };
         assert_eq!(value, 42);
         qruntime::println!("CPU{cpu}: LDAPR loaded {value}");
@@ -30,7 +31,8 @@ unsafe fn load_rcpc(word: &AtomicU32) -> u32 {
     core::cfg_select! {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             let value: u32;
-            // SAFETY: 调用者已核验 LRCPC，输入指针指向有效的原子字。
+            // SAFETY: Caller has verified LRCPC, and the input pointer
+            // points to a valid atomic word.
             unsafe {
                 core::arch::asm!(
                     ".arch_extension rcpc",

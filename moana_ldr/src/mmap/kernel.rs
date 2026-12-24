@@ -1,4 +1,5 @@
-//! 每核启动用的低地址私有 RAM 恒等映射与高地址内核入口映射。
+//! Per-core startup uses low-address private RAM with identity mapping and
+//! high-address kernel entry mapping.
 
 use core::mem::MaybeUninit;
 use core::{ptr, slice};
@@ -13,18 +14,22 @@ use moa_uapi::{PhysAddr, PhysRange};
 use super::descriptor::BOOT_MM_NORMALFLAGS;
 use super::pud::map_pud_blocks;
 
-// 入口窗口从 TTBR1 的最低虚拟地址开始，各级均从第零项连续填表。
+// The entry window starts at the lowest virtual address of TTBR1, with each level continuously
+// filling from the zeroth entry.
 const _: () = assert!(KERNEL_WINDOW_BASE.wrapping_neg() == PGD_SIZE * PT_ENTRIES as u64);
 
-/// 为一个 CPU 建立私有 RAM 的 `TTBR0`，使用 1 GiB 的 PUD 块。
+/// Set up a private RAM `TTBR0` for a CPU using a 1 GiB PUD block.
 ///
 /// # Safety
-/// `tables` 须按页对齐、可写、恒等映射且独占，页表尚未启用。
-/// 须预留一页 PGD 和每个命中槽的一页 PUD。RAM 须位于 48 位低地址空间内。
+///
+/// `tables` must be page-aligned, writable, identity-mapped, and exclusive. Page tables are not yet
+/// enabled. Reserve one PGD page and one PUD page per hit slot. RAM must be located within the
+/// 48-bit low address space.
 pub(crate) unsafe fn write_kernel_ttbr0(tables: PhysAddr, rams: &[PhysRange], extra: &[PhysRange]) {
     let pgd = tables.value();
     let mut next = pgd + PAGE_SIZE;
-    // SAFETY: 调用者预留了足够的独占页，清零 PGD 和每张新分配的 PUD。
+    // SAFETY: The caller reserved sufficient exclusive pages, zeroing out the PGD and
+    // each newly allocated PUD.
     unsafe {
         let clear = |page: u64| ptr::write_bytes(page as *mut u64, 0, PT_ENTRIES);
         clear(pgd);
@@ -33,7 +38,7 @@ pub(crate) unsafe fn write_kernel_ttbr0(tables: PhysAddr, rams: &[PhysRange], ex
     }
 }
 
-/// 连续入口映射所需的各级子表页数。
+/// Number of subtable pages required for consecutive entry mapping.
 pub(crate) struct Ttbr1Tables {
     pud: usize,
     pmd: usize,
@@ -51,17 +56,21 @@ impl Ttbr1Tables {
     }
 }
 
-/// 为一个 CPU 建立入口 `TTBR1` 页表。
-/// 从 [`KERNEL_WINDOW_BASE`] 连续映射 `mapped`，所有块均允许 `EL1` 读、写和执行。
-/// 物理起点按 32 MiB 对齐时，为每组完整的 16 个块设置 `CONT`。
+/// Establish entry `TTBR1` page table for a CPU.
+/// Map `mapped` continuously from [`KERNEL_WINDOW_BASE`], with all blocks permitting `EL1` read,
+/// write, and execute.
+/// When the physical start is aligned to 32 MiB, set `CONT` for each group of complete 16 blocks.
 /// # Safety
-/// `tables` 须按页对齐，能容纳 [`Ttbr1Tables::pages`] 给出的全部页表，
-/// 这些页须连续、独占、可写、恒等映射且未启用。
-/// `mapped` 须非空、按 2 MiB 对齐，并能完整映射到 48 位高地址空间。
+///
+/// The `tables` must be page-aligned and capable of holding all the page tables specified by
+/// [`Ttbr1Tables::pages`], which must be contiguous, exclusive, writable, identity-mapped, and not
+/// enabled. `mapped` must be non-empty, aligned to 2 MiB, and fully mapable to the
+/// 48-bit high address space.
 pub(crate) unsafe fn write_kernel_ttbr1(tables: PhysAddr, mapped: &PhysRange) {
     let counts = Ttbr1Tables::new(mapped);
     let entries = counts.pages() * PT_ENTRIES;
-    // SAFETY: 调用者已按相同的页数预留整段独占存储，各项在下面逐一初始化。
+    // SAFETY: The caller has already reserved the entire exclusive region in pages of the same
+    // size. Each component is initialized below.
     let tables =
         unsafe { slice::from_raw_parts_mut(tables.value() as *mut MaybeUninit<u64>, entries) };
     let (pgd, rest) = tables.split_at_mut(PT_ENTRIES);
@@ -122,7 +131,8 @@ mod tests {
         let table_pages = 1 + 2 + pmd_pages;
         let mut tables = std::vec![Page([u64::MAX; PT_ENTRIES]); table_pages + 1];
         let base = tables.as_mut_ptr() as u64;
-        // SAFETY: 全部表页对齐、连续且独占，末尾多留一页检查写入边界。
+        // SAFETY: All table pages are aligned, contiguous, and exclusive. Leave one extra page at
+        // the end to verify write boundaries.
         unsafe { write_kernel_ttbr1(PhysAddr::from(base), &mapped) };
 
         let link = |page: usize| (base + page as u64 * PAGE_SIZE) | DESC_TABLE;
@@ -159,7 +169,8 @@ mod tests {
 
         let mut tables = std::vec![Page([u64::MAX; PT_ENTRIES]); 5];
         let pgd = tables.as_mut_ptr() as u64;
-        // SAFETY: 前四页对齐、连续且独占，第五页用于检查写入边界。
+        // SAFETY: First four pages are aligned, contiguous, and exclusive. Page five is used for
+        // checking write boundaries.
         unsafe { write_kernel_ttbr0(PhysAddr::from(pgd), &rams, &[]) };
 
         for (slot, &entry) in tables[0].0.iter().enumerate() {

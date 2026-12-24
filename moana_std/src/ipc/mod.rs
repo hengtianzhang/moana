@@ -1,10 +1,12 @@
-//! IPC buffer 访问与消息传输。
+//! IPC buffer access and message transmission.
 //!
-//! 函数名中的数字表示寄存器消息字（MR）数量。
-//! [`call2_1`] 发送两个寄存器 MR，保留回复的 MR0，并返回 badge 和消息头。
-//! 接收时，消息头的 `nr_mrs` 记录实际交付的消息字总数，返回的 MR 只在该范围内有效。
-//! 发送长消息时传入四个寄存器 MR，并在已绑定的 [`IpcBuffer`] 中填好 MR4 起的消息字。
-//! 用 [`ipc_buffer`] 取得本线程的缓冲区指针，传输函数直接传递寄存器 MR。
+//! The numbers in each function name count message words passed in registers (MRs).
+//! [`call2_1`] sends two MRs and returns the badge, message header, and MR0 from the reply.
+//! On receipt, `nr_mrs` in the header gives the total number of words delivered. Only returned MRs
+//! within that range are valid.
+//! For long messages, pass four MRs in registers and write MR4 onward to the bound [`IpcBuffer`].
+//! Use [`ipc_buffer`] to obtain a pointer to this thread's buffer. The transfer functions pass the
+//! first MRs directly in registers.
 
 mod buffer;
 mod transfer;

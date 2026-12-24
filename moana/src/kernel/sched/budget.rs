@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 调度上下文的计时、绑定、预算耗尽与延期结算。
+//! Timing, binding, budget exhaustion, and deferred settlement of scheduling context.
 
 use core::ptr;
 
@@ -31,7 +31,8 @@ impl KernelState {
         }
     }
 
-    /// `now` 取自本核单调计数器，且不早于上次记账时刻。
+    /// `now` is derived from this core's monotonic counter and is not earlier than the last
+    /// accounting timestamp.
     #[inline(always)]
     pub(crate) unsafe fn account<C: KernelConfig>(&mut self, current: *mut Tcb, now: Tick) -> bool {
         let elapsed = now - self.sched.accounted_at;
@@ -39,7 +40,8 @@ impl KernelState {
         if current.is_null() || elapsed == Tick::ZERO {
             return false;
         }
-        // SAFETY: 入口已保存当前线程现场，SC 和线程仅由本核访问。
+        // SAFETY: Entry saves the current thread context, SC, and the thread is
+        // accessible only by this core.
         unsafe {
             let sc = (*current).sc;
             if !sc.is_null() && (*sc).charge(elapsed) {
@@ -57,7 +59,8 @@ impl KernelState {
         sc: *mut SchedContext,
         now: Tick,
     ) {
-        // SAFETY: 记账入口保活当前线程和 SC，并已结算本次用量。
+        // SAFETY: The accounting entry point keeps the current thread and SC alive and has charged
+        // the current usage.
         unsafe {
             self.sched.reschedule = true;
             let deadline = (*sc).refills.front().ready;
@@ -76,7 +79,7 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn yield_budget(&mut self, thread: *mut Tcb) {
-        // SAFETY: syscall 已完成时间结算，当前线程持有的 SC 已配置。
+        // SAFETY: Syscall timing completion, current thread's SC is configured.
         unsafe {
             let sc = (*thread).sc;
             if !sc.is_null() {
@@ -86,7 +89,8 @@ impl KernelState {
                     && !(*thread).queued
                     && self.sched.ready.is_empty(self.sched.domains.current)
                 {
-                    // 本核没有其他就绪线程，轮转后当前 SC 已取得完整的新时间片。
+                    // This core has no other ready threads. After round-robin, the current SC has
+                    // acquired a complete new time slice.
                     return;
                 }
                 self.refresh_sc(thread, sc);
@@ -101,7 +105,8 @@ impl KernelState {
         sc: *mut SchedContext,
         thread: *mut Tcb,
     ) {
-        // SAFETY: 双方已验证无冲突，不改变显式挂起或 IPC 等待状态。
+        // SAFETY: Both sides have verified no conflicts. No changes to explicit
+        // suspension or IPC waiting states.
         unsafe {
             (*sc).owner = thread;
             (*thread).sc = sc;
@@ -113,7 +118,7 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn unbind_sc_thread(&mut self, sc: *mut SchedContext) {
-        // SAFETY: 删除队列节点在清除 SC 指针之前完成。
+        // SAFETY: The queue node deletion is completed before the SC pointer is cleared.
         unsafe {
             let thread = (*sc).owner;
             if !thread.is_null() {
@@ -125,27 +130,29 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn refresh_sc(&mut self, current: *mut Tcb, sc: *mut SchedContext) {
-        // SAFETY: SC 及其 owner 属于同一内核，链接稳定。
+        // SAFETY: SC and its owner belong to the same kernel, with stable linking.
         unsafe {
             let thread = (*sc).owner;
-            // 未配置的 SC 没有可排队的预算。
+            // Unconfigured SC has no queued budget.
             if !thread.is_null() && (*sc).refills.is_configured() {
                 self.refresh_sc_owner(current, thread, (*sc).refills.front().ready);
             }
         }
     }
 
-    /// 按已配置的环首截止点更新 SC 持有者的队列位置。
+    /// Update the queue position of the SC holder based on the configured ring-head cutoff point.
     ///
     /// # Safety
-    /// thread 须为有效的 SC 持有者。截止点须取自当前补充环。
+    ///
+    /// The thread must hold a valid SC. Use the current refill ring to determine the deadline.
     pub(crate) unsafe fn refresh_sc_owner(
         &mut self,
         current: *mut Tcb,
         thread: *mut Tcb,
         deadline: Tick,
     ) {
-        // SAFETY: 调用方保证线程、SC 和队列由本核独占。
+        // SAFETY: The caller guarantees that the thread, SC, and queue are
+        // exclusively owned by this core.
         unsafe {
             if (*thread).state != ThreadState::Runnable {
                 self.dequeue_scheduled(thread);
@@ -163,7 +170,8 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn consumed_ns<C: KernelConfig>(sc: *mut SchedContext) -> TimeNs {
-        // SAFETY: SC 有效并由本核独占；分段读取保留超出返回值的计数。
+        // SAFETY: SC is valid and exclusively owned by this core. Segment reads retain a count
+        // exceeding the return value.
         unsafe {
             let ticks = (*sc).consumed.min(const { Self::max_reply_ticks::<C>() });
             (*sc).consumed -= ticks;
@@ -173,7 +181,7 @@ impl KernelState {
 
     #[inline]
     pub(crate) unsafe fn cancel_yield(thread: *mut Tcb) {
-        // SAFETY: 延期读取的两端在拆除引用前均有效。
+        // SAFETY: Delayed reads at both ends remain valid until the reference is dereferenced.
         unsafe {
             let sc = (*thread).yield_to;
             if sc.is_null() {
@@ -186,7 +194,8 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn complete_yield<C: KernelConfig>(thread: *mut Tcb) {
-        // SAFETY: 读取用量后先写回复，再移除延期引用。
+        // SAFETY: After reading the usage, write the response first, then
+        // remove the deferred reference.
         unsafe {
             let sc = (*thread).yield_to;
             if sc.is_null() {
@@ -203,7 +212,7 @@ impl KernelState {
     }
 
     pub(crate) unsafe fn forget_sc<C: KernelConfig>(&mut self, sc: *mut SchedContext) {
-        // SAFETY: 对象销毁前清除释放队列及所有延期引用。
+        // SAFETY: Clear the release queue and all deferred references before object destruction.
         unsafe {
             self.unbind_sc_thread(sc);
             if !(*sc).notification.is_null() {
@@ -238,7 +247,8 @@ mod tests {
 
         let narrow = u64::MAX / 1_000_000_000;
         let maximum = u64::MAX / 16;
-        // SAFETY: 本测试独占 SC 和其存储，连续两次读取同一累计值。
+        // SAFETY: This test exclusively accesses the SC and its storage, performing two consecutive
+        // reads of the same cumulative value.
         unsafe {
             let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
             for ticks in [narrow, narrow + 1, maximum, maximum + 3] {
@@ -259,7 +269,7 @@ mod tests {
     #[test]
     fn high_frequency_consumption_can_be_read_in_one_reply() {
         let mut refills = [Refill::EMPTY; 2];
-        // SAFETY: 本测试独占 SC 和它的补充环。
+        // SAFETY: This test has exclusive access to the SC and its refill ring.
         unsafe {
             let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
             sc.consumed = Tick::MAX;
@@ -276,7 +286,8 @@ mod tests {
         let mut thread = Tcb::new();
         let mut refills = [Refill::EMPTY; 2];
         let mut kernel = KernelState::test_storage();
-        // SAFETY: SC 数组和线程保持地址稳定，所有入口时间单调。
+        // SAFETY: SC array and thread maintain address stability, with all entry times
+        // monotonically increasing.
         unsafe {
             let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
             sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::from(100), 2, false, false);
@@ -309,7 +320,8 @@ mod tests {
         let mut reply = Reply::new();
         let mut refills = [Refill::EMPTY; 2];
         let mut kernel = KernelState::test_storage();
-        // SAFETY: 构造一条有效的 SC 绑定和延期读取链，删除发生在对象销毁之前。
+        // SAFETY: Construct a valid SC binding and deferred read chain, removing any occurrences
+        // that happen after object destruction.
         unsafe {
             let mut sc = SchedContext::new(refills.as_mut_ptr(), 2);
             sc.refills.configure(Tick::ZERO, Tick::from(10), Tick::from(100), 2, false, false);

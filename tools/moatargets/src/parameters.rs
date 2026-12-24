@@ -1,4 +1,4 @@
-//! 平台级参数目录与取值规则。
+//! Platform parameters and validation rules.
 
 use moa_boot::PsciConduit;
 use moa_sizes::Sizes;
@@ -7,19 +7,19 @@ use moa_uapi::PhysAddr;
 use crate::catalog::catalog;
 use crate::{Capability, ConfigError, Scope};
 
-/// 页表描述符模式。
+/// Page table descriptor mode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TranslationMode {
-    /// 普通描述符，`PA` 不超过 48 位。
+    /// Standard descriptors for physical addresses up to 48 bits.
     Standard,
-    /// 64 `KiB` 页下的 52 位 `PA`。
+    /// 52-bit physical addresses with 64 KiB pages.
     Lpa,
-    /// 4/16 `KiB` 页下的扩展描述符。
+    /// Extended descriptors for 4 or 16 KiB pages.
     Lpa2,
 }
 
 impl TranslationMode {
-    /// 参数目录中的取值文本。
+    /// Name used in the parameter catalog.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Standard => "standard",
@@ -29,24 +29,26 @@ impl TranslationMode {
     }
 }
 
-/// 部署目标中所有核心组共用的平台参数。
+/// Platform parameters shared by all core groups in the deployment target.
 #[derive(Clone, Copy, Debug)]
 pub struct TargetParameters {
-    /// RAM 和 MMIO 窗口共用的板级物理基址。
+    /// Shared board-level physical base for RAM and MMIO windows.
     pub phys_base: PhysAddr,
-    /// `TTBR0`/`TTBR1` 虚拟地址位宽。
+    /// `TTBR0`/`TTBR1` virtual address width.
     pub va_bits: u8,
-    /// 基础页字节数。
+    /// Number of bytes per base page.
     pub page_size: u64,
-    /// 页表模式。
+    /// Page table mode.
     pub translation_mode: TranslationMode,
-    /// 系统计数器频率，`Hz`。
+    /// System counter frequency in Hz.
     pub counter_frequency_hz: u32,
-    /// `PSCI` 调用通道。
+    /// PSCI conduit.
     pub psci_conduit: PsciConduit,
-    /// 目标支持的 `DMA` 路径所需的额外缓存隔离对齐，单位为字节。
+    /// Additional cache isolation alignment required for DMA paths
+    /// supported by the target, in bytes.
     ///
-    /// 无需额外隔离对齐时取 `None`；否则用 `Some` 声明覆盖所有路径的统一值。
+    /// Return `None` when no additional isolation alignment is required. Otherwise, use `Some` to
+    /// declare a uniform value covering all paths.
     pub dma_cache_alignment_bytes: Option<u32>,
 }
 
@@ -65,26 +67,27 @@ impl TargetParameters {
     }
 }
 
-/// 核心组参数，同一核心组内的核心共用；使用前仍须逐核核验。
+/// Core group parameters, shared among cores within the same group. Individual per-core validation
+/// is still required prior to usage.
 #[derive(Clone, Copy, Debug)]
 pub struct CoreParameters {
-    /// `ASID` 的配置位宽，可小于硬件上限。
+    /// The width of `ASID` configuration can be less than the hardware maximum.
     pub asid_bits: u8,
-    /// 输出物理地址位宽。
+    /// Output the width of physical address bits.
     pub pa_bits: u8,
-    /// 非流式 `SVE` 向量长度，`bit`。
+    /// Non-pipelined `SVE` vector length, `bit`.
     pub sve_vl_bits: Option<u32>,
-    /// `SME` 流式向量长度，`bit`。
+    /// `SME`: stream vector length, `bit`.
     pub sme_svl_bits: Option<u32>,
-    /// `CTR_EL0.IminLine` 表示的最小指令缓存行字节数。
+    /// The minimum instruction cache line size in bytes specified by `CTR_EL0.IminLine`.
     pub icache_line_bytes: u32,
-    /// `CTR_EL0.DminLine` 表示的最小数据缓存行字节数。
+    /// `CTR_EL0.DminLine` indicates the minimum data cache line size in bytes.
     pub dcache_line_bytes: u32,
-    /// L1 指令缓存采用物理索引和物理标记。
+    /// L1 instruction cache uses physical indexing and physical tagging.
     pub icache_pipt: bool,
-    /// `I`-`cache` 维护步长，`byte`。
+    /// Instruction cache maintenance stride in bytes.
     pub icache_maintenance_step_bytes: u32,
-    /// `D`-`cache` 维护步长，`byte`。
+    /// Data cache maintenance stride in bytes.
     pub dcache_maintenance_step_bytes: u32,
 }
 
@@ -100,60 +103,67 @@ impl CoreParameters {
     }
 }
 
-/// 参数校验使用的值。目标配置通过具体类型声明各项参数。
+/// Values used for parameter validation. The target configuration declares each
+/// parameter through specific types.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ParameterValue {
-    /// 非负整数。
+    /// Non-negative integers.
     Number(u64),
-    /// 枚举值。
+    /// Enumeration values.
     Text(&'static str),
 }
 
-/// 参数的单值约束；地址翻译等联合约束另行校验。
+/// Single-value constraint on parameters. Joint constraints on address translation
+/// are validated separately.
 #[derive(Clone, Copy, Debug)]
 pub struct ParameterRule {
-    /// 参数名。
+    /// Parameter name.
     pub name: &'static str,
-    /// 使用该参数的作用侧。
+    /// Use this parameter for the action side.
     pub scopes: &'static [Scope],
-    /// 使用该参数要求的能力。
+    /// Requires the capability mandated by this parameter.
     pub requires: &'static [Capability],
-    /// 非空时，只允许这些值。
+    /// When non-empty, only these values are allowed.
     pub allowed: &'static [ParameterValue],
-    /// 数值下界。
+    /// Lower bound of the value.
     pub min: u64,
-    /// 数值上界。
+    /// Numerical upper bound.
     pub max: u64,
-    /// 数值步长。
+    /// Numerical step size.
     pub multiple: u64,
-    /// 是否必须为二次幂。
+    /// Must be a power of two.
     pub power_of_two: bool,
 }
 
-/// `translation-mode` 的全部取值，文本与 [`TranslationMode::as_str`] 一致。
+/// All possible values of `translation-mode`, matching exactly with [`TranslationMode::as_str`].
 const TRANSLATION_MODES: &[ParameterValue] = &[
     ParameterValue::Text(TranslationMode::Standard.as_str()),
     ParameterValue::Text(TranslationMode::Lpa.as_str()),
     ParameterValue::Text(TranslationMode::Lpa2.as_str()),
 ];
 
-/// `psci-conduit` 的全部取值，文本与 [`PsciConduit::as_str`] 一致。
+/// All possible values of `psci-conduit`, matching text exactly as defined in
+/// [`PsciConduit::as_str`].
 const PSCI_CONDUITS: &[ParameterValue] = &[
     ParameterValue::Text(PsciConduit::Smc.as_str()),
     ParameterValue::Text(PsciConduit::Hvc.as_str()),
 ];
 
 catalog! {
-    /// 平台级参数目录。
+    /// Platform parameter catalog.
     pub enum Parameter;
 
-    /// 条目的取值规则。
+    /// Item value assignment rules.
     fn rule -> ParameterRule;
 
-    /// 固定非流式 `SVE` 向量长度，单位 `bit`，无默认值。`ZCR_EL1.LEN` = `value` / 128 - 1；
-    /// 逐核检查实际有效长度，范围内的值不保证每个 `CPU` 都支持。令 `B`=`value`/8，
-    /// `Z`/`P`/`FFR` 的寄存器数据为 32*`B` + 17*(`B`/8) 字节；另计 `FPCR`/`FPSR`、控制状态和对齐。
-    /// 与 `SME` 的 `SVL` 独立，不自动生成编译器固定向量宽度参数。
+    /// Non-streaming SVE vector length in bits. No default applies.
+    ///
+    /// Set `ZCR_EL1.LEN` to `value / 128 - 1` and check the effective length on each CPU. For
+    /// `B = value / 8`, saving Z, P and FFR takes `32 * B + 17 * (B / 8)` bytes. Budget separately
+    /// for FPCR, FPSR, control state and alignment.
+    ///
+    /// This setting is independent of SME streaming length and does not fix
+    /// the compiler's vector width.
 SveVlBits => ParameterRule {
                 name: "sve-vl-bits",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -164,11 +174,15 @@ SveVlBits => ParameterRule {
                 multiple: 128,
                 power_of_two: false,
             },
-    /// 固定 `SME` 流式向量长度，单位 `bit`，无默认值。`SMCR_EL1.LEN` = `value` / 128 - 1；
-    /// 逐核确认该长度实际支持，不只比较最大值。`ZA` 数据为 (`value`/8)^2 字节：
-    /// 256 `bit` 时为 1024 字节，2048 `bit` 时为 65536 字节；这不是完整任务上下文大小。
-    /// 流式 `Z`/`P`、适用的 `FFR`、`FPCR`/`FPSR`、`SVCR`、`TPIDR2`、`FPMR`、
-    /// `ZT0` 及对齐按所选能力另计。`SVL` 不要求等于 `SVE` 的 `VL`，也不自动启用非流式 `SVE`。
+    /// SME streaming vector length in bits. No default applies.
+    ///
+    /// Set `SMCR_EL1.LEN` to `value / 128 - 1`. Check the exact length on every CPU. The maximum
+    /// alone is insufficient. ZA occupies `(value / 8)^2` bytes, for example 1 KiB at 256 bits or
+    /// 64 KiB at 2048 bits.
+    ///
+    /// Allow for alignment, streaming Z and P registers and, where applicable, FFR, FPCR, FPSR,
+    /// SVCR, TPIDR2, FPMR and ZT0. This length may differ from the non-streaming SVE length.
+    /// Selecting it does not enable SVE.
 SmeSvlBits => ParameterRule {
                 name: "sme-svl-bits",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -185,11 +199,15 @@ SmeSvlBits => ParameterRule {
                 multiple: 1,
                 power_of_two: false,
             },
-    /// 内核使用的 `ASID` 有效位宽，可小于硬件最大值；
-    /// 逐核核验 `ID_AA64MMFR0_EL1.ASIDBits` 及 `TCR.AS`/`A1`。
-    // ASID 分配器、TTBR 编码和 TLBI 操作数共用该常量，代数与索引分开；回卷/复用前完成跨核失效，
-    // 覆盖离线 CPU 再上线。
-    // 较小位宽减少分配表空间，但增加回卷及同步频率；分配表在初始化时建立，切换路径不扩容。
+    /// ASID width used by the kernel. It may be smaller than the hardware maximum. Check
+    /// `ID_AA64MMFR0_EL1.ASIDBits` and the AS and A1 fields of TCR on each core.
+    ///
+    /// Use the same width for allocation, TTBR encoding and TLBI operands. Keep the generation
+    /// separate from the index. Before rollover or reuse, account for invalidation on all affected
+    /// cores, including cores that come back online.
+    ///
+    /// A smaller width reduces table space but increases rollover and synchronization frequency.
+    /// Allocate the table at startup so context switches never grow it.
 AsidBits => ParameterRule {
                 name: "asid-bits",
                 scopes: &[Scope::Kernel],
@@ -200,10 +218,12 @@ AsidBits => ParameterRule {
                 multiple: 1,
                 power_of_two: false,
             },
-    /// 本目录覆盖模式的输出物理地址位宽，按 `PARange` 核验，并与 `page`-`size`、
-    /// `translation`-`mode` 和 `TCR.IPS` 联合检查。
-    // 内存、页表及设备映射必须落在可表达范围内，地址计算和对齐向上取整须检查溢出；
-    // 较强硬件可采用已验证的较小模式。 该参数属于内核地址翻译，不作为普通用户可修改的 ABI。
+    /// This directory validates the output physical address bit width according to `PARange`, and
+    /// jointly checks it with `page-size`, `translation-mode`, and `TCR.IPS`.
+    // Memory, page table, and device mappings must reside within expressible ranges. Address
+    // calculations and ceiling alignment must check for overflow. Hardware with stronger
+    // capabilities may use a verified smaller mode. This parameter belongs to kernel address
+    // translation and is not part of the ordinary user-modifiable ABI.
 PaBits => ParameterRule {
                 name: "pa-bits",
                 scopes: &[Scope::Kernel],
@@ -222,11 +242,14 @@ PaBits => ParameterRule {
                 multiple: 1,
                 power_of_two: false,
             },
-    /// 固定虚拟地址位宽，本版约定 `TTBR0`/`TTBR1` 使用相同位宽；范围仅供初筛，合法 `TxSZ`、
-    /// 起始层级和扩展要求须联合校验；Moana 构建计划固定使用 48 位 VA。
-    // 52 位 VA 要求 features.va52；64 KiB 粒度核验 LVA，4 KiB/16 KiB 粒度结合 LPA2。
-    // 较强硬件可使用较小的已验证布局。 用户指针仍遵守目标 ABI 的类型宽度，
-    // 不能把本参数当作 Rust 指针位宽，也不能任意把高位当标签。
+    /// Fixed virtual address bit width. In this version, `TTBR0`/`TTBR1` use the same bit width.
+    /// The range is for initial screening only, and valid `TxSZ`, starting level, and extension
+    /// requirements must be jointly validated. The Moana build plan uses a fixed 48-bit VA.
+    // 52-bit VA requires features.va52; 64 KiB-granularity LVA validation, with 4 KiB/16
+    // KiB-granularity combined with LPA2.
+    // A strong hardware can use a smaller, verified layout. User pointers still adhere to the type
+    // width defined by the target ABI, and this parameter should not be treated as a Rust pointer
+    // bit width, nor can the high bits be arbitrarily interpreted as tags.
 VaBits => ParameterRule {
                 name: "va-bits",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -237,10 +260,13 @@ VaBits => ParameterRule {
                 multiple: 1,
                 power_of_two: false,
             },
-    /// `Stage`-1 基础页粒度，单位字节，不等同于块映射大小；核验对应 `TGran` 和页表实现。
-    // 内核页表、分配器、直接映射、用户内存接口及 ELF 链接/装载布局使用同一值；较大粒度会改变碎片、
-    // 页表占用和失效粒度。
-    // 最终 ELF 的装载段地址、对齐与所选布局须相容，修改常量不会重写已有机器码。
+    /// `Stage`-1 base page granularity, in bytes, not equivalent to block mapping size. Verify
+    /// against `TGran` and page table implementation.
+    // The kernel page table, allocator, direct mapping, user memory interface, and ELF
+    // linking/loading layout use the same value. Larger granules affect fragmentation, page table
+    // occupancy, and fault granularity.
+    // The final ELF load segment address, alignment, and selected layout must be compatible.
+    // Modifying constants will not rewrite existing machine code.
 PageSize => ParameterRule {
                 name: "page-size",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -255,12 +281,15 @@ PageSize => ParameterRule {
                 multiple: 1,
                 power_of_two: false,
             },
-    /// `standard`：常规 64 位页表描述符，`PA` 不超过 48 位。
-    // lpa：64 KiB 粒度下的 LPA 地址编码，可使用 52 位 PA；不自动允许 52 位 VA，后者仍需 LVA 能力。
-    // lpa2：4 KiB/16 KiB 粒度下的 LPA2 编码，要求已选择 features.lpa2，
-    // 并按 TCR.DS 语义处理描述符与共享性。 模式是页表格式，不是 target-feature；pa-bits、
-    // va-bits 和 page-size 必须通过联合校验，不能只检查各自取值范围。
-    // 使用 52 位 VA 还须选择 features.va52。声明候选模式不表示当前内核已实现对应页表。
+    /// `standard`: standard 64-bit page table entry, with `PA` not exceeding 48 bits.
+    // LPA: Address encoding for LPA with 64 KiB granularity, supporting 52-bit physical addresses.
+    // Does not automatically permit 52-bit virtual addresses, which still require LVA capability.
+    // LPA2: LPA2 encoding with 4 KiB or 16 KiB granularity, requires features.lpa2 to be enabled,
+    // and descriptor and shareability are interpreted according to TCR.DS semantics. Mode is page
+    // table format, not a target feature. Pa-bits, va-bits, and page-size must be validated via
+    // union checks, not individually within their respective ranges.
+    // Using a 52-bit VA also requires selecting features.va52. Declaring a candidate mode does not
+    // indicate that the current kernel implements the corresponding page table.
 TranslationMode => ParameterRule {
                 name: "translation-mode",
                 scopes: &[Scope::Kernel],
@@ -271,19 +300,19 @@ TranslationMode => ParameterRule {
                 multiple: 1,
                 power_of_two: false,
             },
-    /// 指令缓存最小行字节数。
+    /// Minimum instruction cache line size in bytes.
 IcacheLineBytes => ParameterRule {
                 name: "icache-line-bytes",
                 scopes: &[Scope::Kernel],
                 ..Parameter::IcacheMaintenanceStepBytes.rule()
             },
-    /// 数据缓存最小行字节数。
+    /// Minimum data cache line size in bytes.
 DcacheLineBytes => ParameterRule {
                 name: "dcache-line-bytes",
                 scopes: &[Scope::Kernel],
                 ..Parameter::DcacheMaintenanceStepBytes.rule()
             },
-    /// L1 指令缓存是否采用 PIPT。
+    /// Does the L1 instruction cache use PIPT?
 IcachePipt => ParameterRule {
                 name: "icache-pipt",
                 scopes: &[Scope::Kernel],
@@ -294,9 +323,9 @@ IcachePipt => ParameterRule {
                 multiple: 1,
                 power_of_two: false,
             },
-    /// 按 `VA` 维护 `I`-`cache` 的固定步长。
-    /// 不得大于任一可执行该维护路径的 `CPU` 的有效 `IminLine` 字节数；较小步长会重复维护，
-    /// 不能据此推断缓冲区对齐。
+    /// Maintain instruction cache with fixed stride according to `VA`. The stride must not exceed
+    /// the effective `IminLine` in bytes on any CPU that can run this code. A smaller stride
+    /// repeats maintenance and gives no information about buffer alignment.
 IcacheMaintenanceStepBytes => ParameterRule {
                 name: "icache-maintenance-step-bytes",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -307,9 +336,9 @@ IcacheMaintenanceStepBytes => ParameterRule {
                 multiple: 1,
                 power_of_two: true,
             },
-    /// 按 `VA` 维护 `D`-`cache` 的固定步长。
-    /// 不得大于任一可执行该维护路径的 `CPU` 的有效 `DminLine` 字节数；
-    /// 范围和二次幂检查不替代逐核核验。
+    /// Maintain the data cache with fixed stride according to `VA`. The stride must not exceed the
+    /// effective `DminLine` in bytes on any CPU that can run this code. Check every core in
+    /// addition to checking the range and power-of-two constraint.
 DcacheMaintenanceStepBytes => ParameterRule {
                 name: "dcache-maintenance-step-bytes",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -320,13 +349,15 @@ DcacheMaintenanceStepBytes => ParameterRule {
                 multiple: 1,
                 power_of_two: true,
             },
-    /// 非一致 `DMA` 缓冲区的对齐及分配粒度，用于隔离无关脏数据，
-    /// 须覆盖整个设备路径上的缓存行及写回粒度。
-    // 按受支持的设备路径、互连及勘误确定隔离粒度；需要时必须声明覆盖全部路径的统一值。
-    // 无需额外隔离对齐时取 None。CTR_EL0.CWG 为零表示未提供信息，
-    // 须结合缓存拓扑和平台资料确定安全值，不能以最小扫描步长代替。
-    // 软件防伪共享对齐另按布局评估；增加 DMA 对齐会增加内存占用，
-    // 但不足的对齐可能在 invalidate 时丢弃无关数据。
+    /// Alignment and allocation granularity for non-coherent DMA buffers. Isolate unrelated dirty
+    /// data by covering cache lines and writeback granules along the entire device path.
+    // Determine isolation granularity from the supported device paths, interconnects, and errata.
+    // If necessary, declare a single value that covers all paths. Use None when no additional
+    // isolation alignment is needed. A zero CTR_EL0.CWG supplies no information. Use the cache
+    // topology and platform documentation to determine a safe value. The minimum scan stride is
+    // insufficient. Evaluate alignment against false sharing separately for each software layout.
+    // Greater DMA alignment costs memory. Insufficient alignment risks discarding unrelated data
+    // during invalidation.
 DmaCacheAlignmentBytes => ParameterRule {
                 name: "dma-cache-alignment-bytes",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -337,14 +368,17 @@ DmaCacheAlignmentBytes => ParameterRule {
                 multiple: 1,
                 power_of_two: true,
             },
-    /// 固定系统计数器频率，单位 `Hz`，须非零并与 `CNTFRQ_EL0` 有效 32 位值及固件实际计时基准一致；
-    /// 它不是 `CPU` 主频，也不随 `CPU` `DVFS` 自动变化。
-    // 频率一致不代表计数值同步，还须核验跨核计数器、虚拟偏移及低功耗连续性；
-    // AArch64 定时器频率覆盖属性为 clock-frequency。 预计算 tick/时间转换，明确取整、
-    // 回卷和中间乘法溢出；deadline 取整不能提前触发要求的最早到期时间。
-    // 用户直读 CNTVCT 的接口使用同一频率、偏移和勘误规避；
-    // 只用内核时间服务的程序无需再次维护原始频率转换。
-    // 不能根据不同 CPU 的读值悄悄改变固定基准，也不能用平台级常量掩盖错误的固件计时声明。
+    /// Fixed system counter frequency in `Hz`. It must be nonzero and match both the effective
+    /// 32-bit value of `CNTFRQ_EL0` and the actual firmware time base. It is independent of the CPU
+    /// clock rate and does not automatically track `DVFS`.
+    // Even at the same frequency, counters may be out of sync. Check cross-core synchronization,
+    // virtual offsets, and continuity in low-power states. The `AArch64` timer frequency override
+    // property is clock-frequency. Precompute tick conversions and handle rounding, wraparound, and
+    // intermediate multiplication overflow. Rounding must never cause a deadline to fire before the
+    // earliest allowed time. Direct user access to CNTVCT must use the same frequency, offsets, and
+    // errata workarounds. Programs using only kernel time services need no separate raw counter
+    // conversion. Never silently change the fixed time base based on readings from different CPUs
+    // or use a platform constant to hide an incorrect firmware frequency declaration.
 CounterFrequencyHz => ParameterRule {
                 name: "counter-frequency-hz",
                 scopes: &[Scope::Kernel, Scope::User],
@@ -355,14 +389,19 @@ CounterFrequencyHz => ParameterRule {
                 multiple: 1,
                 power_of_two: false,
             },
-    /// `PSCI` 调用通道，由固件/设备树约定确定并核验；不通过试探另一种指令回退，
-    /// `EL1` 使用 `HVC` 要求上层提供服务。
-    // 实际使用 PSCI 的最终工程须将本参数设为必填；采用其他启动协议的平台级工程无需填写。
-    // 本目录以 PSCI 0.2 及以上标准接口为基础，确认通道后核验 PSCI_VERSION；
-    // PSCI_FEATURES 从 1.0 起提供。 CPU_ON/OFF、SYSTEM_RESET/OFF、低功耗服务按使用情况分别检查，
-    // 版本号不代替服务能力，也不证明 SMCCC 缓解服务可用。 CPU_ON 成功只表示请求已接受，
-    // 上线握手须有等待上界与失败处理；核对入口地址、亲和性、返回码及电源切换所需的缓存/状态恢复。
-    // 固件调用耗时须纳入启动/电源操作预算，不能视为普通常量读取。
+    /// Determine the PSCI conduit from the firmware or device tree and verify it. Never probe the
+    /// other instruction as a fallback. Using `HVC` from EL1 requires a higher exception level to
+    /// provide the service.
+    // Projects that use PSCI must require this parameter. Platforms using another boot protocol can
+    // omit it.
+    // This catalog assumes PSCI 0.2 or later. Verify PSCI_VERSION after confirming the conduit.
+    // PSCI_FEATURES is available from 1.0. Check CPU_ON/OFF, SYSTEM_RESET/OFF, and low-power
+    // services individually as needed. The version guarantees neither service availability nor
+    // SMCCC mitigation support. Success from CPU_ON means only that firmware accepted the request.
+    // Bound the wait for the online handshake and handle failures. Check the entry address,
+    // affinity, return codes, and any cache or state restoration required after power transitions.
+    // Include firmware call latency in boot and power operation budgets. Do not assume that a
+    // firmware call costs as little as a constant read.
 PsciConduit => ParameterRule {
                 name: "psci-conduit",
                 scopes: &[Scope::Kernel],
@@ -376,9 +415,10 @@ PsciConduit => ParameterRule {
 }
 
 impl Parameter {
-    /// 参数校验和宿主显示使用的统一视图；消费者仍可直接读取有类型的字段。
+    /// Parameter validation and host display using a unified view. Consumers can still directly
+    /// read typed fields.
     ///
-    /// 平台参数取自 `platform`，核心组参数取自 `core`。
+    /// Platform parameters are from `platform`, core group parameters are from `core`.
     pub fn value(self, platform: TargetParameters, core: CoreParameters) -> Option<ParameterValue> {
         let number = match self {
             Parameter::AsidBits => u64::from(core.asid_bits),

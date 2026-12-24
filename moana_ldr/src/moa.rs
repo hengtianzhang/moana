@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 加载器和用户态共用的 `moa_*` 基础库。
+//! Shared `moa_*` libraries.
 
 pub use moa_align as align;
 pub use moa_barrier as barrier;

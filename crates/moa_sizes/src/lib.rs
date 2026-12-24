@@ -1,15 +1,16 @@
-//! 原生整数的 2 的幂大小关联常量。
+//! Constants for the size of native integer powers of 2.
 //!
-//! 导入 [`Sizes`] 后，通过 `u64::SZ_4K`、`usize::SZ_1M` 等路径取得指定类型的大小。
-//! 泛型代码使用 `T: Sizes` 和 `T::SZ_4K`。
-//! 常量从 `SZ_1` 到 `SZ_128T`，K、M、G、T 分别表示 2^10、2^20、2^30、2^40。
+//! After importing [`Sizes`], obtain the size of a specified type via paths such as `u64::SZ_4K`,
+//! `usize::SZ_1M`, etc.
+//! Generic code uses `T: Sizes` and `T::SZ_4K`.
+//! Constants range from `SZ_1` to `SZ_128T`. K, M, G and T denote 2^10, 2^20, 2^30 and 2^40.
 //!
-//! 对齐原语见 `moa_align`。
+//! Alignment primitives see `moa_align`.
 
 #![no_std]
 
 mod sealed {
-    /// 将大小常量的实现限制在原生整数类型上。
+    /// Limit the implementation of size constants to native integer types.
     pub trait Sealed {}
 }
 
@@ -30,11 +31,12 @@ macro_rules! sizes {
         $(sizes!(@impl $ty; $constants);)+
     };
     ($($(#[$meta:meta])* $name:ident = $shift:literal;)+) => {
-        /// 原生整数类型的二进制大小常量。
+        /// Binary size constants for native integer types.
         ///
-        /// 支持全部有符号和无符号原生整数，外部不能实现该 trait。
-        /// 每个常量的类型均为 `Self`；取值超出该类型的正数范围时在编译期报错。
-        /// 例如 `u8::SZ_128` 合法，而 `u8::SZ_256` 和 `i8::SZ_128` 均无法表示。
+        /// Supports all signed and unsigned native integer types. External implementations of this
+        /// trait are not allowed. Each constant's type is `Self`. A compile-time error occurs if
+        /// the value exceeds the positive range of the type. For example, `u8::SZ_128` is valid,
+        /// while `u8::SZ_256` and `i8::SZ_128` are not representable.
         pub trait Sizes: sealed::Sealed {
             $(
                 $(#[$meta])*

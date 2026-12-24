@@ -1,4 +1,5 @@
-//! `SeqCount` 公开接口：经 `from_atomic` 访问 ABI 原子字段时与自有计数遵循同一协议。
+//! `SeqCount` public interface: when accessing ABI atomic fields via `from_atomic`, it follows the
+//! same protocol as its own counter.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 

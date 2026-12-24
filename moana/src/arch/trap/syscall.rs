@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! SVC 入口、IPC 快速交接和系统调用回退。
+//! SVC entry, IPC fast handoff, and system call fallback.
 
 use moa_uapi::{AnyObject, Cap, MessageInfo, Reply, Syscall, Waitable};
 
@@ -13,7 +13,7 @@ use crate::syscall::{IpcHandoff, IpcPath};
 
 #[moa_sec_macros::trap]
 pub(super) extern "C" fn handle_call<C: KernelConfig>(cap: Cap<AnyObject>, info: MessageInfo) -> ! {
-    // SAFETY: SVC 入口已保存用户现场，当前核独占内核状态。
+    // SAFETY: SVC entry has saved user context. The current core holds exclusive kernel state.
     unsafe {
         let mut kernel = KERNEL.fake_lock();
         let current = Tcb::current();
@@ -24,7 +24,7 @@ pub(super) extern "C" fn handle_call<C: KernelConfig>(cap: Cap<AnyObject>, info:
 
 #[moa_sec_macros::trap]
 pub(super) extern "C" fn handle_send<C: KernelConfig>(cap: Cap<AnyObject>) -> ! {
-    // SAFETY: SVC 入口已保存用户现场，当前核独占内核状态。
+    // SAFETY: SVC entry has saved user context. The current core holds exclusive kernel state.
     unsafe {
         let mut kernel = KERNEL.fake_lock();
         let current = Tcb::current();
@@ -40,7 +40,8 @@ unsafe fn finish_ipc<C: KernelConfig>(
     path: &IpcPath,
     op: Syscall,
 ) -> ! {
-    // SAFETY: 入口持有本核独占状态，能力槽和交接现场由对应的快速路径验证。
+    // SAFETY: The entry holds exclusive state for this core. The capability slot and context
+    // handoff are validated by the corresponding fast path.
     unsafe {
         match *path {
             IpcPath::Handoff(ref ipc) => handoff::<C>(kernel, ipc),
@@ -80,7 +81,8 @@ pub(super) extern "C" fn handle_other_syscall<C: KernelConfig>(
     _info: MessageInfo,
     number: u64,
 ) -> ! {
-    // SAFETY: 只有用户 SVC 入口会分派到此处，现场和对象均由本核独占。
+    // SAFETY: Only the user SVC entry will be dispatched here, and both context and object are
+    // exclusively owned by this core.
     unsafe {
         let mut kernel = KERNEL.fake_lock();
         let current = Tcb::current();
@@ -110,10 +112,12 @@ unsafe fn slow<C: KernelConfig>(k: &mut KernelState, current: *mut Tcb, op: Opti
     }
 }
 
-/// 将已交付的 IPC 切换到接收方，沿用交接的调度上下文与截止点。
+/// Switch the delivered IPC to the receiver, retaining the inherited
+/// scheduling context and deadline.
 #[inline(always)]
 unsafe fn handoff<C: KernelConfig>(kernel: &mut KernelState, ipc: &IpcHandoff) -> ! {
-    // SAFETY: 快速 IPC 已完成所有权交接，目标不同于发起调用的线程且其 ASID 有效。
+    // SAFETY: Fast IPC has transferred ownership. The destination differs from the calling thread
+    // and has a valid ASID.
     unsafe {
         Tcb::set_current(ipc.thread);
         exit::return_to_ipc::<C>(kernel, ipc.thread, ipc.badge, ipc.info, ipc.ttbr, ipc.registers)

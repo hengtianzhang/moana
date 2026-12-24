@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `AArch64` EL1 异常向量。内核入口须将 `VBAR_EL1` 设为 `vector` 的地址。
-//! 进入 EL0 前，`SP_EL1` 须指向当前线程独占且 16 字节对齐的 `TrapFrame`。
-//! `EL1h` 同步异常和 `SError` 使本核停机，`EL1h` IRQ 仅从 idle 进入。
+//! `AArch64` EL1 exception vectors. The kernel entry must set `VBAR_EL1` to the address of
+//! `vector`. Before entering EL0, `SP_EL1` must point to a `TrapFrame` that is exclusively owned by
+//! the current thread and 16-byte aligned. `EL1h` synchronous exceptions and `SError` cause this
+//! core to halt; `EL1h` IRQs occur only from idle.
 
 use super::{dispatch, fault, syscall};
 use crate::arch::ErrataState;
@@ -31,7 +32,7 @@ cfg_select! {
         macro_rules! kernel_enter {
             () => {
                 r"
-                // 存储线程 TrapFrame
+                // Store thread TrapFrame
                 stp x0,  x1,  [sp, #16 * 0]
                 stp x2,  x3,  [sp, #16 * 1]
                 stp x4,  x5,  [sp, #16 * 2]
@@ -48,7 +49,7 @@ cfg_select! {
                 stp x26, x27, [sp, #16 * 13]
                 stp x28, x29, [sp, #16 * 14]
 
-                // 存储线程 spsr, lr 和 sp
+                // Store thread SPSR, LR, and SP
                 mrs x21, sp_el0
                 mrs x22, elr_el1
                 mrs x23, spsr_el1
@@ -64,7 +65,8 @@ cfg_select! {
         macro_rules! harden_bhb {
             () => {
                 r"
-                // 用户寄存器已保存，x21 可用于检查 WA3 并执行循环。
+                // User registers have been saved, so x21 can be used to check
+                // WA3 and execute the loop.
                 adrp x21, {kernel} + {WA3_OFFSET}
                 ldrb w21, [x21, :lo12:({kernel} + {WA3_OFFSET})]
                 cbnz w21, 5f
@@ -149,15 +151,17 @@ cfg_select! {
         pub(crate) unsafe extern "C" fn vector<C: KernelConfig>() -> ! {
             core::arch::naked_asm!(
             kernel_ventry!(),
-            // 异常向量表
+            // Exception vector table
             //
-            // AArch64 向量表按 4 组 × 4 个入口排列，每个入口占 128 字节：
-            //   [0] EL1t        — 使用 SP_EL0 的 EL1，本内核将其视为无效入口。
-            //   [1] EL1h        — 使用 SP_EL1 的 EL1。
-            //   [2] EL0 AArch64 — 来自 64 位用户态。
-            //   [3] EL0 AArch32 — 内核仅启动 64 位用户程序，四个槽均走无效入口。
+            // The AArch64 vector table is arranged in 4 groups × 4 entries, each entry occupying
+            // 128 bytes: [0] EL1t — uses SP_EL0 for EL1, which this kernel treats as an invalid
+            // entry.
+            //   [1] EL1h — EL1 using SP_EL1.
+            //   [2] EL0 AArch64 — from 64-bit user space.
+            //   [3] EL0 AArch32 — The kernel only boots 64-bit user programs, with all four slots
+            //   routing to invalid entry points.
             //
-            // 每组依次为同步异常、IRQ、FIQ 和 SError。
+            // Each group in order: synchronous exception, IRQ, FIQ, and SError.
             // -----------------------------------------------------------------
             r#"
             .align 7
@@ -206,7 +210,8 @@ cfg_select! {
             );
         }
 
-        // 该入口使用独立的函数段，链接器可移除未选中的规避入口。
+        // This entry uses a separate function section, and the linker can
+        // remove unused bypass entries.
         #[moa_sec_macros::naked]
         unsafe extern "C" fn hardened_el0<C: KernelConfig, const IRQ: bool>() -> ! {
             core::arch::naked_asm!(
@@ -225,7 +230,7 @@ cfg_select! {
                 "5:",
                 "bl {apply_wa3}",
                 ".if !{IRQ}",
-                // 系统调用快捷入口继续使用原 x0、x1、x6 和 x8。
+                // The system call fast path continues to use the original x0, x1, x6, and x8.
                 "ldp x0, x1, [x20]",
                 "ldr x6, [x20, #16 * 3]",
                 "ldr x8, [x20, #16 * 4]",
@@ -315,7 +320,8 @@ cfg_select! {
         }
     },
     _ => {
-        // 这些目标仅在编译期引用向量表使用的常量和处理函数。
+        // These targets only reference constants and handler functions for vector
+        // table usage at compile time.
         pub(crate) unsafe extern "C" fn vector<C: KernelConfig>() -> ! {
             let _ = (
                 ErrataState::WA3_OFFSET,

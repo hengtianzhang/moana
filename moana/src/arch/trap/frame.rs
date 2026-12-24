@@ -7,7 +7,8 @@ use moa_uapi::UserContext;
 use super::status::{SPSR_NZCV, SPSR_SS};
 use crate::arch::INSTRUCTION_BYTES;
 
-/// EL0 的整数寄存器现场。ELR 保留硬件返回地址，SVC 的指令地址为 ELR 减 4。
+/// Integer registers in EL0 context. ELR holds the hardware return address. The instruction address
+/// for SVC is ELR minus 4.
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TrapFrame {
@@ -17,18 +18,20 @@ pub(crate) struct TrapFrame {
 impl TrapFrame {
     pub(crate) const EMPTY: Self = Self { user: UserContext::ZERO };
 
-    /// 用户链接寄存器 x30 在现场中的字节偏移。
+    /// Byte offset of user link register x30 in context.
     pub(super) const LR: usize = mem::offset_of!(Self, user.x) + 30 * size_of::<u64>();
     pub(super) const PC: usize = mem::offset_of!(Self, user.pc);
     pub(super) const TPIDR_EL0: usize = mem::offset_of!(Self, user.tpidr_el0);
 
-    /// SVC 入口保存的 ELR 指向用户指令的下一条指令，至少为一条指令的长度。
+    /// The SVC entry preserves the ELR pointing to the next user instruction, at least one
+    /// instruction length.
     #[inline(always)]
     pub(crate) const fn syscall_pc(&self) -> u64 {
         self.user.pc - INSTRUCTION_BYTES
     }
 
-    /// 只保留用户提供的 NZCV，按内核的单步设置返回 `AArch64` `EL0t`。
+    /// Only retain the user-provided NZCV, and return `AArch64` `EL0t` according to the kernel's
+    /// single-step configuration.
     pub(crate) const fn sanitize_spsr(&mut self, single_step: bool) {
         let stepping = if single_step { SPSR_SS } else { 0 };
         self.user.spsr = (self.user.spsr & SPSR_NZCV) | stepping;
@@ -42,7 +45,7 @@ impl TrapFrame {
         }
     }
 
-    /// 按故障回复的顺序更新 PC、SP、SPSR、x0–x30 和 TLS。
+    /// Update PC, SP, SPSR, x0–x30, and TLS in the order specified by the fault reply.
     #[inline]
     pub(crate) fn write_fault_prefix(&mut self, head: &[u64], tail: &[u64]) {
         if let Some(&pc) = head.first() {
@@ -67,7 +70,8 @@ impl TrapFrame {
         }
     }
 
-    /// 首次返回 `AArch64` EL0t，初始 SP 与 x0 均指向根任务启动信息。
+    /// On first return to `AArch64` `EL0t`, initial SP and x0 both point to root
+    /// task startup information.
     pub(crate) const fn root(entry: u64, info: u64) -> Self {
         let mut frame = Self::EMPTY;
         frame.user.pc = entry;

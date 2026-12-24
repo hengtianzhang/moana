@@ -1,4 +1,4 @@
-//! CPU0 的串口服务线程，处理 SGI 和 UART 发送中断。
+//! CPU0's UART service thread, handling SGI and UART transmit interrupts.
 
 use core::slice;
 
@@ -13,7 +13,7 @@ use super::uart::Pl011;
 
 static SERVER: InitOnce<Server> = InitOnce::uninit();
 
-/// 一次唤醒最多发送的字节数。
+/// The maximum number of bytes that can be sent during a single wake-up.
 const TX_BATCH: usize = 256;
 
 struct Server {
@@ -48,7 +48,8 @@ impl Reader {
                 continue;
             }
             empty = 0;
-            // SAFETY: 服务线程是唯一消费者，已通过 head 确认此环有记录。
+            // SAFETY: The service thread is the only consumer, and record presence has been
+            // confirmed via head.
             let written = unsafe {
                 ring.consume(&mut self.offset, remaining, |bytes| server.uart.write(bytes))
             };
@@ -74,9 +75,11 @@ impl Reader {
     }
 }
 
-/// CPU0 调用一次，须已映射所有记录环并独占串口与中断。
+/// CPU0 calls this once, requiring all record rings to be mapped and serial port and interrupts to
+/// be exclusively claimed.
 pub(super) unsafe fn start(resources: &mut Setup, cpu_count: usize, sender: Cap<IpiSignal>) {
-    // SAFETY: CPU0 映射了全部环并独占 UART，恢复线程前只发布一次 SERVER。
+    // SAFETY: CPU0 maps all rings and exclusively owns the UART. A SERVER is published once prior
+    // to thread restoration.
     unsafe {
         setup::map_uart(resources);
         let notification = resources.object(ObjectType::Notification, 0);
@@ -95,11 +98,12 @@ pub(super) unsafe fn start(resources: &mut Setup, cpu_count: usize, sender: Cap<
 }
 
 fn serve() -> ! {
-    // SAFETY: 根线程先发布 SERVER，再恢复唯一的服务线程。
+    // SAFETY: The root thread first publishes SERVER, then resumes the sole service thread.
     let server = unsafe { SERVER.get_ref() };
     let mut reader = Reader { cpu: 0, offset: 0 };
     loop {
-        // SAFETY: 服务线程独占接收端和中断确认，操作仅读写寄存器。
+        // SAFETY: Service thread exclusively handles receive endpoint and interrupt acknowledgment,
+        // with operations limited to register reads and writes.
         unsafe {
             let badge = cap::wait(server.notification).value();
             if badge & SGI_BADGE != 0 {
@@ -119,9 +123,11 @@ fn serve() -> ! {
     }
 }
 
-/// 串口服务启动后由 CPU0 调用，只读取 UART 的发送状态。
+/// After the serial port service is started, it is invoked by CPU0, which only reads
+/// the UART transmit status.
 pub(super) unsafe fn flush_uart() {
-    // SAFETY: 调用者保证已发布 SERVER，串口映射在整个运行期间有效。
+    // SAFETY: The caller guarantees that SERVER has been published, and the UART mapping remains
+    // valid throughout runtime.
     let uart = unsafe { &SERVER.get_ref().uart };
     while uart.busy() {
         sched::yield_budget();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 加载器传给内核的启动信息。
+//! Boot information passed to this core by the loader.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::{fmt, result};
@@ -10,77 +10,83 @@ use moa_uapi::{BootTable, PhysAddr, PhysRange};
 
 use crate::{BootIts, BootLpis};
 
-/// 已装载映像的物理位置、目标虚拟地址和大小。
+/// The physical location of the loaded image, target virtual address, and size.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct ImageRegion {
-    /// 装载后的物理起始地址。
+    /// Physical start address after loading.
     pub paddr: PhysAddr,
-    /// 用户地址空间中的虚拟起始地址。
+    /// The virtual start address within the user address space.
     pub vaddr: u64,
-    /// 区域的字节数。
+    /// Number of bytes in the region.
     pub len: u64,
 }
 
-/// 首个用户任务的初始栈，由内核分配并映射物理页。
+/// The initial stack for the first user task is allocated and mapped to a
+/// physical page by the kernel.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RootTaskStack {
-    /// 用户栈最低虚拟地址，包含。
+    /// Minimum virtual address of user stack, inclusive.
     pub base: u64,
-    /// 用户栈区的排他上界，内核在此地址下方放置根任务启动信息。
+    /// Exclusive upper bound of user stack region. The kernel places root task startup information
+    /// below this address.
     pub top: u64,
-    /// ELF 的 `PT_GNU_STACK.p_flags`。
+    /// ELF's `PT_GNU_STACK.p_flags`.
     pub flags: SegmentFlags,
 }
 
-/// 首个用户任务的装载段和初始栈布局。
+/// The load segment and initial stack layout for the first user task.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct RootTaskImage {
-    /// 用户态虚拟入口地址。
+    /// User-mode virtual entry address.
     pub entry: u64,
-    /// 按可读、可执行权限映射的区域。
+    /// A region mapped with readable and executable permissions.
     pub text: ImageRegion,
-    /// 按只读权限映射的区域，包含用户运行库所需的只读数据。
+    /// A region mapped with read-only permission, containing read-only data required by
+    /// the user runtime library.
     pub rodata: ImageRegion,
-    /// 可读写段中由 ELF 文件初始化的区域。
+    /// Readable and writable segments initialized by ELF files.
     pub data: ImageRegion,
-    /// 可读写段中由加载器清零的尾部，与 `data` 一起映射。
+    /// The tail of the readable-writeable segment, zeroed by the loader, is
+    /// mapped together with `data`.
     pub bss: ImageRegion,
-    /// ELF 声明的用户栈虚拟范围与权限。
+    /// ELF-declared user stack virtual range and permissions.
     pub stack: RootTaskStack,
 }
 
 newtype! {
-    /// 加载器与内核共用的交接状态字。
+    /// Handoff status word shared by the loader and kernel.
     pub struct KernelBootStatus(u32);
 }
 
 impl KernelBootStatus {
-    /// 内核已确认交接。
+    /// The kernel has acknowledged the handoff.
     pub const ACK: Self = Self::from(0);
-    /// 启动信息的标识与 [`BootInfo::MAGIC`] 不符。
+    /// The context's identifier does not match [`BootInfo::MAGIC`].
     pub const INVALID_BOOTINFO_MAGIC: Self = Self::from(1);
-    /// 启动信息的虚拟地址或长度与内核入口映射不符。
+    /// The virtual address or length of the boot information does not match
+    /// the kernel entry mapping.
     pub const INVALID_BOOTINFO_LAYOUT: Self = Self::from(2);
-    /// 本核系统计数器频率与内核配置不符。
+    /// This core's system counter frequency does not match the kernel configuration.
     pub const COUNTER_FREQUENCY_MISMATCH: Self = Self::from(3);
-    /// 固件版本查询失败，或 PSCI 版本低于 0.2。
+    /// Firmware version query failed, or PSCI version is below 0.2.
     pub const UNSUPPORTED_PSCI_VERSION: Self = Self::from(4);
-    /// 板型的挂起状态编码与固件支持的格式不符。
+    /// The suspend state encoding for the board does not match the format supported by firmware.
     pub const INVALID_SUSPEND_STATE: Self = Self::from(5);
-    /// 本核的硬件能力不满足内核镜像的要求。
+    /// This core's hardware capabilities do not meet the requirements of the kernel image.
     pub const CPU_CAP_MISMATCH: Self = Self::from(6);
-    /// 本核的调度域数量超出支持范围。
+    /// The number of scheduling domains for this core exceeds supported range.
     pub const INVALID_DOMAIN_COUNT: Self = Self::from(7);
-    /// 中断号范围、SPI 归属或 GIC 启动数据不符合交接协议。
+    /// Interrupt ranges, SPI ownership or GIC boot data violate the handoff protocol.
     pub const INVALID_IRQ_CONFIG: Self = Self::from(8);
-    /// 内核无法登记启动内存、保留在用区间或建立内核及恢复页表。
+    /// The core cannot register startup memory, retain the in-use range, or establish and restore
+    /// kernel page tables.
     pub const MEMBLOCK_FAILED: Self = Self::from(9);
-    /// 加载器已读到 ACK 并结束对本核启动信息的访问。
+    /// The loader has received ACK and ends access to this core's startup information.
     pub const RELEASED: Self = Self::from(u32::MAX - 1);
-    /// 等待内核回复。
+    /// Waiting for the kernel to respond.
     pub const PENDING: Self = Self::from(u32::MAX);
 }
 
@@ -104,86 +110,95 @@ impl fmt::Display for KernelBootStatus {
     }
 }
 
-/// 以内核启动状态表示错误的结果。
+/// An error encoded as a kernel boot status.
 pub type Result<T> = result::Result<T, KernelBootStatus>;
 
-/// 加载器按逻辑核号写入各份启动信息的 CPU 拓扑。
+/// The loader writes CPU topology information by logical core number into the corresponding
+/// capability contexts.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 pub struct BootCpu {
-    /// 目标核的 MPIDR affinity，保留寄存器中的位位置。
+    /// The MPIDR affinity of the target core, preserving the bit position in the register.
     pub affinity: u64,
-    /// 目标内核常驻 PSCI 恢复入口的物理地址。
+    /// Physical address of the target kernel's resident PSCI resume entry point.
     pub resume: PhysAddr,
 }
 
-/// 加载器通过 `x0` 传给内核的本核启动信息。
+/// The loader passes context-specific startup information to the kernel via `x0`.
 ///
-/// `x0` 携带结构体在内核 `TTBR1` 入口映射中的虚拟地址。
-/// 固定头部和尾随表存放在同一连续区间内。
-/// 各表须完整位于固定头部末尾与本核 `TTBR0` 根表之间。
-/// 内核先校验 [`Self::magic`] 和 [`Self::byte_len`]，再读取各表。
+/// `x0` carries the virtual address of a structure within the kernel `TTBR1` entry mapping. The
+/// fixed header and trailing table are stored within the same contiguous region. Each table must
+/// fit between the end of the fixed header and this core's `TTBR0` root table. The kernel first
+/// verifies [`Self::magic`] and [`Self::byte_len`], then reads each table.
 #[derive(Debug)]
 #[repr(C)]
 pub struct BootInfo {
-    /// 固定值 [`Self::MAGIC`]。
+    /// Fixed value [`Self::MAGIC`].
     pub magic: u64,
-    /// 从 `BootInfo` 起点到内核物理装载基址的字节数。
-    /// 涵盖头部、尾随表、临时页表和这些区域之间的对齐填充。
+    /// The number of bytes from the `BootInfo` start to the kernel's physical load base. Cover the
+    /// header, trailing table, temporary page table, and alignment padding between these regions.
     pub byte_len: u32,
-    /// 在板型 CPU 映射表中的逻辑编号。
+    /// The logical index in the board-type CPU mapping table.
     pub cpuid: u32,
 
-    /// 本核私有 RAM 恒等映射的 PGD 物理地址，其后紧接 PUD 页。
-    /// 内核接管高地址栈和异常向量后，将此地址写入 `TTBR0_EL1`。
+    /// Physical address of the PGD for the identity mapping of this core's private RAM, immediately
+    /// followed by the PUD pages. After the core takes over the high-address stack and exception
+    /// vectors, it writes this address to `TTBR0_EL1`.
     pub idmap_pgd: PhysAddr,
-    /// 对应内核链接基址 `__kernel_start` 的实际物理地址。
-    /// 内核各 `PT_LOAD` 段使用相同的虚实地址偏移。
+    /// The actual physical address corresponding to the kernel link base address `__kernel_start`.
+    /// All kernel `PT_LOAD` segments use the same virtual-to-physical offset.
     pub kernel_phys_base: PhysAddr,
-    /// 加载器将从核状态初始化为 [`KernelBootStatus::PENDING`]，
-    /// 收到 ACK 后写入 [`KernelBootStatus::RELEASED`]。主核交接时直接设为 `RELEASED`。
-    /// 固定头部和本字段的可写映射须独立于 `magic` 的值保持有效。
+    /// The loader initializes secondary cores to [`KernelBootStatus::PENDING`] and stores
+    /// [`KernelBootStatus::RELEASED`] after ACK. For the primary core, it sets `RELEASED` directly
+    /// at handoff. The fixed header and this field's writable mapping must remain valid
+    /// independently of the `magic` value.
     pub kernel_status: AtomicU32,
-    /// 本核开放的调度域数量，至少为一且不超过 [`Self::MAX_DOMAINS`]。
+    /// The number of scheduling domains exposed by this core is at least one and at most
+    /// [`Self::MAX_DOMAINS`].
     pub domain_count: u32,
-    /// 加载器从分发器读取的常规 INTID 数量。
+    /// Number of ordinary INTIDs read from the distributor by the loader.
     pub irq_count: u32,
 
-    /// 已经装载到本核私有 RAM 的首个用户任务。
+    /// The first user task loaded into this core's private RAM.
     pub root_task: RootTaskImage,
-    /// 应用包的字节区间，无包时为空。
+    /// Byte range of the application package. Empty when no package is present.
     pub app_package: PhysRange,
 
-    /// 按逻辑核号索引的 [`BootCpu`] 表，本核持有独立副本。
+    /// A [`BootCpu`] table indexed by logical CPU ID, with this core holding a dedicated copy.
     pub cpus: BootTable,
-    /// 板型分配给本核的完整私有 RAM 区间表，元素为 [`PhysRange`]。
+    /// The board assigns a complete private RAM region table to this core, with
+    /// elements of [`PhysRange`].
     pub private_ram: BootTable,
-    /// 所有内核共用的完整共享 RAM 区间表，元素为 [`PhysRange`]。
+    /// Complete table of shared RAM ranges common to all kernels, with
+    /// entries of type [`PhysRange`].
     pub shared_ram: BootTable,
-    /// 板型分配给本核的设备 MMIO 区间表，元素为 [`PhysRange`]。
+    /// The board assigns a table of MMIO ranges to this core, with elements of [`PhysRange`].
     pub devices: BootTable,
-    /// 板型分配给本核的 SPI 硬件 INTID 表，元素为 `u16`。
-    /// 每 8 字节存放四个 INTID，末组未使用的槽填零。
-    /// 表项数记录实际分配的 INTID 数量。
+    /// This core is assigned a SPI hardware INTID table, where each element is of type `u16`.
+    /// Each 8-byte entry stores four INTID. Unused slots in the last group are padded with zeros.
+    /// Number of entries records the actual number of allocated INTID values.
     pub spi_intids: BootTable,
-    /// 中断控制器的启动数据，`count` 为字节数，格式由板型的中断控制器决定。
-    /// 交接格式见 [`IrqchipConfig`](crate::IrqchipConfig)。
+    /// The interrupt controller's startup data, `count` is the number of bytes, formatted according
+    /// to the board's interrupt controller.
+    /// Handover format see [`IrqchipConfig`](crate::IrqchipConfig).
     pub irqchip_data: BootTable,
-    /// 分配给本核的连续 LPI INTID 范围。
+    /// A contiguous range of LPI INTID assignments for this core.
     pub lpi_intids: BootLpis,
 }
 
 impl BootInfo {
-    /// 启动信息的固定标识，按小端表示为 `MOABOOT\0`。
+    /// Fixed identifier for boot information, represented in little-endian as `MOABOOT\0`.
     pub const MAGIC: u64 = u64::from_le_bytes(*b"MOABOOT\0");
 
-    /// 每个内核实例支持的最大调度域数量。
+    /// Maximum number of scheduling domains per kernel instance.
     pub const MAX_DOMAINS: u32 = 16;
 
-    /// 校验本核开放的调度域数量。
+    /// Validate the number of scheduling domains made available to this core.
     ///
     /// # Errors
-    /// 数量为零或超过 [`Self::MAX_DOMAINS`] 时返回无效域数量错误。
+    ///
+    /// Returns an invalid domain count error if the number is zero or exceeds
+    /// [`Self::MAX_DOMAINS`].
     #[inline]
     pub const fn validate_domain_count(count: u32) -> Result<()> {
         if count > 0 && count <= Self::MAX_DOMAINS {
@@ -193,75 +208,89 @@ impl BootInfo {
         }
     }
 
-    /// 内核在交接完成或启动失败时，以 `Release` 发布状态。
+    /// The kernel publishes status with `Release` ordering when handoff completes or boot fails.
     pub fn report_kernel_status(&self, status: KernelBootStatus) {
         self.kernel_status.store(status.value(), Ordering::Release);
     }
 
-    /// 按逻辑核号排列的 CPU 拓扑。
+    /// CPU topology ordered by logical core number.
     ///
     /// # Safety
-    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    ///
+    /// The startup block must conform to the handoff protocol, and the trailing table must remain
+    /// valid and read-only during borrowing.
     #[inline(always)]
     pub unsafe fn cpus(&self) -> &[BootCpu] {
-        // SAFETY: 交接协议规定此表的元素为 BootCpu。
+        // SAFETY: The handoff protocol specifies that the elements of this table are BootCpu.
         unsafe { self.cpus.as_slice(self) }
     }
 
-    /// 本核私有 RAM 区间。
+    /// This core's private RAM region.
     ///
     /// # Safety
-    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    ///
+    /// The startup block must conform to the handoff protocol, and the trailing table must remain
+    /// valid and read-only during borrowing.
     #[inline(always)]
     pub unsafe fn private_ram(&self) -> &[PhysRange] {
-        // SAFETY: 交接协议规定此表的元素为 PhysRange。
+        // SAFETY: The handoff protocol specifies that the elements of this table are PhysRange.
         unsafe { self.private_ram.as_slice(self) }
     }
 
-    /// 所有内核共用的共享 RAM 区间。
+    /// Shared RAM ranges common to all kernels.
     ///
     /// # Safety
-    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    ///
+    /// The startup block must conform to the handoff protocol, and the trailing table must remain
+    /// valid and read-only during borrowing.
     #[inline(always)]
     pub unsafe fn shared_ram(&self) -> &[PhysRange] {
-        // SAFETY: 交接协议规定此表的元素为 PhysRange。
+        // SAFETY: The handoff protocol specifies that the elements of this table are PhysRange.
         unsafe { self.shared_ram.as_slice(self) }
     }
 
-    /// 本核可使用的设备 MMIO 区间。
+    /// This core's available device MMIO regions.
     ///
     /// # Safety
-    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    ///
+    /// The startup block must conform to the handoff protocol, and the trailing table must remain
+    /// valid and read-only during borrowing.
     #[inline(always)]
     pub unsafe fn devices(&self) -> &[PhysRange] {
-        // SAFETY: 交接协议规定此表的元素为 PhysRange。
+        // SAFETY: The handoff protocol specifies that the elements of this table are PhysRange.
         unsafe { self.devices.as_slice(self) }
     }
 
-    /// 本核可领取的 SPI INTID。
+    /// This core's assignable SPI INTID.
     ///
     /// # Safety
-    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    ///
+    /// The startup block must conform to the handoff protocol, and the trailing table must remain
+    /// valid and read-only during borrowing.
     #[inline(always)]
     pub unsafe fn spi_intids(&self) -> &[u16] {
-        // SAFETY: 交接协议规定此表的元素为 u16。
+        // SAFETY: The handoff protocol specifies that the elements of this table are u16.
         unsafe { self.spi_intids.as_slice(self) }
     }
 
-    /// 加载器交接的中断控制器私有数据。
+    /// Interrupt controller's private data passed during loader handoff.
     ///
     /// # Safety
-    /// 启动块须符合交接协议，尾表在借用期间须有效且只读。
+    ///
+    /// The startup block must conform to the handoff protocol, and the trailing table must remain
+    /// valid and read-only during borrowing.
     #[inline(always)]
     pub unsafe fn irqchip_data(&self) -> &[u8] {
-        // SAFETY: 交接协议规定此表按字节读取。
+        // SAFETY: The handoff protocol specifies that this table is read byte-by-byte.
         unsafe { self.irqchip_data.as_slice(self) }
     }
 
-    /// 借用 ITS 恢复表。
+    /// Borrow the ITS recovery table.
     ///
     /// # Safety
-    /// `irqchip_data` 须符合 `GICv3` 尾表布局，借用期间有效且只读。
+    ///
+    /// `irqchip_data` must conform to the `GICv3` trailing table layout and is valid and read-only
+    /// during borrowing.
     #[inline(always)]
     pub unsafe fn its(&self) -> &[BootIts] {
         if self.irqchip_data.count == 0 {
@@ -271,7 +300,7 @@ impl BootInfo {
             offset: self.irqchip_data.offset,
             count: self.irqchip_data.count / BootIts::BYTES,
         };
-        // SAFETY: 调用方保证 ITS 尾表的布局和生命周期。
+        // SAFETY: The caller guarantees the layout and lifetime of the ITS trailing table.
         unsafe { table.as_slice(self) }
     }
 }

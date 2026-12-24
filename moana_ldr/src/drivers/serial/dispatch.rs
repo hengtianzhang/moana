@@ -1,4 +1,4 @@
-//! 按板型配置选择早期串口。
+//! Select early serial port based on board type configuration.
 
 use moa_boot::MmioRanges;
 use moa_sync::InitOnce;
@@ -10,23 +10,27 @@ use crate::config::{LoaderConfig, SerialConfig};
 
 pub(super) static BASE: InitOnce<usize> = InitOnce::uninit();
 
-/// 加载器通过板级配置初始化串口并输出启动日志。
+/// The loader initializes the UART via board-level configuration and outputs boot logs.
 pub(super) trait Serial: const MmioRanges<Self> {
-    /// 初始化串口寄存器。
+    /// Initialize serial port registers.
     ///
     /// # Safety
-    /// 主核须在设备映射、电源、时钟、复位和引脚就绪后独占调用一次。
-    /// 配置的基址、寄存器布局和访问宽度须符合硬件要求。
+    ///
+    /// The primary core must call this once with exclusive access after device mappings, power,
+    /// clocks, reset and pin configuration are ready.
+    /// The base address, register layout, and access width must comply with hardware requirements.
     unsafe fn init(&self);
 
-    /// 将字节写入已初始化的串口。
+    /// Write bytes to an initialized UART.
     ///
     /// # Safety
-    /// 初始化结果须对调用核可见，设备映射须有效，调用期间须独占串口。
+    ///
+    /// The initialization result must be visible to the calling kernel, the device mapping must be
+    /// valid, and the serial port must be exclusively held during the call.
     unsafe fn write_bytes(&self, bytes: &[u8]);
 }
 
-/// 返回板型所选串口的物理寄存器区间。
+/// Return the physical register range of the selected UART on the board.
 pub(crate) const fn mmio_ranges<C: LoaderConfig>() -> &'static [PhysRange] {
     const {
         match &C::SERIAL {
@@ -36,10 +40,11 @@ pub(crate) const fn mmio_ranges<C: LoaderConfig>() -> &'static [PhysRange] {
     }
 }
 
-/// 启动主核完成板型初始化后，配置所选串口。
+/// Configure the selected serial port after the primary core finishes board initialization.
 pub(crate) fn serial_init<C: LoaderConfig>() {
-    // SAFETY: 唯一调用点在主核的 primary 中，Device 映射和板型 early_init 已完成。
-    // 本核 IRQ 仍屏蔽，从核尚未启动，主核独占串口寄存器和 BASE。
+    // SAFETY: The only call site is in primary on the boot core, after Device mapping and board
+    // early_init. Local IRQs are still masked. No secondary core has started. The primary core
+    // exclusively owns the serial registers and BASE.
     unsafe {
         match &C::SERIAL {
             SerialConfig::Pl011(config) => config.init(),
@@ -48,12 +53,15 @@ pub(crate) fn serial_init<C: LoaderConfig>() {
     }
 }
 
-/// 向早期串口写入字节。
+/// Write a byte to the early serial port.
 ///
 /// # Safety
-/// 初始化须已完成并对调用核可见。调用期间设备映射须有效且串口须独占。
+///
+/// Initialization must be complete and visible to the calling kernel. During the call, device
+/// mapping must be valid and the serial port must be exclusive.
 pub(crate) unsafe fn serial_write_bytes<C: LoaderConfig>(bytes: &[u8]) {
-    // SAFETY: 调用方保证初始化完成、映射有效且持有控制台锁。
+    // SAFETY: The caller guarantees that initialization is complete, the mapping is valid, and the
+    // console lock is held.
     unsafe {
         match &C::SERIAL {
             SerialConfig::Pl011(config) => config.write_bytes(bytes),

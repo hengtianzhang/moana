@@ -1,4 +1,4 @@
-//! QEMU virt 的 PL031 实时时钟。
+//! QEMU virt's PL031 real-time clock.
 
 use moana_std::boot::BootMemoryKind;
 use moana_std::cap::{Cap, VmAttributes};
@@ -13,24 +13,27 @@ const CR: usize = 0x0c;
 const IMSC: usize = 0x10;
 const ICR: usize = 0x1c;
 
-/// 已映射的 PL031 寄存器页。
+/// Mapped PL031 register page.
 #[derive(Debug)]
 pub struct Pl031 {
     base: usize,
 }
 
 impl Pl031 {
-    /// QEMU virt 上的 PL031 SPI INTID。
+    /// SPI INTID for the PL031 on QEMU virt.
     pub const SPI: u64 = 34;
 
-    /// 将启动信息中授予的 PL031 页映射到根任务。
+    /// Map the PL031 page mapping granted in the boot information to the root task.
     ///
     /// # Panics
-    /// 启动配置未授予 PL031 页或派生、映射失败时触发。
+    ///
+    /// Triggers when the startup configuration does not grant PL031 page or
+    /// derivative, mapping failure.
     ///
     /// # Safety
-    /// 调用方须独占 PL031、目标虚拟页和映射所需的启动资源，
-    /// 并在使用此对象期间保留设备映射。
+    ///
+    /// The caller must exclusively hold PL031, the target virtual page, and the boot resources
+    /// required for the mapping, and must retain the device mapping during usage of this object.
     pub unsafe fn map(setup: &mut Setup, base: usize) -> Self {
         let region = setup
             .memory
@@ -39,15 +42,16 @@ impl Pl031 {
                 region.kind == BootMemoryKind::Device && region.range.start.value() == PHYS
             })
             .expect("PL031 RTC device page");
-        // SAFETY: 调用方保留了空闲的目标页，并独占设备 Untyped 和根线程资源。
+        // SAFETY: The caller retains the idle target page and exclusively holds the untyped and
+        // root thread resource.
         unsafe { setup.map_pages(Cap::from(region.slot), base as u64, 1, VmAttributes::DEVICE) };
         Self { base }
     }
 
-    /// 在指定秒数后触发闹钟中断。
+    /// Generate a timer interrupt after a specified number of seconds.
     pub fn arm_after(&mut self, seconds: u32) {
         self.disarm();
-        // SAFETY: 构造时已映射并独占 PL031 寄存器页。
+        // SAFETY: Mapped and exclusively mapped at construction time for the PL031 register page.
         unsafe {
             mmio::writel(self.base + CR, 1);
             let now = mmio::readl(self.base + DR);
@@ -56,9 +60,9 @@ impl Pl031 {
         }
     }
 
-    /// 屏蔽闹钟中断并清除设备端的挂起状态。
+    /// Mask the timer interrupt and clear the pending status at the device level.
     pub fn disarm(&mut self) {
-        // SAFETY: 构造时已映射并独占 PL031 寄存器页。
+        // SAFETY: Mapped and exclusively mapped at construction time for the PL031 register page.
         unsafe {
             mmio::writel(self.base + IMSC, 0);
             mmio::writel(self.base + ICR, 1);

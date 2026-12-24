@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 中断控制器的运行期快照与电源转换。
+//! Runtime snapshot and power transition of the interrupt controller.
 
 use core::{array, slice};
 
@@ -21,7 +21,7 @@ use crate::kernel::KernelState;
 use crate::object::IrqStatus;
 use crate::syscall::{InvocationError, Result};
 
-/// 一组 SPI 的分发器快照。
+/// Distributor snapshot for a group of SPIs.
 #[derive(Debug)]
 #[repr(C)]
 pub(super) struct SpiBank<R> {
@@ -50,7 +50,7 @@ pub(super) trait IrqchipPower: Irqchip {
 
     fn distributor(config: &Self::Config) -> usize;
 
-    /// 按位图屏蔽本核 SGI/PPI，等待本地窗口的屏蔽写生效。
+    /// Bitmap-mask this core SGI/PPI, wait for the local window mask write to take effect.
     unsafe fn mask_local(config: &Self::Config, cpuid: usize, mask: u32, timeout: Tick);
 
     unsafe fn save_local(config: &Self::Config, cpuid: usize) -> Self::LocalSnapshot;
@@ -84,7 +84,7 @@ pub(super) trait IrqchipPower: Irqchip {
     );
 }
 
-/// 两种控制器的本核 SGI/PPI 寄存器使用相同的偏移。
+/// This core SGI/PPI registers used by both controllers share the same offset.
 pub(super) struct LocalBank {
     enabled: u32,
     group: u32,
@@ -95,7 +95,7 @@ pub(super) struct LocalBank {
 
 impl LocalBank {
     pub(super) unsafe fn save(base: usize) -> Self {
-        // SAFETY: 本核独占该寄存器窗口，IRQ 已屏蔽。
+        // SAFETY: This core exclusively owns the register window, IRQ is masked.
         unsafe {
             Self {
                 enabled: readl_relaxed(base + ISENABLER),
@@ -108,7 +108,8 @@ impl LocalBank {
     }
 
     pub(super) unsafe fn restore(&self, base: usize, restore_pending: impl FnOnce(u32)) {
-        // SAFETY: 调用方已静止本地中断接口，先恢复配置和待处理状态再启用。
+        // SAFETY: Caller has disabled local interrupt interface. Restore configuration and pending
+        // state before enabling.
         unsafe {
             writel_relaxed(base + IGROUPR, self.group);
             writel_relaxed(base + ICFGR + 4, self.config);
@@ -137,13 +138,13 @@ pub(crate) const fn irqchip_spi_snapshot_layout<C: KernelConfig>(
     }
 }
 
-/// 在加载器完成中断路由后，记录运行期间固定的 SPI 配置。
+/// After the loader completes interrupt routing, record the fixed SPI configuration during runtime.
 #[moa_sec_macros::init]
 pub(crate) unsafe fn irqchip_init_spi_snapshot<C: KernelConfig>(
     irq_count: usize,
     storage: &mut [u8],
 ) {
-    // SAFETY: 存储按控制器布局分配，MMIO 窗口已安装。
+    // SAFETY: Allocated according to controller layout, MMIO window is installed.
     unsafe {
         match &C::IRQCHIP {
             IrqchipConfig::GicV2(config) => {
@@ -171,7 +172,7 @@ pub(crate) unsafe fn irqchip_suspend<C: KernelConfig>(
     alarm: Option<&Tick>,
     enter: impl FnOnce(&mut KernelState) -> Result<i32>,
 ) -> Result<i32> {
-    // SAFETY: 调用方在屏蔽 IRQ 的情况下独占内核和本地接口。
+    // SAFETY: Caller exclusively accesses the kernel and local interfaces while IRQs are disabled.
     unsafe {
         match &C::IRQCHIP {
             IrqchipConfig::GicV2(config) => {
@@ -191,7 +192,8 @@ pub(super) unsafe fn save_distributor_config<R>(
     banks: &mut [SpiBank<R>],
     save_routes: impl Fn(usize, usize, &mut R),
 ) {
-    // SAFETY: 加载器已提交固定的 SPI 配置，当前核独占快照缓冲区。
+    // SAFETY: The loader has committed a fixed SPI configuration, and the current core holds
+    // exclusive access to the snapshot buffer.
     unsafe {
         for (i, bank) in banks.iter_mut().enumerate() {
             let irq = (i + 1) * 32;
@@ -204,7 +206,8 @@ pub(super) unsafe fn save_distributor_config<R>(
 }
 
 unsafe fn save_distributor_state<R>(base: usize, banks: &mut [SpiBank<R>]) -> u32 {
-    // SAFETY: 进入最后一核的深睡路径，分发器由当前核独占。
+    // SAFETY: Enter the deep sleep path of the last core. The distributor is exclusively held by
+    // the current core.
     unsafe {
         for (i, bank) in banks.iter_mut().enumerate() {
             let offset = (i + 1) * size_of::<u32>();
@@ -223,7 +226,8 @@ pub(super) unsafe fn restore_distributor<I: IrqchipPower>(
     timeout: Tick,
     restore_routes: impl Fn(usize, usize, &I::SpiRoutes),
 ) {
-    // SAFETY: 当前核独占分发器，恢复顺序与本控制器的 RWP 规则一致。
+    // SAFETY: This core has exclusive access to the distributor. The restore sequence follows this
+    // controller's RWP rules.
     unsafe {
         let groups = I::DISTRIBUTOR_GROUPS;
         let rwp = I::DISTRIBUTOR_RWP;
@@ -272,10 +276,11 @@ unsafe fn mask_for_suspend<I: IrqchipPower>(
     let mut awaiting = [0_u32; (MAX_GIC_IRQS as usize).div_ceil(32)];
     let mut spis_written = false;
     let mut restore_spis = false;
-    // SAFETY: 本核 IRQ 已屏蔽。只访问本核的 SGI/PPI 和路由至本核的 SPI。
+    // SAFETY: This core IRQ is masked. Access is limited to this core's SGI/PPI and
+    // SPIs routed to this core.
     unsafe {
         for (bank, &routes) in kernel.irq.routed_spis.iter().enumerate() {
-            // 第 0 组是本核 SGI/PPI，其余组按启动路由筛选。
+            // Group 0 is this core's SGI/PPI. All other groups are selected by boot routing.
             let mut candidates = if bank == 0 { u32::MAX } else { routes };
             let mut mask = 0;
             while candidates != 0 {
@@ -296,7 +301,8 @@ unsafe fn mask_for_suspend<I: IrqchipPower>(
             let offset = bank * size_of::<u32>();
             if offline && routes != 0 {
                 let enabled = readl_relaxed(base + ISENABLER + offset) & routes;
-                // 待确认线路保留屏蔽，恢复时只重新开启因下线临时关闭的 SPI。
+                // Retain shielding for pending lines. Upon restoration, enable only the SPI that
+                // was temporarily disabled during deactivation.
                 let saved = enabled & !mask;
                 masked[bank] = saved;
                 restore_spis |= saved != 0;
@@ -315,7 +321,8 @@ unsafe fn mask_for_suspend<I: IrqchipPower>(
             wait_rwp(base, I::DISTRIBUTOR_RWP, timeout);
         }
         if spis_written || local != 0 {
-            // 所有屏蔽写先于 DIR，避免待确认的 IRQ 在快照期间重新交付。
+            // All masked writes precede DIR to prevent pending IRQs from being
+            // re-delivered during snapshot.
             moa_barrier::system_complete();
             for (bank, &mask) in awaiting[..kernel.irq.routed_spis.len()].iter().enumerate() {
                 let mut mask = mask;
@@ -335,7 +342,8 @@ unsafe fn mask_for_suspend<I: IrqchipPower>(
 
 unsafe fn unmask_spis(base: usize, masked: &[u32]) {
     moa_barrier::system_complete();
-    // SAFETY: 位图只包含本次关闭的本核 SPI，寄存器写一置位。
+    // SAFETY: The bitmap contains only the SPIs for this core that are currently being closed.
+    // Writing a 1 to the register performs a set operation.
     unsafe {
         for (bank, &enabled) in masked.iter().enumerate().skip(1) {
             if enabled != 0 {
@@ -359,7 +367,8 @@ unsafe fn suspend_with<I: IrqchipPower, C: KernelConfig>(
     let busy = InvocationError::new(ErrorCode::ResourceBusy);
     let base = I::distributor(config);
     let timeout = const { wait_timeout::<C>() };
-    // SAFETY: IRQ 已屏蔽。关停的 SPI 属于本核，返回前恢复原启用状态。
+    // SAFETY: IRQ is masked. The disabled SPI belongs to this core. Restore its original enable
+    // state before returning.
     unsafe {
         let interrupted = |kernel: &KernelState| {
             pending_with::<I>(config, kernel.irq.lines)
@@ -368,7 +377,8 @@ unsafe fn suspend_with<I: IrqchipPower, C: KernelConfig>(
         if interrupted(kernel) {
             return if offline { Err(busy) } else { Ok(0) };
         }
-        // 掉电前把待确认的 IRQ 转为可随快照保存的屏蔽状态。
+        // Before power loss, convert pending IRQs to a maskable state that can
+        // be preserved in a snapshot.
         let mut masked = [0u32; (MAX_GIC_IRQS as usize).div_ceil(32)];
         let spis_masked = mask_for_suspend::<I>(config, kernel, offline, &mut masked, timeout);
         let saved = I::save_local(config, cpuid);
@@ -389,7 +399,8 @@ unsafe fn suspend_with<I: IrqchipPower, C: KernelConfig>(
             if offline || kernel.power.its.is_empty() {
                 suspend(kernel)
             } else if its::save_disable::<C>(kernel.power.its, timeout) {
-                // ITS 静止后检查待处理中断，再关闭本地接口。
+                // After ITS goes idle, check for pending interrupts, then
+                // disable the local interface.
                 let result = if interrupted(kernel) { Ok(0) } else { suspend(kernel) };
                 its::restore::<C>(kernel.power.its, timeout);
                 result
@@ -423,6 +434,7 @@ const unsafe fn spi_snapshot<I: IrqchipPower>(storage: &mut [u8]) -> &mut [SpiBa
         return &mut [];
     }
     let count = storage.len() / size_of::<SpiBank<I::SpiRoutes>>();
-    // SAFETY: 启动按 I 的快照布局分配并清零了存储，调用方独占该缓冲区。
+    // SAFETY: The snapshot layout allocation and zeroing of storage is initiated on I, and the
+    // caller exclusively owns the buffer.
     unsafe { slice::from_raw_parts_mut(storage.as_mut_ptr().cast(), count) }
 }

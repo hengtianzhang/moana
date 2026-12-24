@@ -1,4 +1,4 @@
-//! 启动阶段的内核、用户和恢复页表。
+//! Kernel, user and resume page tables during boot.
 
 mod builder;
 mod kernel;

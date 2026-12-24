@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 内核对象种类与各能力的调用契约。
+//! Kernel object types and the calling contracts for each capability.
 
 mod asid_control;
 mod asid_pool;

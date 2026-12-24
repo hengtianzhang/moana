@@ -1,8 +1,8 @@
-# 禁止任何 glob 导入：wildcard_imports 随 pedantic 组为 warn，但默认豁免 pub use 再导出，
-# 开启后一并检查。clippy 对测试编译整体跳过该 lint，`#[cfg(test)]` 模块与 `tests/`
-# 中的 glob 导入不会被检查，由评审把关。
+# Check all glob imports, including public re-exports normally exempt from the pedantic lint.
+# Clippy skips this lint for test builds. Review imports in #[cfg(test)] modules and tests/
+# manually.
 warn-on-all-wildcard-imports = true
 
-# 公开 API 也照常检查按引用/按值传参、多余的 Result/Option 包装等 lint，
-# 不因修复会改动签名而跳过
+# Check public APIs for passing conventions, redundant Result or Option wrappers and similar
+# issues even when the suggested fix changes a public signature.
 avoid-breaking-exported-api = false

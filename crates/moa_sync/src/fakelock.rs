@@ -1,13 +1,16 @@
-//! 由调用方提供同步的值容器，不加锁、不屏蔽中断。
+//! A value container with caller-provided synchronization. It neither locks nor masks interrupts.
 //!
-//! 可用于用户态或内核：初始化期间串行修改，发布后只读；也可以由外部锁串行化访问。
-//! [`FakeLock::fake_lock`] 提供独占访问，[`FakeLock::get`] 提供共享访问。
-//! 两者的安全前提由调用方保证，容器本身不实现互斥。
+//! Usable in user space or kernel: serially modified during initialization, read-only after
+//! publication. Alternatively, accessible through external locking for serial access.
+//! [`FakeLock::fake_lock`] provides exclusive access, [`FakeLock::get`] provides shared access.
+//! Both have security assumptions guaranteed by the caller. The container itself
+//! does not implement mutexes.
 
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
 
-/// 独占访问 guard；不持有实际锁，析构不执行解锁。
+/// Exclusive access guard. Does not hold the actual lock, and unlock is not
+/// performed on destruction.
 #[must_use = "the exclusive borrow lasts while the guard is held"]
 #[derive(Debug)]
 pub struct FakeLockGuard<'a, T: ?Sized> {
@@ -30,42 +33,50 @@ impl<T: ?Sized> DerefMut for FakeLockGuard<'_, T> {
     }
 }
 
-/// 与内部值具有相同的内存布局。访问约束见模块文档。
+/// Has the same memory layout as the internal value. Access constraints are described in
+/// the module documentation.
 #[repr(transparent)]
 #[derive(Debug)]
 pub struct FakeLock<T: ?Sized> {
     data: UnsafeCell<T>,
 }
 
-// SAFETY: T 可以跨线程转移、共享；访问时的互斥与发布由 unsafe 方法的调用方保证。
+// SAFETY: T can be transferred and shared across threads. Mutual exclusion and publication are
+// guaranteed by the caller of the unsafe method.
 unsafe impl<T: ?Sized + Send + Sync> Sync for FakeLock<T> {}
 
 impl<T> FakeLock<T> {
-    /// 构造容器。
+    /// Construct a container.
     pub const fn new(t: T) -> Self {
         Self { data: UnsafeCell::new(t) }
     }
 }
 
 impl<T: ?Sized> FakeLock<T> {
-    /// 取得独占访问；不阻塞、不屏蔽中断。
+    /// Acquire exclusive access. Non-blocking, interrupts not masked.
     ///
     /// # Safety
-    /// 从调用开始到 guard 及其派生借用结束，必须保证没有其他访问或仍存活的数据引用。
-    /// 跨线程访问还必须由外部同步建立 happens-before 关系。
+    ///
+    /// From the start of the call until the guard and its derived borrows are dropped, it must be
+    /// guaranteed that no other access or live data references exist. Cross-thread access also
+    /// requires an external synchronization mechanism to establish a happens-before relationship.
     #[inline(always)]
     pub const unsafe fn fake_lock(&self) -> FakeLockGuard<'_, T> {
-        // SAFETY: 调用方保证借用期间独占数据。
+        // SAFETY: The caller guarantees exclusive access to the data during the borrow period.
         FakeLockGuard { data: unsafe { &mut *self.data.get() } }
     }
 
-    /// 取得共享引用，适用于已发布且不再修改的数据。
+    /// Acquire a shared reference suitable for data that has been published and is
+    /// no longer being modified.
     ///
     /// # Safety
-    /// 此前写入必须 happens-before 本次读取；在返回引用存活期间不得有独占访问。
+    ///
+    /// The previous write must happen-before the current read. No exclusive access is permitted
+    /// during the lifetime of the returned reference.
     #[inline(always)]
     pub const unsafe fn get(&self) -> &T {
-        // SAFETY: 调用方保证已发布且借用期间无独占访问。
+        // SAFETY: The caller guarantees the value is published and there is no exclusive access
+        // during the borrow period.
         unsafe { &*self.data.get() }
     }
 }

@@ -1,4 +1,5 @@
-//! 使用根任务启动信息和调用者持有的空槽准备对象、映射和线程。
+//! Use root task startup information and prepare empty slot holder objects, mappings, and threads
+//! held by the caller.
 
 use core::ptr;
 
@@ -12,44 +13,52 @@ use moana_std::ipc::Badge;
 use moana_std::moa::sizes::Sizes;
 use moana_std::moa::time::{TimeNs, msec_to_nsec};
 
-/// 读取本核根任务的启动信息。
+/// Read the startup information of this core's root task.
 ///
 /// # Safety
-/// 启动参数须指向内核交付的 `RootBootInfo`，且头部和尾表在程序整个运行期内有效。
+///
+/// Boot parameters must point to the kernel-provided `RootBootInfo`, and the header and trailing
+/// table remain valid throughout program execution.
 pub unsafe fn boot_info() -> &'static RootBootInfo {
-    // SAFETY: 调用者保证启动参数是本根任务收到的有效 BootInfo 指针。
+    // SAFETY: The caller guarantees that the startup parameters point to a valid BootInfo pointer
+    // received by this root task.
     unsafe { &*ptr::with_exposed_provenance(bootarg()) }
 }
 
-/// 把毫秒转换为调度配置使用的纳秒。超出范围时饱和。
+/// Convert milliseconds to nanoseconds used by scheduling configuration.
+/// Saturate on out-of-range values.
 pub const fn millis(value: u64) -> TimeNs {
     TimeNs::from(msec_to_nsec(value))
 }
 
-/// 根线程独占的启动资源。
+/// Exclusive startup resources for the root thread.
 #[derive(Debug)]
 pub struct Setup {
-    /// 当前根任务的启动信息。
+    /// Startup information for the current root task.
     pub info: &'static RootBootInfo,
-    /// 启动内存与 Untyped 能力的对应表。
+    /// Table mapping startup memory to untyped capability.
     pub memory: &'static [BootMemory],
-    /// 作为分配来源的私有内存。
+    /// Private memory as a source of allocation.
     pub private: Cap<Untyped>,
-    /// 根 `CNode` 的直接路径，用于 `Retype`。
+    /// Direct path from root `CNode` for `Retype`.
     pub root: CapPath,
     next: u64,
 }
 
 impl Setup {
-    /// 从调用者交付的首个空槽开始分配。
+    /// Allocate starting from the first empty slot delivered by the caller.
     ///
     /// # Panics
-    /// 启动信息中没有私有 RAM 时触发。
+    ///
+    /// Triggers when private RAM is not present in the boot information.
     ///
     /// # Safety
-    /// `info` 须包含本根任务的有效启动尾表。调用者须独占指定槽及 `IPC buffer`。
+    ///
+    /// The `info` must contain the valid startup trailing table of the root task. The caller must
+    /// exclusively hold the specified slot and `IPC buffer`.
     pub unsafe fn new(info: &'static RootBootInfo, first_free_slot: u64) -> Self {
-        // SAFETY: 调用者保证启动内存尾表与头部在整个示例中有效。
+        // SAFETY: The caller guarantees that the startup memory trailing table and header remain
+        // valid throughout the example.
         let memory = unsafe { info.memory() };
         let private = memory
             .iter()
@@ -65,15 +74,16 @@ impl Setup {
         }
     }
 
-    /// 返回分配结束后的首个空槽。
+    /// Return the first empty slot after allocation.
     pub const fn next_slot(&self) -> u64 {
         self.next
     }
 
-    /// 保留连续的空槽并返回第一个槽号。
+    /// Keep consecutive empty slots and return the first slot number.
     ///
     /// # Panics
-    /// 能力槽不足时触发。
+    ///
+    /// Triggered when capability slot is insufficient.
     pub const fn slots(&mut self, count: u64) -> u64 {
         let first = self.next;
         let limit = 1 << self.info.cnode_radix;
@@ -85,21 +95,24 @@ impl Setup {
         first
     }
 
-    /// 解析根 `CNode` 中的指定槽位。
+    /// Parse the specified slot in the root `CNode`.
     pub const fn path(&self, index: u64) -> CapPath {
         CapPath { root: self.root.root, index, depth: CAP_ADDRESS_BITS }
     }
 
-    /// 派生带 badge 的 Endpoint 或 Notification 能力。
+    /// Derive an Endpoint or Notification capability with badge.
     ///
     /// # Panics
-    /// 派生失败时触发。
+    ///
+    /// Triggered when derivation fails.
     ///
     /// # Safety
-    /// 源能力须支持 badge，调用者须独占目标空槽与根线程 IPC buffer。
+    ///
+    /// Source capability must support badge. The caller must exclusively hold the target empty slot
+    /// and the root thread IPC buffer.
     pub unsafe fn badge<T>(&mut self, source: Cap<T>, rights: CapRights, badge: u64) -> Cap<T> {
         let slot = self.slots(1);
-        // SAFETY: 调用者保活源能力，目标槽已由本 Setup 保留。
+        // SAFETY: Caller-living source capability, target slot is retained by this Setup.
         unsafe {
             cap::cnode_mint(
                 &self.path(slot),
@@ -112,31 +125,37 @@ impl Setup {
         Cap::from(slot)
     }
 
-    /// 根任务的地址空间。
+    /// Address space of the root task.
     pub const fn vspace() -> Cap<VSpace> {
         Cap::from(InitialCap::RootVSpace.value())
     }
 
-    /// 派生单个私有对象，类型参数须对应 `kind`。
+    /// Derive a single private object. The type parameter must correspond to `kind`.
     ///
     /// # Panics
-    /// 无法创建对象时触发。
+    ///
+    /// Triggered when object creation fails.
     ///
     /// # Safety
-    /// 调用者须独占本 Setup 管理的槽、内存能力及根线程 IPC buffer。
+    ///
+    /// The caller must exclusively own the slot, memory capability, and root thread IPC buffer
+    /// managed by this Setup.
     pub unsafe fn object<T>(&mut self, kind: ObjectType, argument: u64) -> Cap<T> {
-        // SAFETY: 调用者独占源能力和目标空槽。
+        // SAFETY: Caller owns the source capability and the target empty slot.
         let slot = unsafe { self.retype(self.private, kind, argument, 1) };
         Cap::from(slot)
     }
 
-    /// 从指定的 Untyped 批量创建对象并返回首个槽号。
+    /// Create objects from a specified untyped batch and return the index of the first slot.
     ///
     /// # Panics
-    /// 槽位不足或 Retype 失败时触发。
+    ///
+    /// Triggered when slot is insufficient or retype fails.
     ///
     /// # Safety
-    /// 根线程须独占源 Untyped、目标空槽及 IPC buffer。
+    ///
+    /// The root thread must exclusively own the untyped source, the target empty
+    /// slot, and the IPC buffer.
     pub unsafe fn retype(
         &mut self,
         source: Cap<Untyped>,
@@ -145,19 +164,22 @@ impl Setup {
         count: u64,
     ) -> u64 {
         let slot = self.slots(count);
-        // SAFETY: 调用者保活源能力，目标槽从本 Setup 保留。
+        // SAFETY: Caller-living source capability, target slot retained from this Setup.
         unsafe { cap::untyped_retype(source, kind, argument, &self.root, slot, count, 0) }
             .expect("allocate object");
         slot
     }
 
-    /// 从 Untyped 派生并映射连续的 4 KiB 可写页。
+    /// Derives from Untyped and maps a contiguous 4 KiB writable page.
     ///
     /// # Panics
-    /// 分配、安装页表或映射失败时触发。
+    ///
+    /// Triggers when allocation, installation of page table, or mapping fails.
     ///
     /// # Safety
-    /// 目标地址区间须为空，调用者须独占源能力、槽位和 IPC buffer。
+    ///
+    /// The target address range must be empty. The caller must exclusively hold the source
+    /// capability, slot, and IPC buffer.
     pub unsafe fn map_pages(
         &mut self,
         source: Cap<Untyped>,
@@ -167,7 +189,8 @@ impl Setup {
     ) {
         let vspace = Self::vspace();
         let rights = CapRights::READ | CapRights::WRITE;
-        // SAFETY: 调用者保留了完整的地址区间，源 Untyped 和能力槽由本线程管理。
+        // SAFETY: The caller retains the full address range. The source Untyped and capability
+        // slots are managed by the current thread.
         unsafe {
             while count != 0 {
                 let batch = count.min(UntypedOp::MAX_OBJECTS);
@@ -181,13 +204,16 @@ impl Setup {
         }
     }
 
-    /// 映射 Frame，按需安装缺少的下级页表。
+    /// Map Frame, on-demand install missing lower-level page tables.
     ///
     /// # Panics
-    /// 无法安装映射时触发。
+    ///
+    /// Fired when mapping cannot be installed.
     ///
     /// # Safety
-    /// 目标地址须为空，且本根线程独占相关能力和页表。
+    ///
+    /// The target address must be null, and the root thread must exclusively hold the relevant
+    /// capability and page table.
     pub unsafe fn map(
         &mut self,
         frame: Cap<Frame>,
@@ -196,7 +222,7 @@ impl Setup {
         rights: CapRights,
         attrs: VmAttributes,
     ) {
-        // SAFETY: 调用方保留了空闲的地址区间，并持有根线程的 IPC buffer。
+        // SAFETY: The caller retains idle address ranges and holds the root thread's IPC buffer.
         unsafe {
             loop {
                 match cap::page_map(frame, vspace, address, rights, attrs) {
@@ -211,15 +237,19 @@ impl Setup {
         }
     }
 
-    /// 分配一张根任务可写、不可执行的 4 KiB 页。
+    /// Allocate a 4 KiB page for the root task, readable and writable, not executable.
     ///
     /// # Panics
-    /// 分配或映射失败时触发。
+    ///
+    /// Triggers when allocation or mapping fails.
     ///
     /// # Safety
-    /// 指定的页须为空，调用者独占本 Setup 所管理的根线程资源。
+    ///
+    /// The specified page must be empty, and the caller exclusively holds the root thread resources
+    /// managed by this Setup.
     pub unsafe fn page(&mut self, address: u64) -> Cap<Frame> {
-        // SAFETY: 调用者保证目标页为空，源 Frame 由此处分配。
+        // SAFETY: The caller guarantees that the target page is empty. The source Frame is
+        // allocated from here.
         unsafe {
             let frame = self.object(ObjectType::Page4K, 0);
             self.map(
@@ -233,13 +263,17 @@ impl Setup {
         }
     }
 
-    /// 分配独立的线程栈，填写根地址空间内线程的配置。
+    /// Allocate a separate thread stack and populate the thread configuration
+    /// in the root address space.
     ///
     /// # Panics
-    /// 分配或映射栈失败时触发。
+    ///
+    /// Triggers when stack allocation or mapping fails.
     ///
     /// # Safety
-    /// 栈区须为空且至少一页，入口须遵循 Rust ABI，参数通过 x0 传入。
+    ///
+    /// The stack region must be empty and at least one page in size, and the entry point must
+    /// conform to the Rust ABI, with parameters passed via x0.
     pub unsafe fn thread_config(
         &mut self,
         stack: u64,
@@ -247,7 +281,7 @@ impl Setup {
         entry: u64,
         arg0: u64,
     ) -> TcbConfig {
-        // SAFETY: 调用者为该线程保留了独占的栈页。
+        // SAFETY: The caller retained exclusive stack pages for this thread.
         unsafe { self.map_pages(self.private, stack, pages, VmAttributes::UXN) };
         TcbConfig {
             cnode: self.root.root,
@@ -261,15 +295,17 @@ impl Setup {
         }
     }
 
-    /// 分配并绑定普通线程的 FP 上下文。
+    /// Allocate and bind the FP context for a normal thread.
     ///
     /// # Panics
-    /// 分配或绑定失败时触发。
+    ///
+    /// Triggers when allocation or binding fails.
     ///
     /// # Safety
-    /// 指定线程须处于挂起状态且尚未绑定 FP 上下文。
+    ///
+    /// The thread must be in a suspended state and not yet bound to an FP context.
     pub unsafe fn bind_fp(&mut self, thread: Cap<Tcb>) -> Cap<FpContext> {
-        // SAFETY: 调用者保证该线程可接收全新的 FP 上下文。
+        // SAFETY: The caller guarantees that the thread can receive a fresh FP context.
         unsafe {
             let fp = self.object(ObjectType::FpContext, 0);
             cap::fp_context_bind(fp, thread).expect("bind FP context");
@@ -277,15 +313,18 @@ impl Setup {
         }
     }
 
-    /// 分配并绑定一个 1 ms 的轮转时间片。
+    /// Allocate and bind a 1 ms round-robin time slice.
     ///
     /// # Panics
-    /// 分配、配置或绑定失败时触发。
+    ///
+    /// Triggers when allocation, configuration, or binding fails.
     ///
     /// # Safety
-    /// 指定线程须处于挂起状态且尚未绑定调度上下文。
+    ///
+    /// The thread must be in a suspended state and have not yet been bound to a scheduling context.
     pub unsafe fn bind_timeslice(&mut self, thread: Cap<Tcb>) -> Cap<SchedContext> {
-        // SAFETY: 调用者保证线程可接收新分配的调度上下文。
+        // SAFETY: The caller guarantees that the thread can receive the newly
+        // allocated scheduling context.
         unsafe {
             let sc = self.object(ObjectType::SchedContext, 2);
             let timeslice = millis(1);

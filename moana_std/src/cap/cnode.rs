@@ -1,7 +1,9 @@
-//! `CNode` 槽位操作。
+//! `CNode` slot operations.
 //!
-//! MR0–MR3 直接通过寄存器传递，其余参数及附带能力写入当前线程的 IPC buffer。
-//! 成功回复没有消息字；失败时按错误码提取详情，直接放入返回值。
+//! MR0–MR3 are passed directly via registers. All other parameters and accompanying capability are
+//! written to the current thread's IPC buffer.
+//! Successfully reply with no message. On failure, extract details via error code and directly
+//! place them in the return value.
 
 pub use moa_uapi::{CAP_ADDRESS_BITS, CNode, CapData, CapRights};
 use moa_uapi::{CNodeOp, Cap, IpcBuffer, MessageInfo};
@@ -9,53 +11,54 @@ use moa_uapi::{CNodeOp, Cap, IpcBuffer, MessageInfo};
 use super::error::{Result, decode_status};
 use crate::ipc::{self, call2_4, call4_4};
 
-/// 相对一个 `CNode` 根能力寻址的槽或子节点。
+/// A slot or child node addressed relative to a `CNode` root capability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CapPath {
-    /// 查找根能力。
+    /// Find the root capability.
     pub root: Cap<CNode>,
-    /// 槽位索引。
+    /// Slot index.
     pub index: u64,
-    /// 解析索引的位数，完整地址使用 [`CAP_ADDRESS_BITS`]。
+    /// Parse the number of index bits, with the full address using [`CAP_ADDRESS_BITS`].
     pub depth: u64,
 }
 
-/// 派生一份能力到目标空槽，并按掩码限制权限。
+/// Derive a capability to a target empty slot and restrict privileges by mask.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`CNodeOp::Copy`]。
+/// See [`CNodeOp::Copy`].
 ///
 /// # Safety
 ///
-/// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
-/// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
-/// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
+/// Initialize the caller's TLS and IPC buffer. The TLS pointer and kernel binding must refer to the
+/// same buffer. Keep the buffer readable, writable and exclusively accessible throughout the call.
+/// Avoid conflicting references and aliasing mappings. Capability operations must not corrupt live
+/// Rust memory, references, or thread execution context.
 #[inline]
 pub unsafe fn cnode_copy(dest: &CapPath, src: &CapPath, rights: CapRights) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe {
         let buffer = IpcBuffer::from_ptr(ipc::ipc_buffer());
         buffer.set_mr(4, rights.value());
         buffer.set_cap(0, src.root);
     }
     let info = MessageInfo::with_caps(CNodeOp::Copy.value(), 1, 5);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 派生并减权，同时设置新能力的附加数据。
+/// Derive and downgrade, while setting the additional data of the new capability.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`CNodeOp::Mint`]。
+/// See [`CNodeOp::Mint`].
 ///
 /// # Safety
 ///
-/// 同 [`cnode_copy`]。
+/// Same as [`cnode_copy`].
 #[inline]
 pub unsafe fn cnode_mint(
     dest: &CapPath,
@@ -63,7 +66,7 @@ pub unsafe fn cnode_mint(
     rights: CapRights,
     data: CapData,
 ) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe {
         let buffer = IpcBuffer::from_ptr(ipc::ipc_buffer());
         buffer.set_mr(4, rights.value());
@@ -71,68 +74,68 @@ pub unsafe fn cnode_mint(
         buffer.set_cap(0, src.root);
     }
     let info = MessageInfo::with_caps(CNodeOp::Mint.value(), 1, 6);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 把源能力移入目标空槽。
+/// Move the source capability into the target empty slot.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`CNodeOp::Move`]。
+/// See [`CNodeOp::Move`].
 ///
 /// # Safety
 ///
-/// 同 [`cnode_copy`]。
+/// Same as [`cnode_copy`].
 #[inline]
 pub unsafe fn cnode_move(dest: &CapPath, src: &CapPath) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, src.root) };
     let info = MessageInfo::with_caps(CNodeOp::Move.value(), 1, 4);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 移动能力，同时更新附加数据。
+/// Move capability, while updating associated data.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`CNodeOp::Mutate`]。
+/// See [`CNodeOp::Mutate`].
 ///
 /// # Safety
 ///
-/// 同 [`cnode_copy`]。
+/// Same as [`cnode_copy`].
 #[inline]
 pub unsafe fn cnode_mutate(dest: &CapPath, src: &CapPath, data: CapData) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe {
         let buffer = IpcBuffer::from_ptr(ipc::ipc_buffer());
         buffer.set_mr(4, data.value());
         buffer.set_cap(0, src.root);
     }
     let info = MessageInfo::with_caps(CNodeOp::Mutate.value(), 1, 5);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call4_4(dest.root.erase(), info, dest.index, dest.depth, src.index, src.depth) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 将中间槽移到目标槽，再将源槽移到中间槽。
+/// Move the middle slot to the destination slot, then move the source slot to the middle slot.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`CNodeOp::Rotate`]。
+/// See [`CNodeOp::Rotate`].
 ///
 /// # Safety
 ///
-/// 同 [`cnode_copy`]。
+/// Same as [`cnode_copy`].
 #[inline]
 pub unsafe fn cnode_rotate(
     dest: &CapPath,
@@ -141,7 +144,7 @@ pub unsafe fn cnode_rotate(
     src: &CapPath,
     src_data: CapData,
 ) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe {
         let buffer = IpcBuffer::from_ptr(ipc::ipc_buffer());
         buffer.set_mr(4, pivot.depth);
@@ -152,67 +155,67 @@ pub unsafe fn cnode_rotate(
         buffer.set_cap(1, src.root);
     }
     let info = MessageInfo::with_caps(CNodeOp::Rotate.value(), 2, 8);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1, mr2, mr3) = unsafe {
         call4_4(dest.root.erase(), info, dest.index, dest.depth, pivot_data.value(), pivot.index)
     };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 删除一个能力并清空其槽。
+/// Remove a capability and clear its slot.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`CNodeOp::Delete`]。
+/// See [`CNodeOp::Delete`].
 ///
 /// # Safety
 ///
-/// 同 [`cnode_copy`]。
+/// Same as [`cnode_copy`].
 #[inline]
 pub unsafe fn cnode_delete(slot: &CapPath) -> Result<()> {
     let info = MessageInfo::new(CNodeOp::Delete.value(), 2);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call2_4(slot.root.erase(), info, slot.index, slot.depth) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 删除目标能力的可撤销派生后代。
+/// Remove revocable derived descendants of the target capability.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`CNodeOp::Revoke`]。
+/// See [`CNodeOp::Revoke`].
 ///
 /// # Safety
 ///
-/// 同 [`cnode_copy`]。
+/// Same as [`cnode_copy`].
 #[inline]
 pub unsafe fn cnode_revoke(slot: &CapPath) -> Result<()> {
     let info = MessageInfo::new(CNodeOp::Revoke.value(), 2);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call2_4(slot.root.erase(), info, slot.index, slot.depth) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }
 
-/// 取消指定 Endpoint 与 badge 上尚未交付的发送。
+/// Cancel pending sends matching the specified endpoint and badge.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`CNodeOp::CancelBadgedSends`]。
+/// See [`CNodeOp::CancelBadgedSends`].
 ///
 /// # Safety
 ///
-/// 同 [`cnode_copy`]。
+/// Same as [`cnode_copy`].
 #[inline]
 pub unsafe fn cnode_cancel_badged_sends(slot: &CapPath) -> Result<()> {
     let info = MessageInfo::new(CNodeOp::CancelBadgedSends.value(), 2);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0, mr1, mr2, mr3) =
         unsafe { call2_4(slot.root.erase(), info, slot.index, slot.depth) };
-    // SAFETY: 查找错误可能读取 MR4，调用返回后缓冲区仍有效且独占。
+    // SAFETY: The buffer remains valid and exclusive while error decoding reads MR4.
     unsafe { decode_status!(info, mr0, mr1, mr2, mr3) }
 }

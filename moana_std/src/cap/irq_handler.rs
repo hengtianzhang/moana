@@ -1,4 +1,4 @@
-//! 中断通知的绑定、确认与解除。
+//! Binding, acknowledgment, and unbinding of interrupt notifications.
 
 pub use moa_uapi::IrqHandler;
 use moa_uapi::{Cap, IpcBuffer, IrqHandlerOp, MessageInfo, Notification};
@@ -6,63 +6,65 @@ use moa_uapi::{Cap, IpcBuffer, IrqHandlerOp, MessageInfo, Notification};
 use super::error::{Result, decode_status};
 use crate::ipc::{self, call0_0, call0_1};
 
-/// 设置中断到达时发送信号的 Notification。
+/// Set up Notification to send a signal when an interrupt arrives.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`IrqHandlerOp::SetNotification`]。
+/// See [`IrqHandlerOp::SetNotification`].
 ///
 /// # Safety
 ///
-/// 调用期间，若 `handler` 解析到非空槽，该槽须持有 `IrqHandler` 能力。
-/// 调用线程的 TLS 和 IPC buffer 必须就绪，用户指针与内核绑定须指向同一块缓冲区。
-/// 调用期间缓冲区须有效、可读写且独占，不得存在冲突的引用或映射别名访问。
-/// 调用者还须维护设备协议和中断处理所需的同步。
-/// 能力操作不得破坏存活的 Rust 内存、引用和线程执行上下文。
+/// During invocation, if `handler` resolves to a non-empty slot, that slot must hold the
+/// `IrqHandler` capability. Initialize the caller's TLS and IPC buffer. The TLS pointer and kernel
+/// binding must refer to the same buffer. Keep the buffer readable, writable and exclusively
+/// accessible throughout the call. Avoid conflicting references and aliasing mappings. The caller
+/// must also maintain synchronization required for device protocols and interrupt handling.
+/// Capability operations must not corrupt live Rust memory, references, or
+/// thread execution context.
 #[inline]
 pub unsafe fn irq_handler_set_notification(
     handler: Cap<IrqHandler>,
     ntfn: Cap<Notification>,
 ) -> Result<()> {
-    // SAFETY: 调用者保证缓冲区有效且独占，借用在系统调用前结束。
+    // SAFETY: The caller owns the buffer exclusively. This borrow ends before the syscall.
     unsafe { IpcBuffer::from_ptr(ipc::ipc_buffer()).set_cap(0, ntfn) };
     let info = MessageInfo::with_caps(IrqHandlerOp::SetNotification.value(), 1, 0);
-    // SAFETY: 调用者保证能力操作及缓冲区绑定，参数位置遵循 UAPI。
+    // SAFETY: The caller guarantees valid capabilities and a bound IPC buffer.
     let (_, info, mr0) = unsafe { call0_1(handler.erase(), info) };
     decode_status!(info, mr0)
 }
 
-/// 完成中断处理，使后续中断可以再次交付。
+/// Complete interrupt handling to allow subsequent interrupts to be delivered again.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`IrqHandlerOp::Ack`]。
+/// See [`IrqHandlerOp::Ack`].
 ///
 /// # Safety
 ///
-/// `handler` 须指向有效的 `IrqHandler` 能力。
-/// 调用者须维护设备协议、中断处理所需的同步和运行时不变量。
+/// `handler` must point to a valid `IrqHandler` capability. The caller must maintain
+/// synchronization and runtime invariants required by device protocols and interrupt handling.
 #[inline]
 pub unsafe fn irq_handler_ack(handler: Cap<IrqHandler>) -> Result<()> {
     let info = MessageInfo::new(IrqHandlerOp::Ack.value(), 0);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    // SAFETY: The caller guarantees that the target supports this ABI operation.
     let (_, info) = unsafe { call0_0(handler.erase(), info) };
     decode_status!(info)
 }
 
-/// 解除通知对象绑定。
+/// Unbind the notification object.
 ///
 /// # Errors
 ///
-/// 请求约束及错误条件见 [`IrqHandlerOp::Clear`]。
+/// See [`IrqHandlerOp::Clear`].
 ///
 /// # Safety
 ///
-/// 同 [`irq_handler_ack`]。
+/// Same as [`irq_handler_ack`].
 #[inline]
 pub unsafe fn irq_handler_clear(handler: Cap<IrqHandler>) -> Result<()> {
     let info = MessageInfo::new(IrqHandlerOp::Clear.value(), 0);
-    // SAFETY: 调用者保证目标能力及操作符合 UAPI。
+    // SAFETY: The caller guarantees that the target supports this ABI operation.
     let (_, info) = unsafe { call0_0(handler.erase(), info) };
     decode_status!(info)
 }

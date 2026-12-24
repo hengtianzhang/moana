@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 核间中断发送能力及配置时编码的目标组。
+//! Target group for encoding the interprocessor interrupt send capability and its configuration.
 
 use core::{iter, slice};
 
@@ -10,7 +10,7 @@ use crate::config::{IrqchipConfig, KernelConfig};
 use crate::kernel::{Cap, CapabilityKind, KernelState};
 use crate::syscall::{Invocation, InvocationError, Result};
 
-/// 向已校验的 CPU 集合发送指定 SGI 的能力。
+/// Send a specified SGI capability to the validated CPU set.
 pub(crate) type IpiSignalCap = Cap<{ CapabilityKind::IpiSignal }>;
 
 impl IpiSignalCap {
@@ -19,28 +19,37 @@ impl IpiSignalCap {
     const LOCAL_ONLY_BIT: u8 = 1 << 4;
 
     /// # Safety
-    /// 物理地址须指向为本能力分配的独占存储。
+    ///
+    /// The physical address must point to exclusively allocated storage
+    /// assigned to this capability.
     pub(crate) const unsafe fn new_unconfigured(physical: PhysAddr) -> Self {
-        // SAFETY: 调用方保证独占存储有效，能力尚未发布。
+        // SAFETY: The caller guarantees exclusive access to valid storage, and the capability has
+        // not yet been published.
         unsafe { Self::new_with_rights_phys(CapRights::NONE, physical) }
     }
 
     /// # Safety
-    /// `operand` 须按本板型的 GIC 编码。`local_only` 只能用于本核独占的目标。
+    ///
+    /// The `operand` must follow the GIC encoding specified by this board. The `local_only` flag is
+    /// only valid for targets exclusively accessible by this core.
     pub(crate) const unsafe fn new_configured(
         physical: PhysAddr,
         operand: u64,
         local_only: bool,
     ) -> Self {
         let private = Self::CONFIGURED_BIT | if local_only { Self::LOCAL_ONLY_BIT } else { 0 };
-        // SAFETY: 调用方保证编码有效，物理地址保留对象身份。
+        // SAFETY: The caller guarantees valid encoding, and the physical address
+        // preserves object identity.
         unsafe { Self::new(CapRights::NONE, private, physical, operand) }
     }
 
     /// # Safety
-    /// 后备地址须保存 `count` 个已校验的 `GICv3` 发送操作数，且 `count` 大于一。
+    ///
+    /// The backing address must point to `count` validated `GICv3` send operands, where `count` is
+    /// greater than one.
     const unsafe fn new_grouped(physical: PhysAddr, count: usize) -> Self {
-        // SAFETY: 配置调用先写入所有已校验的亲和组，随后发布能力。
+        // SAFETY: Configuration call first writes all validated affinity groups,
+        // then publishes capability.
         unsafe {
             Self::new(
                 CapRights::NONE,
@@ -67,10 +76,12 @@ impl IpiSignalCap {
     }
 
     /// # Safety
-    /// 能力须已配置并保活目标操作数。
+    ///
+    /// The capability must be configured and keep the target operands alive.
     #[inline(always)]
     pub(crate) unsafe fn signal<C: KernelConfig>(&self) {
-        // SAFETY: 配置调用把单组操作数写入能力，把多组操作数写入后备内存。
+        // SAFETY: The configuration call stores a single group's operand in the capability. For
+        // multiple groups it stores the operands in backing memory.
         unsafe {
             let data = self.as_raw().data();
             if self.is_single_group::<C>() {
@@ -105,7 +116,8 @@ impl KernelState {
         if request.length() != length || words == 0 {
             return Err(invalid_mask);
         }
-        // SAFETY: Retype 已分配并清零本拓扑所需的存储，未配置时该能力没有副本。
+        // SAFETY: Retype allocates and zero-initializes storage required for this topology, and no
+        // copy of the capability exists when not configured.
         unsafe {
             let signal: &IpiSignalCap = request.typed_cap(0)?;
             if signal.is_configured() {

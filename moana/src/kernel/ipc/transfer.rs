@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 消息字与附带能力传递，保持寄存器前缀和单接收槽语义。
+//! Message words with attached capability transfer, preserving register prefix and
+//! single-receive slot semantics.
 
 use core::ptr::{self, NonNull};
 
@@ -12,7 +13,8 @@ use crate::object::{Endpoint, EndpointCap, Tcb, TcbSlot};
 
 pub(crate) type ExtraCaps = [*mut CapabilitySlot; arch::word_to_usize(MessageInfo::MAX_EXTRA_CAPS)];
 
-/// 发送入口读到的 IPC buffer 及其中已解析的槽，只供同次调用即时交付。
+/// The IPC buffer and its parsed slots read at the entry point are for immediate
+/// delivery within the same call.
 #[repr(C)]
 pub(crate) struct ResolvedExtraCaps {
     pub(crate) slots: ExtraCaps,
@@ -20,10 +22,12 @@ pub(crate) struct ResolvedExtraCaps {
 }
 
 impl KernelState {
-    /// 只覆盖接收方实际收到的寄存器消息字，保留剩余的寄存器现场。
+    /// Only overwrite the register message words actually received by the receiver, preserving the
+    /// remaining register context.
     #[inline(always)]
     pub(crate) unsafe fn copy_message_registers(sender: *mut Tcb, receiver: *mut Tcb, length: u64) {
-        // SAFETY: 发送方与接收方是不同线程，调用方将长度限制在零至四个字。
+        // SAFETY: The sender and receiver are distinct threads. The caller limits the length to
+        // zero through four words.
         unsafe {
             let src = ptr::addr_of!((*sender).frame.user.x[2]);
             let dst = ptr::addr_of_mut!((*receiver).frame.user.x[2]);
@@ -37,14 +41,14 @@ impl KernelState {
         }
     }
 
-    /// 传递超过四个寄存器字的消息尾部。
+    /// Passing the tail of a message exceeding four register words.
     #[inline(never)]
     pub(crate) unsafe fn transfer_buffered(
         sender: *mut Tcb,
         receiver: *mut Tcb,
         requested: u64,
     ) -> u64 {
-        // SAFETY: 两个线程及其缓冲区在传递期间由本核保活。
+        // SAFETY: This core keeps both threads and their buffers alive throughout the transfer.
         unsafe {
             let source = (*sender).ipc_buffer(false);
             if source.is_null() {
@@ -58,9 +62,10 @@ impl KernelState {
         }
     }
 
-    /// 复制长消息的尾部，返回含寄存器的实际交付长度。
-    /// 两个按完整缓冲区大小对齐的线性地址相同或互不重叠。
-    /// 调用方须传入两个有效缓冲区以及大于四的请求长度。
+    /// Copy the tail of a long message and return the actual delivery length in registers.
+    /// Two linear addresses are either identical or non-overlapping, and both are aligned to the
+    /// full buffer size.
+    /// The caller must provide two valid buffers and a request length greater than four.
     #[inline]
     unsafe fn copy_buffer_words(
         source: *mut IpcBuffer,
@@ -69,7 +74,8 @@ impl KernelState {
     ) -> u64 {
         let length = requested.min(MessageInfo::MAX_MRS);
         if source != target {
-            // SAFETY: 两端消息范围有效。不同的对齐缓冲区互不重叠。
+            // SAFETY: Message ranges are valid at both ends. Different
+            // aligned buffers do not overlap.
             unsafe {
                 let from = (&raw const (*source).msg).cast::<u64>().add(4);
                 let to = (&raw mut (*target).msg).cast::<u64>().add(4);
@@ -93,7 +99,7 @@ impl KernelState {
         rights: CapRights,
         mut extra: Option<&ResolvedExtraCaps>,
     ) {
-        // SAFETY: 发送方与接收方是有效线程，后备 Frame 能力由内核保活。
+        // SAFETY: Both threads are valid. The kernel keeps the backing Frame capability alive.
         unsafe {
             if (*sender).fault.is_pending() {
                 Self::deliver_fault(sender, receiver, badge);
@@ -180,7 +186,8 @@ impl KernelState {
                         };
                         Self::insert_cap(slot, dest, derived);
                         installed = true;
-                        // 接收槽可能也在发送方的 CSpace 中。后续路径须按新布局查找。
+                        // The receive slot may also be in the sending side's CSpace. Subsequent
+                        // paths must be looked up according to the new layout.
                         extra = None;
                     }
                     processed += 1;

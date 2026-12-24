@@ -1,4 +1,4 @@
-//! 函数与静态变量的段属性展开。
+//! Segment attribute expansion for functions and static variables.
 
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
@@ -13,15 +13,16 @@ enum PublicVisibility {
     Forbidden,
 }
 
-/// 函数段标记宏的展开规格。
+/// Specification for expansion of function section marking macros.
 pub(crate) struct FnSection {
-    /// 诊断信息中使用的宏名。
+    /// Macro names used in diagnostic information.
     macro_name: &'static str,
-    /// 目标段名。
+    /// Segment name.
     section: &'static str,
-    /// 是否强制 `inline(never)`，保证唯一外联实体落在目标段。
+    /// Does enforcing `inline(never)` guarantee that the unique external entity is placed within
+    /// the target segment?
     inline_never: bool,
-    /// 对裸 `pub` 函数的限制。
+    /// Limitations on bare `pub` functions.
     public_visibility: PublicVisibility,
 }
 
@@ -53,13 +54,13 @@ pub(crate) const INIT: FnSection = FnSection {
     public_visibility: PublicVisibility::Allowed,
 };
 
-/// 静态变量段标记宏的展开规格。
+/// Specification for expansion of the macro marking the static variable section.
 pub(crate) struct StaticSection {
-    /// 诊断信息中使用的宏名。
+    /// Macro names used in diagnostic information.
     macro_name: &'static str,
-    /// 目标段名。
+    /// Segment name.
     section: &'static str,
-    /// 是否拒绝 `static mut`。
+    /// Is `static mut` rejected?
     forbid_mut: bool,
 }
 
@@ -78,7 +79,8 @@ fn softfloat_attr(attrs: &TokenStream) -> Attribute {
     }
 }
 
-/// `inline_never` 同时禁止内联，保证外联实体落在目标段。
+/// `inline_never` also prevents inlining, ensuring external entities are
+/// placed in the target segment.
 fn section_attr(section: &str, inline_never: bool) -> Attribute {
     let inline = inline_never.then(|| quote!(inline(never),));
     softfloat_attr(&quote!(#inline unsafe(link_section = #section)))
@@ -95,7 +97,8 @@ fn check_visibility(func: &ItemFn, spec: &FnSection) -> syn::Result<()> {
     Err(Error::new_spanned(token, format!("#[{}] {requirement}", spec.macro_name)))
 }
 
-/// 拒绝手写的 `inline` 属性：宏已强制 `inline(never)`，两者同时出现只会在裸机目标上冲突。
+/// Reject handwritten `inline` attribute: macros enforce `inline(never)`, and having both together
+/// causes a conflict on bare-metal targets.
 fn reject_inline(attrs: &[Attribute], macro_name: &str) -> syn::Result<()> {
     match attrs.iter().find(|attr| attr.path().is_ident("inline")) {
         Some(attr) => Err(Error::new_spanned(
@@ -106,7 +109,7 @@ fn reject_inline(attrs: &[Attribute], macro_name: &str) -> syn::Result<()> {
     }
 }
 
-/// 为函数添加目标侧裸函数属性。
+/// Add target-side bare function attributes to the function.
 pub(crate) fn expand_naked(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     parse2::<Nothing>(attr)?;
     let mut func = parse2::<ItemFn>(item)?;
@@ -114,7 +117,7 @@ pub(crate) fn expand_naked(attr: TokenStream, item: TokenStream) -> syn::Result<
     Ok(func.into_token_stream())
 }
 
-/// 展开不带参数的函数段标记宏。
+/// Expand the function segment marker macro without arguments.
 pub(crate) fn expand_fn(
     attr: TokenStream,
     item: TokenStream,
@@ -130,7 +133,7 @@ pub(crate) fn expand_fn(
     Ok(func.into_token_stream())
 }
 
-/// 展开不带参数的静态变量段标记宏。
+/// Expand the macro for the static variable section marker with no arguments.
 pub(crate) fn expand_static(
     attr: TokenStream,
     item: TokenStream,
@@ -163,12 +166,14 @@ mod tests {
         FnSection, HEAD, INIT, INIT_DATA, INIT_RODATA, TRAP, TRAP_HEAD, expand_fn, expand_static,
     };
 
-    /// 去除空白后的 token 文本，避免依赖 `proc_macro2` 的空格输出格式。
+    /// Remove whitespace from token text to avoid dependency on
+    /// `proc_macro2`'s space output formatting.
     fn compact(tokens: impl ToTokens) -> String {
         tokens.to_token_stream().to_string().split_whitespace().collect()
     }
 
-    /// 以字面文本给出的期望段属性，与 [`compact`] 的输出格式一致。
+    /// The expected segment attributes given as literal text match the
+    /// output format of [`compact`].
     fn section_attr(section: &str, inline_never: bool) -> String {
         let inline = if inline_never { "inline(never)," } else { "" };
         format!(

@@ -1,6 +1,6 @@
-//! 演示修改两个就绪线程的优先级，交换它们的运行顺序。
+//! Reverse the execution order of two ready threads by changing their priorities.
 //!
-//! 用受限的授权 TCB 尝试设定更高优先级，观察最大控制优先级限制。
+//! Try to exceed the authority TCB's maximum controlled priority and check the result.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -24,13 +24,14 @@ struct WorkerArgs {
 #[moana_std::main]
 fn main() {
     qruntime::print_in_cpu_order(|| {
-        // SAFETY: 根任务独占本示例建立的对象。
+        // SAFETY: The root task owns all objects used here exclusively.
         unsafe { demonstrate() };
     });
 }
 
 unsafe fn demonstrate() {
-    // SAFETY: 根线程优先级最高，能在让出 CPU 前配置两个就绪线程的优先级。
+    // SAFETY: The root thread has the highest priority and can configure the priorities of two
+    // ready threads before yielding CPU.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let done = setup.object(ObjectType::Notification, 0);
@@ -62,7 +63,7 @@ unsafe fn demonstrate() {
             "CPU{}: Run two ready workers at priorities 100 and 150",
             qruntime::cpuid()
         );
-        // 先降低授权 TCB 的控制上限，再尝试设置优先级。
+        // First reduce the control ceiling of the authorized TCB, then attempt to set the priority.
         cap::tcb_set_mc_priority(limited, authority, low).expect("limit delegated authority");
         assert_eq!(
             cap::tcb_set_priority(workers[0], limited, high),
@@ -79,7 +80,7 @@ unsafe fn demonstrate() {
         assert_eq!(ORDER.swap(0, Ordering::AcqRel), 12);
 
         qruntime::println!("  Worker 1 had priority 150: ran 1 then 2. Swap the priorities");
-        // 让两个工作线程同时就绪后，交换优先级再观察顺序。
+        // After having two worker threads ready, swap their priorities and observe the ordering.
         for arg in &args {
             cap::signal(arg.gate);
         }
@@ -97,7 +98,8 @@ unsafe fn demonstrate() {
 }
 
 fn record(arg: u64) -> ! {
-    // SAFETY: 根线程保活该只读参数，两个线程在同一 CPU 上按优先级运行。
+    // SAFETY: The root thread keeps alive with read-only parameters, and two threads run on the
+    // same CPU according to priority.
     unsafe {
         let args = &*(arg as *const WorkerArgs);
         loop {

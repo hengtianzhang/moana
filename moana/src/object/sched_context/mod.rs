@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 调度上下文、对象调用与预算补充环。
+//! Scheduling contexts, object invocations and the budget refill ring.
 
 mod context;
 mod refill;

@@ -1,7 +1,5 @@
 # Moana
 
-**English** · [简体中文](README.zh-CN.md)
-
 Moana is a Rust microkernel for AArch64, designed for embedded systems with hard real-time requirements.
 
 **Each core runs its own kernel instance.** It schedules local threads and manages its own kernel objects and address spaces. Tasks on different cores exchange data through shared memory and signal each other with interprocessor interrupts.
@@ -130,7 +128,7 @@ Verification runs the following steps in order. All compilation and documentatio
 | `cargo xtask test` | Run host tests. |
 | `cargo xtask doc` | Generate documentation for the host and both bare-metal targets. |
 
-The kernel and loader target `aarch64-unknown-none-softfloat`. User programs target `aarch64-unknown-none`. Add `--verbose` to see the full commands. See the [development guidelines (Chinese)](AGENTS.md).
+The kernel and loader target `aarch64-unknown-none-softfloat`. User programs target `aarch64-unknown-none`. Add `--verbose` to see the full commands. See the [development guidelines](AGENTS.md).
 
 ## Publishing
 

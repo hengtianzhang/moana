@@ -1,20 +1,20 @@
-//! `moa_bitflags::bitflags!` 的集成测试：
+//! Integration test for `moa_bitflags::bitflags!`:
 
 moa_bitflags::bitflags! {
-    /// 基本权限与组合常量。
+    /// Basic privileges and combination constants.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Perms: u32 {
-        /// 可读。
+        /// Readable.
         const R = 1 << 0;
-        /// 可写。
+        /// Writable.
         const W = 1 << 1;
-        /// 可执行。
+        /// Executable.
         const X = 1 << 2;
-        /// 可读写。
+        /// Readable and writable.
         const RW = Self::R.value() | Self::W.value();
     }
 
-    // 底层为 usize，覆盖高位
+    // The underlying type is usize. Include the high bits.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     struct Big: usize {
         const HI = 1 << (usize::BITS - 1);
@@ -38,17 +38,17 @@ fn basic_ops() {
 #[test]
 fn combo_const_and_all() {
     assert_eq!(Perms::RW.value(), 0b011);
-    // all = 所有声明位的并集，组合常量幂等
+    // OR all declared bits. Composite constants do not change the result.
     assert_eq!(Perms::all().value(), 0b111);
-    assert_eq!((!Perms::R).value(), 0b110); // Not 截断到已知位
+    assert_eq!((!Perms::R).value(), 0b110); // Not masks off unknown bits.
 }
 
 #[test]
 fn try_from_variants() {
     assert_eq!(Perms::try_from(0b101).map(Perms::value), Some(0b101));
-    assert!(Perms::try_from(0b1000).is_none()); // 含未知位
-    assert_eq!(Perms::from_truncated(0b1101).value(), 0b101); // 丢弃未知位
-    assert_eq!(Perms::from(0b1101).value(), 0b1101); // 原样保留
+    assert!(Perms::try_from(0b1000).is_none()); // Contains an unknown bit.
+    assert_eq!(Perms::from_truncated(0b1101).value(), 0b101); // Discard unknown bits.
+    assert_eq!(Perms::from(0b1101).value(), 0b1101); // Preserve all bits.
 }
 
 #[test]
@@ -73,7 +73,7 @@ fn usize_backing() {
     assert_eq!(Big::HI.value(), 1usize << (usize::BITS - 1));
 }
 
-// const fn 方法与运算符一一对应，可在 const 上下文使用
+// Each operator has a corresponding const fn method for use in const contexts.
 const UNION: Perms = Perms::R.union(Perms::W);
 const INTERSECTION: Perms = Perms::RW.intersection(Perms::W);
 const DIFFERENCE: Perms = Perms::RW.difference(Perms::W);
@@ -123,7 +123,7 @@ fn unknown_bits_survive_except_complement() {
     const UNKNOWN: u32 = 1 << 31;
     let p = Perms::from(UNKNOWN | Perms::RW.value());
 
-    // 普通位运算保留未知位
+    // Normal bit operations preserve unknown bits
     assert_eq!((p - Perms::W).value(), UNKNOWN | Perms::R.value());
     assert_eq!(p.difference(Perms::W).value(), UNKNOWN | Perms::R.value());
     assert_eq!((p | Perms::X).value(), UNKNOWN | Perms::all().value());
@@ -132,12 +132,13 @@ fn unknown_bits_survive_except_complement() {
     removed.remove(Perms::W);
     assert_eq!(removed.value(), UNKNOWN | Perms::R.value());
 
-    // 补集截断到已声明的位，因此 `& !X` 会顺带清掉未知位
+    // The complement is truncated to the declared bits, so `& !X` will
+    // inadvertently clear unknown bits.
     assert_eq!((!p).value(), Perms::X.value());
     assert_eq!(p.complement().value(), Perms::X.value());
     assert_eq!((p & !Perms::W).value(), Perms::R.value());
 
-    // all/is_all 只看已声明的位
+    // all/is_all only examines the bits that are declared
     assert!(!p.is_all());
     assert!((p | Perms::X).is_all());
     assert!(Perms::try_from(p.value()).is_none());

@@ -1,7 +1,7 @@
-//! Moana 启动加载器。
+//! Moana boot loader.
 //!
-//! 按板型配置初始化启动环境，为各核装载内核与根任务。
-//! 使用 [`runtime_ldr`] 绑定 [`config::LoaderConfig`]。
+//! Use [`runtime_ldr`] to bind the loader to a board's [`config::LoaderConfig`]. The loader
+//! initializes the board and loads a kernel and root task for each core.
 
 #![no_std]
 #![allow(internal_features)]

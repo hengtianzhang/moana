@@ -1,6 +1,7 @@
-//! 演示 `AArch64` 的 SHA-2 指令扩展，计算 `abc` 的 SHA-256 摘要。
+//! Compute the SHA-256 digest of `abc` using the `AArch64` SHA-2 extension.
 //!
-//! 用编译期展开的消息字执行压缩轮，并将结果与已知摘要比较。
+//! Execute compression rounds using message words expanded at compile time, and compare the result
+//! with the known digest.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -101,7 +102,7 @@ const ROUND_WORDS: [u32; ROUNDS] = round_words();
 const fn round_words() -> [u32; ROUNDS] {
     let mut words = [0; ROUNDS];
     words[0] = u32::from_be_bytes(*b"abc\x80");
-    // 最后一个字保存消息的位数。
+    // The last word stores the message length in bits.
     words[15] = 24;
     let mut i = 16;
     while i < ROUNDS {
@@ -126,14 +127,15 @@ const fn round_words() -> [u32; ROUNDS] {
 fn main() {
     qruntime::print_in_cpu_order(|| {
         let cpu = qruntime::cpuid();
-        // SAFETY: 本示例的根任务入口接收内核交付的启动块。
+        // SAFETY: The root task entry in this example receives the boot
+        // block delivered by the kernel.
         if !unsafe { boot_info() }.has_hwcap(HwCap::Sha2) {
             qruntime::println!("CPU{cpu}: SHA-256 is unavailable");
             return;
         }
 
         let mut state = INITIAL;
-        // SAFETY: 本核已通告 SHA-256，根任务已绑定 FP 上下文。
+        // SAFETY: This core advertises SHA-256 and the root task has a bound FP context.
         unsafe { compress_rounds(&mut state, &ROUND_WORDS) };
         for (word, initial) in state.iter_mut().zip(&INITIAL) {
             *word = word.wrapping_add(*initial);
@@ -148,7 +150,8 @@ unsafe fn compress_rounds(state: &mut [u32; 8], words: &[u32; ROUNDS]) {
         all(target_arch = "aarch64", target_os = "none", target_abi = "") => {
             const WORDS_PER_GROUP: usize = 4;
 
-            // SAFETY: 已核验 SHA-256，状态和每轮读取的消息字均在数组边界内。
+            // SAFETY: Verified SHA-256. State and message words read per
+            // round are within array bounds.
             unsafe {
                 core::arch::asm!(
                     ".arch_extension sha2",

@@ -1,4 +1,4 @@
-//! 枚举 `PCIe` 根总线并验证静态 MSI 路由。
+//! Enumerate the `PCIe` root bus and verify static MSI routing.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -81,18 +81,18 @@ struct Edu {
 impl Edu {
     unsafe fn map(device: &PciFunction, setup: &mut Setup, aperture: u64, address: usize) -> Self {
         assert_eq!(device.identity(), EDU_ID, "no MSI stimulus driver for this PCI function");
-        // SAFETY: 设备空闲，调用者独占 PCI 资源。
+        // SAFETY: Device idle, caller holds exclusive PCI resource.
         unsafe { device.map_bar(setup, aperture, 0, address) };
         Self { registers: address }
     }
 
     fn raise(&self) {
-        // SAFETY: 寄存器页已映射。
+        // SAFETY: Register page has been mapped.
         unsafe { writel(self.registers + EDU_IRQ_RAISE, 1) };
     }
 
     fn acknowledge(&self) {
-        // SAFETY: 驱动独占已映射的寄存器页。
+        // SAFETY: Driver has exclusive mapping of the registered page.
         unsafe {
             assert_eq!(readl(self.registers + EDU_IRQ_STATUS), 1);
             writel(self.registers + EDU_IRQ_ACK, 1);
@@ -103,7 +103,8 @@ impl Edu {
 #[moana_std::main]
 fn main() {
     let config = Config::load().expect("run the PCIe MSI example through xtask");
-    // SAFETY: 各核独占 IPC buffer 及获授的设备和中断资源。
+    // SAFETY: Each core has exclusive access to IPC buffers and is assigned
+    // dedicated devices and interrupts.
     unsafe {
         let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
         let cpu = setup.info.cpuid;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 每线程断点和单步状态。
+//! Per-thread breakpoint and step state.
 
 use core::{ptr, slice};
 
@@ -15,11 +15,11 @@ use crate::syscall::{Invocation, InvocationError, Result};
 const STEP_SLOT: usize = 32;
 const ID_SLOTS: u64 = 128;
 
-/// 一个硬件断点或观察点的寄存器值和用户可见 ID。
+/// Register value and user-visible ID for a hardware breakpoint or watchpoint.
 #[repr(C)]
 #[derive(Debug, Default)]
 pub(crate) struct HardwareDebugSlot {
-    /// 指令地址或按 8 字节对齐的观察点基址。
+    /// Instruction address or watchpoint base address aligned to 8-byte boundaries.
     pub(crate) address: u64,
     pub(crate) control: DebugControl,
     pub(crate) id: u64,
@@ -29,7 +29,7 @@ pub(crate) struct HardwareDebugSlot {
 #[derive(Debug)]
 pub(crate) struct SingleStepState {
     pub(crate) remaining: u64,
-    /// 步数耗尽后仍可通过此 ID 查询。
+    /// After step count exhaustion, queries via this ID are still possible.
     pub(crate) id: u64,
 }
 
@@ -37,14 +37,15 @@ impl SingleStepState {
     const EMPTY: Self = Self { remaining: 0, id: 0 };
 }
 
-/// 对象尾部依次存储本核实现的硬件断点和观察点槽。
+/// The object's tail stores hardware breakpoint and watchpoint slots implemented by this core.
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct DebugContext {
     hardware_slots: &'static mut [HardwareDebugSlot],
-    /// 第 i 位对应硬件槽表中的第 i 项。
+    /// The i-th entry corresponds to the i-th item in the hardware slot table.
     enabled_slots: u32,
-    /// 自上次装载后写过的槽，包含删除后在同一位置重新设置的槽。
+    /// Slots written to since the last load, including those re-set at the
+    /// same location after deletion.
     pub(crate) dirty_slots: u32,
     bound_thread: *mut Tcb,
     pub(crate) step: SingleStepState,
@@ -66,7 +67,8 @@ impl DebugContext {
         &self.hardware_slots[index]
     }
 
-    /// 按槽号查找符合条件的第一个启用槽，找不到时返回零。
+    /// Find the first enabled slot that matches the criteria by slot number. Return
+    /// zero if no match is found.
     #[inline(always)]
     pub(crate) fn matching_id(
         &self,
@@ -77,7 +79,8 @@ impl DebugContext {
         while slots != 0 {
             let index = slots.trailing_zeros() as usize;
             slots &= slots - 1;
-            // SAFETY: set_hardware 只为本对象尾部实际分配的槽置位。
+            // SAFETY: set_hardware only clears the slots actually allocated
+            // at the tail of this object.
             let slot = unsafe { self.hardware_slots.get_unchecked(index) };
             if matches(slot) {
                 return slot.id;
@@ -88,7 +91,8 @@ impl DebugContext {
 
     pub(super) const unsafe fn init(address: *mut Self, bytes: usize) {
         let count = (bytes - size_of::<Self>()) / size_of::<HardwareDebugSlot>();
-        // SAFETY: Retype 已清零独占的存储，写入切片引用后头部才可读取。
+        // SAFETY: Retype clears exclusive storage. The slice reference's head can
+        // only be read after write.
         unsafe {
             let hardware_slots =
                 slice::from_raw_parts_mut(address.add(1).cast::<HardwareDebugSlot>(), count);
@@ -156,7 +160,8 @@ impl DebugContext {
     }
 
     unsafe fn set_breakpoint(&mut self, request: &Invocation, breaks: usize) -> Result<u64> {
-        // SAFETY: 分发器保活调用线程，读取前已检查消息字数。
+        // SAFETY: The dispatcher keeps the calling thread alive. The message length
+        // was checked before the read.
         unsafe {
             request.require(2, 0)?;
             let kind = BreakpointType::try_from(request.word(0))
@@ -220,13 +225,14 @@ impl DebugContextCap {
 }
 
 impl KernelState {
-    /// 解除已绑定的线程。返回是否实际解除了绑定。
+    /// Unbind a bound thread. Return whether the binding was actually unbound.
     pub(crate) unsafe fn detach_debug(
         &mut self,
         current: *mut Tcb,
         context: *mut DebugContext,
     ) -> bool {
-        // SAFETY: 对象和已绑定的线程由本核保活，双方的链接在同一入口清除。
+        // SAFETY: This core keeps the object and bound thread alive. Both links are cleared in the
+        // same kernel entry.
         unsafe {
             let Some(thread) = (*context).bound_thread.as_mut() else { return false };
             self.context.debug.forget(context);
@@ -245,7 +251,8 @@ impl KernelState {
         let illegal = InvocationError::new(ErrorCode::IllegalOperation);
         let op = DebugContextOp::try_from(request.label).ok_or(illegal)?;
         let breaks = usize::from(self.context.debug.slot_counts.breakpoint_count);
-        // SAFETY: 分发器和能力派生链保活调试对象，绑定期间目标线程由本核独占。
+        // SAFETY: The dispatcher and derivation chain keep the debug object alive. This core
+        // exclusively owns the target thread during binding.
         unsafe {
             let context = DebugContextCap::unchecked_from(&(*request.slot).cap).context::<C>();
             let state = &mut *context;
@@ -294,7 +301,8 @@ impl KernelState {
                     }
                 },
             };
-            // 单步期间的系统调用返回前仍须同步 SPSR.SS。
+            // Before the system call returns during single-stepping, the SPSR.SS
+            // must still be synchronized.
             let stepping = state.step.remaining != 0;
             let sync_step = stepping || sync_inactive_step;
             if sync_step && let Some(thread) = state.bound_thread.as_mut() {
@@ -304,7 +312,8 @@ impl KernelState {
                 if sync_step {
                     self.syscall.restore_registers = true;
                 } else {
-                    // 只改硬件槽时就地同步，系统调用仍可快速返回原线程。
+                    // Synchronize in-place only when modifying hardware slots. System calls can
+                    // still return quickly to the original thread.
                     self.context.debug.restore(request.thread);
                 }
             }

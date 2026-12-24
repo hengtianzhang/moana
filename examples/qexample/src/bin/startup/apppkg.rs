@@ -1,8 +1,7 @@
-//! 从启动信息取得 `app.pkg` 的范围，将它映射为只读。
+//! Map `app.pkg` read-only and list the files in its CPIO `newc` archive.
 //!
-//! 本例用 CPIO `newc` 解析包，列出文件并打印 `message.txt` 的内容。
-//! 样本来自 `assets/apppkg/message.txt`。
-//! 运行配置可省略应用包，以观察启动信息中的空范围。
+//! Print `message.txt` from `assets/apppkg/message.txt`. Omit the package to see an
+//! empty range in the boot log.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -19,7 +18,8 @@ const PAGE_SIZE: usize = usize::SZ_4K;
 
 #[moana_std::main]
 fn main() {
-    // SAFETY: 根任务的启动参数指向内核提供的 RootBootInfo。
+    // SAFETY: The startup parameters for the root task point to
+    // RootBootInfo provided by the kernel.
     let info = unsafe { boot_info() };
     let package = &info.app_package;
 
@@ -46,7 +46,8 @@ fn main() {
 
 fn map_package(info: &RootBootInfo) -> &[u8] {
     let package = &info.app_package;
-    // SAFETY: 内核提供的描述符指向根任务启动信息的 BootMemory 尾表。
+    // SAFETY: The kernel-provided descriptors point to the BootMemory trailing table containing
+    // root task startup information.
     let memory = unsafe { info.memory() };
     let shared = memory
         .iter()
@@ -62,12 +63,14 @@ fn map_package(info: &RootBootInfo) -> &[u8] {
     let mut slot = qruntime::first_free_slot();
     let size = usize::try_from(package.end.value() - package.start.value())
         .expect("app.pkg exceeds the address space");
-    // 从 IPC buffer 的下一页开始，复用低地址已有的页表。
+    // Starting from the next page of the IPC buffer, reuse the existing page
+    // table from low addresses.
     let base = info.ipc_buffer.addr() + PAGE_SIZE;
     assert!(size <= usize::SZ_2M - base, "app.pkg exceeds the example mapping window");
     let pages = size.div_ceil(PAGE_SIZE);
 
-    // SAFETY: 本核独占本包的 Untyped 能力和空槽。各根任务只读共享的包页。
+    // SAFETY: This core exclusively owns the package's Untyped capability and empty slot. All root
+    // tasks only read the shared package pages.
     unsafe {
         let prefix = package.start.value() - shared.range.start.value();
         if prefix != 0 {

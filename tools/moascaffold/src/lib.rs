@@ -1,4 +1,4 @@
-//! Moana 工程生成及仓库内示例运行入口。
+//! Generate Moana projects and run examples from the repository.
 
 mod assets;
 mod board;
@@ -23,9 +23,9 @@ pub use assets::Assets;
 pub use example::ExampleArgs;
 pub use generate::{Kind, create};
 
-/// 列出仓库示例，或使用本地 Moana 依赖构建并运行所选示例。
+/// List repository examples, or build and run a selected example using local Moana dependencies.
 ///
-/// 失败时输出诊断并返回 `false`。
+/// Output a diagnosis on failure and return `false`.
 #[must_use]
 pub fn run_repository_example(repo: &Path, args: &ExampleArgs, verbose: bool) -> bool {
     let run = || -> io::Result<bool> {

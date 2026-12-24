@@ -1,4 +1,4 @@
-//! workspace 信息：由 `cargo metadata` 得到根目录、target 目录与只在宿主编译的 crate。
+//! Workspace paths and host-only crates from `cargo metadata`.
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::error::{Result, XtaskError};
 use crate::{cargo, config};
 
-/// 用于匹配本地发布依赖的 Cargo 元数据。
+/// Metadata for matching local published dependencies in Cargo.
 #[derive(Deserialize)]
 pub(crate) struct Dependency {
     pub(crate) name: String,
@@ -18,7 +18,7 @@ pub(crate) struct Dependency {
     pub(crate) req: String,
 }
 
-/// 一个 workspace 成员包。
+/// A workspace member crate.
 #[derive(Deserialize)]
 pub(crate) struct Package {
     pub(crate) name: String,
@@ -28,7 +28,7 @@ pub(crate) struct Package {
     pub(crate) dependencies: Vec<Dependency>,
 }
 
-/// `cargo metadata` 输出中用到的字段。
+/// Fields used in `cargo metadata` output.
 #[derive(Deserialize)]
 struct Metadata {
     workspace_root: PathBuf,
@@ -36,22 +36,24 @@ struct Metadata {
     packages: Vec<Package>,
 }
 
-/// 一次运行所需的 workspace 信息。
+/// Workspace information required for a single run.
 pub(crate) struct Workspace {
-    /// workspace 根目录的绝对路径。
+    /// Absolute path of the workspace root directory.
     pub(crate) root: PathBuf,
-    /// Cargo 实际使用的 target 目录，已考虑 `CARGO_TARGET_DIR` 等配置。
+    /// The actual target directory used by Cargo takes into account configurations such as
+    /// `CARGO_TARGET_DIR`.
     pub(crate) target_dir: PathBuf,
-    /// 只在宿主编译的 crate 名（字典序），交叉编译时排除。
+    /// Host-only crate names in lexicographic order. Exclude these crates from cross-compilation.
     pub(crate) host_only: Vec<String>,
-    /// Cargo 返回的工作区成员。
+    /// Workspace members returned by Cargo.
     pub(crate) packages: Vec<Package>,
 }
 
 impl Workspace {
-    /// 运行 `cargo metadata --no-deps` 并整理出所需信息。
+    /// Run `cargo metadata --no-deps` and extract the required information.
     ///
-    /// Cargo 的错误输出直接写到终端，失败时返回其退出状态。
+    /// The Cargo error output is directly written to the terminal, and on failure,
+    /// it returns its exit status.
     pub(crate) fn load() -> Result<Self> {
         let args = ["metadata", "--format-version=1", "--no-deps"];
         let output = cargo::command().args(args).stderr(Stdio::inherit()).output()?;
@@ -84,7 +86,7 @@ impl Workspace {
         })
     }
 
-    /// 步骤日志目录：`<target>/xtask/`。
+    /// Step log directory: `<target>/xtask/`.
     pub(crate) fn log_dir(&self) -> PathBuf {
         self.target_dir.join("xtask")
     }

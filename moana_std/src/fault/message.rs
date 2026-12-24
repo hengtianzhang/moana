@@ -1,20 +1,20 @@
-//! 故障解码共用的消息头和字段检查。
+//! Shared message header and field validation for fault decoding.
 
 use moa_uapi::{FaultLabel, MessageInfo};
 
-/// 收到的消息与所选故障解码器不匹配的原因。
+/// Reason the received message does not match the selected fault decoder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FaultDecodeError {
-    /// 实际收到的 label 与所选故障种类不符。
+    /// The received label does not match the selected fault type.
     UnexpectedLabel(u64),
-    /// 已交付或可读取的消息字不足。
+    /// Too few message words were delivered or are available to read.
     Truncated {
-        /// 所需字数。
+        /// Required length.
         expected: usize,
-        /// 实际可读字数。
+        /// Actual readable word count.
         actual: usize,
     },
-    /// 消息包含多余字段或无效值。
+    /// Message contains extra fields or invalid values.
     InvalidPayload,
 }
 

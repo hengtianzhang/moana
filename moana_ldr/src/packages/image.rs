@@ -1,4 +1,4 @@
-//! 校验映像的装载布局并复制 ELF 装载段。
+//! Verify the image's load layout and copy ELF load segments.
 
 use core::ops::Range;
 use core::ptr;
@@ -23,7 +23,8 @@ pub(super) fn kernel_end(elf: &Elf64<'_>) -> u64 {
     end
 }
 
-/// 从冷启动段读取链接偏移，恢复入口必须位于后续常驻可执行段的文件数据中。
+/// Read the link offset from the cold boot section. The entry point must be located within the file
+/// data of a subsequent resident executable section.
 pub(super) fn resume_offset(elf: &Elf64<'_>) -> u64 {
     let mut segments = elf.load_segments();
     let head = segments.next().expect("missing kernel entry segment");
@@ -58,7 +59,8 @@ fn root_stack(elf: &Elf64<'_>, limit: u64) -> RootTaskStack {
     RootTaskStack { base, top, flags }
 }
 
-/// 返回需要装载的页范围，以及由内核提供物理页的用户栈。
+/// Return the range of pages that need to be loaded, and the user stack
+/// pages provided by the kernel.
 pub(super) fn root_layout(elf: &Elf64<'_>, limit: u64) -> (Range<u64>, RootTaskStack) {
     let stack = root_stack(elf, limit);
     let mut start = u64::MAX;
@@ -82,10 +84,13 @@ pub(super) fn root_layout(elf: &Elf64<'_>, limit: u64) -> (Range<u64>, RootTaskS
     (start..end, stack)
 }
 
-/// 将首个用户任务的各段装入物理区间，直接填写交接页内的段记录。
+/// Load each segment of the first user task into the physical address range by directly updating
+/// the segment records in the page handoff table.
 /// # Safety
-/// 虚拟基址和物理基址须按页对齐。目标页须恒等映射、可写、独占，
-/// 并与源映像及交接页分开。
+///
+/// Virtual and physical base addresses must be page-aligned. The target page must be
+/// identity-mapped, writable, exclusive, and distinct from both the source
+/// mapping and the handoff page.
 pub(super) unsafe fn load_root(
     elf: &Elf64<'_>,
     virtual_base: u64,
@@ -99,7 +104,8 @@ pub(super) unsafe fn load_root(
         let page_end = align_up(end, PAGE_SIZE) as *mut u8;
         let start = paddr as *mut u8;
         let end = end as *mut u8;
-        // SAFETY: 调用方保证完整的页范围可写且不与任何其他映像重叠。
+        // SAFETY: The caller guarantees that the entire page range is writable and does not overlap
+        // with any other mapping.
         unsafe {
             ptr::write_bytes(page_start, 0, start.addr() - page_start.addr());
             load_segment(&segment, paddr);
@@ -127,15 +133,18 @@ pub(super) unsafe fn load_root(
     }
 }
 
-/// 复制已校验的装载段，并清零文件内容之后的内存。
+/// Copy the verified loaded segment and zero out the memory following the file content.
 /// # Safety
-/// 段在 `paddr` 起始的整个内存范围须可写，且不与段文件数据重叠。
+///
+/// The segment must cover the entire memory range starting at `paddr` and must be writable, without
+/// overlapping the segment's file data.
 pub(super) unsafe fn load_segment(segment: &ProgramHeader<'_>, paddr: u64) {
     let bytes = segment.file_data().expect("validated PT_LOAD data");
     let zero_len =
         usize::try_from(segment.memsz() - segment.filesz()).expect("PT_LOAD zero fill length");
     let dest = paddr as *mut u8;
-    // SAFETY: 调用方保证目标区间独占、可写，与源不重叠，段长已经校验。
+    // SAFETY: The caller has checked the segment length and guarantees exclusive write access to a
+    // destination range disjoint from the source.
     unsafe {
         ptr::copy_nonoverlapping(bytes.as_ptr(), dest, bytes.len());
         ptr::write_bytes(dest.add(bytes.len()), 0, zero_len);

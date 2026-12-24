@@ -1,11 +1,12 @@
-//! 宿主工具共用的终端展示与子进程执行。
+//! Progress reporting and process execution for host tools.
 //!
-//! [`Runner`] 按顺序执行 [`Step`]。首个失败会停止运行，其余步骤计为跳过。
+//! The [`Runner`] executes each [`Step`] in order. It stops at the first failure and counts the
+//! remaining steps as skipped.
 //!
-//! 默认模式为每步记录日志，并显示进度、耗时和结果。
-//! 失败时显示诊断摘要与日志路径。非终端环境以普通文本输出结果和汇总。
+//! By default, each step has a log. Terminals show progress, elapsed time and results. Failures
+//! include a diagnostic summary and the log path. Redirected output uses plain text.
 //!
-//! 详细模式直接显示子进程输出和进程内操作发出的消息。
+//! Verbose mode streams child process output and messages from in-process operations directly.
 
 mod capture;
 mod display;

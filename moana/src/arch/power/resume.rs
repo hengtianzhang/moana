@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 运行期物理恢复入口。本核栈、内核映像、恢复恒等页表须保留在 RAM 中。
+//! Physical resume entry point. Retain this core's stack, kernel image and identity page tables in
+//! RAM across power loss.
 
 use moa_boot::PsciFunction;
 use moa_uapi::PhysAddr;
@@ -7,11 +8,11 @@ use moa_uapi::PhysAddr;
 use crate::arch::mmu::root_tcr;
 use crate::config::KernelConfig;
 
-/// 恢复 MMU 的固定配置和挂起时的内核栈指针。
+/// Restore the MMU's fixed configuration and the kernel stack pointer from suspend state.
 #[repr(C)]
 #[derive(Debug)]
 pub(crate) struct Resume {
-    /// 内核分配的恢复恒等映射根表物理地址。
+    /// Physical root of the kernel's identity mapping for resume.
     idmap: u64,
     tcr: u64,
     ttbr1: u64,
@@ -24,21 +25,22 @@ impl Resume {
         Self { idmap: 0, tcr: 0, ttbr1: 0, sctlr: 0, stack: 0 }
     }
 
-    /// 内核页表安装后，记录掉电恢复时要重建的固定 EL1 配置。
+    /// Save the EL1 settings needed on resume once the kernel page tables are active.
     #[moa_sec_macros::init]
     pub(crate) fn init<C: KernelConfig>(&mut self, idmap: PhysAddr) {
         self.idmap = idmap.value();
         self.tcr = root_tcr::<C>();
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                // SAFETY: 本核 TTBR1 已安装，恢复现场位于内核映射内。
+                // SAFETY: This core TTBR1 is installed, context restoration
+                // occurs within kernel mapping.
                 unsafe {
                     core::arch::asm!(
                         "mrs {ttbr1}, ttbr1_el1", "mrs {sctlr}, sctlr_el1",
                         ttbr1 = out(reg) self.ttbr1,
                         sctlr = out(reg) self.sctlr, options(nomem, nostack, preserves_flags),
                     );
-                    // 物理入口在启用数据缓存前读取固定配置。
+                    // The physical entry reads fixed configuration before data caching is enabled.
                     let start = ptr::from_ref(self).addr() as u64;
                     arch::clean_data::<C, false>(start, start + offset_of!(Self, stack) as u64);
                 }
@@ -59,7 +61,8 @@ pub(super) unsafe fn transition<C: KernelConfig>(
             use moa_boot::PsciConduit;
 
             let entry = if op == PsciFunction::Suspend { entry.value() } else { 0 };
-            // SAFETY: 调用方已保存恢复现场，本核独占这些寄存器。
+            // SAFETY: The caller has saved the resume context. This core
+            // exclusively holds these registers.
             unsafe {
                 match C::PSCI_CONDUIT {
                     PsciConduit::Hvc => {
@@ -89,7 +92,8 @@ cfg_select! {
         use crate::config::IrqchipConfig;
         use crate::kernel::{KERNEL, KernelState};
 
-        /// 原内核栈上跨越掉电保存的寄存器，每对对应一条 STP 和 LDP。
+        /// On the original kernel stack, registers saved across power-down are paired with one STP
+        /// and one LDP instruction.
         #[repr(C, align(16))]
         struct ResumeFrame {
             x19_x20: [u64; 2],
@@ -104,14 +108,16 @@ cfg_select! {
         }
 
         const _: () = {
-            // 首对通用寄存器在调整 SP 的同一条指令中存取。
+            // The first general-purpose register is accessed in the same
+            // instruction that adjusts SP.
             assert!(offset_of!(ResumeFrame, x19_x20) == 0);
-            // TTBR1 和 SCTLR 通过同一条 LDP 恢复。
+            // TTBR1 and SCTLR are restored via the same LDP.
             assert!(offset_of!(Resume, sctlr) == offset_of!(Resume, ttbr1) + size_of::<u64>());
         };
 
-        /// 现场跨越 CPU reset，按 AAPCS64 保存调用者要求保留的通用寄存器。
-        /// 直接返回保留固件状态码，经物理入口恢复则返回 1。
+        /// The context survives a CPU reset. Preserve the general-purpose registers that AAPCS64
+        /// requires the callee to save. A direct return preserves the firmware status code.
+        /// Resuming via the physical entry returns 1.
         #[unsafe(naked)]
         unsafe extern "C" fn enter<const HVC: bool>(
             _op: u64,
@@ -138,7 +144,8 @@ cfg_select! {
                 stp x9, x10, [sp, #{CPACR}]
                 mov x9, sp
                 str x9, [x3, #{STACK}]
-                // PSCI 负责在下电前清理相关缓存，调用前提交内核现场。
+                // Commit the kernel context before calling PSCI. PSCI cleans the relevant caches
+                // before powering down.
                 dsb sy
                 mov x3, xzr
                 mov x4, xzr
@@ -150,7 +157,8 @@ cfg_select! {
                 .else
                 smc #0
                 .endif
-                // SMCCC 保留 x19 至 x30，固件直接返回时只需收回栈帧。
+                // SMCCC preserves x19 through x30. A direct firmware return only needs
+                // to unwind the stack frame.
                 add sp, sp, #{FRAME_BYTES}
                 ret
             ",
@@ -219,10 +227,11 @@ cfg_select! {
                     br x10
                     ",
                     r"
-                    // 启用 MMU 后跳到链接虚址。固件在各核不同的物理地址执行同一镜像。
+                    // Jump to the linked virtual address after enabling the MMU. Firmware runs the
+                    // same image at a different physical address on each core.
                     .balign 8
                 5:  .quad 6f
-                // 通过内核虚址读取栈指针，x12 保留 TCR。
+                // Read the stack pointer through a kernel virtual address. Keep TCR in x12.
                 6:  adrp x9, {context} + {STACK_OFFSET}
                     ldr x9, [x9, :lo12:({context} + {STACK_OFFSET})]
                     mov sp, x9
@@ -286,11 +295,14 @@ cfg_select! {
     _ => {},
 }
 
-/// 固件在最高可用的非安全异常级进入，通过 PC 相对寻址取得本核恢复现场。
+/// Firmware enters at the highest available non-secure exception level. Use PC-relative addressing
+/// to locate this core's resume context.
 ///
 /// # Safety
-/// 固件须在本核以小端模式进入物理入口，当前异常级的 MMU 和数据缓存已关闭。
-/// 内核映像、恒等页表和挂起时保存的现场须仍然有效。
+///
+/// Firmware must enter at the physical address on this core in little-endian mode with the MMU and
+/// data cache disabled at the current exception level.
+/// The kernel image, identity mapping tables and saved suspend context must remain valid.
 #[doc(hidden)]
 #[moa_sec_macros::naked]
 pub unsafe extern "C" fn __resume<C: KernelConfig>() -> ! {

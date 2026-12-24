@@ -1,4 +1,4 @@
-//! 本核休眠、下线与掉电恢复。
+//! Per-core suspend, offline and resume paths.
 
 mod resume;
 mod suspend;

@@ -1,4 +1,4 @@
-//! 加载器的多核启动资源。
+//! Loader's multi-core boot resources.
 
 mod bringup;
 mod cpu;

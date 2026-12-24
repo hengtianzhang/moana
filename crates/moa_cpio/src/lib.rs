@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 零拷贝的 CPIO `newc` 归档读取器。
+//! Zero-copy CPIO `newc` archive reader.
 //!
-//! 读取以 `TRAILER!!!` 结束的 `070701` 归档，文件名和内容直接借用输入字节。
-//! 迭代时校验头部、文件名和边界，按长度跳过文件内容。链接目标由调用方解析。
+//! Read the archived data with filename and content directly borrowed from input bytes, ending with
+//! `TRAILER!!!`, from archive `070701`.
+//! Validate headers, filenames, and boundaries during iteration, skip file content by length. Link
+//! target is resolved by the caller.
 
 #![no_std]
 
@@ -22,77 +24,77 @@ const S_IFREG: u32 = 0o100000;
 const S_IFDIR: u32 = 0o040000;
 const S_IFLNK: u32 = 0o120000;
 
-/// 归档解析失败的原因。
+/// Archive the reason for parse failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CpioError {
-    /// 头部、文件名、数据或对齐填充超出输入。
+    /// Header, filename, data, or alignment padding exceeds input.
     Truncated,
-    /// 头部标识不是 `070701`。
+    /// Header ID is not `070701`.
     BadMagic,
-    /// 头部字段含有无效的十六进制字符。
+    /// The header field contains invalid hexadecimal characters.
     BadHexField,
-    /// 文件名为空，或名称字段的 NUL 终止符及填充无效。
+    /// Filename is empty, or the NUL terminator and padding in the name field are invalid.
     BadName,
-    /// `newc` 头部的校验和字段非零。
+    /// The checksum field in `newc` is non-zero.
     BadChecksum,
-    /// `TRAILER!!!` 条目含有数据。
+    /// `TRAILER!!!` Entry contains data.
     BadTrailer,
 }
 
-/// 归档里的一条文件记录。文件名和内容直接借用归档字节。
+/// A file entry in the archive. The filename and content directly borrow bytes from the archive.
 #[derive(Clone, Copy, Debug)]
 pub struct CpioEntry<'a> {
-    /// 文件名的原始字节，不含末尾的 NUL 及其填充。
+    /// Raw filename bytes excluding the terminating NUL and padding.
     pub name: &'a [u8],
-    /// `c_ino` 中的 inode 号。
+    /// Inode number in `c_ino`.
     pub ino: u32,
-    /// `c_mode` 中的文件类型和权限位。
+    /// File type and permission bits in `c_mode`.
     pub mode: u32,
-    /// `c_uid` 中的用户 ID。
+    /// User ID in `c_uid`.
     pub uid: u32,
-    /// `c_gid` 中的组 ID。
+    /// Group ID in `c_gid`.
     pub gid: u32,
-    /// `c_nlink` 中的硬链接数。
+    /// The number of hard links in the `c_nlink` capability.
     pub nlink: u32,
-    /// `c_mtime` 中的修改时间，以 Unix 时间戳秒数表示。
+    /// The modification time in `c_mtime`, expressed in Unix timestamp seconds.
     pub mtime: u32,
-    /// 条目数据，长度等于 `c_filesize`。
+    /// Entry data, length equal to `c_filesize`.
     pub data: &'a [u8],
 }
 
 impl<'a> CpioEntry<'a> {
-    /// 返回 `c_mode` 中的文件类型位。
+    /// Return the file type bit from `c_mode`.
     pub const fn file_type(&self) -> u32 {
         self.mode & S_IFMT
     }
 
-    /// 返回 `c_mode` 中的权限位，包括特殊权限位。
+    /// Return the permission bits from `c_mode`, including special permission bits.
     pub const fn perms(&self) -> u32 {
         self.mode & 0o7777
     }
 
-    /// 条目是否为普通文件。
+    /// Is the entry a regular file?
     pub const fn is_file(&self) -> bool {
         self.file_type() == S_IFREG
     }
 
-    /// 条目是否为目录。
+    /// Whether the entry is a directory.
     pub const fn is_dir(&self) -> bool {
         self.file_type() == S_IFDIR
     }
 
-    /// 条目是否为符号链接。
+    /// Is the entry a symbolic link.
     pub const fn is_symlink(&self) -> bool {
         self.file_type() == S_IFLNK
     }
 
-    /// 返回符号链接的目标字节。其他类型的条目返回 `None`。
+    /// Returns the byte slice of the target of a symbolic link. Other entry types return `None`.
     pub const fn symlink_target(&self) -> Option<&'a [u8]> {
         if self.is_symlink() { Some(self.data) } else { None }
     }
 }
 
-/// 按归档顺序读取条目的迭代器。
+/// Iterator to read entries in archive order.
 #[derive(Debug)]
 pub struct CpioIter<'a> {
     remaining: Option<&'a [u8]>,
@@ -115,19 +117,20 @@ impl<'a> Iterator for CpioIter<'a> {
 
 impl FusedIterator for CpioIter<'_> {}
 
-/// 借用一段归档字节的只读视图。
+/// A borrowed read-only view of an archived byte.
 #[derive(Clone, Copy, Debug)]
 pub struct CpioArchive<'a> {
     bytes: &'a [u8],
 }
 
 impl<'a> CpioArchive<'a> {
-    /// 借用输入字节，在遍历时解析条目。
+    /// Borrowing input bytes to parse entries during iteration.
     pub const fn new(bytes: &'a [u8]) -> Self {
         Self { bytes }
     }
 
-    /// 遍历至第一个 `TRAILER!!!`。遇到格式错误时产出一次错误后停止。
+    /// Iterate until the first `TRAILER!!!`. On encountering a formatting
+    /// error, emit one error and halt.
     pub const fn entries(&self) -> CpioIter<'a> {
         CpioIter { remaining: Some(self.bytes) }
     }
@@ -155,7 +158,8 @@ fn parse_entry(bytes: &[u8]) -> Result<Option<(CpioEntry<'_>, &[u8])>, CpioError
         return Err(CpioError::BadName);
     }
 
-    // 对齐前先确认端点在切片内，确保加法不溢出。
+    // Before aligning, verify that the endpoint lies within the slice, ensuring the
+    // addition does not overflow.
     let data_start = align_up(name_end, ENTRY_ALIGNMENT);
     let filesize = usize::try_from(filesize).map_err(|_| CpioError::Truncated)?;
     let data_end = data_start.checked_add(filesize).ok_or(CpioError::Truncated)?;

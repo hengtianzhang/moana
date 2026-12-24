@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 维护用户映射的数据和指令缓存。
+//! Maintain user mapping for data and instruction caches.
 
 use moa_align::align_down;
 use moa_boot::Result;
@@ -7,7 +7,7 @@ use moa_uapi::FrameOp;
 
 use crate::config::KernelConfig;
 
-/// 允许用户态按虚拟地址维护缓存，并读取缓存维护步长。
+/// Allow user space to maintain cache by virtual address and read cache maintenance stride.
 #[moa_sec_macros::init]
 pub(crate) fn check_user_cache_maintenance() -> Result<()> {
     cfg_select! {
@@ -21,7 +21,8 @@ pub(crate) fn check_user_cache_maintenance() -> Result<()> {
             const USER_CACHE_ACCESS: u64 = SCTLR_UCT | SCTLR_UCI;
 
             let control = regs::sctlr_el1() | USER_CACHE_ACCESS;
-            // SAFETY: 本核在 EL1 屏蔽异常，尚未运行用户线程，其余控制位保持原值。
+            // SAFETY: This core masks exceptions at EL1, has not yet executed user threads, and all
+            // other control bits remain unchanged.
             unsafe {
                 core::arch::asm!("msr sctlr_el1, {}", in(reg) control,
                     options(nostack, preserves_flags));
@@ -35,7 +36,8 @@ pub(crate) fn check_user_cache_maintenance() -> Result<()> {
     }
 }
 
-/// 判断缓存维护是否按用户虚拟地址访问缓存行。
+/// Determine whether cache maintenance is performed for a cache line based on
+/// user virtual address access.
 #[inline]
 pub(crate) const fn cache_uses_va<C: KernelConfig>(operation: FrameOp) -> bool {
     !(matches!(operation, FrameOp::UnifyInstruction)
@@ -43,8 +45,8 @@ pub(crate) const fn cache_uses_va<C: KernelConfig>(operation: FrameOp) -> bool {
         && C::CPU_CAP.has_cache_dic)
 }
 
-/// 计算下一批的边界，目标为至多 64 条维护指令。
-/// 当一个对齐单元需要更多指令时，每批处理一个对齐单元。
+/// Compute the boundaries for the next batch, targeting at most 64 maintenance instructions.
+/// When an aligned unit requires more instructions, process one aligned unit per batch.
 #[inline]
 pub(crate) fn cache_batch_end<C: KernelConfig>(operation: FrameOp, start: u64, end: u64) -> u64 {
     const OPERATIONS: u64 = 64;
@@ -67,12 +69,14 @@ pub(crate) fn cache_batch_end<C: KernelConfig>(operation: FrameOp, start: u64, e
     (align_down(start, alignment) + span).min(end)
 }
 
-/// 将数据写回到一致性点，返回前等待设备可观察到结果。
+/// Write data back to the consistency point and wait for the device to observe
+/// the result before returning.
 pub(crate) unsafe fn clean_data<C: KernelConfig, const SINGLE_LINE: bool>(start: u64, end: u64) {
     for_each_line::<SINGLE_LINE>(start, end, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                // SAFETY: 调用方保证整段映射有效，指令只使用段内 VA。
+                // SAFETY: The caller guarantees the entire mapping is valid, and the instruction
+                // uses only segment-relative virtual addresses.
                 unsafe {
                     core::arch::asm!("dc cvac, {}", in(reg) va, options(nostack, preserves_flags));
                 };
@@ -86,7 +90,8 @@ pub(crate) unsafe fn clean_data<C: KernelConfig, const SINGLE_LINE: bool>(start:
     moa_barrier::system_complete();
 }
 
-/// 使数据到一致性点的缓存副本失效，保留首尾行内请求范围之外的脏数据。
+/// Invalidate cache copies to bring data to a consistency point, retaining dirty data outside the
+/// range of head and tail row requests.
 pub(crate) unsafe fn invalidate_data<C: KernelConfig, const SINGLE_LINE: bool>(
     start: u64,
     end: u64,
@@ -99,7 +104,8 @@ pub(crate) unsafe fn invalidate_data<C: KernelConfig, const SINGLE_LINE: bool>(
 
             let line = u64::from(C::DCACHE_LINE_BYTES);
             if SINGLE_LINE {
-                // SAFETY: 范围已验证，且最多触及一条硬件缓存行。
+                // SAFETY: The range has been validated and accesses at
+                // most one hardware cache line.
                 unsafe {
                     if end - start == line {
                         asm!("dc ivac, {}", in(reg) start, options(nostack, preserves_flags));
@@ -112,7 +118,8 @@ pub(crate) unsafe fn invalidate_data<C: KernelConfig, const SINGLE_LINE: bool>(
             }
             let first = align_up(start, line);
             let tail = align_down(end, line);
-            // SAFETY: 调用方已验证映射可写。边界按硬件行判断，完整行按板型步长遍历。
+            // SAFETY: Caller has verified the mapping is writable. Boundaries are determined by
+            // hardware row boundaries, and full rows are traversed according to board-type stride.
             unsafe {
                 if start < first {
                     asm!("dc civac, {}", in(reg) start, options(nostack, preserves_flags));
@@ -138,7 +145,7 @@ pub(crate) unsafe fn invalidate_data<C: KernelConfig, const SINGLE_LINE: bool>(
     }
 }
 
-/// 将数据写回到一致性点，并使缓存副本失效。
+/// Write data back to the consistency point and invalidate cache copies.
 pub(crate) unsafe fn clean_invalidate_data<C: KernelConfig, const SINGLE_LINE: bool>(
     start: u64,
     end: u64,
@@ -146,7 +153,8 @@ pub(crate) unsafe fn clean_invalidate_data<C: KernelConfig, const SINGLE_LINE: b
     for_each_line::<SINGLE_LINE>(start, end, u64::from(C::DCACHE_MAINTENANCE_STEP_BYTES), |va| {
         cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
-                // SAFETY: 调用方已验证当前 TTBR0 中的整段映射，指令只使用段内 VA。
+                // SAFETY: The caller has verified the full-page mapping in the current TTBR0. The
+                // instruction only uses VA within the segment.
                 unsafe {
                     core::arch::asm!("dc civac, {}", in(reg) va, options(nostack, preserves_flags));
                 };
@@ -160,7 +168,8 @@ pub(crate) unsafe fn clean_invalidate_data<C: KernelConfig, const SINGLE_LINE: b
     moa_barrier::system_complete();
 }
 
-/// 同步代码到统一点，使本核随后通过目标用户 VA 取到修改后的指令。
+/// Synchronize code to a common point, so that this core can later fetch the modified instructions
+/// via the target user VA.
 pub(crate) unsafe fn unify_instruction<C: KernelConfig, const SINGLE_LINE: bool>(
     start: u64,
     end: u64,
@@ -169,7 +178,8 @@ pub(crate) unsafe fn unify_instruction<C: KernelConfig, const SINGLE_LINE: bool>
         all(target_arch = "aarch64", target_os = "none", target_abi = "softfloat") => {
             use core::arch::asm;
 
-            // SAFETY: 需要逐行维护时，调用方已安装并验证目标用户映射。
+            // SAFETY: When line-by-line maintenance is required, the caller has installed and
+            // validated the target user mapping.
             unsafe {
                 if C::CPU_CAP.has_cache_idc {
                     moa_barrier::inner_store_complete();
@@ -209,7 +219,8 @@ pub(crate) unsafe fn unify_instruction<C: KernelConfig, const SINGLE_LINE: bool>
     }
 }
 
-/// 每个步长区间只访问一个段内地址，起点可位于首行中间。
+/// Each stride interval accesses a single segment address, with the start point possibly located at
+/// the midpoint of the first row.
 #[inline(always)]
 fn for_each_line<const SINGLE_LINE: bool>(
     start: u64,

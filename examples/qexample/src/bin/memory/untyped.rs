@@ -1,7 +1,7 @@
-//! 演示从 Private、Shared 和 Device 三类 Untyped 派生对象。
+//! Derive objects from private, shared and device untyped memory.
 //!
-//! 私有子 Untyped 展示分批分配、对齐和撤销后的复用。
-//! 启动配置须为 CPU0 授予 64 KiB 共享区及 QEMU `fw_cfg` 设备页。
+//! Allocate in batches from a private child region, check alignment and reuse the region after
+//! revocation. Assign CPU0 a 64 KiB shared region and the QEMU `fw_cfg` device page.
 
 #![no_std]
 #![cfg_attr(not(test), no_main)]
@@ -15,7 +15,8 @@ use qsupport::{Setup, boot_info};
 fn main() {
     qruntime::print_in_cpu_order(|| {
         if qruntime::cpuid() == 0 {
-            // SAFETY: CPU0 根线程独占 Untyped、目标能力槽和 IPC buffer。
+            // SAFETY: CPU0 exclusively holds the untyped, target capability slot, and IPC buffer
+            // for its root thread.
             unsafe {
                 let mut setup = Setup::new(boot_info(), qruntime::first_free_slot());
                 qruntime::println!(
@@ -30,7 +31,7 @@ fn main() {
 }
 
 unsafe fn private(setup: &mut Setup) {
-    // SAFETY: 新能力和全部子对象由本核根线程独占。
+    // SAFETY: New capabilities and all subobjects are exclusively owned by this core's root thread.
     unsafe {
         let child: Cap<Untyped> = setup.object(ObjectType::Untyped, u64::SZ_64K);
         let notification = setup.slots(1);
@@ -40,7 +41,7 @@ unsafe fn private(setup: &mut Setup) {
             cap::untyped_retype(child, kind, 0, &setup.root, slot, count, alignment)
                 .expect("retype private child")
         };
-        // 先用小对象推进游标，再按 16 KiB 对齐派生两帧。
+        // First advance the cursor with small objects, then derive two frames aligned to 16 KiB.
         let small = retype(ObjectType::Notification, notification, 1, 0);
         assert!((1..u64::SZ_4K).contains(&small));
         let aligned = retype(ObjectType::Page4K, first, 2, u64::SZ_16K);
@@ -54,7 +55,8 @@ unsafe fn private(setup: &mut Setup) {
         qruntime::println!(
             "  Private RAM: Notification and three frames allocated; first frame at {first_pa:#x}"
         );
-        // 撤销子能力后重复同一批分配，检查是否回到原物理地址。
+        // After revoking a child capability, repeatedly allocate the same batch and verify if it
+        // returns to the original physical address.
         cap::cnode_revoke(&setup.path(child.value())).expect("revoke child allocations");
         assert_eq!(retype(ObjectType::Notification, notification, 1, 0), small);
         assert_eq!(retype(ObjectType::Page4K, first, 2, u64::SZ_16K), aligned);
@@ -84,7 +86,8 @@ unsafe fn restricted(setup: &mut Setup, kind: BootMemoryKind, selector: u64) {
     let source = Cap::from(region.slot);
     let child = setup.slots(1);
     let frame = setup.slots(1);
-    // SAFETY: 启动配置为示例保留该区间，派生不会写入共享页或设备寄存器。
+    // SAFETY: The startup configuration retains this range for the example. Derivatives do not
+    // write to shared pages or device registers.
     unsafe {
         for kind in [ObjectType::Notification, ObjectType::PageTable] {
             assert!(matches!(

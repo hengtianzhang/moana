@@ -1,110 +1,112 @@
-//! Moana 部署目标的静态配置、能力校验与构建计划。
+//! Board configurations, CPU capabilities and build plans.
 //!
-//! [`TargetId`] 从目录选择部署目标，[`TargetSpec`] 描述平台参数和核心组。
-//! QEMU 的运行参数由 `moaqemu` 提供。
+//! [`TargetId`] selects a [`TargetSpec`] from the catalog. The spec describes the platform and its
+//! core groups. The `moaqemu` crate supplies QEMU runtime arguments.
 //!
-//! # 核心组与异构
+//! # Heterogeneous systems
 //!
-//! [`TargetSpec::cpus`] 逐核记录 MPIDR affinity 和核心组下标。
-//! 每个 [`CoreGroup`] 对应一份内核镜像。
-//! 用户镜像可按核心组构建，也可用 [`BuildPlan::shared_user_plan`] 生成各组共用的编译选项。
-//! [`BuildPlan::core_groups`] 提供各组的计划，每个已启动的内核实例管理一个核心。
+//! [`TargetSpec::cpus`] maps each logical CPU to its MPIDR affinity and [`CoreGroup`]. Cores in a
+//! group share a kernel image. Each core runs its own instance. Use [`BuildPlan::core_groups`] for
+//! per-group builds or [`BuildPlan::shared_user_plan`] to compile one user
+//! image for multiple groups.
 //!
-//! # 配置与构建许可
+//! # Configuration and validation
 //!
-//! 一个核心组的最终能力集合取两侧 [`RustTarget::requires`]、
-//! 平台级 [`TargetSpec::enable`] 和该组 [`CoreGroup::enable`] 的并集。
-//! 能力、勘误和缓解均由配置显式选择，校验会报告缺失的依赖。
-//! 平台级选择适用于所有核心组，核心级选择用于对应组的 CPU 能力、勘误和缓解。
+//! Each group combines the requirements of both [`RustTarget::requires`] sets with the platform's
+//! [`TargetSpec::enable`] and the group's [`CoreGroup::enable`]. Select features, errata and
+//! mitigations explicitly. [`TargetSpec::validate`] checks the structure and reports missing
+//! dependencies without adding them.
 //!
-//! [`TargetSpec::build_plan`] 逐个核心组校验依赖、互斥和实现状态，
-//! 再生成配置常量和目标编译选项。
-//! [`CorePlan::constants`] 在内核侧生成核心组的完整 [`moa_boot::BootConfig`]。
-//! [`LoaderPlan::constants`] 根据执行加载器的核心组生成加载器配置。
-//! 目标指令扩展由 [`CorePlan::rustflags`] 传给编译器。
+//! [`TargetSpec::build_plan`] also rejects conflicts and unimplemented features. A build requires
+//! standard descriptors, 4 KiB pages and 48-bit virtual addresses. Regenerate the project after
+//! changing target parameters.
 //!
-//! [`TargetSpec::validate`] 检查结构和依赖。生成构建计划还须核对能力实现状态，
-//! 并要求普通页表描述符、4 KiB 基础页和 48 位虚拟地址。
-//! 修改目标参数后，须重新生成工程，使配置常量与目标定义保持一致。
+//! [`CorePlan::constants`] generates the kernel's [`moa_boot::BootConfig`] for each group.
+//! [`LoaderPlan::constants`] generates the loader configuration for the groups that run it.
+//! [`CorePlan::rustflags`] supplies the compiler flags.
 //!
-//! # 目标 ABI 与代码生成
+//! # Target ABI and code generation
 //!
-//! [`AARCH64`] 定义两套裸机 ABI。构建入口按内核和用户侧分别传入 `--target`，
-//! 宿主工具按宿主目标编译。
+//! [`AARCH64`] defines two bare-metal targets. Host tools use the host ABI.
 //!
-//! 用户目标 `aarch64-unknown-none` 默认启用 `+v8a,+strict-align,+neon`，
-//! 使用 FP/SIMD 寄存器传参。FP/ASIMD 是 ABI 基础要求，不能通过 `-neon` 改成 softfloat ABI。
-//! 内核目标 `aarch64-unknown-none-softfloat` 默认使用 `+v8a,+strict-align,-neon` 和 softfloat ABI。
-//! 内核负责检测用户态所需的 FP/SIMD、授权访问并保存线程现场。
-//! 用户侧 `+neon`、`+aes`、`+sve` 等指令参数不能传入普通内核构建。
+//! - `aarch64-unknown-none` defaults to `+v8a,+strict-align,+neon`. User code passes arguments in
+//!   FP/SIMD registers. Disabling NEON cannot change the calling convention.
+//! - `aarch64-unknown-none-softfloat` defaults to `+v8a,+strict-align,-neon`. The kernel checks
+//!   FP/SIMD support, grants user access and preserves thread state. Keep user flags such as
+//!   `+neon`, `+aes` and `+sve` out of ordinary kernel builds.
 //!
-//! `v8a` 表示基础 Armv8-A；`strict-align` 约束编译器访存，
-//! 不代替页表内存属性、MMIO 访问宽度或 `SCTLR_EL1` 对齐检查策略。
-//! CRC、LSE 等通用寄存器扩展可用于 softfloat，仍须核验硬件。
-//! CRC、LSE、AES、FP16、SVE、SME 等扩展不由用户目标默认启用；
-//! 目标提供 128 位原子操作也不意味着硬件必须具备 LSE/LSE128，基础实现可使用独占访问。
+//! `v8a` selects baseline Armv8-A. `strict-align` constrains compiler-generated accesses. Page
+//! attributes, MMIO widths and the `SCTLR_EL1` alignment policy still apply independently.
 //!
-//! 构建计划按 [`CodegenDef::scopes`] 和 [`CodegenDef::requires`] 推导每组的内核及用户编译开关。
-//! 共用开关要求同一核心组具备全部前提。例如 `+aes` 要求 AES 和 PMULL。
-//! 组合后产生的附加前提由 [`CodegenDef::requires_if`] 检查。
-//! 加载器按实际执行组的能力交集推导编译策略，并合并这些组的勘误和缓解。
-//! 扩展代码生成策略时，必须核验 LLVM 隐含扩展、
-//! 函数级 `target_feature`、手写汇编及预编译代码，不能只检查 flags 字符串。
-//! 勘误要求的 [`Implementation::target_features`]、
-//! [`Implementation::linker_fixes`] 不能被其他策略覆盖；
-//! 冲突须拒绝，不能由参数顺序决定。
+//! CRC and LSE use general-purpose registers and can work with soft-float after hardware checks.
+//! The user target leaves CRC, LSE, AES, FP16, SVE and SME disabled by default. Support for 128-bit
+//! atomics alone cannot establish LSE or LSE128 support because a baseline implementation can use
+//! exclusive accesses.
 //!
-//! # 启动
+//! [`CodegenDef::scopes`] and [`CodegenDef::requires`] determine flags for each group. All
+//! prerequisites for a flag must hold in the same group. For example, `+aes` requires both AES and
+//! PMULL. [`CodegenDef::requires_if`] covers additional requirements of flag combinations.
 //!
-//! 启动汇编依赖目标配置，进入 Rust 初始化后再核验硬件。
-//! ASID 配置位宽可小于硬件上限，但组内每个核心均须满足该配置。
+//! For the loader, intersect the capabilities of all groups that run it and take the union of their
+//! errata and mitigations. Check implicit LLVM extensions, function-level `target_feature`,
+//! assembly and precompiled code. Reject conflicts with mandatory
+//! [`Implementation::target_features`] and [`Implementation::linker_fixes`] regardless
+//! of argument order.
 //!
-//! # DMA 对齐
+//! # Boot
 //!
-//! [`TargetParameters::dma_cache_alignment_bytes`] 指定 DMA 路径所需的额外缓存隔离对齐。
-//! 无需额外对齐时取 `None`，构建计划生成内核常量 `DMA_CACHE_ALIGNMENT = 0`。
-//! 需要额外对齐时取 `Some(n)`，其中 `n` 为 4 至 4096 字节的二次幂。
-//! 用户态通过系统查询取得内核核验后的值。
-//! 启动后仍须逐核核验所声明的隔离粒度，但 CPU 寄存器核验不能替代平台保证：
-//! 平台声明须覆盖设备路径上的缓存行、写回粒度及勘误要求。
-//! 构建计划拒绝超过 4 KiB 基础页的隔离粒度。
+//! Startup assembly relies on the target configuration until Rust initialization can check the
+//! hardware. Every core in a group must support at least the configured ASID width.
 //!
-//! # 目录维护参考
+//! # DMA alignment
 //!
-//! [Linux v7.0](https://github.com/torvalds/linux/tree/v7.0) 用于查漏与核对，
-//! 不决定 Moana 的策略。以下路径均相对该版本源码根目录：
+//! Set [`TargetParameters::dma_cache_alignment_bytes`] to `None` if DMA needs no extra isolation.
+//! This produces `DMA_CACHE_ALIGNMENT = 0`. Otherwise use `Some(n)` with a power of two from 4 to
+//! 4096 bytes. The build rejects values larger than the base page.
 //!
-//! - `arch/arm64/tools/sysreg` 核对寄存器编码；
-//!   `arch/arm64/include/uapi/asm/hwcap.h`、
-//!   `Documentation/arch/arm64/elf_hwcaps.rst` 核对用户语义；`arch/arm64/kernel/cpufeature.c`、
-//!   `cpu_errata.c` 和 `arch/arm64/Kconfig` 核对检测、修订例外与配置。
-//! - `Documentation/arch/arm64/` 下的 `sve.rst`、`sme.rst`、`pointer-authentication.rst`、
-//!   `memory-tagging-extension.rst`、`gcs.rst` 说明状态和用户约定；
-//!   `arch/arm64/kernel/fpsimd.c`、`arch/arm64/include/asm/fpsimd.h` 核对状态管理，
-//!   `arch/arm64/include/uapi/asm/sve_context.h`、
-//!   `sigcontext.h` 核对寄存器布局和 `ZA_SIG_REGS_SIZE`。
-//!   信号 ABI 的 `__SVE_VQ_MAX` 预留未来扩展，不能作为当前硬件长度上限。
-//! - `Documentation/arch/arm64/silicon-errata.rst`、`arch/arm64/kernel/cpu_errata.c`、
-//!   `entry-common.c`、`traps.c` 核对 CPU 匹配、异常与 RAS 规避；
-//!   `drivers/clocksource/arm_arch_timer.c`、`drivers/irqchip/irq-gic-v3.c`、
-//!   `irq-gic-v3-its.c` 核对计数器和 GIC/ITS；
-//!   `drivers/iommu/arm/` 下的 `arm-smmu/arm-smmu-impl.c`、
-//!   `arm-smmu-v3/arm-smmu-v3.c` 及 `drivers/perf/arm_smmuv3_pmu.c` 核对 SMMU、
-//!   PMCG 计数与停用约束。
-//! - `arch/arm64/kernel/proton-pack.c`、`entry.S`、`entry-common.c` 核对 Spectre 与固件接口；
-//!   `arch/arm64/include/asm/assembler.h`、`barrier.h`、
-//!   `arch/arm64/mm/context.c` 核对 BHB、屏障与地址空间切换；
-//!   `arch/arm64/include/asm/cputype.h`、`cache.h`、
-//!   `arch/arm64/mm/dma-mapping.c` 核对 CPU 身份、缓存粒度与非一致 DMA。
-//! - `Documentation/devicetree/bindings/timer/arm,arch_timer.yaml` 核对计数器频率属性；
-//!   `Documentation/devicetree/bindings/arm/psci.yaml`、
-//!   `drivers/firmware/psci/psci.c` 核对 PSCI 通道与版本语义。
+//! Check the granule on every core and account for cache lines, writeback granules and errata along
+//! the entire device path. CPU registers alone cannot establish the platform requirement. The
+//! kernel passes the checked value to the root task in `RootBootInfo::dma_cache_alignment`.
 //!
-//! [LLVM llvmorg-22.1.4](https://github.com/llvm/llvm-project/tree/llvmorg-22.1.4) 中，
-//! `llvm/lib/Target/AArch64/AArch64Features.td` 核对 SVE 到 FullFP16、SVESHA3 到 SHA3 等依赖，
-//! `AArch64SVEInstrInfo.td` 核对 SVE 与 I8MM/BF16 的组合条件，
-//! `AArch64SLSHardening.cpp` 核对 SLS 指令覆盖、跳板和屏障生成。
-//! 上游源码不一定包含 rustc 的全部补丁；最终硬件语义仍须对照 Arm DDI 0487 与芯片手册。
+//! # References for catalog maintenance
+//!
+//! Use [Linux v7.0](https://github.com/torvalds/linux/tree/v7.0) to check coverage and correctness.
+//! Moana defines its own policies. The following paths are relative to that Linux source tree.
+//!
+//! - Check register encodings in `arch/arm64/tools/sysreg` and user-visible semantics in
+//!   `arch/arm64/include/uapi/asm/hwcap.h` and `Documentation/arch/arm64/elf_hwcaps.rst`. Check
+//!   detection, revision-specific exceptions, and configuration in
+//!   `arch/arm64/kernel/cpufeature.c`, `cpu_errata.c`, and `arch/arm64/Kconfig`.
+//! - The files `sve.rst`, `sme.rst`, `pointer-authentication.rst`, `memory-tagging-extension.rst`,
+//!   and `gcs.rst` in `Documentation/arch/arm64/` document state and user conventions;
+//!   `arch/arm64/kernel/fpsimd.c` and `arch/arm64/include/asm/fpsimd.h` handle state management,
+//!   while `arch/arm64/include/uapi/asm/sve_context.h` and `sigcontext.h` define register layout
+//!   and `ZA_SIG_REGS_SIZE`.
+//!   The `__SVE_VQ_MAX` in the signal ABI is reserved for future extension and should not be
+//!   considered the current hardware length limit.
+//! - `Documentation/arch/arm64/silicon-errata.rst`, `arch/arm64/kernel/cpu_errata.c`,
+//!   `entry-common.c`, `traps.c` verify CPU matching, exception handling, and RAS workarounds;
+//!   `drivers/clocksource/arm_arch_timer.c`, `drivers/irqchip/irq-gic-v3.c`, `irq-gic-v3-its.c`
+//!   verify timer and GIC/ITS functionality; `drivers/iommu/arm/` under `arm-smmu/arm-smmu-impl.c`,
+//!   `arm-smmu-v3/arm-smmu-v3.c`, and `drivers/perf/arm_smmuv3_pmu.c` verify SMMU, PMCG counter,
+//!   and disable constraints.
+//! - Check Spectre mitigations and firmware interfaces in `arch/arm64/kernel/proton-pack.c`,
+//!   `entry.S`, and `entry-common.c`. Check BHB, barriers, and address space switches in
+//!   `arch/arm64/include/asm/assembler.h`, `barrier.h`, and `arch/arm64/mm/context.c`. Check CPU
+//!   identity, cache granularity, and non-coherent DMA in `arch/arm64/include/asm/cputype.h`,
+//!   `cache.h`, and `arch/arm64/mm/dma-mapping.c`.
+//! - Verify counter frequency property in
+//!   `Documentation/devicetree/bindings/timer/arm,arch_timer.yaml`. Verify PSCI channel and version
+//!   semantics in `Documentation/devicetree/bindings/arm/psci.yaml` and
+//!   `drivers/firmware/psci/psci.c`.
+//!
+//! In [LLVM llvmorg-22.1.4](https://github.com/llvm/llvm-project/tree/llvmorg-22.1.4), check
+//! dependencies such as SVE on `FullFP16` and SVESHA3 on SHA3 in
+//! `llvm/lib/Target/AArch64/AArch64Features.td`. Check how SVE combines with I8MM and BF16 in
+//! `AArch64SVEInstrInfo.td`. Check SLS instruction coverage, thunks, and barrier generation in
+//! `AArch64SLSHardening.cpp`.
+//! The upstream source code does not necessarily include all rustc patches. Final hardware
+//! semantics must still be verified against Arm DDI 0487 and chip manuals.
 
 mod build;
 mod capabilities;

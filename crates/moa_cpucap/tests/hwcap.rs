@@ -1,4 +1,4 @@
-//! 用户态能力通告的目录和位图布局。
+//! CPU capability catalog and user-space bitmap layout.
 
 use moa_cpucap::{Capability, CpuCap, HwCap};
 

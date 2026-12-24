@@ -1,6 +1,6 @@
-//! Moana 的 `AArch64` 多内核单核心微内核。每个实例管理一个处理器核心。
+//! Moana is an `AArch64` microkernel. Each kernel instance manages one processor core.
 //!
-//! 通过 [`runtime`] 绑定实现了 [`config::KernelConfig`] 的板型配置。
+//! Board-specific configuration of [`config::KernelConfig`] is implemented via [`runtime`].
 
 #![no_std]
 #![feature(adt_const_params)]

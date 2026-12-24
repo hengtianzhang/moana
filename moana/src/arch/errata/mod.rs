@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 内核的处理器勘误与推测执行缓解。
+//! Kernel workarounds for processor errata and mitigations for speculative execution.
 
 mod branch_predictor;
 mod spectre_v1;

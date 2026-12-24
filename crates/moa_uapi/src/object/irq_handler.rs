@@ -1,45 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
-//! 中断通知的绑定与确认。
+//! Binding and confirmation of interrupt notifications.
 
 use moa_types::repr_enum;
 
 repr_enum! {
-    /// [`IrqHandler`](crate::IrqHandler) 能力接受的方法编号。
+    /// Methods on an [`IrqHandler`](crate::IrqHandler) capability.
     ///
-    /// 通过 [`Syscall::Call`](crate::Syscall::Call) 调用，目标能力位于 `x0`。
-    /// 原型描述语义参数。回复 label 为 [`ErrorCode`](crate::ErrorCode)，
-    /// 成功时 `x0` 为零，回复不含 MR 或能力。
-    /// 同一中断的能力副本共享通知绑定和确认状态。
-    /// 未知 label 返回 `IllegalOperation`，缺少附带能力返回 `TruncatedMessage`。
+    /// Pass the target capability in `x0` to [`Syscall::Call`](crate::Syscall::Call). The reply
+    /// label carries an [`ErrorCode`](crate::ErrorCode). On success, `x0` is zero and the reply
+    /// contains no message words or capabilities. Copies of capability for the same interrupt share
+    /// notification binding and acknowledgment states. Unknown labels return `IllegalOperation`. A
+    /// missing capability returns `TruncatedMessage`.
     pub enum IrqHandlerOp: u64, start = 1, step = 1 {
-        /// 设置中断到达时发送信号的 Notification。
+        /// Set up Notification to send a signal when an interrupt arrives.
         ///
         /// ```text
         /// pub fn irq_handler_set_notification(handler: Cap<IrqHandler>,
         ///     ntfn: Cap<Notification>) -> ErrorCode;
         /// ```
         ///
-        /// 请求为 `MessageInfo::with_caps(1, 1, 0)`，附带能力 0 为 `ntfn`。
-        /// 必须是具有 Write 权限的 Notification，否则返回 `InvalidCapability`。
-        /// 内核保留该能力及 badge，替换原绑定；中断到达时按此 badge 发出通知。
-        /// 多次中断的信号可能合并，不代表精确的中断次数。此调用不隐含 Ack。
+        /// Use `MessageInfo::with_caps(1, 1, 0)`. Attach `ntfn` at index 0. The Notification
+        /// must have Write permission. Otherwise, return `InvalidCapability`. The kernel retains
+        /// the capability and badge, replaces the original binding. Upon interrupt arrival, it
+        /// issues a notification based on this badge. Signals from multiple interrupts may be
+        /// merged, and do not represent exact interrupt counts. This call does not imply Ack.
         SetNotification,
-        /// 确认中断。
+        /// Acknowledge interrupt.
         ///
         /// `pub fn irq_handler_ack(handler: Cap<IrqHandler>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(2, 0)`。
-        /// 首次确认解除普通中断的屏蔽，处理后确认完成去激活。
-        /// 驱动须先清除设备侧中断源，持续有效的电平可能立即重触发。
-        /// LPI 的 Ack 直接成功。
+        /// Use `MessageInfo::new(2, 0)`. First confirm unmasking of regular interrupts, then
+        /// acknowledge completion and deactivation upon processing. The driver must first clear the
+        /// interrupt source on the device side, as a persistently asserted level may immediately
+        /// re-trigger. LPI Acknowledgement succeeds directly.
         Ack,
-        /// 解除通知对象绑定。
+        /// Unbind the notification object.
         ///
         /// `pub fn irq_handler_clear(handler: Cap<IrqHandler>) -> ErrorCode;`
         ///
-        /// 请求为 `MessageInfo::new(3, 0)`。
-        /// 没有绑定时也成功；不隐含 Ack，不清除 Notification 中已累积的 badge。
-        /// 解除 LPI 绑定前须屏蔽设备侧向量。
+        /// Use `MessageInfo::new(3, 0)`. Succeeds even without binding. Does not imply Ack. Does
+        /// not clear the accumulated badge in Notification. Vector delivery must be masked on the
+        /// device side prior to unbinding the LPI.
         Clear,
     }
 }

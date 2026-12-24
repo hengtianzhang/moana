@@ -1,52 +1,56 @@
-//! 内核镜像的编译期配置。
+//! Build-time configuration of the kernel image.
 
 use moa_boot::BootConfig;
 use moa_time::Tick;
 
-/// 由板型固件描述的 PSCI 空闲状态。退出时延使用系统计数器 tick。
+/// Firmware idle state with exit latency in system counter ticks.
 #[derive(Clone, Copy, Debug)]
 pub struct SuspendState {
-    /// 固件接受的 `CPU_SUSPEND` 的 `power_state` 编码。
+    /// Firmware's `power_state` argument for `CPU_SUSPEND`.
     pub parameter: u32,
-    /// 从唤醒事件到内核可继续执行的最坏时延。
+    /// Worst-case delay from wake-up event to when the kernel can continue execution.
     pub exit_ticks: Tick,
-    /// 此状态下本核虚拟定时器能否触发唤醒。
+    /// Whether this core's virtual timer can wake it from this state.
     pub timer_wakes: bool,
-    /// 入睡时须由内核静止本核 GIC 接口，唤醒后恢复。
+    /// The kernel must quiesce the local GIC interface on sleep and restore it on wakeup.
     pub quiesce_gic: bool,
-    /// 平台将丢失共享分发器状态，由进入深睡的核负责恢复。
-    /// SPI 路由、优先级、分组和触发方式沿用加载器配置。
+    /// The platform will lose shared distributor state, to be restored by the core entering deep
+    /// sleep.
+    /// SPI routing, priority, grouping, and triggering mechanisms inherit the loader configuration.
     pub save_distributor: bool,
 }
 
-/// 板型支持的 PSCI 休眠状态。
+/// PSCI suspend states supported by the board.
 #[derive(Debug)]
 pub struct SuspendConfig {
-    /// 本核的 standby 状态，固件直接返回并保留本核虚拟定时器寄存器。
+    /// Standby state for this core. Firmware returns directly, preserving the
+    /// core's virtual timer registers.
     pub light: Option<SuspendState>,
-    /// 最后一个在线核使用的 powerdown 状态，要求保留内核、用户和中断表 RAM。
-    /// 固件须保留 ITS 完整现场，或以复位状态交还 ITS。
+    /// The powerdown state for the last online core must retain RAM for the kernel, user space and
+    /// interrupt tables.
+    /// Firmware must preserve the complete ITS context, or return ITS to reset state.
     pub deep: Option<SuspendState>,
 }
 
 impl SuspendConfig {
-    /// 板型未提供浅睡和深睡状态。
+    /// Disable both light and deep sleep.
     pub const NONE: Self = Self { light: None, deep: None };
 }
 
-/// 一份内核镜像的编译期配置。
+/// Build-time configuration for a kernel image.
 ///
-/// 内核二进制程序按核心组实现此 trait，通用配置来自 `moatargets` 的构建计划。
-/// 固件睡眠状态由板型按其支持的深度提供。
-/// 掉电时，固件须保留 LPI 待处理状态或在复位前同步到表 RAM。
+/// The kernel binary implements this trait by core group, with generic configuration from the
+/// `moatargets` build plan. Firmware sleep states are provided by board type based on its supported
+/// depth. On power loss, firmware must retain LPI pending state or synchronize it to
+/// table RAM prior to reset.
 pub trait KernelConfig: BootConfig {
-    /// 板型提供的休眠配置。
+    /// Suspend states available on this board.
     const SUSPEND: SuspendConfig = SuspendConfig::NONE;
 
-    /// `EL1` 虚拟定时器（`CNTV`）的 `GIC` PPI INTID，范围为 16 至 31。
-    /// 由内核二进制程序按板型填写。
+    /// The GIC PPI INTID for EL1 virtual timer (`CNTV`), ranging from 16 to 31. Filled by the
+    /// kernel binary according to board type.
     const TIMER_INTID: u16;
 
-    /// 板型的 PMU 溢出中断 GIC PPI INTID。内核在启用 `PMUv3` 时使用。
+    /// GIC PPI INTID for PMU overflow interrupts when `PMUv3` is enabled.
     const PMU_INTID: u16;
 }

@@ -1,15 +1,19 @@
-//! `AArch64` 系统调用原语。输入、输出和丢弃的结果分别声明。
+//! `AArch64` system call primitive. Input, output, and discard results are declared separately.
 
-/// 执行一次系统调用，按顺序填写编号、三组寄存器和返回表达式。
+/// Execute a system call, fill in the number, three register groups, and
+/// return expression in order.
 ///
-/// - 编号写入 `x8`，例如 `Syscall::Call.value()`。
-/// - 输入组用 `"寄存器" => 值` 指定调用前写入的值。
-/// - 输出组用 `"寄存器" => 变量` 接收返回值，变量类型为 `u64`。
-/// - 丢弃组列出内核也可能改写的寄存器，编译器会将它们视为被覆盖。
-/// - 最后一个 `=>` 右侧是宏的返回表达式，在 `svc #0` 返回后求值。
+/// - Write the number to `x8`, for example `Syscall::Call.value()`.
+/// - Use `"register" => value` in the input group to specify the values to write before the call.
+/// - Use `"register" => variable` in the output group to store return values in `u64` variables.
+/// - Discarding group list in the kernel may also modify registers, and the compiler will treat
+///   them as clobbered.
+/// - The expression on the right of the last `=>` is the macro's return expression, evaluated after
+///   returning from `svc #0`.
 ///
-/// 同一寄存器既传参又返回时，在输入组和输出组各写一次。
-/// 空组写作 `[]`。下面的 `Call` 发送一个 MR，并只保留回复的 MR0。
+/// When the same register is used for both passing parameters and returning values, it is written
+/// once in the input group and once in the output group.
+/// Empty group is written as `[]`. The following `Call` sends an MR and retains only the MR0 reply.
 ///
 /// ```text
 /// syscall!(
@@ -22,8 +26,8 @@
 /// )
 /// ```
 ///
-/// 调用方须按 UAPI 提供所需输入，声明全部可能被内核改写的寄存器，
-/// 并满足该调用对能力和用户内存的安全要求。
+/// The caller must supply all inputs required by the UAPI, declare every register the kernel may
+/// modify, and meet the call's capability and user memory safety requirements.
 macro_rules! syscall {
     (
         $nr:expr,
@@ -35,8 +39,9 @@ macro_rules! syscall {
         core::cfg_select! {
             all(target_arch = "aarch64", target_os = "none", target_abi = "") => {{
                 $(let $output: u64;)*
-                // SAFETY: 调用桩按 UAPI 声明寄存器，调用者保证内核访问内存的条件。
-                // 保留默认内存影响，防止编译器把 IPC buffer 访问移过 SVC。
+                // SAFETY: The stub uses the registers specified by the UAPI. The caller satisfies
+                // the preconditions for kernel memory access. Retain the default memory effects so
+                // the compiler cannot move IPC buffer accesses across the SVC.
                 unsafe {
                     core::arch::asm!(
                         "svc #0",
