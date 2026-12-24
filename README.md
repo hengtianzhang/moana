@@ -12,6 +12,12 @@ Moana is a Rust microkernel and development toolkit for building predictable mul
 
 [Run in QEMU](#run-in-qemu) · [Explore the examples](#explore-the-examples) · [Moana on RK3399](#moana-on-rk3399) · [Start a project](#start-a-project) · [Compatibility](#compatibility)
 
+**Watch six kernels come online.** On the [Forlinx OK3399-C](#moana-on-rk3399), five secondary cores acknowledge the handoff to their kernels before CPU0 enters its own. Each core then reports when its root task is ready.
+
+![Six root tasks reaching Ready during an RK3399 boot](https://raw.githubusercontent.com/hengtianzhang/moana-ok3399-c/main/docs/boot.gif)
+
+*Replay of the board's UART2 boot log. Events appear in their original order with timing compressed.*
+
 ## Run in QEMU
 
 **How does CPU0 read a value from CPU7 if each runs its own kernel?** Try the eight-core Cortex-A76 example on your computer. No development board is required.
@@ -66,16 +72,30 @@ If an example fails, [open an issue](https://github.com/hengtianzhang/moana/issu
 
 ## Moana on RK3399
 
-[Moana on the Forlinx OK3399-C](https://github.com/hengtianzhang/moana-ok3399-c) runs a separate kernel and root task in each core's private RAM. The board serves a live console over USB Ethernet. In this recording, six CPU workloads run alongside matrix multiplication on the Mali-T860.
-
-[![Six cores and Mali-T860 running on the OK3399-C](https://raw.githubusercontent.com/hengtianzhang/moana-ok3399-c/main/docs/console.gif)](https://github.com/hengtianzhang/moana-ok3399-c)
-
-The board workflow has only been tested on Apple Silicon macOS with an OK3399-C V1.1 and compatible boot firmware. [Check the hardware and tool requirements](https://github.com/hengtianzhang/moana-ok3399-c#before-you-start) before trying it.
+The [OK3399-C board project](https://github.com/hengtianzhang/moana-ok3399-c) builds two kernel images for the RK3399. The loader places a copy of the appropriate image and a root task in each core's private RAM.
 
 | CPU group | Kernel image | Running instances |
 | --- | --- | --- |
 | CPU0–CPU3 · Cortex-A53 | `kernel-a53` | 4 |
 | CPU4–CPU5 · Cortex-A72 | `kernel-a72` | 2 |
+
+### Six CPU workloads and GPU compute
+
+The board serves a browser console over USB Ethernet. Watch the six cores run calculations, allocate pages, create thread control blocks and map memory while the Mali-T860 multiplies matrices. CPU0 also polls USB, so its usage stays high even when the workloads stop.
+
+![Per-core activity and Mali-T860 matrix batches in the OK3399-C console](https://raw.githubusercontent.com/hengtianzhang/moana-ok3399-c/main/docs/console.gif)
+
+### Recovering from a process fault
+
+The calculator on CPU3 executes an illegal instruction. Its supervisor receives a fault message and rebuilds the process. Watch the restart count go from 0 to 1 while the calculator keeps PID 1.
+
+![CPU3 calculator keeping PID 1 after the supervisor restarts it](https://raw.githubusercontent.com/hengtianzhang/moana-ok3399-c/main/docs/recovery.gif)
+
+See two more board demos for [handwritten digit recognition](https://github.com/hengtianzhang/moana-ok3399-c#recognize-a-handwritten-digit) and [rendering a rotating cube](https://github.com/hengtianzhang/moana-ok3399-c#render-a-rotating-cube-on-the-mali-t860).
+
+### Try it on hardware
+
+The board workflow has only been tested on Apple Silicon macOS with an OK3399-C V1.1 and compatible boot firmware. [Check the hardware and tool requirements](https://github.com/hengtianzhang/moana-ok3399-c#before-you-start) before trying it.
 
 [Generate the RK3399 reference project](tools/cargo-moana/README.md#target-an-rk3399-board) to inspect the CPU assignments in `xtask/src/targets.rs`. The OK3399-C project adds its own firmware, device configuration and applications. It also extends `cargo xtask` with commands to build firmware, run the board and check USB connectivity.
 
